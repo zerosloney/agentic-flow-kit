@@ -43,6 +43,13 @@ function collectGitChangedFiles(target) {
   }
 }
 
+// 2026-11-29 修复批次：artifacts 来自用户可编辑的信封文件，可能是对象等非数组；
+// 命令层只做展示与遍历，统一归一为空数组，避免 .length / for..of 抛 TypeError。
+// 完整性判定交给 verifyHandoffEnvelope，命令层不重复判定。
+function artifactsOf(envelope) {
+  return Array.isArray(envelope?.artifacts) ? envelope.artifacts : [];
+}
+
 export function handoffCommand({ args, t }) {
   const asJson = args.flags.has('json');
   const sub = String(args._[1] || 'list').toLowerCase();
@@ -110,7 +117,7 @@ export function handoffCommand({ args, t }) {
       fromRole: envelope.fromRole,
       toRole: envelope.toRole,
       task: envelope.task,
-      artifactsCount: envelope.artifacts.length,
+      artifactsCount: artifactsOf(envelope).length,
       signed: Boolean(envelope.signature),
       fingerprint: envelope.signature?.publicKeyFingerprint || null,
     };
@@ -122,7 +129,7 @@ export function handoffCommand({ args, t }) {
         id: envelope.id,
         from: envelope.fromRole,
         to: envelope.toRole,
-        count: envelope.artifacts.length,
+        count: artifactsOf(envelope).length,
         file: outPath,
       }));
     }
@@ -148,7 +155,7 @@ export function handoffCommand({ args, t }) {
     // 阻断 `../` 逃逸信封借工件哈希比对探测 target 外任意文件。
     const targetAbs = path.resolve(target);
     const targetBase = targetAbs.endsWith(path.sep) ? targetAbs : targetAbs + path.sep;
-    for (const art of envelope.artifacts || []) {
+    for (const art of artifactsOf(envelope)) {
       if (!art || typeof art.path !== 'string') {
         fail('INVALID_JSON', `Handoff artifact entry has no valid path field: ${JSON.stringify(art)}`);
       }
@@ -208,7 +215,7 @@ export function handoffCommand({ args, t }) {
           fromRole: item.envelope.fromRole,
           toRole: item.envelope.toRole,
           task: item.envelope.task,
-          artifactsCount: (item.envelope.artifacts || []).length,
+          artifactsCount: artifactsOf(item.envelope).length,
           signed: Boolean(item.envelope.signature),
         })),
       }, null, 2));
@@ -219,7 +226,7 @@ export function handoffCommand({ args, t }) {
       for (const item of list) {
         const env = item.envelope;
         const sigMark = env.signature ? ' [signed]' : '';
-        console.log(`  - ${env.id}: ${env.fromRole} → ${env.toRole} (${(env.artifacts || []).length} artifacts, task: ${env.task})${sigMark}`);
+        console.log(`  - ${env.id}: ${env.fromRole} → ${env.toRole} (${artifactsOf(env).length} artifacts, task: ${env.task})${sigMark}`);
       }
     }
     return 0;

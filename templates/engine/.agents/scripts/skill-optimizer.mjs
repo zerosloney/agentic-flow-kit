@@ -681,12 +681,15 @@ export function rollbackSkillOptimization(root, skillName) {
  * @param {Function} options.runner - 测试执行器
  * @param {boolean} options.apply - 判定胜出后是否自动应用
  * @param {boolean} options.allowUnverifiedApply - 评测未验证时仍允许应用（默认 false）
+ * @param {boolean} options.arbitrate - 显式输出 A/B 双臂对抗裁决结论（评估本身始终执行）
  * @param {number} options.minDelta - 最小胜出门限
  * @returns {object} 执行综合报告
  */
 export function optimizeSkillWorkflow(options = {}) {
   const root = options.root || process.cwd();
   const skillName = options.skillName || 'eval';
+  // --arbitrate 只控制裁决结论是否显式标注进输出；第 6 步双臂评估始终执行，不因开关增减。
+  const arbitrate = options.arbitrate === true;
 
   // 1. 获取技能内容
   let originalContent = options.originalContent;
@@ -706,6 +709,7 @@ export function optimizeSkillWorkflow(options = {}) {
   if (!originalContent) {
     return {
       success: false,
+      arbitrated: arbitrate,
       reason: `未找到技能 ${skillName} 的 SKILL.md 源文件`,
     };
   }
@@ -725,6 +729,7 @@ export function optimizeSkillWorkflow(options = {}) {
   if (defectPatterns.length === 0) {
     return {
       success: false,
+      arbitrated: arbitrate,
       reason: '未检测到与目标技能匹配的高频缺陷模式，无需优化',
       defectPatterns: [],
     };
@@ -740,6 +745,7 @@ export function optimizeSkillWorkflow(options = {}) {
   if (patchResult.addedRules.length === 0) {
     return {
       success: false,
+      arbitrated: arbitrate,
       reason: '技能正文已包含所有对应防御检查项，无需重复注入',
       defectPatterns,
     };
@@ -812,6 +818,7 @@ export function optimizeSkillWorkflow(options = {}) {
     diff: shadow.diff,
     evalResult,
     verified: evalResult.verified,
+    arbitrated: arbitrate,
     applied: Boolean(appliedResult?.applied),
     applySkipped,
     targetPath: appliedResult?.targetPath,
@@ -896,6 +903,7 @@ export function main() {
         '',
         '选项:',
         '  --skill <name>    指定目标技能名称',
+        '  --arbitrate       显式输出影子沙箱 A/B 双臂对抗裁决结论（评估始终执行）',
         '  --apply           评估胜出后自动应用到目标文件',
         '  --allow-unverified-apply  评测未验证时仍允许 --apply 落盘（显式放行）',
         '  --dry-run         仅输出比对 Diff 与判定报告，不写入',
@@ -912,6 +920,7 @@ export function main() {
         '',
         'Options:',
         '  --skill <name>    Target skill name',
+        '  --arbitrate       Print the shadow A/B arbitration verdict explicitly (the evaluation always runs)',
         '  --apply           Apply the winning version to the target file',
         '  --allow-unverified-apply  Allow --apply when the eval was not verified',
         '  --dry-run         Print the diff and verdict without writing',
@@ -955,6 +964,7 @@ export function main() {
       skillName: args.skill || 'eval',
       apply: args.apply && !args.dryRun,
       allowUnverifiedApply: args.allowUnverifiedApply,
+      arbitrate: args.arbitrate,
       minDelta: args.minDelta,
     });
     if (args.json) {
@@ -966,6 +976,9 @@ export function main() {
       console.log(`[skill-optimizer] 优化裁决结果: ${verdictLabel}`);
       if (res.evalResult) {
         console.log(`  - 决策结论: ${res.evalResult.verdict} (${res.evalResult.reason})`);
+        if (res.arbitrated) {
+          console.log(`  - 对抗裁决: ${res.evalResult.verdict} (${res.evalResult.reason})`);
+        }
         const m = res.evalResult.metrics;
         if (m) {
           console.log(`  - 基线通过率: ${(m.baseline.passRate * 100).toFixed(1)}% -> 候选通过率: ${(m.candidate.passRate * 100).toFixed(1)}%`);

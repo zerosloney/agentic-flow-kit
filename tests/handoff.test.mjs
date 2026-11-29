@@ -16,6 +16,7 @@ import {
 } from '../src/install/handoff.mjs';
 import { generateKeyPair } from '../src/install/notary.mjs';
 import { runGateChecks } from '../src/ci/gate.mjs';
+import { runGovernanceProbes } from '../src/governance/probes.mjs';
 import { makeT } from '../src/i18n.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -493,4 +494,62 @@ test('handoff create follows renames, skips deletions, and keeps non-ASCII paths
   const data = JSON.parse(res.stdout);
   const envelope = JSON.parse(fs.readFileSync(data.file, 'utf8'));
   assert.deepEqual(envelope.artifacts.map((a) => a.path).sort(), ['new-name.js', '资料/说明.md']);
+});
+
+test('listHandoffFiles tolerates numeric createdAt instead of throwing (2026-11-29 修复批次)', () => {
+  const dir = initRepo();
+  const handoffsDir = path.join(dir, '.agents', 'handoffs');
+  const normal = createHandoffEnvelope({ target: dir, fromRole: 'code', toRole: 'review' });
+  const numeric = {
+    ...createHandoffEnvelope({ target: dir, fromRole: 'review', toRole: 'qa' }),
+    createdAt: 42,
+  };
+  writeHandoffFile(path.join(handoffsDir, 'normal.json'), normal);
+  writeHandoffFile(path.join(handoffsDir, 'numeric.json'), numeric);
+
+  const listed = listHandoffFiles(dir);
+  assert.equal(listed.length, 2);
+  assert.deepEqual(listed.map((item) => item.name).sort(), ['normal.json', 'numeric.json']);
+});
+
+test('notary probe keeps per-file granularity with a numeric createdAt envelope (2026-11-29 修复批次)', () => {
+  const dir = initRepo();
+  const handoffsDir = path.join(dir, '.agents', 'handoffs');
+  writeHandoffFile(path.join(handoffsDir, 'normal.json'), createHandoffEnvelope({
+    target: dir,
+    fromRole: 'code',
+    toRole: 'review',
+  }));
+  writeHandoffFile(path.join(handoffsDir, 'numeric.json'), {
+    ...createHandoffEnvelope({ target: dir, fromRole: 'review', toRole: 'qa' }),
+    createdAt: 42,
+  });
+
+  const res = runGovernanceProbes({ target: dir, probes: ['notary'], t: makeT('zh-CN') });
+  const notary = res.byId.notary;
+  assert.ok(notary);
+  assert.doesNotMatch(String(notary.reason || ''), /localeCompare/);
+  assert.equal(notary.status, 'passed');
+  assert.equal(notary.details.count, 2);
+});
+
+test('CLI handoff verify tolerates non-array artifacts instead of crashing (2026-11-29 修复批次)', () => {
+  const dir = initRepo();
+  const badFile = path.join(dir, '.agents', 'handoffs', 'bad-artifacts.json');
+  writeHandoffFile(badFile, {
+    ...createHandoffEnvelope({ target: dir, fromRole: 'code', toRole: 'review' }),
+    artifacts: {},
+  });
+
+  const verifyRes = run(['handoff', 'verify', badFile, '--target', dir, '--json'], dir);
+  assert.equal(verifyRes.status, 1, verifyRes.stderr);
+  assert.doesNotMatch(verifyRes.stdout + verifyRes.stderr, /TypeError/);
+  const verifyData = JSON.parse(verifyRes.stdout);
+  assert.equal(verifyData.ok, false);
+  assert.ok(verifyData.problems.some((p) => /Invalid artifacts field/.test(p)));
+
+  const listRes = run(['handoff', 'list', '--target', dir, '--json'], dir);
+  assert.equal(listRes.status, 0, listRes.stderr);
+  const listed = JSON.parse(listRes.stdout).handoffs.find((h) => h.name === 'bad-artifacts.json');
+  assert.equal(listed.artifactsCount, 0);
 });

@@ -433,3 +433,62 @@ describe('Unit 5: 损坏 JSONL 行的局部跳过与丢失告警', () => {
     assert.equal(bundle.metrics.skippedLines, 1);
   });
 });
+
+describe('Unit 6: runId 白名单阻断路径逃逸（2026-11-29 修复批次）', () => {
+  let tmpRoot = null;
+
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'timeline-runid-'));
+  });
+
+  afterEach(() => {
+    if (tmpRoot && fs.existsSync(tmpRoot)) {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  function cli(args) {
+    return spawnSync(process.execPath, [SCRIPT, '--root', tmpRoot, ...args], { cwd: tmpRoot, encoding: 'utf8' });
+  }
+
+  test('exportPostMortemBundle 拒绝逃逸 runId 且不落盘', () => {
+    const agentsEscape = path.join(tmpRoot, '.agents', 'evil.post-mortem.json');
+    assert.throws(() => exportPostMortemBundle(tmpRoot, '../../evil'), /非法的 runId 格式/);
+    assert.equal(fs.existsSync(agentsEscape), false);
+    assert.equal(fs.existsSync(path.join(tmpRoot, '.agents')), false);
+  });
+
+  test('appendTimelineEvent 写入前拒绝非法 runId', () => {
+    assert.throws(
+      () => appendTimelineEvent(tmpRoot, { runId: '../../evil', eventType: 'RUN_STARTED' }),
+      /非法的 runId 格式/,
+    );
+    assert.equal(fs.existsSync(path.join(tmpRoot, '.agents', 'traces')), false);
+  });
+
+  test('CLI export --run ../../evil 退出 2 且不产生逃逸文件', () => {
+    const res = cli(['export', '--run', '../../evil']);
+
+    assert.equal(res.status, 2, res.stdout + res.stderr);
+    assert.match(res.stderr, /非法的 runId 格式/);
+    assert.equal(fs.existsSync(path.join(tmpRoot, '.agents')), false);
+  });
+
+  test('CLI append/query/replay 对非法 runId 均退出 2', () => {
+    for (const command of ['append', 'query', 'replay']) {
+      const res = cli([command, '--run', '../escape']);
+      assert.equal(res.status, 2, `${command}: ${res.stdout}${res.stderr}`);
+      assert.match(res.stderr, /非法的 runId 格式/);
+    }
+    assert.equal(fs.existsSync(path.join(tmpRoot, '.agents')), false);
+  });
+
+  test('合法 runId run-42 正常导出复盘包', () => {
+    appendTimelineEvent(tmpRoot, { runId: 'run-42', eventType: 'RUN_STARTED', stage: 'plan', summary: 'start' });
+
+    const res = cli(['export', '--run', 'run-42']);
+
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(fs.existsSync(path.join(tmpRoot, '.agents', 'traces', 'run-42.post-mortem.json')));
+  });
+});
