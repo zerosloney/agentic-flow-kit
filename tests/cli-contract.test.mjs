@@ -378,3 +378,19 @@ test('parseArgs keeps boolean flags boolean even when placed right before positi
   assert.equal(flag(r10, 'status'), true);
   assert.deepEqual(r10._, ['shadow-run']);
 });
+
+test('parseArgs degrades dual-mode switches to value-taking before the command token', () => {
+  const r1 = parseArgs(['--summary', 'timeline', 'append']);
+  assert.equal(r1.summary, 'timeline');
+  assert.deepEqual(r1._, ['append']);
+
+  const r2 = parseArgs(['handoff', '--summary', 'x']);
+  assert.equal(r2.summary, 'x');
+
+  const r3 = parseArgs(['timeline', '--status', 'x']);
+  assert.equal(r3.status, 'x');
+
+  const r4 = parseArgs(['shadow-run', '--status']);
+  assert.equal(flag(r4, 'status'), true);
+  assert.equal(r4.status, undefined);
+});

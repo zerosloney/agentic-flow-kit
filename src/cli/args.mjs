@@ -15,7 +15,7 @@ export const BOOLEAN_FLAGS = new Set([
   'force', 'git-config', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
   'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
-  'permissions', 'probe-models', 'sandbox', 'sign',
+  'permissions', 'probe-models', 'sandbox',
   'staged', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
   ...Object.values(EVOLUTION_COMMAND_FLAGS).flat(),
 ]);
@@ -24,10 +24,14 @@ export const BOOLEAN_FLAGS = new Set([
 // --version 仅在 metrics 子命令取值；
 // --summary 在 handoff 与 timeline 子命令取值；
 // --status 在 timeline 子命令取值（shadow-run 下为纯布尔）。
+// 命令 token 尚未出现时（开关前置），summary/status 按取值处理，恢复基线语义。
 function isBooleanFlag(key, args) {
   if (key === 'version') return args._[0] !== 'metrics';
-  if (key === 'summary') return args._[0] !== 'handoff' && args._[0] !== 'timeline';
-  if (key === 'status') return args._[0] !== 'timeline';
+  if (key === 'summary' || key === 'status') {
+    if (args._.length === 0) return false;
+    if (key === 'summary') return args._[0] !== 'handoff' && args._[0] !== 'timeline';
+    return args._[0] !== 'timeline';
+  }
   if (BOOLEAN_FLAGS.has(key)) return true;
   return false;
 }
@@ -42,6 +46,7 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const raw = argv[i];
     if (!raw.startsWith('--')) {
+      if (args._.length === 0) args.commandIndex = i;
       args._.push(raw);
       continue;
     }

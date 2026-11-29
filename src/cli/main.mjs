@@ -169,19 +169,19 @@ async function main(argv) {
     }
     case 'timeline': {
       const { timelineCommand } = await import('../commands/evolution.mjs');
-      return timelineCommand({ args, rawArgv: argv.slice(1), t, lang });
+      return timelineCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
     }
     case 'shadow-run': {
       const { shadowRunCommand } = await import('../commands/evolution.mjs');
-      return shadowRunCommand({ args, rawArgv: argv.slice(1), t, lang });
+      return shadowRunCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
     }
     case 'eval': {
       const { evalCommand } = await import('../commands/evolution.mjs');
-      return evalCommand({ args, rawArgv: argv.slice(1), t, lang });
+      return evalCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
     }
     case 'optimize-skill': {
       const { optimizeSkillCommand } = await import('../commands/evolution.mjs');
-      return optimizeSkillCommand({ args, rawArgv: argv.slice(1), t, lang });
+      return optimizeSkillCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
     }
     default:
       {
