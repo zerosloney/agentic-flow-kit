@@ -37,7 +37,7 @@ function isBooleanFlag(key, args) {
 }
 
 // 带值旗标缺值是用法错误，不能降级为布尔旗标（否则 --target 会把引擎装进当前目录）。
-const VALUE_FLAGS = new Set([
+export const VALUE_FLAGS = new Set([
   'agent', 'agents', 'model', 'host-manifest', 'surface', 'stack', 'repos',
   'target', 'lang', 'tier', 'ci', 'product', 'scaffold', 'profile', 'preset', 'bundle',
   'model-mode', 'api-port', 'web-port', 'name', 'out', 'format', 'days',

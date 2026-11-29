@@ -122,3 +122,37 @@ test('git hooks dispatch hook implementations through `flow-kit hook`', () => {
     }
   }
 });
+
+test('flag-first run/hook dispatch still reaches the runtime path', () => {
+  // 修复前 argv[0] 是旗标 → 早期分派失明 → switch default 误报 unknown command（exit 2）。
+  const enLocale = JSON.parse(fs.readFileSync(path.join(KIT, 'locales', 'en', 'installer.json'), 'utf8'));
+  const enHeader = enLocale['hook.listHeaderAdapters'];
+
+  const hook = cli(KIT, ['--lang', 'en', 'hook', 'list']);
+  assert.equal(hook.status, 0, hook.stderr);
+  assert.doesNotMatch(hook.stderr, /unknown command/);
+  assert.match(hook.stdout, /check-confirm-order/);
+  assert.ok(hook.stdout.includes(enHeader), `stdout 应含 en 表头（证明 --lang 经转发生效）: ${enHeader}`);
+
+  const run = cli(KIT, ['--lang', 'en', 'run', '--list']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stderr, /unknown command/);
+  assert.ok(run.stdout.length > 0);
+});
+
+test('leading value flags are skipped without swallowing the command word', () => {
+  const dir = tmpRepo();
+  const r = cli(dir, ['--root', dir, 'hook', 'list']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /unknown command/);
+});
+
+test('leading --v / --help stay entry-level short-circuits', () => {
+  const version = cli(KIT, ['--v', 'hook', 'list']);
+  assert.equal(version.status, 0, version.stderr);
+  assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+
+  const help = cli(KIT, ['--help', 'hook', 'list']);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /flow-kit install/);
+});

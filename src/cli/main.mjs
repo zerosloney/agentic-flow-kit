@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, flag } from './args.mjs';
+import { parseArgs, flag, BOOLEAN_FLAGS, VALUE_FLAGS } from './args.mjs';
 import { makeT, LANGUAGES } from '../i18n.mjs';
 import { loadExternalHosts } from '../hosts/external.mjs';
 import { installCommand, STACKS } from '../commands/install.mjs';
@@ -53,12 +53,39 @@ function normalizeLang(input) {
   return lang;
 }
 
+// 前置旗标（如 `--lang en hook list`）时 argv[0] 是旗标，run/hook 的早期分派失明，
+// 落到 switch default 误报 unknown command。用 args.mjs 的旗标表扫过前置旗标找命令词；
+// 命中 run/hook 时摘除命令词、其余原样交给 runtime 解析器（其自带 --lang/--root/--target
+// 入口选项语义，前置旗标因此不丢语义）。--help/--version 前置是入口级请求，不劫持；
+// 未知旗标/首个位置参数不是 run/hook 时返回 null 走常规 parseArgs 路径（保持原行为）。
+function findRuntimeDispatch(argv) {
+  let i = 0;
+  while (i < argv.length) {
+    const arg = argv[i];
+    if (arg === 'run' || arg === 'hook') return { kind: arg, index: i };
+    if (!arg.startsWith('--')) return null; // 单旗杠 token 是位置参数；非 run/hook 即常规路径
+    if (arg === '--help' || arg === '--v' || arg === '--version') return null;
+    const eq = arg.indexOf('=');
+    const key = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
+    if (eq >= 0) {
+      if (!VALUE_FLAGS.has(key)) return null;
+      i += 1; // = 形自含值
+      continue;
+    }
+    if (VALUE_FLAGS.has(key)) { i += 2; continue; }
+    if (BOOLEAN_FLAGS.has(key)) { i += 1; continue; }
+    return null;
+  }
+  return null;
+}
+
 async function main(argv) {
   // run / hook 的脚本参数可能自带 --json / --root 等旗标，必须在通用 parseArgs 之前分派，
-  // 只解析入口选项，其余原样透传。
-  if (argv[0] === 'run' || argv[0] === 'hook') {
+  // 只解析入口选项，其余原样透传；命令词前置或旗标前置（--lang en hook ...）均可命中。
+  const rt = findRuntimeDispatch(argv);
+  if (rt) {
     const { runtimeCommand } = await import('../commands/runtime.mjs');
-    return runtimeCommand(argv[0], argv.slice(1));
+    return runtimeCommand(rt.kind, argv.slice(0, rt.index).concat(argv.slice(rt.index + 1)));
   }
   const args = parseArgs(argv);
   let command = args._[0] || 'help';
