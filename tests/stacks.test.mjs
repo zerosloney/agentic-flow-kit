@@ -324,3 +324,27 @@ test('typescript profile ships the same governance configs as node', () => {
     assert.ok(fs.existsSync(path.join(dir, rel)), rel);
   }
 });
+
+test('ts-quality-gates ships only with the typescript stack', () => {
+  const node = tmpRepo();
+  assert.equal(run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], node).status, 0);
+  assert.equal(fs.existsSync(path.join(node, '.agents/skills/ts-quality-gates')), false);
+
+  const ts = tmpRepo();
+  assert.equal(run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'typescript', '--target', '.'], ts).status, 0);
+  const template = fs.readFileSync(path.join(KIT, 'templates/profiles/typescript/.agents/skills/ts-quality-gates/SKILL.md'), 'utf8');
+  assert.equal(read(ts, '.agents/skills/ts-quality-gates/SKILL.md'), template);
+  assert.ok(fs.existsSync(path.join(ts, '.agents/skills/ts-quality-gates/scripts/quality-gates.mjs')));
+});
+
+test('python-quality-gates ships only with the python stack', () => {
+  const node = tmpRepo();
+  assert.equal(run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], node).status, 0);
+  assert.equal(fs.existsSync(path.join(node, '.agents/skills/python-quality-gates')), false);
+
+  const py = tmpRepo();
+  assert.equal(run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'python', '--target', '.'], py).status, 0);
+  const template = fs.readFileSync(path.join(KIT, 'templates/profiles/python/.agents/skills/python-quality-gates/SKILL.md'), 'utf8');
+  assert.equal(read(py, '.agents/skills/python-quality-gates/SKILL.md'), template);
+  assert.ok(fs.existsSync(path.join(py, '.agents/skills/python-quality-gates/scripts/quality-gates.mjs')));
+});

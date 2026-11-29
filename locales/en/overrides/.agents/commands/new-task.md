@@ -7,8 +7,8 @@
 | Lane | Level | Criterion | Confirmation & audit policy |
 |---|---|---|---|
 | **Coordination lane** | **L1** implementation | Implementation-level change that misses L2/L3 | A single plan is the entry point (source / goal / red lines / changes / verification / acceptance). No separate intent. No synchronous prerequisite for independent review; `--batch` is L1-only |
-| **Defense lane** | **L2** rule/contract | See §L2 closed set | Synchronous confirmation gates: spec confirmation $\rightarrow$ plan confirmation $\rightarrow$ start work |
-| | **L3** data/runtime structure | schema / migration SQL / DI chain / auth and middleware pipeline | Same as L2 + spec independently reviewed in a new session; no go-ahead until confirmed |
+| **Defense lane** | **L2** rule/contract | See §L2 closed set (incl. public API/interface changes, STOP line #2) | Synchronous confirmation gates: spec confirmation $\rightarrow$ plan confirmation $\rightarrow$ start work; load `api-contract-guard` |
+| | **L3** data/runtime structure | schema / migration SQL / DI chain / auth and middleware pipeline (STOP line #3) | Same as L2 + spec independently reviewed in a new session; no go-ahead until confirmed; load `db-migration-guard` |
 
 > **Two-question grading**: structural surface (schema / migration SQL / DI / auth pipeline) → L3; contract or shared policy → L2; neither → L1. Do not slide upward from L1 based on severity.
 > **Question typing**: if it can be run/checked out (behavior/timing/layout/output/existing data/eval distinguishable), prototype/query the DB/run eval first; do not stop to ask. Only product/preference judgments escalate to confirmation. Orthogonal to the STOP line (experimentation does not exempt red lines).
@@ -39,9 +39,9 @@ After grading and before starting work, **copy verbatim** the step headings of t
 | Stage | Load on entry |
 |---|---|
 | Plan (intent) | `grilling` (questioning to solidify background/goals/non-goals); `wayfinder` for a cross-session open surface (decision map, one open question at a time) |
-| Design (spec) | `grilling` (ambiguity checklist / solution stress test); `codebase-design` / `domain-modeling` as needed; `arena` for branching comparison; required inputs see `stages.md` Design §2 |
-| Build | Unclear root cause: read `why` first. Performance: read `perf` first. Visual alignment: read `visual-parity` first. Otherwise load no skill. Delegate implementation to `implementer`. |
-| Test | `verify-ui` for frontend changes; `review-method` for L2/L3 independent review |
+| Design (spec) | `grilling` (ambiguity checklist / solution stress test); `api-contract-guard` for public contract changes; `db-migration-guard` for schema/data changes; `codebase-design` / `domain-modeling` as needed; `arena` for branching comparison; required inputs see `stages.md` Design §2 |
+| Build | Unclear root cause: read `why` first. Test-driven development and bug fixes follow `tdd-cycle`. Performance: read `perf` first. Visual alignment: read `visual-parity` first. Public contract changes follow `api-contract-guard`. Database changes follow `db-migration-guard`. Otherwise load no skill. Delegate implementation to `implementer`. |
+| Test | `verify-ui` for frontend changes; `review-method` for L2/L3 independent review; `diagnose-and-heal` for gate stalls and timeline troubleshooting |
 | Deploy | None (follow the checklist and the go-live authorization gate) |
 | Maintain | `why` (root-cause evidence chain) |
 | Review (cross-cutting) | `review-method`; `interrogate` for high-risk diffs; `blast-radius` for impact surface |

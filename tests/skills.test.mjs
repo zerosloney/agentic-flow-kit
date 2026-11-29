@@ -409,3 +409,25 @@ test('a corrupt skills.lock.json fails loudly and is left untouched', () => {
   assert.equal(lint.status, EXIT.TARGET, lint.stderr || lint.stdout);
   assert.equal(fs.readFileSync(lockFile, 'utf8'), '{"version":1}', '结构不合法的 lockfile 不得被改写');
 });
+
+test('engine ships guard and execution skills to target project with host pointers', () => {
+  for (const name of ['api-contract-guard', 'db-migration-guard', 'tdd-cycle', 'diagnose-and-heal']) {
+    const installed = path.join(target, '.agents', 'skills', name, 'SKILL.md');
+    assert.equal(fs.existsSync(installed), true, `${name} must be installed in .agents/skills`);
+    const content = fs.readFileSync(installed, 'utf8');
+    assert.match(content, new RegExp(`^name: ${name}$`, 'm'));
+    assert.match(content, /^description: .+/m);
+
+    // 宿主技能面：claude 指针壳
+    const pointer = path.join(target, '.claude', 'skills', name, 'SKILL.md');
+    assert.equal(fs.existsSync(pointer), true, `${name} must have a host pointer in .claude/skills`);
+    assert.match(fs.readFileSync(pointer, 'utf8'), new RegExp(`\\.agents/skills/${name}/SKILL\\.md`));
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(target, '.agents', 'install-manifest.json'), 'utf8'));
+  assert.ok(manifest.files['.agents/skills/api-contract-guard/SKILL.md']);
+  assert.ok(manifest.files['.agents/skills/db-migration-guard/SKILL.md']);
+  assert.ok(manifest.files['.agents/skills/tdd-cycle/SKILL.md']);
+  assert.ok(manifest.files['.agents/skills/diagnose-and-heal/SKILL.md']);
+});
+

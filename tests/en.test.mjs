@@ -125,6 +125,12 @@ test('en claude install writes English skill pointer and English descriptions', 
     assert.ok(!body.includes('思想来源'), `${name} must not fall back to the zh body`);
     assert.match(read(dir, `.claude/skills/${name}/SKILL.md`), /Authoritative skill/i);
   }
+  for (const name of ['api-contract-guard', 'db-migration-guard', 'tdd-cycle', 'diagnose-and-heal']) {
+    const body = read(dir, `.agents/skills/${name}/SKILL.md`);
+    assert.ok(body.includes('Trigger and Role'), `${name} must use the English override`);
+    assert.ok(!body.includes('触发与定位'), `${name} must not fall back to the zh body`);
+    assert.match(read(dir, `.claude/skills/${name}/SKILL.md`), /Authoritative skill/i);
+  }
   const glossary = read(dir, 'workflow/glossary.md');
   assert.ok(glossary.includes('Maintenance discipline') && !glossary.includes('维护纪律'), 'glossary needs an English override');
   assert.match(read(dir, 'workflow/adr/_TEMPLATE.md'), /^## Decision$/m);

@@ -65,7 +65,7 @@ test('budget rows actually enforce (sanity)', () => {
   const dir = tmpRepo('flow-kit-budget-enforce-');
   const r = run(['install', '--agent', 'trae', '--agent', 'codebuddy', '--stack', 'dotnet', '--lang', 'zh-CN', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
-  // 追加 10KB 使 stages.md（上限 26624B）与目录合计双双超限，防守卫退化为恒绿。
+  // 追加 10KB 使 stages.md（上限 29184B）与目录合计双双超限，防守卫退化为恒绿。
   fs.appendFileSync(path.join(dir, '.agents', 'commands', 'stages.md'), '\n' + 'x'.repeat(10 * 1024));
   addAll(dir);
   const c = checkBudgets(dir);

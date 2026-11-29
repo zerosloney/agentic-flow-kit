@@ -7,8 +7,8 @@
 | 泳道 | 级别 | 判据 | 确认与审计口径 |
 |---|---|---|---|
 | **协作道** | **L1** 实现级 | 未命中 L2/L3 的实现级改动 | 一份 plan 即入口（来源 / 目标 / 红线 / 改动 / 验证 / 验收）。不另立 intent。独立复核不设同步前置；`--batch` 仅 L1 |
-| **防御道** | **L2** 规则/契约 | 见 §L2 触达面闭集 | 同步确认门：spec 确认 $\rightarrow$ plan 确认 $\rightarrow$ 动手 |
-| | **L3** 数据/运行时结构 | schema / 迁移 SQL / DI 链 / 认证与中间件管线 | 同 L2 + spec 新会话独立复核，未确认不放行 |
+| **防御道** | **L2** 规则/契约 | 见 §L2 触达面闭集（含公共 API/接口契约变动，触达 STOP 线 #2） | 同步确认门：spec 确认 $\rightarrow$ plan 确认 $\rightarrow$ 动手；装载 `api-contract-guard` |
+| | **L3** 数据/运行时结构 | schema / 迁移 SQL / DI 链 / 认证与中间件管线（触达 STOP 线 #3） | 同 L2 + spec 新会话独立复核，未确认不放行；装载 `db-migration-guard` |
 
 > **两问定级**：结构面（schema / 迁移 SQL / DI / 认证管线）→ L3；契约或共享口径 → L2；两者都没有 → L1。不要按严重程度从 L1 往上滑。
 > **提问分型**：能跑出来/查出来的（行为/时序/布局/输出/存量/eval 可区分）先原型/查库/跑 eval，禁停下来问；只有产品/偏好判断才升级确认。与 STOP 线正交（可实验不豁免红线）。
@@ -39,9 +39,9 @@
 | 阶段 | 进入即装载 |
 |---|---|
 | Plan（intent） | `grilling`（追问压实背景/目标/非目标）；跨会话未决面 `wayfinder`（决策地图，一次解一个待决问题） |
-| Design（spec） | `grilling`（歧义清单 / 方案压力测试）；按需 `codebase-design` / `domain-modeling`；分叉比选 `arena`；必读输入见 `stages.md` Design §2 |
-| Build | 根因不明的修复先读 `why`。性能先读 `perf`。视觉对齐先读 `visual-parity`。其余不装技能。实现委派走 `implementer`。 |
-| Test | 涉前端改动 `verify-ui`；L2/L3 独立复核 `review-method` |
+| Design（spec） | `grilling`（歧义清单 / 方案压力测试）；公共契约改动装载 `api-contract-guard`；Schema/数据面改动装载 `db-migration-guard`；按需 `codebase-design` / `domain-modeling`；分叉比选 `arena`；必读输入见 `stages.md` Design §2 |
+| Build | 根因不明的修复先读 `why`。测试驱动与缺陷修复遵循 `tdd-cycle`。性能先读 `perf`。视觉对齐先读 `visual-parity`。接口变更遵循 `api-contract-guard`。数据库变更遵循 `db-migration-guard`。其余不装技能。实现委派走 `implementer`。 |
+| Test | 涉前端改动 `verify-ui`；L2/L3 独立复核 `review-method`；门禁受阻与时序排障装载 `diagnose-and-heal` |
 | Deploy | 无（走清单与上线授权门） |
 | Maintain | `why`（根因证据链） |
 | Review（横切） | `review-method`；高风险 diff `interrogate`；影响面 `blast-radius` |

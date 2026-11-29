@@ -35,7 +35,8 @@ frontend/AGENTS.md 9216
 # commands 合计下降（四文件 LF 19658B → 单文件 19159B），但单文件超通配行 8704B——为 stages.md 开专用行
 # 重定单文件上限（实测 19159B + 余量 ~7%，与他条同量级）；专用行优先于通配行，语义见 rule-budget.mjs。
 # 2026-11-15 kit 模板对齐（issue #44）：stages.md en 渲染实测 24675B，20480→26624B（口径见 backend-scope 行上方注记）。
-.agents/commands/stages.md 26624
+# 2026-11-29 阶段门禁技能装载（api-contract-guard / db-migration-guard 契约守卫扩充）：en 实测 27087B，26624→29184B（余量 2097B ≈ 7.7%）。
+.agents/commands/stages.md 29184
 # 2026-11-10 档二：L0/L1 快速道放宽（L0 上限 3→5、fill-plan --lite 三节、L2 负例增补）后实测 9113B
 #   超通配行 8704B——定级判据单源在入口命令、无法下沉 skills/，按 stages.md 先例开专用行重定
 #   上限（余量 615B ≈ 6.7%，与他条同量级）。

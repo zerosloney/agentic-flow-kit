@@ -108,8 +108,8 @@ L1 的立档、实现、验证与关单都在 `.agents/commands/new-task.md` §L
 1. **L1 禁入本阶段**: 遇到 L1 $\rightarrow$ **HALT** $\rightarrow$ 回 `.agents/commands/new-task.md` §L1 快速道。本阶段只起草 L2/L3 spec
 2. **前置校验**: 若入口文档未过确认门 $\rightarrow$ **HALT** $\rightarrow$ 回 Plan 章 / `maintain.md` (exit 2)
 3. **级别判定** (对照 `new-task.md` 两问):
-   - **L2** (规则/契约): 必须起草 spec $\rightarrow$ **强制独立复核**（独立子智能体或新会话）
-   - **L3** (结构/Schema): 必须起草 spec $\rightarrow$ **强制独立复核**（同上，跨模型优先）
+   - **L2** (规则/契约): 必须起草 spec $\rightarrow$ 涉及公共接口/签名/DTO 变更装载 `.agents/skills/api-contract-guard/SKILL.md`（遵循向后兼容与 Expand/Contract） $\rightarrow$ **强制独立复核**（独立子智能体或新会话）
+   - **L3** (结构/Schema): 必须起草 spec $\rightarrow$ 涉及数据库/Schema/迁移 SQL 变更装载 `.agents/skills/db-migration-guard/SKILL.md`（评估锁安全、双阶段发布兼容与可逆回滚） $\rightarrow$ **强制独立复核**（同上，跨模型优先）
 **Output**: 确定的设计级别 (L2/L3)
 
 ## 2. 起草 spec
@@ -192,8 +192,8 @@ L1 不在本章起草 plan，回 `.agents/commands/new-task.md` §L1 快速道�
 **Process**:
 1. **会话重入**（压缩 / 新会话 / 交接续作必走）: 读 plan 任务清单勾选态 + `git status` / `git diff` 现场比对 $\rightarrow$ 重建进度再继续。勾选态与工作树不符（勾了未提交 / 提交了未勾）$\rightarrow$ 先对齐再写新代码；改动清单只在对话里时，以 plan 改动面 + 工作树为准并回填 plan
 2. **推进实现**: 按依赖执行任务——**frontier = 任务拆解中「依赖」行无未决阻塞的任务**，可并行派发（多 worktree 各自分支 / 委派「新开+合并范围」），纯顺序链即自上而下；**每完成一项立刻回填任务清单勾选与留痕**（commit SHA / 测试名 / 实测输出），并解锁依赖它的下游任务（每完成一项顺手刷新 `/tour?file=workflow/plans/{name}.md`，确认没有「文档外实际改动」）。满足 `.agents/roles/implementer.md` 边界时可委派 `implementer`（模型取 `model-roles.json`，本地覆盖优先，皆空 = 宿主默认）。**派发前过切片判据（advisory，不阻断）**：每个待派任务须是一条窄而端到端可演示的垂直切片（能指着跑一次给人看），且触达面在预算内——默认 ≤5 个产品面文件、diff ≤400 行、触达文件与相关规范能装进一份上下文；超限**先拆成更小切片再派**，拆不动就在该任务「风险」行写明理由。任务行「切片」形状单源 = `workflow/plans/_TEMPLATE.md`「任务拆解」节；本节只定预算与超限处理，不新增硬门
-3. **架构约束**: 严禁自创旁路数据访问，必须遵循根/目录级 `AGENTS.md` 红线
-4. **L3 专项**: Schema 变更必须走项目约定维护方式，禁擅自引入迁移机制
+3. **架构约束**: 严禁自创旁路数据访问，遵循根/目录级 `AGENTS.md` 红线；功能与缺陷修复遵循 `tdd-cycle`（测试先行与防弱化闭环）；公共契约变更遵循 `api-contract-guard`
+4. **L3 专项**: Schema 变更必须走项目约定维护方式，禁擅自引入迁移机制；遵循 `db-migration-guard` 的锁安全与双向兼容规范
 5. **变更管控**: 若需偏离 plan (改公共接口 / 动未列文件 / 引新依赖) $\rightarrow$ **HALT** $\rightarrow$ 确认后继续
 6. **自验闭环**: 运行 [项目构建 / 类型检查 / 自动化测试] (详见 Test 章 §1)；范围对账 `flow-kit run check-scope.mjs workflow/plans/{name}.md`——越界件即收口（回填 plan 或回滚）；**L2/L3 关单前必须 `--strict` 通过**，L1 保持 advisory（推送时刻另有 check-scope-range 按 old..new 范围硬门兜底）
 **Output**: 实现的代码变更 + 自验通过证据
@@ -227,7 +227,7 @@ L1 不在本章起草 plan，回 `.agents/commands/new-task.md` §L1 快速道�
 **Input**: 待验证代码变更
 **Process**:
 1. **执行门禁**: `flow-kit run verify.mjs`（档位口径以 verify.mjs 头注为准，本文不复述）。项目构建、测试、类型检查的命令清单单源是 `.agents/hooks/commit-check.config.json`。
-2. **故障处置**: 任一失败 $\rightarrow$ **HALT**。L1 回 `.agents/commands/new-task.md` 快速道第 5 步改代码。L2/L3 回 Build 章修复。偶发/跨层问题用 `diagnosing-bugs` 诊断。全量首跑红、隔离重跑转绿不算绿：按 flaky 立项（papercut/incident）后修复，禁以重跑绿直接关单。
+2. **故障处置**: 任一失败 $\rightarrow$ **HALT**。L1 回 `.agents/commands/new-task.md` 快速道第 5 步改代码。L2/L3 回 Build 章修复。门禁受阻或时序排障用 `diagnose-and-heal` 回溯关键帧并检索自愈处方；偶发/跨层问题用 `diagnosing-bugs` 诊断。全量首跑红、隔离重跑转绿不算绿：按 flaky 立项（papercut/incident）后修复，禁以重跑绿直接关单。
 3. **档位按任务小类**: 纯文档/业务面 → 默认档（产品门按 diff 面裁）；跨面或发版前 → `--full`。引擎面无测试门，`*.test.mjs` 不入库不自动跑（2026-10-29 清库）；手动工具——合并语义探针 `flow-kit run check-loop-rev-semantics.mjs`（FULL 模式末尾自动跑）。
 4. **行为评测（引擎面/模型面）**: 本批改动触及 `.agents/skills/**`、`.agents/commands/**`、`.agents/roles/**` 或模型配置时，跑 `flow-kit run agent-eval.mjs check`。无当前内容签名的凭证 → 按 `.agents/skills/eval/SKILL.md` 跑任务集，再 `agent-eval.mjs record`。**修复类**在动手前 `flow-kit run fix-task.mjs start`，关单后 `stop`——窗口内修改既有测试会被写前门拒绝（新建复现测试放行）。
 **Output**: 静态门全绿证据 +（引擎面/模型面）行为评测凭证
