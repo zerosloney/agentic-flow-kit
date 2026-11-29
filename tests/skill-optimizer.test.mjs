@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import {
   KNOWN_DEFECT_PATTERNS,
@@ -544,5 +546,89 @@ description: 旧版处方库测试技能
       false,
       '回退路径不得写回 canonical 处方库',
     );
+  });
+
+  test('optimizeSkillWorkflow 在 arbitrate: true 时显式返回裁决位', () => {
+    const skillDir = path.join(tmpRoot, '.agents', 'skills', 'arbitrate-skill');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, 'SKILL.md'),
+      `---
+name: arbitrate-skill
+description: 对抗裁决开关测试技能
+---
+
+# 原始执行指引
+请按步骤修改代码。
+`,
+      'utf8',
+    );
+
+    const options = {
+      root: tmpRoot,
+      skillName: 'arbitrate-skill',
+      prescriptions: [
+        {
+          category: 'touch-set',
+          failurePattern: 'Modified file outside touch-set',
+          rootCause: '未遵守触点范围',
+        },
+      ],
+    };
+
+    const arbitrated = optimizeSkillWorkflow({ ...options, arbitrate: true });
+    assert.equal(arbitrated.arbitrated, true);
+    assert.equal(arbitrated.success, true);
+    assert.equal(arbitrated.verified, false);
+    assert.equal(arbitrated.evalResult.verdict, 'unverified');
+
+    const plain = optimizeSkillWorkflow(options);
+    assert.equal(plain.arbitrated, false, '未传 arbitrate 时裁决位应为 false');
+  });
+
+  test('CLI optimize --arbitrate --dry-run --json 输出 arbitrated 字段且不落盘', () => {
+    const root = path.join(tmpRoot, 'cli-root');
+    const skillDir = path.join(root, '.agents', 'skills', 'eval');
+    fs.mkdirSync(skillDir, { recursive: true });
+    const skillFile = path.join(skillDir, 'SKILL.md');
+    const original = `---
+name: eval
+description: CLI 对抗裁决开关测试技能
+---
+
+# 原始执行指引
+请按步骤修改代码。
+`;
+    fs.writeFileSync(skillFile, original, 'utf8');
+    savePrescriptions(path.join(root, '.agents', 'notes', 'prescriptions.json'), [
+      {
+        category: 'touch-set',
+        failurePattern: 'Modified file outside touch-set',
+        rootCause: '未遵守触点范围',
+      },
+    ]);
+
+    const scriptPath = fileURLToPath(
+      new URL('../templates/engine/.agents/scripts/skill-optimizer.mjs', import.meta.url),
+    );
+    const run = spawnSync(
+      process.execPath,
+      [scriptPath, 'optimize', '--skill', 'eval', '--arbitrate', '--dry-run', '--json', '--root', root],
+      { encoding: 'utf8' },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const output = JSON.parse(run.stdout);
+    assert.equal(output.arbitrated, true);
+    assert.equal(typeof output.success, 'boolean');
+    assert.equal(typeof output.verified, 'boolean');
+    assert.equal(fs.readFileSync(skillFile, 'utf8'), original, '--dry-run 不得改写目标 SKILL.md');
+
+    const plainRun = spawnSync(
+      process.execPath,
+      [scriptPath, 'optimize', '--skill', 'eval', '--dry-run', '--json', '--root', root],
+      { encoding: 'utf8' },
+    );
+    assert.equal(plainRun.status, 0, plainRun.stderr);
+    assert.equal(JSON.parse(plainRun.stdout).arbitrated, false);
   });
 });
