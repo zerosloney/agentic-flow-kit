@@ -154,3 +154,36 @@ test('CLI mcp policy tolerates hand-written roles with missing or non-array allo
   assert.deepEqual(j3.allow, []);
   assert.deepEqual(j3.deny, []);
 });
+
+test('CLI mcp audit tolerates corrupt audit lines (trust boundary)', () => {
+  const tmp = makeTmp('flow-kit-cli-mcp-audit-corrupt-');
+  fs.mkdirSync(path.join(tmp, '.agents'), { recursive: true });
+  const auditPath = path.join(tmp, '.agents', 'mcp-audit.jsonl');
+  const good = JSON.stringify({
+    schema: 'flow-kit-mcp-audit/v1',
+    id: 'aud_manual0001',
+    timestamp: new Date().toISOString(),
+    role: 'coder',
+    server: 'fs',
+    tool: 'read-file',
+    level: 'L0',
+    argsSummary: '{}',
+    decision: 'ALLOWED',
+    reason: null,
+    durationMs: 0,
+    tokens: 0,
+  });
+  // 合法记录 + null 行 + 缺 timestamp 行 + 非 JSON 行：修复前 null 行在 queryMcpAudit 抛 TypeError
+  fs.writeFileSync(auditPath, `${good}\nnull\n{"role":"x","decision":"ALLOWED"}\nnot json{\n`, 'utf8');
+
+  const text = run(['mcp', 'audit', '--target', tmp]);
+  assert.equal(text.status, 0);
+  assert.doesNotMatch(text.stderr, /TypeError/);
+  assert.match(text.stdout, /read-file/);
+
+  const json = run(['mcp', 'audit', '--target', tmp, '--json']);
+  assert.equal(json.status, 0);
+  const parsed = JSON.parse(json.stdout);
+  assert.equal(parsed.summary.totalCalls, 1);
+  assert.equal(parsed.entries[0].tool, 'read-file');
+});

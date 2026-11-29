@@ -274,6 +274,26 @@ test('recordMcpAudit and queryMcpAudit compute accurate analytics', () => {
   assert.equal(filtered.entries[0].tool, 'wiki_search');
 });
 
+test('queryMcpAudit skips corrupt audit lines instead of crashing or inflating counts', () => {
+  // 审计日志是用户可改的外部输入：null 行 / 缺 timestamp 行 / 非 JSON 行此前以 NaN 时间
+  // 混入窗口统计，并在 mcp audit 展示路径 entry.timestamp.slice 崩溃。
+  const tmp = makeTmp('flow-kit-mcp-audit-corrupt-');
+
+  recordMcpAudit(tmp, { role: 'coder', server: 'fs', tool: 'read-file', decision: 'ALLOWED' });
+  const auditPath = path.join(tmp, MCP_AUDIT_LOG_REL);
+  fs.appendFileSync(auditPath, 'null\n{"role":"x","decision":"ALLOWED"}\nnot json{\n', 'utf8');
+
+  const { entries, summary } = queryMcpAudit(tmp, { days: 7 });
+  assert.equal(entries.length, 1);
+  assert.equal(summary.totalCalls, 1);
+  assert.equal(summary.allowedCalls, 1);
+  const [entry] = entries;
+  assert.equal(entry.tool, 'read-file');
+  assert.equal(entry.role, 'coder');
+  assert.equal(typeof entry.timestamp, 'string');
+  assert.ok(!Number.isNaN(new Date(entry.timestamp).getTime()));
+});
+
 test('mcp governance probe detects anomalies and config validity', () => {
   const tmp = makeTmp('flow-kit-mcp-health-');
   const t = makeT('zh-CN');

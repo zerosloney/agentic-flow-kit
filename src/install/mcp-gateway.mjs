@@ -524,6 +524,11 @@ export function queryMcpAudit(target, options = {}) {
     } catch {
       continue;
     }
+    // 审计日志是用户可改的外部输入：非对象 / 缺字符串 timestamp / 日期不可解析的行按损坏跳过
+    // （与 JSON.parse 失败跳过同口径）。此前此类行以 NaN 时间混入窗口计数，并在
+    // mcp audit 展示路径 entry.timestamp.slice 崩溃。
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.timestamp !== 'string' || Number.isNaN(new Date(item.timestamp).getTime())) continue;
     const itemTime = new Date(item.timestamp).getTime();
     if (days > 0 && itemTime < since) continue;
 
