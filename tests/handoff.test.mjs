@@ -546,7 +546,17 @@ test('CLI handoff verify tolerates non-array artifacts instead of crashing (2026
   assert.doesNotMatch(verifyRes.stdout + verifyRes.stderr, /TypeError/);
   const verifyData = JSON.parse(verifyRes.stdout);
   assert.equal(verifyData.ok, false);
+  assert.equal(verifyData.artifactsCount, 0, 'verify --json 输出的 artifactsCount 在非数组工件时必须稳定为 0');
   assert.ok(verifyData.problems.some((p) => /Invalid artifacts field/.test(p)));
+
+  const directVerify = verifyHandoffEnvelope({
+    target: dir,
+    envelope: {
+      ...createHandoffEnvelope({ target: dir, fromRole: 'code', toRole: 'review' }),
+      artifacts: {},
+    },
+  });
+  assert.equal(directVerify.artifactsCount, 0, 'verifyHandoffEnvelope 在非数组工件时 artifactsCount 必须为 0');
 
   const listRes = run(['handoff', 'list', '--target', dir, '--json'], dir);
   assert.equal(listRes.status, 0, listRes.stderr);

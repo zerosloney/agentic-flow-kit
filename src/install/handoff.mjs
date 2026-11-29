@@ -293,7 +293,7 @@ export function verifyHandoffEnvelope({
     fromRole: envelope.fromRole,
     toRole: envelope.toRole,
     task: envelope.task,
-    artifactsCount: (envelope.artifacts || []).length,
+    artifactsCount: artifacts.length,
     signatureVerified,
     problems,
     warnings,

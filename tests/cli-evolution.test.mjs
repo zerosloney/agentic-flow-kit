@@ -134,7 +134,9 @@ test('cli: evolution top-level commands honor advertised flags and main(argv) wi
   // 5. optimize-skill works with --arbitrate AND --apply --dry-run --json without falling back to help
   const optRun = runCli(['optimize-skill', '--skill', 'demo', '--arbitrate', '--target', dir, '--json']);
   assert.doesNotMatch(optRun.stdout, /^用法:/m);
-  assert.equal(typeof JSON.parse(optRun.stdout).success, 'boolean');
+  const optData = JSON.parse(optRun.stdout);
+  assert.equal(typeof optData.success, 'boolean');
+  assert.equal(optData.arbitrated, true, '--arbitrate 标志必须经翻译层完整透传至底层的 arbitrated 字段');
 
   const optDryOnly = runCli(['optimize-skill', '--skill', 'demo', '--apply', '--dry-run', '--target', dir, '--json']);
   assert.doesNotMatch(optDryOnly.stdout, /^用法:/m);

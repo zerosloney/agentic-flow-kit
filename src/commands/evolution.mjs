@@ -161,6 +161,7 @@ export function translateOptimizeArgs(argv) {
   if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
   const out = [extract.found ? 'extract' : rollback.found ? 'rollback' : 'optimize'];
   if (skill.found) out.push('--skill', skill.value);
+  if (arbitrate.found) out.push('--arbitrate');
   if (apply.found) out.push('--apply');
   if (dry.found) out.push('--dry-run');
   if (delta.found) out.push('--min-delta', delta.value);
