@@ -244,12 +244,13 @@ export function wikiCommand({ args, t, lang = 'zh-CN' }) {
         throw err;
       }
       const res = runScript({ scriptFile: script, target, isJson });
+      // 文本/JSON 两分支共用：strict 判红与告警注记的解析口径逐字一致（对照 verify 脚本输出约定）
+      const isStrict = flag(args, 'strict');
+      const lines = (res.stdout + '\n' + res.stderr).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const problems = lines.filter((l) => l.startsWith('- ') || l.startsWith('❌')).map((l) => l.replace(/^(-\s*|❌\s*)/, ''));
+      const notes = lines.filter((l) => l.startsWith('ℹ️') || l.startsWith('⚠️')).map((l) => l.replace(/^(ℹ️|⚠️)\s*/, ''));
+      const hasWarning = notes.some((n) => n.includes('⚠️') || n.includes('未入库'));
       if (isJson) {
-        const lines = (res.stdout + '\n' + res.stderr).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-        const problems = lines.filter((l) => l.startsWith('- ') || l.startsWith('❌')).map((l) => l.replace(/^(-\s*|❌\s*)/, ''));
-        const notes = lines.filter((l) => l.startsWith('ℹ️') || l.startsWith('⚠️')).map((l) => l.replace(/^(ℹ️|⚠️)\s*/, ''));
-        const isStrict = flag(args, 'strict');
-        const hasWarning = notes.some((n) => n.includes('⚠️') || n.includes('未入库'));
         const ok = res.status === 0 && (!isStrict || !hasWarning);
         console.log(JSON.stringify({
           ok,
@@ -263,7 +264,10 @@ export function wikiCommand({ args, t, lang = 'zh-CN' }) {
       }
       if (res.stdout) process.stdout.write(res.stdout);
       if (res.stderr) process.stderr.write(res.stderr);
-      return res.status ?? 0;
+      if (res.status !== 0) return res.status ?? 1;
+      if (isStrict && hasWarning) return 1;
+      console.log(t('wiki.checkOk'));
+      return 0;
     }
 
     case 'build':
@@ -293,7 +297,7 @@ export function wikiCommand({ args, t, lang = 'zh-CN' }) {
       }
       if (res.stdout) process.stdout.write(res.stdout);
       if (res.stderr) process.stderr.write(res.stderr);
-      return res.status ?? 0;
+      return res.status ?? 1;
     }
 
     case 'search': {

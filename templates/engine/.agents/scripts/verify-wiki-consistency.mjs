@@ -27,10 +27,21 @@ if (!fs.existsSync(WIKI)) {
   process.exit(0);
 }
 
+// INDEX/看板缺失：裸 ENOENT 崩栈改明示失败（本脚本是门禁，协议文件被删应 exit 1 而非崩栈，
+// 对照下方 DATA 解析与 drafts-archive 口径）
+for (const f of ['INDEX.md', NAMES.board]) {
+  if (!fs.existsSync(path.join(WIKI, f))) {
+    console.error(`❌ wiki/${f} 缺失（wiki 协议结构，模板自带）——三方一致性无从校验`);
+    process.exit(1);
+  }
+}
+
 // 类型判定：Dirent 直判（2026-11-06 P1）——原实现每条目一次 statSync（wiki 803 文件 / 212 目录，
 // 多轮遍历累计 ~2000+ 次 stat，Windows ~0.5-1ms/次）；symlink 回落 statSync 保持原语义（跟随链接）。
-const isDirEntry = (e, parent) => e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(parent, e.name)).isDirectory());
-const isFileEntry = (e, parent) => e.isFile() || (e.isSymbolicLink() && fs.statSync(path.join(parent, e.name)).isFile());
+// 断链符号链接：statSync 撞 ENOENT 裸崩——按「不存在」处理（跳过，不参与登记/计数，对照 gen 侧口径）
+const statSafe = (p) => { try { return fs.statSync(p); } catch { return null; } };
+const isDirEntry = (e, parent) => e.isDirectory() || (e.isSymbolicLink() && statSafe(path.join(parent, e.name))?.isDirectory());
+const isFileEntry = (e, parent) => e.isFile() || (e.isSymbolicLink() && statSafe(path.join(parent, e.name))?.isFile());
 
 // 递归列目录（相对 dir 的路径，仅正斜杠）；drafts-archive 由调用方排除
 const walkTree = (dir, rel = '') => {
@@ -42,7 +53,7 @@ const walkTree = (dir, rel = '') => {
       const sub = walkTree(path.join(dir, e.name), r);
       acc.files.push(...sub.files);
       acc.dirs.push(...sub.dirs);
-    } else acc.files.push(r);
+    } else if (isFileEntry(e, dir)) acc.files.push(r); // 非目录非文件（断链 symlink）按不存在处理
   }
   return acc;
 };

@@ -45,6 +45,18 @@ const WIKI = 'wiki';
 const INDEX_P = path.join(WIKI, 'INDEX.md');
 const BOARD_P = path.join(WIKI, NAMES.board);
 
+// 协议文件缺失：裸 ENOENT 崩栈改明示失败（INDEX/看板是生成锚点载体，缺失须给可读诊断，
+// 对照下方速览表/合计行/映射表锚点的 ❌ 未写盘口径）
+for (const rel of ['INDEX.md', NAMES.board]) {
+  if (!fs.existsSync(path.join(WIKI, rel))) {
+    console.error(`❌ wiki/${rel} 缺失（wiki 协议结构，模板自带），未写盘`);
+    process.exit(1);
+  }
+}
+
+// 断链符号链接：statSync 撞 ENOENT 裸崩——按「不存在」处理（跳过，不参与登记/计数，对照 verify 侧口径）
+const statSafe = (p) => { try { return fs.statSync(p); } catch { return null; } };
+
 // ---- 磁盘枚举（事实源：文件在哪个主题目录就属于哪个主题）----
 // 登记口径（2026-09-17 起，与 verify-wiki-consistency.mjs 保持一致）：
 //   主题目录顶层：全量文件登记（现状不变）；
@@ -71,19 +83,19 @@ const isKnowledgeDoc = (f) => /\.(md|html)$/i.test(f) && !/\.visual-check\./i.te
 const diskTopics = new Map(); // name -> [{ name: '文件名或 子目录/文件名', dir: 'wiki/主题[/子目录]/' }]
 for (const d of fs.readdirSync(WIKI)) {
   const p = path.join(WIKI, d);
-  if (!fs.statSync(p).isDirectory() || SKIP_DIRS.has(d)) continue;
+  if (!statSafe(p)?.isDirectory() || SKIP_DIRS.has(d)) continue;
   // gitignore 豁免消费（p2-batch2 扩面落点）：gitIgnoredArchive 集合现为全 wiki/ 的忽略件相对路径——
   // 活跃区 entries 构建处按「主题/文件」与「主题/子目录/文件」过滤（复核 P1-2：扩面集合此前无消费点=死代码）
   const isIgnored = (rel) => { const k = rel.endsWith('/') ? rel.slice(0, -1) : rel; return gitIgnoredArchive.has(`${d}/${k}`) || gitIgnoredArchive.has(`${d}/${k}/`); }; // 尾斜杠归一（复核 P2-a；endsWith 替代正则——此文件转义层过于嘈杂）
   const entries = fs.readdirSync(p)
-    .filter((f) => fs.statSync(path.join(p, f)).isFile() && !f.startsWith('.') && !isIgnored(f))
+    .filter((f) => statSafe(path.join(p, f))?.isFile() && !f.startsWith('.') && !isIgnored(f))
     .map((f) => ({ name: f, dir: `wiki/${d}/` }));
   if (d !== NAMES.maintenance) {
     for (const sub of fs.readdirSync(p)) {
       const sp = path.join(p, sub);
-      if (!fs.statSync(sp).isDirectory() || isIgnored(`${sub}/`)) continue;
+      if (!statSafe(sp)?.isDirectory() || isIgnored(`${sub}/`)) continue;
       for (const f of fs.readdirSync(sp)) {
-        if (fs.statSync(path.join(sp, f)).isFile() && isKnowledgeDoc(f) && !isIgnored(`${sub}/${f}`)) {
+        if (statSafe(path.join(sp, f))?.isFile() && isKnowledgeDoc(f) && !isIgnored(`${sub}/${f}`)) {
           entries.push({ name: `${sub}/${f}`, dir: `wiki/${d}/${sub}/` });
         }
       }
@@ -100,7 +112,9 @@ const archiveCount = (() => {
       const p = path.join(dir, e);
       // 集合键带 drafts-archive/ 前缀（扫描面扩全 wiki/ 后），walk rel 须拼前缀比对（复核 P2-b）
       const r = rel ? `drafts-archive/${rel}/${e}` : `drafts-archive/${e}`;
-      if (fs.statSync(p).isDirectory()) walk(p, rel ? `${rel}/${e}` : e);
+      const st = statSafe(p);
+      if (!st) continue; // 断链符号链接：按不存在处理，跳过
+      if (st.isDirectory()) walk(p, rel ? `${rel}/${e}` : e);
       else if (!gitIgnoredArchive.has(r)) n++;
     }
   };
