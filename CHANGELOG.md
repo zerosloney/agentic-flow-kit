@@ -2,6 +2,14 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.15.1]
+
+### 修复
+
+- fix(skill-optimizer): 接通 --arbitrate 死开关
+- fix(timeline): runId 白名单校验封堵复盘包写出逃逸
+- fix(handoff): 外部信封类型错乱不再击穿 doctor/verify
+
 ## [2.15.0]
 
 ### 新增
