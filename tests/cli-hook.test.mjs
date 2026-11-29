@@ -242,3 +242,18 @@ test('flow-kit hook status localizes git hooks wiring line', () => {
   assert.equal(zh.status, 0, zh.stderr);
   assert.match(zh.stdout, /已接线 \.githooks/);
 });
+
+test('flow-kit hook status localizes empty-fragment fallbacks (wired hosts / gates file)', () => {
+  // 裸 git 仓库（无 .agents 接线、无宿主挂载）：空兜底碎片按 lang 三元化，中文输出不混英文 none。
+  const dir = tmpRepo();
+
+  const en = cli(dir, ['hook', 'status', '--lang', 'en', '--root', dir]);
+  assert.equal(en.status, 0, en.stderr);
+  assert.match(en.stdout, /Wired hosts: none/);
+
+  const zh = cli(dir, ['hook', 'status', '--lang', 'zh-CN', '--root', dir]);
+  assert.equal(zh.status, 0, zh.stderr);
+  assert.match(zh.stdout, /已接线宿主: 无/);
+  assert.doesNotMatch(zh.stdout, /已接线宿主: none/);
+  assert.doesNotMatch(zh.stdout, /门禁配置文件: none/);
+});

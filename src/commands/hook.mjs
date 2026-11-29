@@ -509,15 +509,16 @@ export function hookStatus({ target = process.cwd(), json = false, t, lang = 'zh
   }
 
   console.log(`${t('hook.statusHeader', { target })}\n`);
-  console.log(`  ${t('hook.statusGatesFile')}: ${gatesFile || 'none'}`);
+  // 状态行的兜底碎片不进 locale 文件，按 lang 三元化（不新增键）；en 提升至两行共用。
+  const en = lang === 'en';
+  console.log(`  ${t('hook.statusGatesFile')}: ${gatesFile || (en ? 'none' : '无')}`);
   console.log(`  ${t('hook.statusPermissions')}: allow: ${allow}, deny: ${deny}, ask: ${ask}, hardenedDeny: ${hardenedDeny}, exempt: ${exempt}`);
   console.log(`  ${t('hook.statusHooksCount')}: ${hooks.length}`);
   for (const h of hooks) {
     console.log(`    - ${h.id} (${h.event}/${h.tool}, ${h.timeout || 0}s): ${h.statusMessage || ''}`);
   }
-  console.log(`  ${t('hook.statusWiredHosts')}: ${wiredHosts.map((h) => h.host).join(', ') || 'none'}`);
-  // githooks 接线行的三个状态碎片不进 locale 文件，按 lang 三元化（不新增键）。
-  const en = lang === 'en';
+  console.log(`  ${t('hook.statusWiredHosts')}: ${wiredHosts.map((h) => h.host).join(', ') || (en ? 'none' : '无')}`);
+  // githooks 接线行的三个状态碎片同口径三元化。
   console.log(`  ${t('hook.statusGitHooks')}: ${gitHooks.installed ? (en ? '.githooks installed' : '已接线 .githooks') : (en ? 'none' : '无')} (core.hooksPath: ${gitHooks.hooksPath || (en ? 'not set' : '未设置')})`);
   return 0;
 }
