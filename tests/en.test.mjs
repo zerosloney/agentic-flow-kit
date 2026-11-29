@@ -89,6 +89,18 @@ test('en install uses English command, memory, host and scaffold overrides', () 
   assert.match(wiki, /Wiki index|Wiki Index|Knowledge/i);
   assert.ok(wiki.includes('## 文件 → 主题 → 归属目录 映射表'), 'machine anchor must remain');
   assert.ok(wiki.includes('合计：**1 份**知识文档'), 'generator anchor must remain');
+
+  const optCmd = read(dir, '.agents/commands/optimize-skill.md');
+  assert.ok(!optCmd.includes('技能资产自优化进化飞轮'), 'optimize-skill command doc must not fall back to Chinese title');
+  assert.match(optCmd, /Skill Asset Self-Optimization Evolution Flywheel/);
+
+  const shadowCmd = read(dir, '.agents/commands/shadow-run.md');
+  assert.ok(!shadowCmd.includes('受控无头驱动与影子试跑'), 'shadow-run command doc must not fall back to Chinese title');
+  assert.match(shadowCmd, /Controlled Headless Driver and Shadow Trial Run/);
+
+  const timelineCmd = read(dir, '.agents/commands/timeline.md');
+  assert.ok(!timelineCmd.includes('流水线时序轨迹与回溯对质'), 'timeline command doc must not fall back to Chinese title');
+  assert.match(timelineCmd, /Pipeline Timeline Trace and Forensic Replay/);
 });
 
 test('en install lock conflict reports in English', () => {
