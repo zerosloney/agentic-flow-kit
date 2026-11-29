@@ -5,6 +5,7 @@ import { EVAL_LOG_REL, findSkillDatasets, DEFAULT_EVAL_MAX_AGE_DAYS } from '../s
 import { MCP_GATEWAY_CONFIG_REL, MCP_AUDIT_LOG_REL, queryMcpAudit } from '../install/mcp-gateway.mjs';
 import { SANDBOX_CONFIG_REL, detectContainerEngine } from '../install/sandbox.mjs';
 import { resolvePublicKeyPath, readSignatureFile, verifySignature } from '../install/notary.mjs';
+import { buildAttestation } from '../install/attest.mjs';
 import { listHandoffFiles, verifyHandoffEnvelope } from '../install/handoff.mjs';
 import { computeAiDoraMetrics, checkMetricsThresholds } from '../install/metrics.mjs';
 import { checkPolicyDriftSync } from '../commands/policy.mjs';
@@ -26,28 +27,21 @@ export function notaryTouches(files) {
 
 /**
  * 判断架构分层配置或层内源文件是否变更
+ *
+ * 2026-11-29 回归修复：门禁增量范围只认「src/ 前缀 + 配置文件本身」——按 layers 声明的前缀
+ * 匹配会让未声明目录（src/ci、src/tools 等）的改动整体绕过架构评估（fail-open）。
  */
 function archTouches(target, changedFiles) {
   if (!Array.isArray(changedFiles)) return true;
-  if (changedFiles.some((f) => f.includes('architecture.json'))) return true;
 
   const archConfigPath = path.join(target, ARCH_CONFIG_REL);
-  if (fs.existsSync(archConfigPath)) {
-    try {
-      const cfg = JSON.parse(fs.readFileSync(archConfigPath, 'utf8'));
-      if (cfg?.layers && typeof cfg.layers === 'object') {
-        const layerPrefixes = Object.values(cfg.layers)
-          .map((l) => (l?.path ? l.path.replace(/\/\*\*.*$/, '').replace(/\/\*.*$/, '') : ''))
-          .filter(Boolean);
-        if (layerPrefixes.length > 0) {
-          return changedFiles.some((f) => layerPrefixes.some((p) => f.startsWith(p)));
-        }
-      }
-    } catch {
-      return true; // 配置损坏时触发全量评估以输出 fail
-    }
+  if (!fs.existsSync(archConfigPath)) return true; // 无配置：交给 evaluate 输出 skipped（与旧 gate 一致）
+  try {
+    JSON.parse(fs.readFileSync(archConfigPath, 'utf8'));
+  } catch {
+    return true; // 配置损坏时触发全量评估以输出 fail
   }
-  return changedFiles.some((f) => f.startsWith('src/'));
+  return changedFiles.some((f) => f.startsWith('src/') || f.includes('architecture.json'));
 }
 
 const PROBE_ORDER = ['arch', 'skills', 'mcp', 'sandbox', 'notary', 'policy', 'metrics'];
@@ -188,9 +182,11 @@ const PROBE_DEFS = {
           };
         }
         const detail = t('doctor.skillsEvalNoDatasets', { count: skillDirs.length });
-        const fix = t('doctor.skillsEvalHint') || '';
+        const fix = t('doctor.skillsEvalFixHint') || '';
         return {
           status: 'warned',
+          // 旧 gate 该分支 ok:true + warn:true → 不算失败、strict 也不升级（advisory）。
+          advisory: true,
           reason: detail,
           hint: fix,
           doctorChecks: [{ ok: true, name: 'skills eval', detail, warn: true, fix }],
@@ -384,6 +380,8 @@ const PROBE_DEFS = {
           const fix = t('doctor.sandboxEngineFix') || '';
           return {
             status: 'warned',
+            // auto 模式缺容器引擎只是降级：旧 gate 视为 ok:true + warn:true，strict 不升级（advisory）。
+            advisory: true,
             reason: detail,
             hint: fix,
             doctorChecks: [{ ok: true, name: 'sandbox isolation', detail, warn: true, fix }],
@@ -461,8 +459,26 @@ const PROBE_DEFS = {
           violations.push(t('gate.notaryMissingKey', { file: 'attestation.sig' }) || 'Missing notary public key for attestation.sig');
           doctorChecks.push({ ok: false, name: 'signature attestation', detail: t('doctor.sigMissingKey') });
         } else if (!fs.existsSync(attestationPath)) {
-          violations.push(t('gate.notaryMissingPayload', { file: 'attestation.json' }) || 'Missing attestation.json payload');
-          doctorChecks.push({ ok: false, name: 'signature attestation', detail: t('gate.notaryMissingPayload', { file: 'attestation.json' }) || 'Missing attestation.json payload' });
+          if (!notary.rebuildPayload) {
+            violations.push(t('gate.notaryMissingPayload', { file: 'attestation.json' }) || 'Missing attestation.json payload');
+            doctorChecks.push({ ok: false, name: 'signature attestation', detail: t('gate.notaryMissingPayload', { file: 'attestation.json' }) || 'Missing attestation.json payload' });
+          } else {
+            // doctor 自愈（旧 doctor 行为）：载荷缺失时按当前目标重建再验签；gate 不传该选项，缺载荷仍为违规。
+            try {
+              const sigObj = readSignatureFile(attestationSigPath);
+              const payload = buildAttestation(target);
+              const verifyRes = verifySignature({ payload, signatureObject: sigObj, publicKeyPem: pubKey });
+              if (verifyRes.ok) {
+                doctorChecks.push({ ok: true, name: 'signature attestation', detail: t('doctor.sigAttestationOk', { fp: verifyRes.fingerprint }) });
+              } else {
+                violations.push(t('gate.notaryTampered', { file: 'attestation.json', error: verifyRes.detail || verifyRes.error }));
+                doctorChecks.push({ ok: false, name: 'signature attestation', detail: t('doctor.sigAttestationFailed', { detail: verifyRes.detail || verifyRes.error }) });
+              }
+            } catch (err) {
+              violations.push(t('gate.notaryTampered', { file: 'attestation.json', error: err.message }));
+              doctorChecks.push({ ok: false, name: 'signature attestation', detail: t('doctor.sigAttestationFailed', { detail: err.message }) });
+            }
+          }
         } else {
           try {
             const sigObj = readSignatureFile(attestationSigPath);
@@ -770,15 +786,24 @@ export function runGovernanceProbes({
     const probeStart = Date.now();
     let res;
 
-    const touches = !changedFiles || def.diffTouches(absTarget, changedFiles);
-    if (changedFiles && !touches) {
+    // 旧 runGateChecks 每个 guard 各自 try/catch：单探针内部 fs 异常只降级该守卫，不击穿调用方。
+    try {
+      const touches = !changedFiles || def.diffTouches(absTarget, changedFiles);
+      if (changedFiles && !touches) {
+        res = {
+          status: 'passed',
+          reason: def.diffSkipReason(changedFiles.length, t),
+          doctorChecks: [],
+        };
+      } else {
+        res = def.evaluate(absTarget, { thresholds, notary, policy, t });
+      }
+    } catch (err) {
       res = {
-        status: 'passed',
-        reason: def.diffSkipReason(changedFiles.length, t),
-        doctorChecks: [],
+        status: 'failed',
+        reason: err.message,
+        doctorChecks: [{ ok: false, name: id, detail: err.message, warn: false }],
       };
-    } else {
-      res = def.evaluate(absTarget, { thresholds, notary, policy, t });
     }
 
     if (res.handoffStats) {
@@ -791,6 +816,7 @@ export function runGovernanceProbes({
       name: id,
       title: t(def.titleKey) || def.defaultTitle,
       status: res.status,
+      advisory: Boolean(res.advisory),
       reason: res.reason,
       hint: res.hint,
       details: res.details,
@@ -841,13 +867,15 @@ export function runGovernanceProbes({
 export function toGateVerdict(probeBatch, { strict = false, diffScoping = null, durationMs } = {}) {
   const guards = (probeBatch.probes || []).map((p) => {
     let status = p.status;
-    if (strict && status === 'warned') {
+    // advisory 告警（旧 gate 的 ok:true + warn:true）strict 下不升级为失败。
+    if (strict && status === 'warned' && !p.advisory) {
       status = 'failed';
     }
     return {
       name: p.name || p.id,
       title: p.title,
       status,
+      advisory: Boolean(p.advisory),
       reason: p.reason,
       hint: p.hint,
       details: p.details,
@@ -860,7 +888,8 @@ export function toGateVerdict(probeBatch, { strict = false, diffScoping = null, 
   const warnedCount = guards.filter((g) => g.status === 'warned').length;
   const skippedCount = guards.filter((g) => g.status === 'skipped').length;
 
-  const passed = failedCount === 0 && (!strict || warnedCount === 0);
+  const blockingWarned = guards.filter((g) => g.status === 'warned' && !g.advisory).length;
+  const passed = failedCount === 0 && (!strict || blockingWarned === 0);
   const verdict = passed ? 'APPROVED' : 'REJECTED';
 
   return {

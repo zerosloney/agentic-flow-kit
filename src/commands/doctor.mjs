@@ -685,7 +685,7 @@ export function doctorCommand({ args, t }) {
   const govProbes = runGovernanceProbes({
     target,
     probes: ['notary', 'mcp', 'arch', 'sandbox', 'skills'],
-    notary: { pubkey: args.pubkey, key: args.key, sbom: sbomPath },
+    notary: { pubkey: args.pubkey, key: args.key, sbom: sbomPath, rebuildPayload: true },
     t,
   });
   for (const c of govProbes.byId.notary?.doctorChecks || []) {

@@ -14,6 +14,7 @@ import { initSandboxConfig } from '../src/install/sandbox.mjs';
 import { recordMcpAudit, MCP_GATEWAY_CONFIG_REL } from '../src/install/mcp-gateway.mjs';
 import { generateKeyPair, signPayload, writeSignatureFile } from '../src/install/notary.mjs';
 import { createHandoffEnvelope, writeHandoffFile } from '../src/install/handoff.mjs';
+import { buildAttestation } from '../src/install/attest.mjs';
 
 const t = makeT('zh-CN');
 
@@ -106,7 +107,10 @@ test('runGovernanceProbes: skills probe warns on missing dataset and passes with
   fs.mkdirSync(path.join(tmp, '.agents', 'skills', 'custom-skill'), { recursive: true });
   const r2 = runGovernanceProbes({ target: tmp, probes: ['skills'], t });
   assert.equal(r2.byId.skills.status, 'warned');
+  assert.equal(r2.byId.skills.advisory, true);
   assert.equal(r2.byId.skills.doctorChecks[0].warn, true);
+  // 旧 gate 语义：缺评测数据集只是 advisory，strict 下仍 APPROVED。
+  assert.equal(toGateVerdict(r2, { strict: true }).verdict, 'APPROVED');
 
   // 3. Passed when eval entries exist
   fs.mkdirSync(path.join(tmp, '.agents', 'evals'), { recursive: true });
@@ -145,6 +149,9 @@ test('runGovernanceProbes: mcp probe warns on anomaly denials and fails on corru
   const r3 = runGovernanceProbes({ target: tmp, probes: ['mcp'], t });
   assert.equal(r3.byId.mcp.status, 'warned');
   assert.equal(r3.byId.mcp.doctorChecks[0].warn, true);
+  // 审计异常是真实风险，不是 advisory：strict 仍升级为 REJECTED。
+  assert.notEqual(r3.byId.mcp.advisory, true);
+  assert.equal(toGateVerdict(r3, { strict: true }).verdict, 'REJECTED');
 
   // 4. Failed when config is corrupted
   fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
@@ -166,6 +173,11 @@ test('runGovernanceProbes: sandbox probe warns on degraded auto and fails on cor
   const r2 = runGovernanceProbes({ target: tmp, probes: ['sandbox'], t });
   // In environments without docker/podman, auto degrades -> warned; if engine available -> passed
   assert.ok(['warned', 'passed'].includes(r2.byId.sandbox.status));
+  if (r2.byId.sandbox.status === 'warned') {
+    // 降级是 advisory：strict 下不翻红（旧 gate 的 ok:true + warn:true）。
+    assert.equal(r2.byId.sandbox.advisory, true);
+    assert.equal(toGateVerdict(r2, { strict: true }).verdict, 'APPROVED');
+  }
 
   // 3. Failed on corrupted config
   fs.writeFileSync(path.join(tmp, '.agents', 'config', 'sandbox.json'), '{ broken json', 'utf8');
@@ -303,6 +315,89 @@ test('toGateVerdict: respects strict mode on warned probes', () => {
   const v2 = toGateVerdict(mockBatch, { strict: true });
   assert.equal(v2.verdict, 'REJECTED');
   assert.equal(v2.passed, false);
+
+  // advisory warned（旧 gate 的 ok:true + warn:true）不因 strict 翻红，guard 透传 advisory
+  const advisoryBatch = {
+    ...mockBatch,
+    probes: mockBatch.probes.map((p) => (p.id === 'sandbox' ? { ...p, advisory: true } : p)),
+  };
+  const v3 = toGateVerdict(advisoryBatch, { strict: true });
+  assert.equal(v3.verdict, 'APPROVED');
+  assert.equal(v3.passed, true);
+  assert.equal(v3.summary.warned, 1);
+  assert.equal(v3.guards.find((g) => g.name === 'sandbox').status, 'warned');
+  assert.equal(v3.guards.find((g) => g.name === 'sandbox').advisory, true);
+});
+
+test('runGovernanceProbes: arch diff scoping covers undeclared src directories', () => {
+  const tmp = makeTmp('gov-arch-diff-');
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, '.agents', 'config', 'architecture.json'),
+    JSON.stringify({
+      layers: { domain: { path: 'src/domain/**' }, app: { path: 'src/app/**' } },
+      rules: { noCircularDependencies: true },
+    }),
+    'utf8',
+  );
+  fs.mkdirSync(path.join(tmp, 'src', 'ci'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'src', 'ci', 'a.mjs'), 'import "./b.mjs";\n', 'utf8');
+  fs.writeFileSync(path.join(tmp, 'src', 'ci', 'b.mjs'), 'import "./a.mjs";\n', 'utf8');
+
+  // 未在 layers 声明的 src/ci 变更也必须触发架构评估（fail-open 回归）
+  const res = runGovernanceProbes({ target: tmp, probes: ['arch'], changedFiles: ['src/ci/a.mjs'], t });
+  assert.equal(res.byId.arch.status, 'failed');
+  assert.equal(toGateVerdict(res, { diffScoping: { active: true } }).verdict, 'REJECTED');
+
+  // 未触达 src/ 的增量仍走跳过分支
+  const untouched = runGovernanceProbes({ target: tmp, probes: ['arch'], changedFiles: ['README.md'], t });
+  assert.equal(untouched.byId.arch.status, 'passed');
+  assert.match(untouched.byId.arch.reason, /(0 architecture layer files|架构分层文件变更)/i);
+});
+
+test('runGovernanceProbes: probe-level fs exceptions degrade to failed instead of throwing', () => {
+  const tmp = makeTmp('gov-probe-crash-');
+  // 审计日志路径被做成目录：queryMcpAudit 读文件时抛 EISDIR，必须由探针循环兜住
+  fs.mkdirSync(path.join(tmp, '.agents', 'mcp-audit.jsonl'), { recursive: true });
+
+  const res = runGovernanceProbes({ target: tmp, probes: ['mcp'], t });
+  assert.equal(res.byId.mcp.status, 'failed');
+  assert.ok(res.byId.mcp.reason);
+  assert.equal(res.byId.mcp.doctorChecks[0].ok, false);
+  assert.equal(res.byId.mcp.doctorChecks[0].name, 'mcp');
+  assert.equal(toGateVerdict(res, { strict: false }).verdict, 'REJECTED');
+});
+
+test('runGovernanceProbes: notary probe rebuilds missing attestation payload only when opted in', () => {
+  const tmp = makeTmp('gov-notary-rebuild-');
+  fs.mkdirSync(path.join(tmp, '.agents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, '.agents', 'install-manifest.json'),
+    JSON.stringify({ schemaVersion: 1, version: '1.0.0', kitVersion: '0.0.0', files: {} }),
+    'utf8',
+  );
+  const { publicKey, privateKey } = generateKeyPair();
+  const keysDir = path.join(tmp, '.agents', 'keys');
+  fs.mkdirSync(keysDir, { recursive: true });
+  fs.writeFileSync(path.join(keysDir, 'flow-kit-key.pub.pem'), publicKey, 'utf8');
+  writeSignatureFile(
+    path.join(tmp, '.agents', 'attestation.sig'),
+    signPayload({ payload: buildAttestation(tmp), privateKeyPem: privateKey }),
+  );
+
+  // 默认（gate 语义）：缺载荷 → failed
+  const fail = runGovernanceProbes({ target: tmp, probes: ['notary'], t });
+  assert.equal(fail.byId.notary.status, 'failed');
+
+  // doctor 语义：重建载荷后验签通过
+  const healed = runGovernanceProbes({
+    target: tmp,
+    probes: ['notary'],
+    notary: { rebuildPayload: true },
+    t,
+  });
+  assert.equal(healed.byId.notary.status, 'passed');
+  assert.equal(healed.byId.notary.doctorChecks[0].ok, true);
 });
 
 test('notaryTouches: matches exact notary artifacts', () => {

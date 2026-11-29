@@ -59,7 +59,8 @@ export function gatherHudState(target, t, { cache = null, now = Date.now(), ttlM
     gateResult = cache.gate;
     handoffStats = cache.handoffs;
   } else {
-    const probeBatch = runGovernanceProbes({ target: absTarget, t });
+    // 与 gate 同口径：hud 不联网，远程策略对账只在 doctor 执行。
+    const probeBatch = runGovernanceProbes({ target: absTarget, policy: { sync: false }, t });
     gateResult = toGateVerdict(probeBatch, { strict: false });
     handoffStats = probeBatch.handoffs;
 

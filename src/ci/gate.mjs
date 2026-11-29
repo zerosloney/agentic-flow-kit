@@ -87,6 +87,8 @@ export function runGateChecks({
     thresholds,
     diffScoping,
     changedFiles,
+    // 旧 gate 从不联网：远程策略只做本地配置核对，对账归 doctor（policy: { remote: true }）。
+    policy: { sync: false },
     t,
   });
 
