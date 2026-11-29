@@ -2,6 +2,23 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.15.0]
+
+### 新增
+
+- feat(evolution): 完善自进化评测调度、双模参数消歧与全仓回归守卫
+
+### 修复
+
+- fix(handoff): 信封字段类型错乱显式记 problem，污点扫描安全扁平化
+- fix(evolution): --keep 透传与 autoCleanup 根因修复，timeline 坏数据容错
+- fix(cli): --sign 恢复取值语义，双模开关前置按取值处理
+- fix(governance): 探针循环逐项容错恢复基线裁决契约
+
+### 其他
+
+- refactor(governance): 聚合 7 类治理检查为 Governance Probes 深模块并清理遗留浅层导出
+
 ## [2.14.3]
 
 ### 修复
