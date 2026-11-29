@@ -245,3 +245,81 @@ test('CLI workflow check and build in installed project', () => {
   assert.equal(bj.ok, true);
   assert.equal(bj.dryRun, true);
 });
+
+test('CLI workflow check --strict fails on advisory warnings in text mode', () => {
+  const dir = tmpRepo();
+  const pipelinesDir = path.join(dir, '.agents', 'pipelines');
+  fs.mkdirSync(pipelinesDir, { recursive: true });
+  // W3 告警样例：frontmatter 缺 name，其余合法（gate 形态 stage、无 error）——advisory 不阻断，
+  // workflows-check 文本输出在告警行与汇总行打 ⚠️（errorCount 0 → exit 0）
+  fs.writeFileSync(
+    path.join(pipelinesDir, 'demo-pipeline.md'),
+    '---\ndescription: demo pipeline\n---\n\n# Demo Pipeline\n\n'
+    + '| id | after | role | step | files | gate | retries |\n'
+    + '|---|---|---|---|---|---|---|\n'
+    + '| ship | — | — | — | — | pnpm test | — |\n',
+  );
+
+  // 文本模式：W3 仅告警 → exit 0，但 stdout 带 ⚠️（strict 缺省不判红）
+  const r1 = run(['workflow', 'check', '--target', dir]);
+  assert.equal(r1.status, 0, r1.stdout + r1.stderr);
+  assert.match(r1.stdout, /W3 frontmatter 缺 name/);
+  assert.match(r1.stdout, /⚠️/);
+
+  // --strict：文本模式遇 ⚠️ 判红 → exit 1
+  const r2 = run(['workflow', 'check', '--target', dir, '--strict']);
+  assert.equal(r2.status, 1);
+  assert.match(r2.stdout, /⚠️/);
+});
+
+test('CLI workflow check and build tolerate partial workflow tree without ENOENT stacks', () => {
+  const dir = tmpRepo();
+  const intentDir = path.join(dir, 'workflow', 'intents');
+  fs.mkdirSync(intentDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(intentDir, '2026-01-01-demo.md'),
+    '---\n状态: draft\n级别: L1\n模块: demo\n日期: 2026-01-01\n---\n# INTENT — Demo\n',
+  );
+
+  // check：specs/plans/incidents 缺失 → 生成器按无文档处理，INDEX 缺失判漂移（exit 1），不裸崩
+  const r1 = run(['workflow', 'check', '--target', dir]);
+  assert.ok(r1.status === 0 || r1.status === 1, `exit ${r1.status}`);
+  const out1 = r1.stdout + r1.stderr;
+  assert.doesNotMatch(out1, /ENOENT/);
+  assert.doesNotMatch(out1, /    at /);
+
+  // build（非 dry-run）：实际写盘生成 workflow/INDEX.md，exit 0
+  const r2 = run(['workflow', 'build', '--target', dir]);
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+  const indexText = fs.readFileSync(path.join(dir, 'workflow', 'INDEX.md'), 'utf8');
+  assert.match(indexText, /GENERATED:BEGIN/);
+  assert.match(indexText, /2026-01-01-demo/);
+});
+
+test('CLI workflow status --json derives active statuses from the enum single source', () => {
+  const dir = tmpRepo();
+  fs.mkdirSync(path.join(dir, 'workflow', 'intents'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'workflow', 'incidents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'workflow', 'intents', '2026-01-01-demo.md'),
+    '---\n状态: draft\n级别: L1\n模块: demo\n日期: 2026-01-01\n---\n# INTENT — Demo\n',
+  );
+  // fixed 不在单源 incident.status.active（=open）内 → 档案；open 活跃
+  // （旧硬编码 ACTIVE_STATUSES 含 fixing/fixed，会把 fixed 误判活跃——本用例守住单源口径）
+  fs.writeFileSync(
+    path.join(dir, 'workflow', 'incidents', '2026-01-02-fixed.md'),
+    '---\n状态: fixed\n级别: L1\n模块: demo\n发现: 2026-01-02\n---\n# INCIDENT — Fixed Demo\n',
+  );
+  fs.writeFileSync(
+    path.join(dir, 'workflow', 'incidents', '2026-01-03-open.md'),
+    '---\n状态: open\n级别: L1\n模块: demo\n发现: 2026-01-03\n---\n# INCIDENT — Open Demo\n',
+  );
+
+  const r = run(['workflow', 'status', '--target', dir, '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.ok, true);
+  const names = j.workflow.activeDocs.map((d) => d.name);
+  assert.ok(names.includes('2026-01-03-open'), 'open incident must be active');
+  assert.ok(!names.includes('2026-01-02-fixed'), 'fixed incident must be archived');
+});

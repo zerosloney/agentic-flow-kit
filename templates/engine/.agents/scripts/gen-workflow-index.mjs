@@ -210,6 +210,7 @@ function scan() {
   const docs = [];
   for (const type of DOC_TYPES) {
     const dir = path.join(WORKFLOW, type);
+    if (!fs.existsSync(dir)) continue; // 残缺 workflow/ 树（子目录缺失）不崩，按无文档处理（对照 listEntryDocs 口径）
     for (const f of fs.readdirSync(dir)) {
       if (!f.endsWith('.md') || f === '_TEMPLATE.md') continue;
       const name = f.slice(0, -3);

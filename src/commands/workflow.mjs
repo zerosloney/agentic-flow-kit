@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { flag } from '../cli/args.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { RUNTIME_SCRIPTS } from '../install/runtime-paths.mjs';
 
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
-const ACTIVE_STATUSES = new Set(['draft', 'approved', 'open', 'fixing', 'fixed']);
 
 function parseDocHeader(text) {
   const meta = {};
@@ -24,7 +24,9 @@ function parseDocHeader(text) {
   return { meta, title };
 }
 
-export function scanWorkflowDocs(target) {
+// active：活跃状态集（{ doc, incident }，单源 workflow-enums.txt 经 scripts/workflow-enums.mjs 读取器取数）——
+// 本文件不得抄枚举字面量（单源纪律）
+export function scanWorkflowDocs(target, active) {
   const wfDir = path.join(target, 'workflow');
   if (!fs.existsSync(wfDir)) return null;
 
@@ -54,7 +56,8 @@ export function scanWorkflowDocs(target) {
       const level = meta.level || meta['级别'] || '';
       const name = entry.name.slice(0, -3);
 
-      if (ACTIVE_STATUSES.has(status.toLowerCase())) {
+      const activeSet = type === 'incidents' ? active.incident : active.doc;
+      if (activeSet.has(status.toLowerCase())) {
         activeDocs.push({
           type,
           name,
@@ -242,7 +245,6 @@ function runScript({ scriptFile, target, args = [], isJson = false }) {
       FLOW_KIT_PROJECT_ROOT: target,
       FLOW_KIT_RUNTIME_SCRIPTS: RUNTIME_SCRIPTS,
       FLOW_KIT_TARGET: target,
-      FLOW_KIT_TEST: process.env.FLOW_KIT_TEST || '1',
     },
   });
   if (result.error) {
@@ -253,7 +255,7 @@ function runScript({ scriptFile, target, args = [], isJson = false }) {
   return result;
 }
 
-export function workflowCommand({ args, t, lang = 'zh-CN' }) {
+export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
   const isEn = lang === 'en' || flag(args, 'en') || args.lang === 'en';
   const effectiveLang = isEn ? 'en' : 'zh-CN';
   const hasHelpFlag = flag(args, 'help') || flag(args, 'h') || args._.includes('-h') || args._.includes('--help');
@@ -317,7 +319,12 @@ export function workflowCommand({ args, t, lang = 'zh-CN' }) {
             if (res.stdout) process.stdout.write(res.stdout);
             if (res.stderr) process.stderr.write(res.stderr);
             if (res.status !== 0) ok = false;
+            if (isStrict && res.stdout.includes('⚠️')) ok = false;
           }
+        } else {
+          const err = new Error(`workflow script not found: ${script}`);
+          err.code = 'UNKNOWN_SCRIPT';
+          throw err;
         }
       }
 
@@ -338,6 +345,10 @@ export function workflowCommand({ args, t, lang = 'zh-CN' }) {
             if (res.stderr) process.stderr.write(res.stderr);
             if (res.status !== 0) ok = false;
           }
+        } else {
+          const err = new Error(`workflow script not found: ${script}`);
+          err.code = 'UNKNOWN_SCRIPT';
+          throw err;
         }
       }
 
@@ -357,6 +368,10 @@ export function workflowCommand({ args, t, lang = 'zh-CN' }) {
             if (res.stderr) process.stderr.write(res.stderr);
             if (res.status !== 0) ok = false;
           }
+        } else {
+          const err = new Error(`workflow script not found: ${script}`);
+          err.code = 'UNKNOWN_SCRIPT';
+          throw err;
         }
       }
 
@@ -413,11 +428,16 @@ export function workflowCommand({ args, t, lang = 'zh-CN' }) {
       if (res.status === 0 && !dryRun) {
         console.log(t('workflow.buildOk'));
       }
-      return res.status ?? 0;
+      return res.status ?? 1;
     }
 
     case 'status': {
-      const wfStatus = scanWorkflowDocs(target);
+      // 活跃状态单源取数（2026-09-25 enum-single-source）：经唯一读取器加载即校验，fail-loud
+      const { ENUMS } = await import(pathToFileURL(path.join(RUNTIME_SCRIPTS, 'workflow-enums.mjs')).href);
+      const wfStatus = scanWorkflowDocs(target, {
+        doc: new Set(ENUMS['doc.status.active']),
+        incident: new Set(ENUMS['incident.status.active']),
+      });
       const pipeStatus = scanPipelineRuns(target);
       const pipelinesDirExists = fs.existsSync(pipelinesDir);
       let pipelineSpecs = [];

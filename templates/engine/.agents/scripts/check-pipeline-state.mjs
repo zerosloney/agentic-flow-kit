@@ -87,7 +87,14 @@ function main() {
     console.error(`✗ 找不到 ${path.relative(root, cfgFile)}`);
     return 2;
   }
-  const res = analyze(fs.readFileSync(file, 'utf8'), JSON.parse(fs.readFileSync(cfgFile, 'utf8')));
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  } catch (e) {
+    console.error(`✗ pipeline.json 解析失败：${e.message}`);
+    return 2;
+  }
+  const res = analyze(fs.readFileSync(file, 'utf8'), config);
   if (argv.includes('--json')) {
     console.log(JSON.stringify(res, null, 2));
     return res.ok ? 0 : 1;
