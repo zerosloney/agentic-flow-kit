@@ -341,5 +341,11 @@ export function listHandoffFiles(target, { includeInvalid = false } = {}) {
       }
     }
   }
-  return files.sort((a, b) => (b.envelope?.createdAt || '').localeCompare(a.envelope?.createdAt || ''));
+  // 2026-11-29 修复批次：createdAt 来自外部信封，可能是数字/对象等非字符串；直接调
+  // localeCompare 会抛 TypeError 并击穿整个 notary 探针。排序键统一归一为字符串。
+  const createdAtKey = (item) => {
+    const value = item.envelope?.createdAt;
+    return typeof value === 'string' ? value : String(value ?? '');
+  };
+  return files.sort((a, b) => createdAtKey(b).localeCompare(createdAtKey(a)));
 }
