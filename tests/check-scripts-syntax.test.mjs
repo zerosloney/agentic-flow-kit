@@ -34,7 +34,7 @@ function write(dir, rel, text) {
   fs.writeFileSync(abs, text);
 }
 
-// 运行器（src/commands/runtime.mjs:runChild）注入的环境：逐项显式给全，绝不依赖调用者环境。
+// 运行器（src/commands/runtime-helpers.mjs:runChild）注入的环境：逐项显式给全，绝不依赖调用者环境。
 function baseEnv() {
   const env = { ...process.env, FLOW_KIT_TEST: '1' };
   for (const key of ['CHECK_LOOP_FULL', 'CHECK_LOOP_ROOT', 'FLOW_KIT_PROJECT_ROOT',

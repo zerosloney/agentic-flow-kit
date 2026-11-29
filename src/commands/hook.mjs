@@ -3,7 +3,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { makeT, LANGUAGES } from '../i18n.mjs';
 import {
-  KIT_ROOT,
   RUNTIME_ROOT,
   RUNTIME_HOOKS,
 } from '../install/runtime-paths.mjs';

@@ -5,7 +5,6 @@
 // - 目标根解析顺序：--root > FLOW_KIT_PROJECT_ROOT > 从 cwd 向上找 .agents > cwd。
 // - 子进程 cwd 固定为目标根，并注入 FLOW_KIT_PROJECT_ROOT / FLOW_KIT_RUNTIME_*，
 //   脚本据此定位项目配置；脚本自身仍可被直接 node 执行（回退到包内相对路径）。
-import { fileURLToPath } from 'node:url';
 import { makeT, LANGUAGES } from '../i18n.mjs';
 import { hookCommand } from './hook.mjs';
 import { RUNTIME_SCRIPTS, RUNTIME_HOOKS } from '../install/runtime-paths.mjs';
