@@ -46,6 +46,22 @@ export const TIMELINE_STATUS = {
 
 let lastAllocatedEpoch = 0;
 
+// 2026-11-29 修复批次：runId 会直接拼进 .agents/traces 下的文件名，`../../evil` 之类
+// 会让 path.join 写出目录外。与 workflow-board-server 的校验同口径，任何 fs 读写前拒绝。
+const RUN_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function isValidRunId(runId) {
+  return typeof runId === 'string' && RUN_ID_PATTERN.test(runId);
+}
+
+function assertValidRunId(runId) {
+  if (!isValidRunId(runId)) {
+    const err = new Error(`非法的 runId 格式: ${String(runId)}（仅允许字母、数字、下划线和连字符，长度 1-64）`);
+    err.code = 'INVALID_RUN_ID';
+    throw err;
+  }
+}
+
 /**
  * 将任意外部时间值解析为 epoch 毫秒；缺失或非法一律返回 NaN。
  * 信任边界：分片文件外部可写，不能假定 timestamp 存在且格式合法。
@@ -126,6 +142,8 @@ export function createTimelineEvent(opts = {}) {
  */
 export function appendTimelineEvent(root, event = {}) {
   const normalized = createTimelineEvent(event);
+  // 写入前校验：非法 runId 不落盘（分片文件名由 runId 派生）。
+  assertValidRunId(normalized.runId);
   const traceDir = path.join(root, '.agents', 'traces');
   fs.mkdirSync(traceDir, { recursive: true });
 
@@ -404,6 +422,8 @@ export function diffTimelineNodes(eventA = {}, eventB = {}) {
  * @returns {object} 离线复盘包对象
  */
 export function exportPostMortemBundle(root, runId, options = {}) {
+  // 导出包文件名同样由 runId 派生；API 直调也必须先过白名单。
+  assertValidRunId(runId);
   const { events, skippedLines, totalLines } = loadTimelineTraceReport(root, runId);
   const keyframes = buildKeyframeIndex(events);
 
@@ -639,6 +659,12 @@ export function main() {
       ].join('\n'),
     ));
     process.exit(0);
+  }
+
+  // 2026-11-29 修复批次：所有命令在触碰 fs 前统一校验 runId，非法值按用法错误退出 2。
+  if (args.runId && !isValidRunId(args.runId)) {
+    console.error(t(`错误: 非法的 runId 格式: ${args.runId}`, `Error: invalid runId format: ${args.runId}`));
+    process.exit(2);
   }
 
   if (args.command === 'list') {
