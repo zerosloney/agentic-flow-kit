@@ -80,6 +80,10 @@ function mergeRoleConfig(base, override) {
           ...(Array.isArray(override?.[key]) ? override[key] : []),
         ]),
       ];
+    } else {
+      // fail-closed：allow 缺失与 allow: [] 同义（见 evaluateMcpCall）；非数组/缺失一律归一为 []，
+      // 保证 readGatewayPolicy 产出的角色恒有数组 allow/deny，消费方（如 mcp policy 显示）不得因手写配置崩
+      merged[key] = Array.isArray(merged[key]) ? merged[key] : [];
     }
   }
   return merged;

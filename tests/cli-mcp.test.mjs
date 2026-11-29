@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { makeTmp } from './helpers/tmp.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -122,4 +124,33 @@ test('CLI mcp unknown subcommand fails with usage hint', () => {
   const r = run(['mcp', 'unknown_cmd']);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /flow-kit mcp <audit\|check-call\|policy\|stats>/);
+});
+
+test('CLI mcp policy tolerates hand-written roles with missing or non-array allow/deny', () => {
+  const tmp = makeTmp('flow-kit-cli-mcp-policy-shape-');
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, '.agents', 'config', 'mcp-gateway.json'),
+    JSON.stringify({ roles: { observer: {}, auditor: { allow: 'read_file', deny: 123 } } }),
+    'utf8',
+  );
+
+  // 回归 858a74b：执法路径（check-call）对缺 allow/deny 的角色 fail-closed 不崩，
+  // 显示路径此前 TypeError 崩溃；现在与执法语义一致，空集显示 (none)
+  const r1 = run(['mcp', 'policy', '--target', tmp]);
+  assert.equal(r1.status, 0);
+  assert.match(r1.stdout, /observer:/);
+  assert.doesNotMatch(r1.stderr, /TypeError/);
+  assert.match(r1.stdout, /- observer:\s*\n\s*allow: \(none\)/);
+
+  const r2 = run(['mcp', 'policy', '--role', 'observer', '--target', tmp]);
+  assert.equal(r2.status, 0);
+  assert.match(r2.stdout, /角色 observer 的 MCP 工具权限策略/);
+  assert.doesNotMatch(r2.stderr, /TypeError/);
+
+  const r3 = run(['mcp', 'policy', '--role', 'auditor', '--json', '--target', tmp]);
+  assert.equal(r3.status, 0);
+  const j3 = JSON.parse(r3.stdout);
+  assert.deepEqual(j3.allow, []);
+  assert.deepEqual(j3.deny, []);
 });

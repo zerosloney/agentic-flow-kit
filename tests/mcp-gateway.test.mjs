@@ -522,3 +522,27 @@ test('readGatewayPolicy unions user levels and parameter rules without dropping 
   assert.equal(r.allowed, false);
   assert.equal(r.decision, 'DENIED_PARAM');
 });
+
+test('readGatewayPolicy normalizes hand-written roles to array allow/deny (fail-closed)', () => {
+  const tmp = makeTmp('flow-kit-mcp-policy-shape-');
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, MCP_GATEWAY_CONFIG_REL),
+    JSON.stringify({ roles: { observer: {}, auditor: { allow: 'read_file', deny: 123 } } }),
+    'utf8',
+  );
+
+  // 手写角色缺 allow/deny 或写成标量时，有效策略仍恒为数组（allow 缺失与 allow: [] 同义），
+  // 执法按闭集拒绝；消费方（mcp policy 显示/JSON）不得因数据形状崩溃
+  const policy = readGatewayPolicy(tmp);
+  for (const role of ['observer', 'auditor']) {
+    assert.ok(Array.isArray(policy.roles[role].allow), `roles.${role}.allow 应为数组`);
+    assert.ok(Array.isArray(policy.roles[role].deny), `roles.${role}.deny 应为数组`);
+  }
+  assert.deepEqual(policy.roles.observer.allow, []);
+  assert.deepEqual(policy.roles.auditor.allow, []);
+
+  const denied = evaluateMcpCall({ target: tmp, role: 'observer', tool: 'read_file' });
+  assert.equal(denied.allowed, false);
+  assert.equal(denied.decision, 'DENIED_RBAC');
+});
