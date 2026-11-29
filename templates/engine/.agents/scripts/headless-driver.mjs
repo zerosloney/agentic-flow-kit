@@ -562,7 +562,8 @@ export function runShadowExecution(options = {}) {
 
     return report;
   } finally {
-    if (options.dryRun || options.autoCleanup !== false) {
+    // dryRun（默认）或显式开启 autoCleanup 才清理；--keep 透传 dryRun=false 时保留沙箱
+    if (options.dryRun || options.autoCleanup === true) {
       cleanup();
     }
   }
@@ -572,17 +573,33 @@ export function runShadowExecution(options = {}) {
 // 4. 命令行交互入口 (CLI Entry)
 // ---------------------------------------------------------------------
 
+// 清理年龄护栏：24 小时内仍有写入的工作区视为活跃，避免误删正在运行的沙箱
+const SHADOW_CLEAN_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+
 export function cleanShadowWorkspaces(tmpBase = os.tmpdir()) {
   let cleaned = 0;
+  let skipped = 0;
+  const now = Date.now();
   try {
     for (const ent of fs.readdirSync(tmpBase, { withFileTypes: true })) {
-      if (ent.isDirectory() && (ent.name.startsWith('agent-shadow-run-') || ent.name.startsWith('shadow-exec-'))) {
-        fs.rmSync(path.join(tmpBase, ent.name), { recursive: true, force: true });
-        cleaned += 1;
+      if (!ent.isDirectory() || !(ent.name.startsWith('agent-shadow-run-') || ent.name.startsWith('shadow-exec-'))) continue;
+      const full = path.join(tmpBase, ent.name);
+      let ageMs;
+      try {
+        ageMs = now - fs.statSync(full).mtimeMs;
+      } catch {
+        skipped += 1;
+        continue;
       }
+      if (ageMs < SHADOW_CLEAN_MIN_AGE_MS) {
+        skipped += 1;
+        continue;
+      }
+      fs.rmSync(full, { recursive: true, force: true });
+      cleaned += 1;
     }
   } catch { /* ignore tmp cleanup errors */ }
-  return cleaned;
+  return { cleaned, skipped };
 }
 
 export function getShadowWorkspacesStatus(tmpBase = os.tmpdir()) {
@@ -682,8 +699,8 @@ export function main() {
   }
 
   if (args.command === 'clean') {
-    const cleaned = cleanShadowWorkspaces();
-    console.log(JSON.stringify({ ok: true, cleaned }, null, 2));
+    const result = cleanShadowWorkspaces();
+    console.log(JSON.stringify({ ok: true, ...result }, null, 2));
     process.exit(0);
   }
 

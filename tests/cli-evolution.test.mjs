@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { main } from '../src/cli/main.mjs';
 import { appendTimelineEvent, loadTimelineTrace } from '../templates/engine/.agents/scripts/timeline-trace.mjs';
+import { cleanShadowWorkspaces } from '../templates/engine/.agents/scripts/headless-driver.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -44,7 +45,8 @@ test('cli: optimize-skill 命令顶层支持 --help', () => {
   const run = runCli(['optimize-skill', '--help']);
   assert.equal(run.status, 0);
   assert.match(run.stdout, /flow-kit optimize-skill/);
-  assert.match(run.stdout, /--arbitrate/);
+  assert.match(run.stdout, /--extract/);
+  assert.doesNotMatch(run.stdout, /--arbitrate/);
 });
 
 test('cli: eval list --json 正确返回标准基准任务集列表', () => {
@@ -258,4 +260,85 @@ test('cli: optimize-skill supports extract defect patterns and rollback', () => 
   assert.equal(rollbackData.rolledBack, true);
   assert.equal(fs.readFileSync(skillFile, 'utf8'), '---\nname: demo\ndescription: demo v1\n---\n# Demo Original\n');
   assert.equal(fs.existsSync(bakFile), false);
+});
+
+test('cli: timeline 加载层逐行容错，坏行与非法时间戳不拖垮查询/导出/重放', () => {
+  const dir = makeTmp('flow-kit-tl-robust-');
+  const traceDir = path.join(dir, '.agents', 'traces');
+  fs.mkdirSync(traceDir, { recursive: true });
+
+  // 1. 单事件缺 timestamp：导出 HTML 安全回退，不再裸抛 TypeError
+  fs.writeFileSync(
+    path.join(traceDir, 'nt.timeline.jsonl'),
+    `${JSON.stringify({ runId: 'nt', seq: 1, stage: 'plan', eventType: 'RUN_STARTED', status: 'success', summary: 'no ts' })}\n`,
+    'utf8',
+  );
+  const htmlPath = path.join(dir, 'nt.html');
+  const ntExport = runCli(['timeline', 'export', '--run', 'nt', '--export-html', htmlPath, '--json', '--target', dir]);
+  assert.equal(ntExport.status, 0, ntExport.stderr);
+  assert.equal(fs.existsSync(htmlPath), true);
+  assert.match(fs.readFileSync(htmlPath, 'utf8'), /—/);
+
+  // 2. 合法行 + 坏行 + 合法行：list 只统计可解析事件，query 仍返回可解析事件
+  fs.writeFileSync(
+    path.join(traceDir, 'bad.timeline.jsonl'),
+    [
+      JSON.stringify({ runId: 'bad', seq: 1, stage: 'plan', eventType: 'RUN_STARTED', status: 'success', timestamp: '2026-01-01T00:00:00.000Z' }),
+      'THIS IS NOT JSON',
+      JSON.stringify({ runId: 'bad', seq: 2, stage: 'verify', eventType: 'RUN_COMPLETED', status: 'failed', timestamp: '2026-01-01T00:01:00.000Z' }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  fs.writeFileSync(path.join(traceDir, 'garbage.timeline.jsonl'), 'NOT JSON AT ALL\n', 'utf8');
+
+  const listRun = runCli(['timeline', '--list', '--json', '--target', dir]);
+  assert.equal(listRun.status, 0, listRun.stderr);
+  const rows = JSON.parse(listRun.stdout);
+  const badRow = rows.find((r) => r.runId === 'bad');
+  assert.equal(badRow.eventCount, 2);
+  assert.equal(badRow.status, 'failed');
+  const garbageRow = rows.find((r) => r.traceFile.endsWith('garbage.timeline.jsonl'));
+  assert.equal(garbageRow.status, 'unreadable');
+
+  const queryRun = runCli(['timeline', 'query', '--run', 'bad', '--json', '--target', dir]);
+  assert.equal(queryRun.status, 0, queryRun.stderr);
+  assert.equal(JSON.parse(queryRun.stdout).length, 2);
+
+  // 3. 非法 timestamp：replay 不再裸抛 RangeError
+  fs.writeFileSync(
+    path.join(traceDir, 'wt.timeline.jsonl'),
+    `${JSON.stringify({ runId: 'wt', seq: 1, stage: 'plan', eventType: 'RUN_STARTED', status: 'success', timestamp: 'not-a-date' })}\n`,
+    'utf8',
+  );
+  const replayRun = runCli(['timeline', 'replay', '--run', 'wt', '--step', '0', '--json', '--target', dir]);
+  assert.equal(replayRun.status, 0, replayRun.stderr);
+  assert.equal(JSON.parse(replayRun.stdout).timestamp, null);
+});
+
+test('cli: shadow-run --keep 透传并保留影子沙箱目录', () => {
+  const dir = makeTmp('flow-kit-shadow-keep-');
+  fs.writeFileSync(path.join(dir, 'marker.txt'), 'base', 'utf8');
+
+  const run = runCli(['shadow-run', '--task', 'demo', '--max-steps', '1', '--timeout', '8000', '--keep', '--target', dir, '--json']);
+  // 步数预算耗尽时脚本以 1 退出，但报告 JSON 仍须完整可解析
+  assert.ok(run.status === 0 || run.status === 1, run.stderr);
+  const out = JSON.parse(run.stdout);
+  assert.ok(out.shadowDir);
+  assert.equal(fs.existsSync(out.shadowDir), true);
+  fs.rmSync(out.shadowDir, { recursive: true, force: true });
+});
+
+test('headless-driver: clean 保留 24h 内活跃工作区并报告 skipped', () => {
+  const base = makeTmp('flow-kit-clean-guard-');
+  const active = path.join(base, 'shadow-exec-active-demo');
+  const stale = path.join(base, 'shadow-exec-stale-demo');
+  fs.mkdirSync(active);
+  fs.mkdirSync(stale);
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  fs.utimesSync(stale, old, old);
+
+  const result = cleanShadowWorkspaces(base);
+  assert.deepEqual(result, { cleaned: 1, skipped: 1 });
+  assert.equal(fs.existsSync(active), true);
+  assert.equal(fs.existsSync(stale), false);
 });

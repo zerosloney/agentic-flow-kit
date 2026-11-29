@@ -46,6 +46,38 @@ export const TIMELINE_STATUS = {
 let lastAllocatedEpoch = 0;
 
 /**
+ * 将任意外部时间值解析为 epoch 毫秒；缺失或非法一律返回 NaN。
+ * 信任边界：分片文件外部可写，不能假定 timestamp 存在且格式合法。
+ * @param {*} value
+ * @returns {number}
+ */
+function toEpochMillis(value) {
+  if (value == null || value === '') return NaN;
+  const epoch = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(epoch) ? epoch : NaN;
+}
+
+/**
+ * 解析时序分片文本：逐行容错，坏行跳过而非拖垮整份轨迹。
+ * @param {string} content
+ * @returns {Array<object>}
+ */
+function parseTimelineLines(content) {
+  const events = [];
+  for (const rawLine of String(content).split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === 'object') events.push(parsed);
+    } catch {
+      // 单行损坏只丢弃该行
+    }
+  }
+  return events.sort((a, b) => a.seq - b.seq);
+}
+
+/**
  * 创建标准时序事件记录
  * @param {object} opts
  * @returns {object} 标准化事件对象
@@ -119,13 +151,7 @@ export function loadTimelineTrace(root, runId) {
   if (!fs.existsSync(traceFile)) return [];
 
   try {
-    const content = fs.readFileSync(traceFile, 'utf8');
-    return content
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .sort((a, b) => a.seq - b.seq);
+    return parseTimelineLines(fs.readFileSync(traceFile, 'utf8'));
   } catch {
     return [];
   }
@@ -148,27 +174,27 @@ export function listTimelineTraces(root) {
   const list = [];
   for (const f of files) {
     const filePath = path.join(traceDir, f);
+    // 与 loadTimelineTrace 同一解析口径：eventCount 只计可解析事件，坏行不虚增
+    let events = null;
     try {
-      const content = fs.readFileSync(filePath, 'utf8').trim();
-      if (!content) continue;
-      const lines = content.split('\n').filter(Boolean);
-      if (lines.length === 0) continue;
-      const first = JSON.parse(lines[0]);
-      const last = JSON.parse(lines[lines.length - 1]);
-      list.push({
-        runId: first.runId || f.replace('.timeline.jsonl', ''),
-        eventCount: lines.length,
-        startTime: first.timestamp,
-        lastTime: last.timestamp,
-        lastStage: last.stage || null,
-        status: last.status || 'unknown',
-        traceFile: filePath,
-      });
+      events = parseTimelineLines(fs.readFileSync(filePath, 'utf8'));
     } catch {
-      // 忽略无法解析的异常分片
+      events = null;
     }
+    const parseable = Array.isArray(events);
+    const first = parseable ? events[0] : undefined;
+    const last = parseable ? events[events.length - 1] : undefined;
+    list.push({
+      runId: first?.runId || f.replace('.timeline.jsonl', ''),
+      eventCount: parseable ? events.length : 0,
+      startTime: first?.timestamp ?? null,
+      lastTime: last?.timestamp ?? null,
+      lastStage: last?.stage || null,
+      status: parseable && events.length > 0 ? (last.status || 'unknown') : 'unreadable',
+      traceFile: filePath,
+    });
   }
-  return list.sort((a, b) => new Date(b.lastTime).getTime() - new Date(a.lastTime).getTime());
+  return list.sort((a, b) => (toEpochMillis(b.lastTime) || 0) - (toEpochMillis(a.lastTime) || 0));
 }
 
 // ---------------------------------------------------------------------
@@ -223,19 +249,24 @@ export function projectStateAtTimestamp(events = [], targetTime, opts = {}) {
   let maxSeq = opts.maxSeq != null ? Number(opts.maxSeq) : null;
 
   if (typeof targetTime === 'object' && targetTime !== null && !(targetTime instanceof Date)) {
-    targetEpoch = new Date(targetTime.timestamp).getTime();
+    targetEpoch = toEpochMillis(targetTime.timestamp);
     if (maxSeq === null && targetTime.seq != null) {
       maxSeq = Number(targetTime.seq);
     }
   } else {
-    targetEpoch = new Date(targetTime).getTime();
+    targetEpoch = toEpochMillis(targetTime);
   }
-  const targetDate = new Date(targetEpoch);
+  const targetValid = Number.isFinite(targetEpoch);
+  const targetDate = targetValid ? new Date(targetEpoch) : null;
+  const targetTimestamp = targetDate ? targetDate.toISOString() : null;
 
-  // 截取目标时间点之前发生的所有事件
+  // 截取目标时间点之前发生的所有事件；缺有效时间戳的事件不参与时间投影
   const historicalEvents = events
     .filter((e) => {
-      const eEpoch = new Date(e.timestamp).getTime();
+      const eEpoch = toEpochMillis(e.timestamp);
+      if (!Number.isFinite(eEpoch)) return false;
+      // 目标时间缺失/非法时退化为按 seq 截断，避免整份投影落空
+      if (!targetValid) return maxSeq !== null && Number(e.seq) <= maxSeq;
       if (eEpoch > targetEpoch) return false;
       if (eEpoch === targetEpoch && maxSeq !== null && e.seq > maxSeq) return false;
       return true;
@@ -245,7 +276,7 @@ export function projectStateAtTimestamp(events = [], targetTime, opts = {}) {
   if (historicalEvents.length === 0) {
     return {
       active: false,
-      timestamp: targetDate.toISOString(),
+      timestamp: targetTimestamp,
       currentStage: null,
       lastEvent: null,
       totalStepsExecuted: 0,
@@ -295,7 +326,7 @@ export function projectStateAtTimestamp(events = [], targetTime, opts = {}) {
 
   return {
     active: runStarted && !runCompleted,
-    timestamp: targetDate.toISOString(),
+    timestamp: targetTimestamp,
     currentStage: lastEvent.stage || currentStage,
     lastEvent,
     totalStepsExecuted: historicalEvents.length,
@@ -404,6 +435,16 @@ export function exportPostMortemBundle(root, runId, options = {}) {
 }
 
 /**
+ * 渲染时间列：缺失/非法时间戳回退为占位符，避免外部数据触发 TypeError
+ * @param {*} timestamp
+ * @returns {string}
+ */
+function formatEventClock(timestamp) {
+  if (typeof timestamp !== 'string' || !Number.isFinite(toEpochMillis(timestamp))) return '—';
+  return timestamp.slice(11, 19) || '—';
+}
+
+/**
  * 渲染独立的离线交互式复盘 HTML 页面
  * @param {object} bundle
  * @returns {string} HTML 源码
@@ -418,7 +459,7 @@ export function renderPostMortemHtml(bundle = {}) {
       (e) => `
     <tr class="event-row event-${(e.status || 'success').toLowerCase()}">
       <td>${e.seq}</td>
-      <td>${e.timestamp.slice(11, 19)}</td>
+      <td>${formatEventClock(e.timestamp)}</td>
       <td><span class="badge stage-badge">${e.stage}</span></td>
       <td><code>${e.eventType}</code></td>
       <td><span class="status-tag ${e.status}">${e.status}</span></td>

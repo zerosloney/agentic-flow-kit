@@ -105,6 +105,7 @@ export function shadowRunCommand({ args, rawArgv = process.argv.slice(3), t }) {
   --stages <s1,s2>    流水线执行阶段列表（默认 plan,implement,verify）
   --clean             清理/重置影子沙箱目录
   --status            查询残留或活跃影子沙箱状态
+  --keep              保留影子工作区（默认自动清理）
   --json              输出 JSON 格式
 `;
   if (args._[1] === 'help' || flag(args, 'help') || flag(args, 'h')) {
@@ -114,15 +115,18 @@ export function shadowRunCommand({ args, rawArgv = process.argv.slice(3), t }) {
   if (flag(args, 'clean') && !args.task && args['max-steps'] == null && args.timeout == null && args._[1] !== 'shadow') {
     const res = runRuntimeScript('headless-driver', { args, scriptArgs: ['clean'], capture: true });
     let cleaned = 0;
+    let skipped = 0;
     try {
-      cleaned = JSON.parse(res.stdout || '{}').cleaned || 0;
+      const parsed = JSON.parse(res.stdout || '{}');
+      cleaned = parsed.cleaned || 0;
+      skipped = parsed.skipped || 0;
     } catch { /* fallback 0 */ }
-    if (flag(args, 'json')) console.log(JSON.stringify({ ok: true, cleaned }, null, 2));
+    if (flag(args, 'json')) console.log(JSON.stringify({ ok: true, cleaned, skipped }, null, 2));
     else console.log(t('shadowRun.cleaned', { count: cleaned }));
     return res.status ?? 0;
   }
   const cleaned = adaptEvolutionArgs(rawArgv, {
-    stripBoolean: EVOLUTION_COMMAND_FLAGS['shadow-run'],
+    stripBoolean: ['clean', 'status'],
     renameValues: { '--timeout': '--timeout-ms' },
   });
   const knownSubs = new Set(['shadow', 'clean', 'status', 'help']);
@@ -156,12 +160,11 @@ export function evalCommand({ args, rawArgv = process.argv.slice(3) }) {
 
 export function optimizeSkillCommand({ args, rawArgv = process.argv.slice(3) }) {
   const helpText = `
-用法：flow-kit optimize-skill [--skill <name>] [--extract] [--arbitrate] [--apply] [--rollback] [--min-delta <0..1>] [--json]
+用法：flow-kit optimize-skill [--skill <name>] [--extract] [--apply] [--rollback] [--min-delta <0..1>] [--json]
 
 参数：
   --skill <name>      目标技能名称
   --extract           从历史处方提取缺陷模式与优化建议
-  --arbitrate         在影子沙箱执行 A/B 双臂对抗裁决
   --apply             零回归安全应用胜出版本
   --rollback          一键回滚最近一次技能优化
   --min-delta <n>     胜出所需的最小通过率提升门槛（默认 0.10）
