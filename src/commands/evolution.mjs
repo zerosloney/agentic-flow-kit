@@ -1,11 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { flag } from '../cli/args.mjs';
-import {
-  resolveRuntimeRoot,
-  resolveRuntimeScript,
-  KIT_ROOT,
-  RUNTIME_ROOT,
-} from './runtime.mjs';
+import { resolveRuntimeRoot, resolveRuntimeScript } from './runtime-helpers.mjs';
+import { KIT_ROOT, RUNTIME_ROOT } from '../install/runtime-paths.mjs';
 
 // 包装层帮助里的旗标，和脚本自己的位置子命令不是同一套。
 // 这里把帮助承诺的旗标译成脚本 argv。脚本已经认识的位置子命令原样通过。

@@ -5,100 +5,23 @@ import { makeT, LANGUAGES } from '../i18n.mjs';
 import {
   KIT_ROOT,
   RUNTIME_ROOT,
-  RUNTIME_SCRIPTS,
   RUNTIME_HOOKS,
 } from '../install/runtime-paths.mjs';
+import {
+  resolveRuntimeRoot,
+  resolveRuntimeHook,
+  listRuntime,
+  runChild,
+  parseLang,
+} from './runtime-helpers.mjs';
 import { parseHookSpec, findHookDrift } from '../install/hooks.mjs';
 import { HOSTS, hostTargetRel } from '../hosts/registry.mjs';
 import { isGitRepo, readLocalHooksPath } from '../git/config.mjs';
-
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-
-export function resolveRuntimeRoot({ root, cwd = process.cwd(), env = process.env } = {}) {
-  const explicit = root || env.FLOW_KIT_PROJECT_ROOT;
-  if (explicit) {
-    const abs = path.resolve(explicit);
-    if (!fs.existsSync(abs)) {
-      const err = new Error(`runtime root not found: ${abs}`);
-      err.code = 'TARGET_MISSING';
-      throw err;
-    }
-    return abs;
-  }
-  let dir = path.resolve(cwd);
-  while (true) {
-    if (fs.existsSync(path.join(dir, '.agents'))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return path.resolve(cwd);
-}
-
-// 语义与 runtime.mjs 的同名权威版本一致；本地副本是因为 hook.mjs 与 runtime.mjs
-// 相互 import 会成环，不能抽成共享模块（架构收敛另行决策）。
-export function resolveRuntimeHook(name, dir = RUNTIME_HOOKS) {
-  const raw = String(name || '');
-  const base = raw.replace(/\.(cjs|mjs)$/, '');
-  if (!NAME_RE.test(base)) {
-    const err = new Error(`invalid runtime hook: ${name}`);
-    err.code = 'UNKNOWN_HOOK';
-    throw err;
-  }
-  const candidates = raw.endsWith('.cjs') || raw.endsWith('.mjs')
-    ? [path.join(dir, raw)]
-    : [path.join(dir, `${base}.cjs`), path.join(dir, `${base}.mjs`)];
-  const file = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!file) {
-    const err = new Error(`unknown runtime hook: ${base}`);
-    err.code = 'UNKNOWN_HOOK';
-    throw err;
-  }
-  return file;
-}
-
-export function listRuntime(dir, ext) {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(ext) && !entry.name.endsWith('.test.mjs'))
-    .map((entry) => entry.name.slice(0, -ext.length))
-    .sort();
-}
-
-export function runChild({ file, target, args }) {
-  const result = spawnSync(process.execPath, [file, ...args], {
-    cwd: target,
-    stdio: 'inherit',
-    windowsHide: true,
-    env: {
-      ...process.env,
-      FLOW_KIT_PROJECT_ROOT: target,
-      FLOW_KIT_RUNTIME_ROOT: RUNTIME_ROOT,
-      FLOW_KIT_RUNTIME_SCRIPTS: RUNTIME_SCRIPTS,
-      FLOW_KIT_RUNTIME_HOOKS: RUNTIME_HOOKS,
-    },
-  });
-  if (result.error) {
-    const err = new Error(`runtime command failed: ${result.error.message}`);
-    err.code = 'IO';
-    throw err;
-  }
-  return typeof result.status === 'number' ? result.status : 1;
-}
 
 function usageError(message, key = 'MISSING_ARG') {
   const err = new Error(message);
   err.code = key;
   return err;
-}
-
-function parseLang(argv) {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--lang' && argv[i + 1]) return String(argv[i + 1]);
-    if (arg.startsWith('--lang=')) return arg.slice('--lang='.length);
-  }
-  return 'zh-CN';
 }
 
 const SUBCOMMANDS = new Set(['list', 'check', 'status', 'test', 'run', 'help']);

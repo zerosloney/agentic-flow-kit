@@ -5,106 +5,23 @@
 // - 目标根解析顺序：--root > FLOW_KIT_PROJECT_ROOT > 从 cwd 向上找 .agents > cwd。
 // - 子进程 cwd 固定为目标根，并注入 FLOW_KIT_PROJECT_ROOT / FLOW_KIT_RUNTIME_*，
 //   脚本据此定位项目配置；脚本自身仍可被直接 node 执行（回退到包内相对路径）。
-import fs from 'node:fs';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeT, LANGUAGES } from '../i18n.mjs';
 import { hookCommand } from './hook.mjs';
-
+import { RUNTIME_SCRIPTS, RUNTIME_HOOKS } from '../install/runtime-paths.mjs';
 import {
-  KIT_ROOT,
-  RUNTIME_ROOT,
-  RUNTIME_SCRIPTS,
-  RUNTIME_HOOKS,
-} from '../install/runtime-paths.mjs';
-export {
-  KIT_ROOT,
-  RUNTIME_ROOT,
-  RUNTIME_SCRIPTS,
-  RUNTIME_HOOKS,
-};
-
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  resolveRuntimeRoot,
+  resolveRuntimeScript,
+  resolveRuntimeHook,
+  listRuntime,
+  runChild,
+  parseLang,
+} from './runtime-helpers.mjs';
 
 function usageError(message, key) {
   const err = new Error(message);
   err.code = key;
   return err;
-}
-
-export function resolveRuntimeRoot({ root, cwd = process.cwd(), env = process.env } = {}) {
-  const explicit = root || env.FLOW_KIT_PROJECT_ROOT;
-  if (explicit) {
-    const abs = path.resolve(explicit);
-    if (!fs.existsSync(abs)) {
-      const err = new Error(`runtime root not found: ${abs}`);
-      err.code = 'TARGET_MISSING';
-      throw err;
-    }
-    return abs;
-  }
-  let dir = path.resolve(cwd);
-  while (true) {
-    if (fs.existsSync(path.join(dir, '.agents'))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return path.resolve(cwd);
-}
-
-export function resolveRuntimeScript(name, dir = RUNTIME_SCRIPTS) {
-  const base = String(name || '').replace(/\.mjs$/, '');
-  if (!NAME_RE.test(base)) {
-    const err = new Error(`invalid runtime script: ${name}`);
-    err.code = 'UNKNOWN_SCRIPT';
-    throw err;
-  }
-  const file = path.join(dir, `${base}.mjs`);
-  if (!fs.existsSync(file)) {
-    const err = new Error(`unknown runtime script: ${base}`);
-    err.code = 'UNKNOWN_SCRIPT';
-    throw err;
-  }
-  return file;
-}
-
-export function resolveRuntimeHook(name, dir = RUNTIME_HOOKS) {
-  const raw = String(name || '');
-  const base = raw.replace(/\.(cjs|mjs)$/, '');
-  if (!NAME_RE.test(base)) {
-    const err = new Error(`invalid runtime hook: ${name}`);
-    err.code = 'UNKNOWN_HOOK';
-    throw err;
-  }
-  const candidates = raw.endsWith('.cjs') || raw.endsWith('.mjs')
-    ? [path.join(dir, raw)]
-    : [path.join(dir, `${base}.cjs`), path.join(dir, `${base}.mjs`)];
-  const file = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!file) {
-    const err = new Error(`unknown runtime hook: ${base}`);
-    err.code = 'UNKNOWN_HOOK';
-    throw err;
-  }
-  return file;
-}
-
-function listRuntime(dir, ext) {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(ext) && !entry.name.endsWith('.test.mjs'))
-    .map((entry) => entry.name.slice(0, -ext.length))
-    .sort();
-}
-
-function parseLang(argv) {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--lang' && argv[i + 1]) return String(argv[i + 1]);
-    if (arg.startsWith('--lang=')) return arg.slice('--lang='.length);
-  }
-  return 'zh-CN';
 }
 
 // 只解析入口自己的选项；--root 允许出现在脚本名之后（等价于入口注入项目根），
@@ -140,27 +57,6 @@ export function parseRuntimeArgs(argv) {
     out.rest.push(arg);
   }
   return out;
-}
-
-function runChild({ file, target, args }) {
-  const result = spawnSync(process.execPath, [file, ...args], {
-    cwd: target,
-    stdio: 'inherit',
-    windowsHide: true,
-    env: {
-      ...process.env,
-      FLOW_KIT_PROJECT_ROOT: target,
-      FLOW_KIT_RUNTIME_ROOT: RUNTIME_ROOT,
-      FLOW_KIT_RUNTIME_SCRIPTS: RUNTIME_SCRIPTS,
-      FLOW_KIT_RUNTIME_HOOKS: RUNTIME_HOOKS,
-    },
-  });
-  if (result.error) {
-    const err = new Error(`runtime command failed: ${result.error.message}`);
-    err.code = 'IO';
-    throw err;
-  }
-  return typeof result.status === 'number' ? result.status : 1;
 }
 
 export function runtimeCommand(kind, argv) {

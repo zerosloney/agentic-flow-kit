@@ -24,7 +24,7 @@ import { configureGit, HOOKS_PATH, isGitRepo, readLocalHooksPath } from '../git/
 import { isBinaryPath, writeBaseline } from '../install/baseline.mjs';
 import { wireUserHooks } from '../install/user-hooks.mjs';
 import { explainPolicyDiff, renderPolicyDiff } from '../install/policy-diff.mjs';
-import { RUNTIME_SCRIPTS } from './runtime.mjs';
+import { RUNTIME_SCRIPTS } from '../install/runtime-paths.mjs';
 import { readInstalledAt } from './replay.mjs';
 import {
   parseModelFlags, readInjectedModels, resolveModels, summarizeModels, writeLocalModelRoles,

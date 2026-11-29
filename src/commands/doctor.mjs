@@ -25,7 +25,7 @@ import { loadModel } from '../rules/load.mjs';
 import { readPluginStatus } from '../rules/plugin-status.mjs';
 import { signPayload, writeSignatureFile } from '../install/notary.mjs';
 import { runGovernanceProbes } from '../governance/probes.mjs';
-import { RUNTIME_SCRIPTS, RUNTIME_HOOKS, KIT_ROOT } from './runtime.mjs';
+import { RUNTIME_SCRIPTS, RUNTIME_HOOKS, KIT_ROOT } from '../install/runtime-paths.mjs';
 import { buildDiff } from './diff.mjs';
 import { WIKI_NAMES, WIKI_TOPIC_KEYS } from '../install/wiki-names.mjs';
 import { loadFaces, isProductPath } from '../../templates/engine/.agents/scripts/faces.mjs';

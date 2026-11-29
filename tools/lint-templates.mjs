@@ -12,7 +12,8 @@ import { readPlanEntry } from '../src/install/apply.mjs';
 import { buildVars } from '../src/render/tokens.mjs';
 import { HOSTS, HOST_NAMES } from '../src/hosts/registry.mjs';
 import { HOST_DEFINITION_KEYS, HOOK_FORMS, validateHostDefinition } from '../src/hosts/external.mjs';
-import { RUNTIME_SCRIPTS, RUNTIME_HOOKS, resolveRuntimeScript, resolveRuntimeHook } from '../src/commands/runtime.mjs';
+import { RUNTIME_SCRIPTS, RUNTIME_HOOKS } from '../src/install/runtime-paths.mjs';
+import { resolveRuntimeScript, resolveRuntimeHook } from '../src/commands/runtime-helpers.mjs';
 import { readKitVersion } from '../src/commands/install.mjs';
 import { LANGUAGES } from '../src/i18n.mjs';
 // description 预算单源（BACKLOG #26）：与 src/skills/lint.mjs 共用同一常量。

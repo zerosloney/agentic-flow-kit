@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resolveRuntimeHook, resolveRuntimeRoot, resolveRuntimeScript } from '../src/commands/runtime.mjs';
+import { resolveRuntimeHook, resolveRuntimeRoot, resolveRuntimeScript } from '../src/commands/runtime-helpers.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
