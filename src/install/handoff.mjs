@@ -51,6 +51,19 @@ export function scanTaint(content) {
   };
 }
 
+// 污点扫描前的安全扁平化：非字符串值用 JSON.stringify 暴露真实内容，
+// String()/join 会把对象折成 [object Object]，让其中的凭证逃过扫描。
+function flattenForScan(value) {
+  if (value == null) return '';
+  if (typeof value === 'string') return value;
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? String(value) : serialized;
+  } catch {
+    return String(value);
+  }
+}
+
 function resolveArtifactWithinTarget(target, relPath) {
   if (typeof relPath !== 'string' || !relPath.trim()) return null;
   const targetAbs = path.resolve(target);
@@ -213,7 +226,14 @@ export function verifyHandoffEnvelope({
   }
 
   // 工件完整性与篡改核验
-  for (const art of Array.isArray(envelope.artifacts) ? envelope.artifacts : []) {
+  // 非数组 artifacts 必须显式记 problem：静默落空集会让类型错乱的篡改信封跳过指纹核验。
+  let artifacts = [];
+  if (Array.isArray(envelope.artifacts)) {
+    artifacts = envelope.artifacts;
+  } else if (envelope.artifacts != null) {
+    problems.push('Invalid artifacts field: expected array');
+  }
+  for (const art of artifacts) {
     if (!art || typeof art.path !== 'string') {
       problems.push(`Invalid artifact entry: ${JSON.stringify(art)}`);
       continue;
@@ -234,9 +254,9 @@ export function verifyHandoffEnvelope({
   // 防污染重新复核（与创建侧同一分级口径）：
   // 凭证泄露类发现进 problems 并导致 ok:false；可疑指令只进 warnings，不阻断交接。
   const assumptionsText = Array.isArray(envelope.assumptions)
-    ? envelope.assumptions.join('\n')
-    : String(envelope.assumptions ?? '');
-  const taint = scanTaint(`${envelope.summary ?? ''}\n${assumptionsText}`);
+    ? envelope.assumptions.map(flattenForScan).join('\n')
+    : flattenForScan(envelope.assumptions);
+  const taint = scanTaint(`${String(envelope.summary ?? '')}\n${assumptionsText}`);
   for (const f of taint.findings) {
     if (f.type === 'SUSPICIOUS_DIRECTIVE') {
       warnings.push(`Context taint warning: ${f.type} (${f.name})`);

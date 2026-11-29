@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { STACK_SHELL } from '../render/tokens.mjs';
 import { HOOKS_SPEC_REL } from './hooks.mjs';
 

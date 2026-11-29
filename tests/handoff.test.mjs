@@ -351,6 +351,42 @@ test('verifyHandoffEnvelope still hard-fails on secret leaks', () => {
   assert.equal(res.warnings.length, 0);
 });
 
+test('verifyHandoffEnvelope rejects non-array artifacts instead of skipping integrity checks', () => {
+  const dir = initRepo();
+  const envelope = {
+    schema: HANDOFF_SCHEMA,
+    id: 'handoff-invalid-artifacts',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    fromRole: 'code',
+    toRole: 'review',
+    summary: 'Clean summary',
+    assumptions: [],
+    artifacts: {},
+  };
+
+  const res = verifyHandoffEnvelope({ target: dir, envelope });
+  assert.equal(res.ok, false);
+  assert.ok(res.problems.some((p) => p.includes('Invalid artifacts field')));
+});
+
+test('verifyHandoffEnvelope scans object-shaped assumptions for secrets', () => {
+  const dir = initRepo();
+  const envelope = {
+    schema: HANDOFF_SCHEMA,
+    id: 'handoff-object-assumptions',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    fromRole: 'code',
+    toRole: 'review',
+    summary: 'Clean summary',
+    assumptions: [{ text: 'aws_key=AKIAIOSFODNN7EXAMPLE' }],
+    artifacts: [],
+  };
+
+  const res = verifyHandoffEnvelope({ target: dir, envelope });
+  assert.equal(res.ok, false);
+  assert.ok(res.problems.some((p) => p.includes('SECRET_LEAK') && p.includes('AWS Access Key')));
+});
+
 test('clean signed envelope verifies through the default public key path', () => {
   const dir = initRepo();
   fs.writeFileSync(path.join(dir, 'svc.js'), 'export const ready = true;\n', 'utf8');

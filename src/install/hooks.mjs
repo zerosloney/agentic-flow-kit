@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-
 // Hook 编译器：把 .agents/hooks/gates.json 里的中性 hook 规格编译成各宿主 schema，
 // 并幂等合并进宿主 settings / hooks 文件。宿主 schema 差异由 registry 的
 // hooks.events 描述（matcher 名、命令形式、超时、容器路径），这里不写宿主分支。
