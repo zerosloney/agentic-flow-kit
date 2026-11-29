@@ -4,24 +4,14 @@
 // 归档后重新生成即可比对 root；需要第三方签名时在归档侧对 JSON 签名即可。
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readManifest } from './manifest.mjs';
+import { readManifest, sha256Text } from './manifest.mjs';
+import { canonical, sha256 } from './notary.mjs';
 
 export const ATTEST_SCHEMA = 'flow-kit-attest/v1';
 const POLICY_REL = '.agents/config/policy.json';
 const EVAL_RESULTS = '.agents/evals/results.jsonl';
 const EVAL_LOG = '.agents/evals/eval-log.json';
-
-const sha256 = (value) => createHash('sha256').update(value).digest('hex');
-
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
 
 function readBuffer(abs) {
   try {
@@ -112,7 +102,8 @@ export function buildAttestation(target) {
       problems.push(`缺失托管文件: ${rel}`);
       continue;
     }
-    const actual = sha256(buffer);
+    // 与 manifest 同口径（文本哈希 CRLF→LF 归一，issue #87）：托管文件均为文本，按归一化文本哈希比对。
+    const actual = sha256Text(buffer.toString('utf8'));
     if (actual !== files[rel]) problems.push(`哈希不匹配: ${rel}`);
   }
 

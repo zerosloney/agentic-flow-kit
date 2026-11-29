@@ -394,3 +394,41 @@ test('parseArgs degrades dual-mode switches to value-taking before the command t
   assert.equal(flag(r4, 'status'), true);
   assert.equal(r4.status, undefined);
 });
+
+test('a value-taking flag without a value is a usage error naming the flag', () => {
+  assert.throws(
+    () => parseArgs(['install', '--target', '--agent', 'trae']),
+    (err) => err.code === 'MISSING_ARG' && /--target/.test(err.message),
+  );
+  assert.throws(
+    () => parseArgs(['install', '--lang=']),
+    (err) => err.code === 'MISSING_ARG' && /--lang/.test(err.message),
+  );
+  for (const flag of ['--preset', '--remote', '--args']) {
+    assert.throws(
+      () => parseArgs([flag, '--json']),
+      (err) => err.code === 'MISSING_ARG' && err.message.includes(flag),
+      flag,
+    );
+  }
+  assert.ok(parseArgs(['status', '--keep']).flags.has('keep'));
+  const ok = parseArgs(['install', '--target', '.', '--agent', 'trae']);
+  assert.equal(ok.target, '.');
+  assert.deepEqual(ok.agents, ['trae']);
+});
+
+test('a value flag with no value exits 2 instead of falling back to cwd', () => {
+  const dir = tmpRepo();
+  const r = run(['status', '--target', '--json'], dir);
+  assert.equal(r.status, EXIT.USAGE, r.stderr);
+  assert.match(r.stderr, /--target/);
+});
+
+test('parsed keys cannot overwrite parser state', () => {
+  const dir = tmpRepo();
+  for (const flag of ['--flags=x', '--models=y']) {
+    const r = run(['status', flag], dir);
+    assert.equal(r.status, EXIT.USAGE, `${flag}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(flag.split('=')[0]), `${flag} must be named`);
+  }
+});

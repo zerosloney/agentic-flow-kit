@@ -3,13 +3,19 @@ import path from 'node:path';
 import { flag } from '../cli/args.mjs';
 import { buildPlan } from '../install/plan.mjs';
 import { buildVars } from '../render/tokens.mjs';
-import { readManifest, sha256Text } from '../install/manifest.mjs';
+import { readManifest, requireManifest, sha256Text } from '../install/manifest.mjs';
 import { readPlanEntry, renderMergeBlock, extractMergeBlock, dedupeMergeBlock } from '../install/apply.mjs';
 import { readInjectedModels } from '../models/resolve.mjs';
 import { derivedModeOf, detectAnchorTextOverwritten } from '../install/derived.mjs';
 import { makeT } from '../i18n.mjs';
-import { readKitVersion, resolveTarget } from './install.mjs';
+import { resolveTarget } from '../install/target.mjs';
+import { readKitVersion } from '../install/version.mjs';
 import { planInputsFromManifest, varsInputsFromManifest } from './replay.mjs';
+import { resolveInside } from '../install/path-guard.mjs';
+
+function normalizeEol(text) {
+  return String(text).replace(/\r\n/g, '\n');
+}
 
 const KIND_ORDER = { missing: 0, 'user-modified': 1, 'kit-updated': 2, orphan: 3, unchanged: 4 };
 export const KIND_META = {
@@ -28,10 +34,6 @@ export function hasDrift(summary) {
 
 function strictExit(args, result) {
   return flag(args, 'strict') && hasDrift(result.summary) ? 1 : 0;
-}
-
-function normalizeEol(text) {
-  return String(text).replace(/\r\n/g, '\n');
 }
 
 function expectedEntry(entry, vars) {
@@ -130,6 +132,13 @@ export function classifyEntry({ target, entry, vars, managedHash, derived = fals
 // 只读：对比 manifest 账本、磁盘现状与当前模板渲染结果。
 // kind 优先级：missing > user-modified > kit-updated > orphan > unchanged。
 export function buildDiff({ target, manifest }) {
+  // manifest 可被篡改：指向 target 之外的 key 不得读取，按损坏 manifest 报错。
+  const unsafeRel = Object.keys(manifest.files || {}).find((rel) => !resolveInside(target, rel));
+  if (unsafeRel) {
+    const err = new Error(`invalid install manifest entry: ${unsafeRel} (resolves outside the target) — restore it from git, or confirm it is abandoned, delete this file and reinstall`);
+    err.code = 'BAD_MANIFEST';
+    throw err;
+  }
   const { plan, vars, kitVersion } = buildState({ target, manifest });
   const planByRel = new Map(plan.entries.map((entry) => [entry.targetRel, entry]));
   const managed = manifest.files || {};
@@ -197,16 +206,6 @@ export function buildDiff({ target, manifest }) {
     summary,
     items,
   };
-}
-
-function requireManifest(target, t) {
-  const manifest = readManifest(target);
-  if (!manifest) {
-    const err = new Error(t('error.noManifest'));
-    err.code = 'NO_MANIFEST';
-    throw err;
-  }
-  return manifest;
 }
 
 export function diffCommand({ args, t }) {

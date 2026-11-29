@@ -33,6 +33,13 @@ function exists(dir, rel) {
   return fs.existsSync(path.join(dir, rel));
 }
 
+// issue #87：文本判据哈希 CRLF→LF 归一；Buffer 输入按 UTF-8 解码后与等值字符串同口径。
+test('sha256Text normalizes CRLF and treats a Buffer like its string form', () => {
+  assert.equal(sha256Text('a\r\nb'), sha256Text('a\nb'));
+  const text = 'line1\r\nline2\n';
+  assert.equal(sha256Text(Buffer.from(text, 'utf8')), sha256Text(text));
+});
+
 test('fresh install creates engine, host, scaffold and manifest', () => {
   const dir = tmpRepo();
   const r = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
@@ -165,6 +172,25 @@ test('upgrade conflicts on a modified managed file and --force overwrites', () =
 
   const r3 = run(['upgrade', '--target', '.', '--force'], dir);
   assert.equal(r3.status, 0, r3.stderr);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+});
+
+// issue #87：Windows（core.autocrlf）CRLF 检出不是用户修改——upgrade 须走干净更新，
+// 而不是「已安装后被修改」的保留 / 三方合并分支。
+test('upgrade treats a CRLF checkout of an unchanged managed file as a clean update', () => {
+  const dir = tmpRepo();
+  const r1 = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r1.status, 0, r1.stderr);
+  const rel = '.agents/commands/new-task.md';
+  const file = path.join(dir, rel);
+  const original = fs.readFileSync(file, 'utf8');
+  assert.ok(original.includes('\n'), 'fixture must contain newlines');
+  fs.writeFileSync(file, original.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n'), 'utf8');
+
+  const r2 = run(['upgrade', '--target', '.'], dir);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.doesNotMatch(r2.stdout, /已安装后被修改|三方合并|保留用户修改/);
+  // 干净更新会按模板文本重写为 LF（内容与装后原文一致）。
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
 
@@ -711,3 +737,74 @@ for (const lang of ['zh-CN', 'en']) {
     });
   }
 }
+
+// ---- 2026-11 审查回归：重跑 install 不带 --lang 必须沿用 manifest 语言（显式 --lang 仍可切换）----
+test('re-install without --lang replays the manifest language instead of the CLI default', () => {
+  const dir = tmpRepo();
+  const r1 = run(['install', '--agent', 'trae', '--lang', 'en', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r1.status, 0, r1.stderr);
+  assert.match(read(dir, 'AGENTS.md'), /## 1\. Runtime Connectivity/);
+
+  // 修复前：CLI lang 缺省 zh-CN 覆盖 manifest 语言，整盘英文内容被改写回中文。
+  const r2 = run(['install', '--agent', 'trae', '--stack', 'node', '--json', '--target', '.'], dir);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(JSON.parse(r2.stdout).language, 'en');
+  assert.equal(JSON.parse(read(dir, '.agents/install-manifest.json')).language, 'en');
+  const kept = read(dir, 'AGENTS.md');
+  assert.doesNotMatch(kept, /运行时联通/, 're-install without --lang must not refill zh-CN text over English files');
+  assert.match(kept, /## 1\. Runtime Connectivity/);
+
+  // 显式 --lang 仍然切换并写回 manifest。
+  const r3 = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r3.status, 0, r3.stderr);
+  assert.match(read(dir, 'AGENTS.md'), /运行时联通/);
+  assert.equal(JSON.parse(read(dir, '.agents/install-manifest.json')).language, 'zh-CN');
+});
+
+// ---- 2026-11 审查回归：写盘成功但 manifest 未刷新（崩溃窗口）时，磁盘文本等于本次渲染产物即视为最新 ----
+test('install treats on-disk text equal to the rendered text as up to date, not user-modified', () => {
+  const dir = tmpRepo();
+  const manifestRel = '.agents/install-manifest.json';
+  const r1 = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r1.status, 0, r1.stderr);
+  const staleManifest = read(dir, manifestRel);
+
+  // 模拟“文件已按 en 重写、manifest 落盘前中断”：磁盘是 en 文本，manifest 还是 zh 哈希。
+  const r2 = run(['install', '--agent', 'trae', '--lang', 'en', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r2.status, 0, r2.stderr);
+  fs.writeFileSync(path.join(dir, manifestRel), staleManifest, 'utf8');
+
+  const r3 = run(['install', '--agent', 'trae', '--lang', 'en', '--stack', 'node', '--json', '--target', '.'], dir);
+  assert.equal(r3.status, 0, r3.stderr);
+  const out = JSON.parse(r3.stdout);
+  // 修复前：AGENTS.md（磁盘已是最新文本、哈希滞后）被打成“已安装后被修改”永久冲突。
+  assert.equal(out.conflicts.includes('AGENTS.md'), false, `false conflict: ${out.conflicts.join(', ')}`);
+  const manifest = JSON.parse(read(dir, manifestRel));
+  assert.equal(manifest.files['AGENTS.md'], sha256Text(read(dir, 'AGENTS.md')), 'stale hash must be refreshed to the on-disk text');
+});
+
+// ---- 2026-11 审查回归：POSIX 上 .githooks 必须可执行（git 只执行带 x 位的 hook），doctor 能检出丢失 ----
+test('install makes .githooks executable on POSIX and doctor reports a lost execute bit', {
+  skip: process.platform === 'win32' ? 'POSIX-only permission semantics' : false,
+}, () => {
+  const dir = tmpRepo();
+  const r = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const hooks = ['pre-commit', 'commit-msg', 'post-commit', 'pre-merge-commit', 'pre-push'];
+  for (const hook of hooks) {
+    assert.equal(fs.statSync(path.join(dir, '.githooks', hook)).mode & 0o777, 0o755, `${hook} must be executable after install`);
+  }
+
+  // 内容未变的重装/升级同样要保住 x 位（apply 的未变分支不落盘）。
+  fs.chmodSync(path.join(dir, '.githooks', 'pre-commit'), 0o644);
+  const up = run(['upgrade', '--target', '.'], dir);
+  assert.equal(up.status, 0, up.stderr);
+  assert.equal(fs.statSync(path.join(dir, '.githooks', 'pre-commit')).mode & 0o777, 0o755);
+
+  // doctor 对丢失 x 位的 hook 报红。
+  fs.chmodSync(path.join(dir, '.githooks', 'pre-push'), 0o644);
+  const doc = run(['doctor', '--target', '.'], dir);
+  assert.notEqual(doc.status, 0);
+  assert.match(doc.stdout, /hook pre-push exec/);
+  assert.match(doc.stdout, /not executable|缺少可执行位/);
+});

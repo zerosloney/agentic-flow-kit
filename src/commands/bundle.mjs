@@ -1,24 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { TEMPLATES, LOCALES, RUNTIME_DIRS, RUNTIME_FILES } from '../install/plan.mjs';
-import { readKitVersion } from './install.mjs';
+import { readKitVersion } from '../install/version.mjs';
+import { canonical, sha256 } from '../install/notary.mjs';
 
 export const BUNDLE_SCHEMA = 'flow-kit-bundle/v1';
-
-function sha256(value) {
-  return crypto.createHash('sha256').update(value).digest('hex');
-}
-
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -278,7 +266,9 @@ export function verifyBundle(bundleHandle, t = null) {
     }
 
     const digest = sha256(canonical({ files: fileHashes }));
-    if (manifest.digest && manifest.digest !== digest) {
+    if (typeof manifest.digest !== 'string' || manifest.digest.length === 0) {
+      corruptions.push('missing bundle digest in bundle-manifest.json');
+    } else if (manifest.digest !== digest) {
       corruptions.push(`digest mismatch: expected ${manifest.digest}, computed ${digest}`);
     }
 
@@ -303,6 +293,10 @@ export function verifyBundle(bundleHandle, t = null) {
   for (const [rel, entry] of Object.entries(bundle.files || {})) {
     if (isUnsafeBundleRel(rel)) {
       corruptions.push(`${rel} (unsafe path)`);
+    }
+    if (!entry || typeof entry !== 'object' || typeof entry.content !== 'string') {
+      corruptions.push(`${rel} (invalid entry content)`);
+      continue;
     }
     let buf;
     if (entry.encoding === 'base64') {

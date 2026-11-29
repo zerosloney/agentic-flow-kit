@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ARCH_CONFIG_REL, evaluateArchitecture } from '../install/arch-guard.mjs';
 import { EVAL_LOG_REL, findSkillDatasets, DEFAULT_EVAL_MAX_AGE_DAYS } from '../skills/eval-harness.mjs';
 import { MCP_GATEWAY_CONFIG_REL, MCP_AUDIT_LOG_REL, queryMcpAudit } from '../install/mcp-gateway.mjs';
-import { SANDBOX_CONFIG_REL, detectContainerEngine } from '../install/sandbox.mjs';
+import { SANDBOX_CONFIG_REL, detectContainerEngine, loadSandboxConfig } from '../install/sandbox.mjs';
 import { resolvePublicKeyPath, readSignatureFile, verifySignature } from '../install/notary.mjs';
 import { buildAttestation } from '../install/attest.mjs';
 import { listHandoffFiles, verifyHandoffEnvelope } from '../install/handoff.mjs';
@@ -69,6 +69,24 @@ const PROBE_DEFS = {
       try {
         const res = evaluateArchitecture(target);
         if (res.ok) {
+          // 未解析导入不阻断，但必须在 doctor 可见（旧 checkArchHealth 的 warn 面）。
+          const unresolved = res.unresolvedImports?.length || 0;
+          if (unresolved > 0) {
+            const detail = t('doctor.archUnresolved', {
+              count: unresolved,
+              targets: res.unresolvedImports
+                .slice(0, 3)
+                .map((u) => `${u.fromFile} -> ${u.specifier}`)
+                .join(', '),
+            });
+            return {
+              status: 'warned',
+              // 旧 gate 对 ok:true + warn:true 的 arch 记 passed，strict 也不升级（advisory）。
+              advisory: true,
+              reason: detail,
+              doctorChecks: [{ ok: true, name: 'architecture guard', detail, warn: true }],
+            };
+          }
           const detail = t('doctor.archOk', { files: res.totalFiles });
           return {
             status: 'passed',
@@ -347,6 +365,22 @@ const PROBE_DEFS = {
         };
       }
 
+      // D30：代理可改写项目内配置；降级（self-disable / 降低命令类别）必须报告为失败。
+      const { integrity } = loadSandboxConfig(target);
+      if (!integrity.ok) {
+        const detail = t('doctor.sandboxConfigIntegrity', {
+          file: SANDBOX_CONFIG_REL,
+          detail: integrity.violations.map((v) => v.detail).join('; '),
+        });
+        const fix = t('doctor.sandboxConfigIntegrityFix', { file: SANDBOX_CONFIG_REL });
+        return {
+          status: 'failed',
+          reason: detail,
+          hint: fix,
+          doctorChecks: [{ ok: false, name: 'sandbox isolation', detail, fix }],
+        };
+      }
+
       const engine = detectContainerEngine(cfg.engine || 'auto');
       const mode = cfg.mode || 'auto';
       const network = cfg.network || 'bridge';
@@ -399,15 +433,12 @@ const PROBE_DEFS = {
         };
       }
 
-      const detail = t('doctor.sandboxOk', {
-        engine: engine.available ? `${engine.engine} (${engine.version || 'detected'})` : 'disabled',
-        mode,
-        network,
-      });
+      // 未知 mode fail-closed：schema 只允许 auto/strict/always/disabled，disabled 已由完整性检查拒绝。
+      const detail = t('doctor.sandboxConfigInvalid') || 'Invalid sandbox.json configuration';
       return {
-        status: 'passed',
+        status: 'failed',
         reason: detail,
-        doctorChecks: [{ ok: true, name: 'sandbox isolation', detail }],
+        doctorChecks: [{ ok: false, name: 'sandbox isolation', detail }],
       };
     },
   },

@@ -217,17 +217,19 @@ test('gate contracts: canonical .agents/config/policy.json, doraTier, arch detai
     () => gateCommand({ args: parseArgs(['gate', 'check', '--target', dir, '--max-cfr', 'not-a-number']), t }),
     (err) => err.code === 'BAD_GATE_USAGE',
   );
-  await assert.rejects(
-    () => gateCommand({ args: parseArgs(['gate', 'check', '--target', dir, '--max-cfr']), t }),
-    (err) => err.code === 'BAD_GATE_USAGE',
+  // 裸 --max-cfr 由解析层先拒（MISSING_ARG，VALUE_FLAGS 契约，同步抛错），非数值才到 gateCommand 的 BAD_GATE_USAGE。
+  assert.throws(
+    () => parseArgs(['gate', 'check', '--target', dir, '--max-cfr']),
+    (err) => err.code === 'MISSING_ARG',
   );
   await assert.rejects(
     () => gateCommand({ args: parseArgs(['gate', 'check', '--target', dir, '--rules', '']), t }),
     (err) => err.code === 'BAD_GATE_USAGE',
   );
-  await assert.rejects(
-    () => gateCommand({ args: parseArgs(['gate', 'check', '--target', dir, '--rules']), t }),
-    (err) => err.code === 'BAD_GATE_USAGE',
+  // 裸 --rules 同样由解析层先拒（MISSING_ARG），空串值才到 gateCommand 的 BAD_GATE_USAGE。
+  assert.throws(
+    () => parseArgs(['gate', 'check', '--target', dir, '--rules']),
+    (err) => err.code === 'MISSING_ARG',
   );
   assert.throws(
     () => runGateChecks({ target: dir, thresholds: { maxCfr: Number.NaN }, t }),

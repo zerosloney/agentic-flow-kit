@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { t } from './lang.mjs';
 
 // ---------------------------------------------------------------------
 // 1. 常量与错误状态定义
@@ -25,6 +26,7 @@ export const DRIVER_STATUS = {
   SUCCESS: 'success',
   FAILED: 'failed',
   EXCEEDED_STEP_BUDGET: 'exceeded_step_budget',
+  EXCEEDED_TOKEN_BUDGET: 'exceeded_token_budget',
   TIMEOUT: 'timeout',
   CIRCUIT_BREAKER_TRIGGERED: 'circuit_breaker_triggered',
   STALL_DETECTED: 'stall_detected',
@@ -36,6 +38,7 @@ export const DEFAULT_BUDGET_CONFIG = {
   maxWallClockMs: 60000,
   maxConsecutiveFailures: 3,
   stallWindowSize: 3,
+  maxTokens: 0,
 };
 
 function cleanSubprocessEnv(extra = {}) {
@@ -96,6 +99,7 @@ export function createDriverAdapter(options = {}) {
           stdout,
           stderr,
           durationMs,
+          tokens: Number(mockRes.tokens) || Number(mockRes.totalTokens) || 0,
           parsedEvents: parseDriverEvents(stdout, stderr),
         };
       }
@@ -116,12 +120,18 @@ export function createDriverAdapter(options = {}) {
         const durationMs = Date.now() - startTime;
         const stdout = res.stdout || '';
         const stderr = res.stderr || '';
+        let tokens = 0;
+        const tokenMatch = stdout.match(/\[tokens?:(\d+)\]/i);
+        if (tokenMatch) {
+          tokens = parseInt(tokenMatch[1], 10);
+        }
 
         return {
           status: res.status ?? (res.error ? 1 : 0),
           stdout,
           stderr,
           durationMs,
+          tokens,
           error: res.error,
           parsedEvents: parseDriverEvents(stdout, stderr),
         };
@@ -179,8 +189,10 @@ export class StepBudgetGuard {
     this.maxSteps = Number(config.maxSteps) || DEFAULT_BUDGET_CONFIG.maxSteps;
     this.maxWallClockMs = Number(config.maxWallClockMs) || DEFAULT_BUDGET_CONFIG.maxWallClockMs;
     this.maxConsecutiveFailures = Number(config.maxConsecutiveFailures) || DEFAULT_BUDGET_CONFIG.maxConsecutiveFailures;
+    this.maxTokens = Number(config.maxTokens) > 0 ? Number(config.maxTokens) : 0;
 
     this.stepsExecuted = 0;
+    this.tokensConsumed = 0;
     this.consecutiveFailures = 0;
     this.startTime = Date.now();
     this.history = [];
@@ -193,6 +205,8 @@ export class StepBudgetGuard {
    */
   recordStep(stepRecord = {}) {
     this.stepsExecuted += 1;
+    const stepTokens = Number(stepRecord.tokens) || Number(stepRecord.totalTokens) || 0;
+    this.tokensConsumed += stepTokens;
     const now = Date.now();
     const elapsedMs = now - this.startTime;
 
@@ -207,6 +221,8 @@ export class StepBudgetGuard {
       step: this.stepsExecuted,
       isSuccess,
       elapsedMs,
+      tokens: stepTokens,
+      totalTokens: this.tokensConsumed,
       ...stepRecord,
     });
 
@@ -234,6 +250,15 @@ export class StepBudgetGuard {
         halted: true,
         status: DRIVER_STATUS.CIRCUIT_BREAKER_TRIGGERED,
         reason: `触发连续失败熔断（连续 ${this.consecutiveFailures} 步失败，上限 ${this.maxConsecutiveFailures}）`,
+      };
+    }
+
+    // 4. Token 硬预算限制熔断
+    if (this.maxTokens > 0 && this.tokensConsumed > this.maxTokens) {
+      return {
+        halted: true,
+        status: DRIVER_STATUS.EXCEEDED_TOKEN_BUDGET,
+        reason: `超过最大 Token 预算限制（当前已消耗 ${this.tokensConsumed} tokens，上限 ${this.maxTokens} tokens）`,
       };
     }
 
@@ -520,6 +545,7 @@ export function runShadowExecution(options = {}) {
         status: execResult.status,
         durationMs: execResult.durationMs,
         events: execResult.parsedEvents,
+        tokens: execResult.tokens || execResult.totalTokens || 0,
       });
 
       stepHistory.push({
@@ -528,6 +554,7 @@ export function runShadowExecution(options = {}) {
         durationMs: execResult.durationMs,
         status: execResult.status,
         events: execResult.parsedEvents,
+        tokens: execResult.tokens || execResult.totalTokens || 0,
       });
 
       if (budgetCheck.halted) {
@@ -549,15 +576,16 @@ export function runShadowExecution(options = {}) {
     const report = {
       success: finalStatus === DRIVER_STATUS.SUCCESS,
       status: finalStatus,
-      task: options.task || null,
       haltReason: haltReason || (finalStatus === DRIVER_STATUS.SUCCESS ? '阶段闭环执行成功' : '试跑终止'),
       stagesCompleted: stages.slice(0, currentStageIndex),
       remainingStages: stages.slice(currentStageIndex),
       totalSteps: budget.stepsExecuted,
+      totalTokens: budget.tokensConsumed,
       totalDurationMs,
       fileChanges: fileDiff,
       stepHistory,
       shadowDir: options.dryRun ? null : shadowDir,
+      task: options.task || null,
     };
 
     return report;
@@ -632,6 +660,7 @@ export function parseArgs(args = []) {
     task: '',
     maxSteps: 10,
     maxWallClockMs: 60000,
+    maxTokens: 0,
     dryRun: true,
     stages: ['plan', 'implement', 'verify'],
     root: '',
@@ -657,6 +686,8 @@ export function parseArgs(args = []) {
     if (stepsHit) { result.maxSteps = Number(stepsHit[0]) || 10; i = stepsHit[1]; continue; }
     const timeoutHit = readVal(i, '--timeout-ms') || readVal(i, '--timeout');
     if (timeoutHit) { result.maxWallClockMs = Number(timeoutHit[0]) || 60000; i = timeoutHit[1]; continue; }
+    const tokensHit = readVal(i, '--max-tokens');
+    if (tokensHit) { result.maxTokens = Number(tokensHit[0]) || 0; i = tokensHit[1]; continue; }
     const stagesHit = readVal(i, '--stages');
     if (stagesHit) {
       result.stages = String(stagesHit[0]).split(',').map((s) => s.trim()).filter(Boolean);
@@ -667,8 +698,7 @@ export function parseArgs(args = []) {
     if (rootHit) { [result.root, i] = rootHit; continue; }
     if (arg === '--keep') {
       result.dryRun = false;
-    }
-    if (arg === '--json') {
+    } else if (arg === '--json') {
       result.json = true;
     }
   }
@@ -681,20 +711,42 @@ export function main() {
   const root = path.resolve(args.root || process.env.FLOW_KIT_PROJECT_ROOT || process.cwd());
 
   if (args.command === 'help') {
-    console.log('用法: node headless-driver.mjs <command> [options]');
-    console.log('');
-    console.log('命令:');
-    console.log('  shadow    启动隔离影子试跑并全景复盘');
-    console.log('  clean     清理残留影子工作区目录');
-    console.log('  status    查看当前残留或活跃影子沙箱状态');
-    console.log('');
-    console.log('选项:');
-    console.log('  --task <desc>       指定试跑目标任务描述');
-    console.log('  --max-steps <n>     最大步数预算（默认 10）');
-    console.log('  --timeout-ms <ms>   总超时时间（默认 60000ms）');
-    console.log('  --stages <s1,s2>    指定执行阶段序列');
-    console.log('  --keep              保留影子工作区（默认自动清理）');
-    console.log('  --json              输出 JSON 格式');
+    console.log(t(
+      [
+        '用法: node headless-driver.mjs <command> [options]',
+        '',
+        '命令:',
+        '  shadow    启动隔离影子试跑并全景复盘',
+        '  clean     清理残留影子工作区目录（24 小时内活跃目录自动跳过）',
+        '  status    查看当前残留或活跃影子沙箱状态',
+        '',
+        '选项:',
+        '  --task <desc>       指定试跑目标任务描述',
+        '  --max-steps <n>     最大步数预算（默认 10）',
+        '  --timeout-ms <ms>   总超时时间（默认 60000ms）',
+        '  --max-tokens <n>    最大 Token 消耗预算（默认 0 不限制）',
+        '  --stages <s1,s2>    指定执行阶段序列',
+        '  --keep              保留影子工作区（默认自动清理）',
+        '  --json              输出 JSON 格式',
+      ].join('\n'),
+      [
+        'Usage: node headless-driver.mjs <command> [options]',
+        '',
+        'Commands:',
+        '  shadow    Run an isolated shadow trial and print the report',
+        '  clean     Remove leftover shadow workspaces (active ones within 24h are skipped)',
+        '  status    Show leftover or active shadow workspaces',
+        '',
+        'Options:',
+        '  --task <desc>       Task description for the shadow trial',
+        '  --max-steps <n>     Step budget (default 10)',
+        '  --timeout-ms <ms>   Wall-clock budget in milliseconds (default 60000)',
+        '  --max-tokens <n>    Token budget (default 0, unlimited)',
+        '  --stages <s1,s2>    Stage sequence to execute',
+        '  --keep              Keep the shadow workspace (cleaned up by default)',
+        '  --json              Output JSON',
+      ].join('\n'),
+    ));
     process.exit(0);
   }
 
@@ -718,8 +770,12 @@ export function main() {
       budgetConfig: {
         maxSteps: args.maxSteps,
         maxWallClockMs: args.maxWallClockMs,
+        maxTokens: args.maxTokens,
       },
       dryRun: args.dryRun,
+      // --keep 把 dryRun 设为 false。默认 autoCleanup 不是 false，finally 仍会删目录。
+      autoCleanup: args.dryRun,
+      task: args.task,
     });
     console.log(JSON.stringify(report, null, 2));
     process.exit(report.success ? 0 : 1);

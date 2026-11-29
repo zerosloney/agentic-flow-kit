@@ -11,7 +11,8 @@
 // 存储：.agents/cache/pipeline-runs/<runId>.json（gitignored 缓存态，非权威——workflow/ 文档 + confirmations.jsonl 是唯一真相源）。
 // 注入（测试钩子）：PIPELINE_RUN_ROOT（仓库根，默认 cwd）/
 //       PIPELINE_RUN_BIN（门脚本目录，默认 <root>/.agents/scripts）/ PIPELINE_RUN_GIT_BIN（git 命令前缀，空格分隔，默认 "git"）/
-//       PIPELINE_RUN_TODAY（文档日期锚定，默认当天——测试固定日期消除时钟依赖，2026-10-03 实证：测试硬编码日期跨日即红）。
+//       PIPELINE_RUN_TODAY（文档日期锚定，默认当天——测试固定日期消除时钟依赖，2026-10-03 实证：测试硬编码日期跨日即红）/
+//       PIPELINE_RUN_TIMEOUT_MS（门子进程超时毫秒，默认 600000 = 10 分钟；超时即杀并以失败记 gate 事件）。
 //       npm 不直接调用——测试门统一走 verify.mjs。
 // 用法：
 //   flow-kit run pipeline-run.mjs start "<需求原文>" [--hint "kind=require level=L1 module=wiki"] [--step]
@@ -76,8 +77,20 @@ import {
   computeTestImpact,
 } from './dynamic-test-impact.mjs';
 import { commitmentFingerprint, readLedger } from './stage-gates.mjs';
+import {
+  loadPipelineConfig,
+  loadDispatchConfig,
+  loadModelRolesConfig,
+  estimateContextUnits,
+  pruneWorkOrderContext,
+} from './pipeline-config.mjs';
 
 export {
+  loadPipelineConfig,
+  loadDispatchConfig,
+  loadModelRolesConfig,
+  estimateContextUnits,
+  pruneWorkOrderContext,
   resolveReviewEndorsement,
   loadAllEndorsements,
   parsePlanSymbolRules,
@@ -97,6 +110,8 @@ const GIT_NEVER_FLAGS = ['--no-verify', '-n']; // 不变量：任何 git 调用�
 
 function fail(msg, code = 1) { console.error('❌ ' + msg); process.exit(code); }
 const nowIso = () => new Date().toISOString();
+const GATE_TIMEOUT_MS = 10 * 60 * 1000; // 门子进程默认超时：挂死门不得永久阻塞 next
+const gateTimeout = (ctx) => (Number(ctx?.timeoutMs) > 0 ? Number(ctx.timeoutMs) : GATE_TIMEOUT_MS);
 const today = () => process.env.PIPELINE_RUN_TODAY || nowIso().slice(0, 10);
 // pipeline 任务目录（2026-11-16，仅自动化路径）：产物收进 workflow/tasks/<date>-<topic>/，
 // 与手动路径（intents/plans/specs）隔离——手动扫描器不扫 tasks/，两类文档互不干扰。
@@ -115,6 +130,7 @@ function ctxEnv(overrideRoot) {
     bin,
     gitPrefix,
     runsDir: path.join(root, '.agents', 'cache', 'pipeline-runs'),
+    timeoutMs: gateTimeout({ timeoutMs: Number(process.env.PIPELINE_RUN_TIMEOUT_MS) }),
     prescriptionsFile: path.join(root, '.agents', 'notes', 'prescriptions.json'),
     pipeline: loadPipelineConfig(root),
     dispatch: loadDispatchConfig(root),
@@ -122,40 +138,7 @@ function ctxEnv(overrideRoot) {
   };
 }
 
-// 阶段产物契约（R3-5）：可选配置，缺失/非法时退回空对象（不改变旧行为）。
-function loadPipelineConfig(root) {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'pipeline.json'), 'utf8'));
-    return cfg && typeof cfg === 'object' ? cfg : {};
-  } catch { return {}; }
-}
-
-// 派发与预算配置（可选，缺失/非法时退回空对象）
-function loadDispatchConfig(root) {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'dispatch.json'), 'utf8'));
-    return cfg && typeof cfg === 'object' ? cfg : {};
-  } catch { return {}; }
-}
-
-// 模型角色映射配置（可选，优先 .agents/config/model-roles.local.json，回退 model-roles.json）
-export function loadModelRolesConfig(root) {
-  try {
-    const localFile = path.join(root, '.agents', 'config', 'model-roles.local.json');
-    if (fs.existsSync(localFile)) {
-      const cfg = JSON.parse(fs.readFileSync(localFile, 'utf8'));
-      if (cfg && typeof cfg === 'object') return cfg;
-    }
-  } catch {}
-  try {
-    const defaultFile = path.join(root, '.agents', 'config', 'model-roles.json');
-    if (fs.existsSync(defaultFile)) {
-      const cfg = JSON.parse(fs.readFileSync(defaultFile, 'utf8'));
-      if (cfg && typeof cfg === 'object') return cfg;
-    }
-  } catch {}
-  return {};
-}
+// 配置加载已迁移至 pipeline-config.mjs（文件损坏 fail-closed 报错）
 
 // 模型角色与执行代理绑定解析（Wave 1 调度机制）
 export function resolveWorkOrderRole(ctx, order, run) {
@@ -262,7 +245,7 @@ function saveRun(ctx, run) {
   fs.mkdirSync(ctx.runsDir, { recursive: true });
   run.updatedAt = nowIso();
   const f = runFileOf(ctx, run.runId);
-  const tmp = f + '.tmp';
+  const tmp = `${f}.${process.pid}.tmp`; // 进程唯一：并发写同一 run 文件时不得共用临时名
   fs.writeFileSync(tmp, JSON.stringify(run, null, 2) + '\n');
   fs.renameSync(tmp, f);
 }
@@ -345,11 +328,23 @@ function runNode(ctx, run, script, args) {
   beginGate(ctx, run);
   // PIPELINE_RUN_ID 注入（verify-evidence 复核 P2-1）：verify.mjs 绿行据此绑定 runId
   //（对质链与 run 事件流同源，docsCommit 格式已含同一 runId）
-  const p = spawnSync(process.execPath, [scriptPath, ...args], { cwd: ctx.root, encoding: 'utf8', windowsHide: true, env: { ...process.env, PIPELINE_RUN_ID: run.runId } });
+  const p = spawnSync(process.execPath, [scriptPath, ...args], { cwd: ctx.root, encoding: 'utf8', windowsHide: true, timeout: gateTimeout(ctx), env: { ...process.env, PIPELINE_RUN_ID: run.runId } });
   const ms = Date.now() - t0;
-  const exit = p.status ?? 1;
-  endGate(ctx, run, { type: 'gate', cmd, exit, ms });
-  return { exit, stdout: p.stdout || '', stderr: p.stderr || '' };
+  const timedOut = p.error?.code === 'ETIMEDOUT';
+  const exit = timedOut ? 1 : (p.status ?? 1);
+  endGate(ctx, run, { type: 'gate', cmd, exit, ms, ...(timedOut ? { timeout: true } : {}) });
+  const note = timedOut ? `⏱ 子进程超时（>${gateTimeout(ctx)}ms），已终止：${cmd}\n` : '';
+  return { exit, stdout: p.stdout || '', stderr: `${note}${p.stderr || ''}` };
+}
+
+// 超时杀进程树：Windows 下 child.kill 只终止直接子进程，门脚本再派生的孙进程会成孤儿。
+function killChildTree(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32' && child.pid) {
+    const r = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    if (!r.error && r.status === 0) return;
+  }
+  try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
 }
 
 // 并行门分支（R3-5）：spawn 并发，全部结束后聚合；事件带 parallel 组号。
@@ -363,13 +358,21 @@ function runNodeAsync(ctx, run, script, args, group) {
     });
     let stdout = '';
     let stderr = '';
+    let timedOut = false;
+    const timeoutMs = gateTimeout(ctx);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killChildTree(child);
+    }, timeoutMs);
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
     child.on('close', (code) => {
-      const exit = code ?? 1;
-      emit(run, { type: 'gate', cmd, exit, ms: Date.now() - t0, ...(group ? { parallel: group } : {}) });
+      clearTimeout(timer);
+      const exit = timedOut ? 1 : (code ?? 1);
+      emit(run, { type: 'gate', cmd, exit, ms: Date.now() - t0, ...(timedOut ? { timeout: true } : {}), ...(group ? { parallel: group } : {}) });
       saveRun(ctx, run); // inFlight 由 runGateGroup 在所有分支结束后清除
-      resolve({ exit, stdout, stderr, script });
+      const note = timedOut ? `⏱ 子进程超时（>${timeoutMs}ms），已终止：${cmd}\n` : '';
+      resolve({ exit, stdout, stderr: `${note}${stderr}`, script });
     });
   });
 }
@@ -405,15 +408,17 @@ function runGit(ctx, run, args, { optional = false } = {}) {
   if (args.some((a) => GIT_NEVER_FLAGS.includes(a))) fail('不变量破坏：git 调用携带禁用旗标', 1);
   const cmd = `git ${args.join(' ')}`;
   const t0 = Date.now();
-  const p = spawnSync(ctx.gitPrefix[0], [...ctx.gitPrefix.slice(1), ...args], { cwd: ctx.root, encoding: 'utf8', windowsHide: true });
+  const p = spawnSync(ctx.gitPrefix[0], [...ctx.gitPrefix.slice(1), ...args], { cwd: ctx.root, encoding: 'utf8', windowsHide: true, timeout: gateTimeout(ctx) });
   const ms = Date.now() - t0;
-  const exit = p.status ?? 1;
+  const timedOut = p.error?.code === 'ETIMEDOUT';
+  const exit = timedOut ? 1 : (p.status ?? 1);
   // optional：探测类调用（如空仓库的 git log）失败不记 gate 事件，避免污染门失败计数。
   if (!optional || exit === 0) {
-    emit(run, { type: 'gate', cmd, exit, ms });
+    emit(run, { type: 'gate', cmd, exit, ms, ...(timedOut ? { timeout: true } : {}) });
     saveRun(ctx, run); // 事件落盘：断点续跑时 git 侧已发生的事实不丢
   }
-  return { exit, stdout: p.stdout || '', stderr: p.stderr || '' };
+  const note = timedOut ? `⏱ 子进程超时（>${gateTimeout(ctx)}ms），已终止：${cmd}\n` : '';
+  return { exit, stdout: p.stdout || '', stderr: `${note}${p.stderr || ''}` };
 }
 
 // ── 文档读取/校验 ──────────────────────────────────────────────────────
@@ -507,7 +512,7 @@ export function closeoutComplete(text) {
   const lines = body.split(/\r?\n/);
   const open = lines.filter((l) => /^\s*-\s\[\s\]\s/.test(l));
   // 复核 P2-6：证据冒号后须直接跟内容（非空白、非收括号）——「（证据：）」空值不算过
-  const checkedNoEv = lines.filter((l) => /^\s*-\s\[x\]\s/.test(l) && !/证据[:：][^）\s]/.test(l));
+  const checkedNoEv = lines.filter((l) => /^\s*-\s\[[xX]\]\s/.test(l) && !/证据[:：][^）\s]/.test(l));
   const problems = [];
   if (open.length) problems.push(`未勾验收 ${open.length} 条`);
   if (checkedNoEv.length) problems.push(`已勾缺证据 ${checkedNoEv.length} 条`);
@@ -519,101 +524,7 @@ function summarizeDoc(text) {
   return body.slice(0, 3).join(' / ').slice(0, 200);
 }
 
-// ── 工单上下文精简与 Token 预算（Option 2） ─────────────────────────────
-export function pruneWorkOrderContext(context, budgetChars = 1200) {
-  if (!context || typeof context !== 'object') {
-    return { budget: { originalChars: 0, prunedChars: 0, budgetChars, pruned: false, savingsPercent: 0 } };
-  }
-  const originalChars = JSON.stringify(context).length;
-  if (originalChars <= budgetChars) {
-    return {
-      ...context,
-      budget: { originalChars, prunedChars: originalChars, budgetChars, pruned: false, savingsPercent: 0 },
-    };
-  }
-
-  const prunedContext = { ...context };
-
-  // 1. 去重并保留前 4 条关联文档
-  if (Array.isArray(prunedContext.relatedDocs)) {
-    prunedContext.relatedDocs = [...new Set(prunedContext.relatedDocs)].slice(0, 4);
-  }
-
-  // 2. 智能裁剪 kbHits：至多保留前 3 条，单条超 120 字符截断
-  if (Array.isArray(prunedContext.kbHits)) {
-    prunedContext.kbHits = prunedContext.kbHits.slice(0, 3).map((h) => {
-      const s = String(h || '');
-      return s.length > 120 ? s.slice(0, 117) + '...' : s;
-    });
-  }
-
-  // 3. 智能折叠 stderrTail：首 3 行错误 + 尾 5 行退出，中间行折叠，总长不超过 400 字符
-  if (typeof prunedContext.stderrTail === 'string' && prunedContext.stderrTail) {
-    const lines = prunedContext.stderrTail.split(/\r?\n/).filter(Boolean);
-    if (lines.length > 8) {
-      const head = lines.slice(0, 3);
-      const tail = lines.slice(-5);
-      const skipped = lines.length - 8;
-      prunedContext.stderrTail = [...head, `... [跳过 ${skipped} 行堆栈/输出] ...`, ...tail].join('\n');
-    }
-    if (prunedContext.stderrTail.length > 400) {
-      prunedContext.stderrTail = prunedContext.stderrTail.slice(0, 397) + '...';
-    }
-  }
-
-  // 4. 智能裁剪交接单（Handoff Sheet）
-  if (prunedContext.handoff && typeof prunedContext.handoff === 'object') {
-    const h = { ...prunedContext.handoff };
-    if (Array.isArray(h.touchSetAllowed) && h.touchSetAllowed.length > 10) {
-      h.touchSetAllowed = h.touchSetAllowed.slice(0, 10);
-    }
-    if (Array.isArray(h.touchSetForbidden) && h.touchSetForbidden.length > 10) {
-      h.touchSetForbidden = h.touchSetForbidden.slice(0, 10);
-    }
-    if (typeof h.notes === 'string' && h.notes.length > 200) {
-      h.notes = h.notes.slice(0, 197) + '...';
-    }
-    prunedContext.handoff = h;
-  }
-
-  // 5. 智能裁剪角色上下文切片（Slices）
-  if (prunedContext.slices && typeof prunedContext.slices === 'object') {
-    const sl = { ...prunedContext.slices };
-    if (typeof sl.planSlice === 'string' && sl.planSlice.length > 400) {
-      sl.planSlice = sl.planSlice.slice(0, 397) + '...';
-    }
-    if (typeof sl.acceptanceCriteria === 'string' && sl.acceptanceCriteria.length > 400) {
-      sl.acceptanceCriteria = sl.acceptanceCriteria.slice(0, 397) + '...';
-    }
-    if (typeof sl.changePlan === 'string' && sl.changePlan.length > 400) {
-      sl.changePlan = sl.changePlan.slice(0, 397) + '...';
-    }
-    if (Array.isArray(sl.allowedFiles) && sl.allowedFiles.length > 10) {
-      sl.allowedFiles = sl.allowedFiles.slice(0, 10);
-    }
-    if (Array.isArray(sl.prescriptions)) {
-      sl.prescriptions = sl.prescriptions.slice(0, 5).map((p) => {
-        const s = String(p || '');
-        return s.length > 120 ? s.slice(0, 117) + '...' : s;
-      });
-    }
-    prunedContext.slices = sl;
-  }
-
-  const prunedChars = JSON.stringify(prunedContext).length;
-  const pruned = prunedChars < originalChars;
-  const savingsPercent = originalChars > 0 ? Math.max(0, Math.round(((originalChars - prunedChars) / originalChars) * 100)) : 0;
-
-  prunedContext.budget = {
-    originalChars,
-    prunedChars,
-    budgetChars,
-    pruned,
-    savingsPercent,
-  };
-
-  return prunedContext;
-}
+// 工单上下文精简与预算校准已迁移至 pipeline-config.mjs
 
 // ── 动态上下文装配器（Context Assembler） ─────────────────────────────
 export function extractDocSection(content, sectionHeading) {
@@ -721,7 +632,7 @@ export function assembleWorkOrderContext(ctx, run, order) {
   // 注入动态测试影响建议 (Dynamic Test Impact Slices)
   if (targetFiles.length > 0) {
     try {
-      const impactDecision = selectDynamicTestImpact(ROOT, targetFiles, { fallbackOnUntested: false });
+      const impactDecision = selectDynamicTestImpact(ctx.root, targetFiles, { fallbackOnUntested: false });
       if (impactDecision && impactDecision.impactedTests?.length > 0) {
         slices.dynamicTestImpact = {
           mode: impactDecision.mode,

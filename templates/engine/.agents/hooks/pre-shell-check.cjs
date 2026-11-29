@@ -157,27 +157,196 @@ function isForcePush(cmd) {
   });
 }
 
+// hasExpansion：命令是否含 shell 展开/转义（$ / 反引号）。commit 消息惯用法 `$(cat <<'EOF'…)`
+// 的替换体是纯文本 heredoc、不可执行，按既有口径豁免；其余 $/反引号一律视为展开痕迹。
+function hasExpansion(cmd) {
+  return /[$`]/.test(cmd.replace(/\$\(cat\s+<</g, '<<').replace(/["']/g, ''));
+}
+
+// expansionWords / expansionHits：deny/ask 面的展开门（E9-H1）。字面门只吃文本，
+// `git reset --$(echo hard)` 与 `git$IFS reset --hard` 均不含红线字样。这里按 shell 词法
+// 取每个词的**字面骨架**（展开段剥掉，dyn 标记该词含展开）：
+//   - 引号只去壳，引号内空格不断词（`echo "git reset --hard"` 不误判）；
+//   - $(…)/${…}/$VAR 整段剥出骨架；
+//   - 反引号有配对按命令替换剥出骨架，无配对按 PowerShell 转义前缀只丢反引号本身（头注宿主通道）。
+// 规则模式与词块逐 token 对齐：含展开的词可以补全当前 token（`--$(echo hard)` 的骨架 `--`
+// 命中 `--hard`），也可以整体展开为空（`git $IFS reset`）。展开命中一律 deny（fail-closed，
+// 内联展开值后重试即过；与 commit/merge/push 展开门同一裁定）。
+function skipExpansion(cmd, i) {
+  if (cmd[i] === '$' && cmd[i + 1] === '(') {
+    let depth = 1;
+    let j = i + 1;
+    for (j = i + 2; j < cmd.length; j += 1) {
+      if (cmd[j] === '(') depth += 1;
+      else if (cmd[j] === ')' && --depth === 0) break;
+    }
+    return j; // 未闭合吞到行尾（残缺命令，剩余文本不进骨架）
+  }
+  if (cmd[i] === '$' && cmd[i + 1] === '{') {
+    const end = cmd.indexOf('}', i + 2);
+    return end === -1 ? cmd.length - 1 : end;
+  }
+  if (cmd[i] === '`') {
+    const end = cmd.indexOf('`', i + 1);
+    return end === -1 ? i : end; // 无配对 = PowerShell 转义前缀
+  }
+  const m = /^[A-Za-z_][A-Za-z0-9_]*|^[0-9@*#?$!-]/.exec(cmd.slice(i + 1));
+  return m ? i + m[0].length : i;
+}
+
+function expansionWords(cmd) {
+  const words = [];
+  let lit = '';
+  let dyn = false;
+  let quote = '';
+  const flush = () => {
+    if (lit || dyn) words.push({ lit, dyn });
+    lit = '';
+    dyn = false;
+  };
+  for (let i = 0; i < cmd.length; i += 1) {
+    const ch = cmd[i];
+    const inQuote = quote !== '';
+    if (inQuote) {
+      if (ch === quote) { quote = ''; continue; }
+      if (ch !== '$' && ch !== '`') { lit += ch; continue; }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    // ${IFS}/$IFS（大小写不敏感）是 bash 的词分隔符：按空白处理——flush 当前词，不并入骨架。
+    // 该处词边界由展开决定，故紧随其后的词记 dyn：expansionHits 只对含 dyn 词的骨架判命中，
+    // 若两侧全成字面词，`git${IFS}reset${IFS}--hard` 会退化成无展开痕迹的骨架而漏过（fail-closed）。
+    if (!inQuote && ch === '$') {
+      const ifs = /^(?:\$\{IFS\}|\$IFS(?![\w]))/i.exec(cmd.slice(i));
+      if (ifs) {
+        flush();
+        dyn = true;
+        i += ifs[0].length - 1;
+        continue;
+      }
+    }
+    if (ch === '$' || ch === '`') {
+      dyn = true;
+      i = skipExpansion(cmd, i);
+      continue;
+    }
+    if (!inQuote && (/\s/.test(ch) || ch === ';' || ch === '|' || ch === '&')) { flush(); continue; }
+    lit += ch;
+  }
+  flush();
+  return words;
+}
+
+function expansionHits(pat, words) {
+  const tokens = pat.split(/\s+/).filter((t) => t && !/^\*+$/.test(t)).map((t) => t.replace(/^\*+|\*+$/g, ''));
+  // 旗标级条目（`--no-verify` / `* --no-verify*`）在展开面由 isNoVerify 扁平域执法；
+  // 只靠一个纯展开词就能「凭空」命中旗标会把 `echo $HOME` 一类普通命令全判死，故不在此对齐。
+  if (!tokens.length || tokens.some((t) => !t) || tokens[0].startsWith('-')) return false;
+  const walk = (wi, pi, dynHit) => {
+    if (pi === tokens.length) return dynHit;
+    if (wi === words.length) return false;
+    const w = words[wi];
+    if (!w.dyn) return w.lit === tokens[pi] && walk(wi + 1, pi + 1, dynHit);
+    if (!w.lit && walk(wi + 1, pi, true)) return true;
+    return tokens[pi].startsWith(w.lit) && walk(wi + 1, pi + 1, true);
+  };
+  // 起点必须锚在字面骨架上（模式首 token 的前缀）：纯展开词不得凭空开启匹配，
+  // 否则 `cp $SRC $DST` 一类普通命令会被 `dotnet ef` 两 token 全吞。
+  for (let j = 0; j < words.length; j += 1) {
+    const head = words[j];
+    if (head.lit && tokens[0].startsWith(head.lit) && walk(j, 0, false)) return true;
+  }
+  return false;
+}
+
 // gateMatch：比裸 includes 收紧三处（2026-09-24；p2-batch2 补 ③）——
 //   ① token 边界：'git checkout' 不再误吃 'git commit-msg'
 //   ② 剥离 git 全局参 -c <k=v> 与 -m <msg> 后以剥后文本为准——堵 'git -c x=y reset --hard' 绕过
 //   ③ 消息字样误触（p2-batch2）：带引号多词消息（-m "修 git push --force 误拦"）单 token 剥不净——
 //     剥离逻辑收敛到 stripMessages 单源（引号感知）
 function gateMatch(cmd, pat) {
-  const re = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])');
+  // 2026-11-27：改大小写不敏感（SQL/命令名单词大小写拼法一致放行会漏拦，如 DROP DATABASE）。
+  // fail-closed 取向：POSIX 上大写命令本就多半执行不了，多拦零代价；命中按清单原文报理由。
+  const re = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])', 'i');
   const norm = stripMessages(cmd);
   return norm !== cmd ? re.test(norm) : re.test(cmd);
 }
 
-if (isForcePush(command)) {
+// dequotedMatch：去引号骨架视图（D7 复核 2）。shell 里 `git "reset" --hard` 与 `g''it reset --hard`
+// 都是 `git reset --hard` 这个 argv，引号不参与命令语义；空引号对在骨架里自然消失。
+// 提交消息先按 stripMessages 剥除（与 gateMatch 同源），保住「prose 里的红线字样不拦」的既有口径。
+// fail-closed 边界：`echo "git reset --hard"` 这类纯引号内字样同样按红线判（与既有展开门同一取舍，
+// 改写/内联即过）——不区分「引号里是执行还是散文」，静态文本无法区分。
+function dequotedMatch(cmd, pat) {
+  return gateMatch(stripMessages(cmd).replace(/["']/g, ''), pat);
+}
+
+// 清单匹配视图束（2026-11-27）：shell 各层转义只改文本、不改 argv——POSIX 反斜杠（`g\it` → git）、
+// PowerShell 反引号（`re`se`t` → reset）、cmd.exe 脱字符（`re^set` → reset）在各自壳里执行的都是
+// 去转义后的字面量。只比对原文时，一个转义符就能把红线命令拆成不含清单字样的文本。
+// git 全局选项（--no-pager / -C . / -c k=v）插在子命令前同样不改变 argv 子命令语义，剥掉后与清单对齐。
+// fail-closed：原文与任一视图命中即拦（误拦改写命令即过），与 dequotedMatch 同一取舍。
+const GIT_GLOBAL_OPTS_WITH_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path']);
+const GIT_GLOBAL_STRIP_RE = new RegExp(
+  '(^|[\\s;|&])git\\s+(?:(?:' + [...GIT_GLOBAL_OPTS_WITH_ARG].join('|')
+    + ')(?:\\s*=\\s*|[\\s]+)(?:"[^"]*"|\'[^\']*\'|\\S+)\\s+|--?[A-Za-z][\\w-]*\\s+)*',
+  'gi'
+);
+function gitBareView(cmd) {
+  return cmd.replace(GIT_GLOBAL_STRIP_RE, '$1git ');
+}
+function shellViews(cmd) {
+  const noBs = cmd.replace(/\\(.)/g, '$1');
+  const noTicks = noBs.replace(/[`^]/g, '');
+  const out = [];
+  for (const v of [cmd, noBs, noTicks]) {
+    for (const w of [v, gitBareView(v)]) {
+      if (!out.includes(w)) out.push(w);
+    }
+  }
+  return out;
+}
+function listMatch(cmd, pat) {
+  return shellViews(cmd).some((v) => gateMatch(v, pat) || dequotedMatch(v, pat));
+}
+
+// interpreterPayloads：解释器包裹（bash/sh/zsh/dash/ksh 的 -c / -lc / -l -c 等形态）的 payload。
+// agent 把命令交给解释器执行时，payload 就是将被执行的内容——红线字样在 payload 里等同红线在命令里。
+// 双引号/单引号/裸串（到段末）都取；`/bin/bash`、`sudo bash` 等前缀一并认。payload 内出现 deny/ask
+// 清单字样即按清单判定（fail-closed：`bash -c "echo git reset --hard"` 也拦，改写即过）。
+function interpreterPayloads(cmd) {
+  const re = /(?:^|[\s;&|(\\/])(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*c[A-Za-z]*\s+(?:"([^"]*)"|'([^']*)'|([^;&|\r\n]+))/g;
+  const out = [];
+  for (const m of cmd.matchAll(re)) out.push((m[1] ?? m[2] ?? m[3] ?? '').trim());
+  return out.filter(Boolean);
+}
+
+// 2026-11-27：强推判定同样吃转义视图——`git push origin --forc\e` 的 argv 是 --force，
+// token 化判定只吃原文会漏；shellViews 已含去反斜杠/反引号/脱字符形态。
+if (shellViews(command).some(isForcePush)) {
   deny('禁止执行: git push 强制推送（--force / -f / +refspec；项目红线：禁强制推送）');
 }
+// 1d) 解锁标记的 shell 通道（D8b 残口）：pre-write-check 已封死写工具侧创建/改写
+// .agents/tmp/write-gate-until，并让 --unlock 必须走终端；但 shell 允许清单含 node，echo/tee/cp/mv/touch
+// 与 node -e 仍能写出标记，标记存在即解锁受保护接线。命令文本只要出现标记名即 deny——
+// 大小写、正/反斜杠、绝对/相对路径、引号/反引号拆分一并归一；读、删同判（读可探测门禁状态，
+// 删亦属改动执法面）。变量拼接出的拼法（'write-'+'gate-until'）不在本门范围。
+if (command.toLowerCase().replace(/["'`\\]/g, '').includes('write-gate-until')) {
+  deny('禁止执行: 命令提及写入门禁解锁标记 .agents/tmp/write-gate-until（写、读、删一律禁——标记存在即绕过执法面自保护，读取可用于探测门禁状态；确需临时放行由用户执行 pre-write-check.cjs --unlock <分钟>）。项目红线：禁绕过门禁');
+}
+// PowerShell -EncodedCommand：base64(UTF-16LE) 载荷在命令文本层不可见，静态无法核对门禁；
+// 与 write-gate-until 同为代码级 fail-closed deny 先例（解码依赖系统 base64/码页，跨宿主不可靠）。
+if (/-encodedcommand/i.test(command)) {
+  deny('禁止执行: PowerShell -EncodedCommand（编码载荷文本层不可见，无法核对门禁；请改用明文命令后重试。项目红线：禁以编码载荷绕过门禁）');
+}
 for (const d of denyList) {
-  if (gateMatch(command, d.pat)) {
+  if (listMatch(command, d.pat)) {
     deny(`禁止执行: ${d.pat}（项目红线：${d.reason}）`);
   }
 }
 for (const a of askList) {
-  if (gateMatch(command, a.pat)) {
+  if (listMatch(command, a.pat)) {
     ask(`需确认: ${a.pat}（项目 ask 策略：${a.reason}）`);
   }
 }
@@ -187,7 +356,9 @@ for (const a of askList) {
 // ② 命令文本：剥除全部引号后扫 -c（含引号/紧贴/空值/布尔形态）与 --config-env、行内
 //    GIT_CONFIG_KEY_n= 赋值；只放行值恰为 .githooks 的 -c。fail-closed。
 // 已知可接受误拦：提交消息含字面 "-c core.hooksPath=…"（改写即过）。
-{
+// 2026-11-27：收成函数供解释器 payload 复用；flat 视图连反斜杠一并剥除（`core.hoo\ksPath` 是同一键的
+// 另一种 shell 拼法，剥引号不剥反斜杠会让键名躲过正则）。
+function hooksPathOverride(cmd) {
   const normP = (p) => path.resolve(projectRoot, p || '.').replace(/[\\/]+$/, '').toLowerCase();
   const envHit = Object.entries(process.env).some(([k, v]) => {
     if (!/^GIT_CONFIG_KEY_\d+$/.test(k) || !/^core\.hooksPath$/i.test(String(v || ''))) return false;
@@ -199,7 +370,7 @@ for (const a of askList) {
   });
   // 第八轮整改：① 剥 ANSI-C 引号前缀（$'…' → '…'）再剥引号，防 $'-c' 形态逃逸边界；
   // ② -c 多次出现按 git last-wins 语义，任一 hooksPath 值非 .githooks 即拒（fail-closed）。
-  const flat = command.replace(/\$(['"])/g, '$1').replace(/["']/g, '');
+  const flat = cmd.replace(/\$(['"])/g, '$1').replace(/["'\\]/g, '');
   const all = flat.match(/(?:^|[\s;|&])-c\s*=?\s*core\.hooksPath(?:=(\S*))?/gi) || [];
   const cfgEnv = /(?:^|[\s;|&])--config-env[=\s]+core\.hooksPath(?!\w)/i.test(flat);
   const inlineEnv = /GIT_CONFIG_KEY_\d+=\s*core\.hooksPath(?![\w=])/i.test(flat);
@@ -210,8 +381,13 @@ for (const a of askList) {
   const val = all.length ? ((all[all.length - 1].match(/=(\S*)/) || [null, ''])[1] ?? '') : null;
   if (envHit || cfgEnv || inlineEnv || (all.length > 0 && badVal)) {
     const why = envHit ? 'GIT_CONFIG_KEY 环境注入' : cfgEnv ? '--config-env' : inlineEnv ? '行内 GIT_CONFIG 赋值' : `值=${val || '(空/布尔)'}`;
-    deny(`禁止执行: 命令级/环境 hooksPath 覆盖（${why}，非 .githooks）——钩子将被整体跳过（项目红线：禁绕过 git 钩子）`);
+    return `命令级/环境 hooksPath 覆盖（${why}，非 .githooks）`;
   }
+  return '';
+}
+const hpWhy = hooksPathOverride(command);
+if (hpWhy) {
+  deny(`禁止执行: ${hpWhy}——钩子将被整体跳过（项目红线：禁绕过 git 钩子）`);
 }
 
 // ── 2) git commit / git push 前置检查 ──────────────────
@@ -223,7 +399,6 @@ for (const a of askList) {
 //          （`echo "git push"` 的 `"git push"` 是单个 token，天然不命中）。
 // 已知局限：`pwsh -c "git push"` 这类**嵌套 shell** 不命中——与 `echo "git push"` 文本同形，
 //   取「不误伤」一侧；core.hooksPath 正常时 git 自身仍会触发 pre-push。
-const GIT_GLOBAL_OPTS_WITH_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path']);
 function gitSubcommand(seg) {
   const tokens = seg.match(/"[^"]*"|'[^']*'|\S+/g) || []; // 引号感知：带空格的引号段=单 token（-C "a b"）
   // 2026-11-08 三轮整改：裸/大写 git(.exe) 与路径前缀形态一并认（此前精确 'git' 漏 git.exe / GIT；
@@ -268,6 +443,60 @@ const gitSubcommands = commandMat.split(/&&|\|\||[;|\r\n]/).map(gitSubcommand);
 const isCommit = gitSubcommands.includes('commit');
 const isPush = gitSubcommands.includes('push');
 
+// 1c) 展开携带红线（E9-H1 / D7 复核）：字面门只吃文本——`git reset --$(echo hard)` /
+// `git$IFS reset --hard` / PowerShell 反引号转义 `git re`set --hard` 均不含红线字样。
+// 判定**逐段**：只有本段自身含展开时才用它的骨架对齐，跨段展开不得拿来补全另一段的模式
+// （`git push && echo $HOME` 的 $HOME 曾被拿来补全 --force）。仅 deny 清单 escalate 为 deny
+// （与 commit/merge/push 展开门同一裁定）；ask 清单的展开命中保持 ask，把决定权留给用户。
+// 无展开命令不进入本门，判定与既有行为完全一致。返回首个命中的清单条目。
+function expansionHitIn(cmd, list) {
+  for (const seg of cmd.split(/&&|\|\||[;|\r\n]/)) {
+    if (!hasExpansion(seg)) continue;
+    const words = expansionWords(stripMessages(seg));
+    const mat = materializeShQuotes(seg);
+    const hit = list.find((g) => expansionHits(g.pat, words) || gateMatch(mat, g.pat));
+    if (hit) return hit;
+  }
+  return null;
+}
+const red = expansionHitIn(command, denyList);
+if (red) {
+  deny(`禁止执行: ${red.pat}（命令含 shell 展开/转义，展开值文本层不可见，请内联展开值后重试。项目红线：禁以展开绕过门禁）`);
+}
+const need = expansionHitIn(command, askList);
+if (need) {
+  ask(`需确认: ${need.pat}（命令含 shell 展开/转义，展开值文本层不可见，请确认展开值后再执行。项目 ask 策略：${need.reason}）`);
+}
+
+// 1e) 解释器包裹 payload（D7 复核 2）：`bash -c "git reset --hard"` 的 payload 就是被执行内容，
+// stripMessages 会把包裹的 -c 值当 git 配置剥掉，所以字面门看不见它——这里单独取 payload 再判。
+// 仍逐条按 deny→ask 判定；payload 内的展开走同一逐段骨架门。
+// 2026-11-27：payload 是独立命令文本，代码层守卫（isNoVerify / hooksPath 覆盖）必须逐 payload 过——
+// 外层命令的物化/扁平视图未必能代表 payload 的 argv（如 `sh -c "git commit -n"` 的短旗标只按段判定）。
+const payloads = interpreterPayloads(command);
+if (payloads.length) {
+  let pNeed = null;
+  for (const payload of payloads) {
+    if (isNoVerify(payload)) {
+      deny('禁止执行: 解释器包裹命令中的绕钩旗标（payload 文本即被执行内容。项目红线：commit/merge/push 三处一律禁绕过 git 钩子）');
+    }
+    const pHp = hooksPathOverride(payload);
+    if (pHp) {
+      deny(`禁止执行: ${pHp}（解释器 payload 文本即被执行内容）——钩子将被整体跳过（项目红线：禁绕过 git 钩子）`);
+    }
+    const pRed = denyList.find((g) => listMatch(payload, g.pat))
+      || expansionHitIn(payload, denyList);
+    if (pRed) {
+      deny(`禁止执行: 解释器包裹命令中的 ${pRed.pat}（payload 文本即被执行内容。项目红线：${pRed.reason}）`);
+    }
+    pNeed = pNeed || askList.find((g) => listMatch(payload, g.pat))
+      || expansionHitIn(payload, askList);
+  }
+  if (pNeed) {
+    ask(`需确认: 解释器包裹命令中的 ${pNeed.pat}（payload 文本即被执行内容。项目 ask 策略：${pNeed.reason}）`);
+  }
+}
+
 // no-verify 旗标拦截（2026-11-08 评审三轮整改收敛版，取代逐形态补丁）。设计三条：
 //   ① 子命令判定在原始命令上分段（与 gitSubcommands 同式同源：含 \r\n、认路径前缀/裸或大写 git(.exe)/全局选项）；
 //   ② 旗标判定在整条命令上引号感知分词（不走 stripMessages——其 -m 剥离会吞尾部引号破坏配对，
@@ -289,10 +518,19 @@ function isNoVerify(cmd) {
   // ANSI-C 转义先解码）。**静态边界收口（十五轮裁定）**：shell 变量/命令替换展开的旗标文本层不可
   // 见——含展开的 commit/merge/push 段一律拒（fail-closed，内联值即过）；CI/脚本不经本门。混合
   // 命令 push 干跑旗标/消息恰为整词短旗标/消息含美元数字（$5）为已知边界。
-  const subs = gitSubcommands;
+  // 2026-11-27：改为显式传参——解释器 payload 是独立命令文本，守卫必须能按 payload 重算子命令与物化视图
+  // （此前读全局 command/commandMat，payload 循环无法复用）。
+  const cmdMat = materializeShQuotes(cmd);
+  const subs = cmdMat.split(/&&|\|\||[;|\r\n]/).map(gitSubcommand);
   // 十七轮补口（先于守卫判定）：一次性别名间接——`-c alias.ci='commit …'` 使真实子命令对守卫不可见，
   // 含 -c alias.* 的 git 命令一律拒（fail-closed，罕见合法形态去掉别名即过）。
-  if (/(?:^|[\s;|&])-c\s+alias\./i.test(command.replace(/["']/g, ''))) return true;
+  // E9-H2：短选项可紧贴取值（`-calias.ci=commit` 与 `-c=alias.…`），空白不是必要条件——只认空格形态
+  // 会让紧贴写法把别名带过守卫（git 照常展开 alias ci → commit -n）。
+  // 取值域双源：去引号原文（保住带空格引号值里的 alias. 字样）+ 物化文本（ANSI-C 空格解码后的
+  // 占位符折算为空白），$IFS/${IFS}/反斜杠转义的空格一并折算。
+  const aliasView = (t) => t.replace(/["']/g, '').replace(/\u0000/g, ' ').replace(/\$\{?IFS\}?/g, ' ').replace(/\\(\s)/g, '$1');
+  const aliasPat = /(?:^|[\s;|&])-c\s*=?\s*alias\./i;
+  if (aliasPat.test(aliasView(cmd)) || aliasPat.test(aliasView(cmdMat))) return true;
   if (!subs.some((s) => s === 'commit' || s === 'merge' || s === 'push')) return false;
   // 十六轮统一收敛：三条腿各吃各的规范化文本，不再共用单一形态——
   //   ① 展开检测吃**去引号原文**（内容保留、$ 与反引号痕迹不被占位符抹除；十六轮实测物化文本
@@ -304,14 +542,14 @@ function isNoVerify(cmd) {
   // 惯用法豁免：`$(cat <<'EOF'…)` 是本仓提交消息标准写法，替换体为纯文本 heredoc。内容仍完整留在
   // 命令文本里——长旗标扁平域对**原始命令与物化文本双源取并集**（十七轮：物化域的占位符会抹除
   // heredoc 体内的旗标字样，而 bash 会把它替换进 argv），其余 $/反引号照拦。
-  if (/[$`]/.test(command.replace(/\$\(cat\s+<</g, '<<').replace(/["']/g, ''))) return true;
+  if (hasExpansion(cmd)) return true;
   const flat = (t) => t.toLowerCase().replace(/["'\\\s\u0000\u0001]/g, '');
-  if (flat(command).includes('no-veri') || flat(commandMat).includes('no-veri')) return true;
+  if (flat(cmd).includes('no-veri') || flat(cmdMat).includes('no-veri')) return true;
   // 十七轮补口：大括号展开（--no-ver{ify,ify} / -{n,m}）与一次性别名（alias.ci）不需 $ 即可拼出
   // 真旗标/真子命令——守卫段内含大括号展开形态或 -c alias.* 一律拒（fail-closed，罕见合法形态改写即过）。
-  if (/\{[^}]*,[^}]*\}/.test(command) && subs.length) return true;
+  if (/\{[^}]*,[^}]*\}/.test(cmd) && subs.length) return true;
   return subs.includes('commit') && (() => {
-    return commandMat.split(/&&|\|\||[;|\r\n]/).some((seg) => {
+    return cmdMat.split(/&&|\|\||[;|\r\n]/).some((seg) => {
       if (gitSubcommand(seg) !== 'commit') return false;
       return seg.split(/\s+/).some((t) => /^-[a-z]*n[a-z]*$/i.test(t.replace(/["']/g, '')));
     });

@@ -8,12 +8,19 @@ import { fileURLToPath } from 'node:url';
 import {
   parseRunFile,
   runCard,
+  scanRuns,
   activeRunsCount,
   safeRunPath,
+  safeGitPath,
   checkCsrf,
   isValidRunId,
   isValidGateName,
+  isValidArenaTopic,
   handleBoardRequest,
+  DEFAULT_WATCHDOG_CONFIG,
+  detectRunWatchdogAlert,
+  inspectWatchdog,
+  executeCircuitBreak,
 } from '../templates/engine/.agents/scripts/workflow-board-server.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -149,6 +156,21 @@ test('safeRunPath 白名单校验防穿越', () => {
   assert.ok(safe.endsWith(path.join('pipeline-runs', '2026-11-21-test.json')));
 });
 
+test('safeGitPath 白名单校验防穿越与参数注入', () => {
+  // 合法相对路径与缺省路径
+  assert.equal(safeGitPath(''), '', '空路径表示 diff 全仓');
+  assert.equal(safeGitPath('package.json', REPO), 'package.json');
+  assert.equal(safeGitPath('templates/engine/.agents/board/index.html', REPO), 'templates/engine/.agents/board/index.html');
+  assert.equal(safeGitPath('templates\\engine\\.agents\\board\\index.html', REPO), 'templates/engine/.agents/board/index.html');
+
+  // 防穿越与注入
+  assert.equal(safeGitPath('../../secret.txt', REPO), null, '禁止上级目录穿越');
+  assert.equal(safeGitPath('/etc/passwd', REPO), null, '禁止绝对路径');
+  assert.equal(safeGitPath('-p', REPO), null, '禁止以连字符开头的参数注入');
+  assert.equal(safeGitPath('--output=bad', REPO), null, '禁止参数注入');
+  assert.equal(safeGitPath('foo\0bar', REPO), null, '禁止包含空字符');
+});
+
 test('Web 看板 index.html 阶段图、产物流与呼吸徽标静态结构检查', () => {
   assert.ok(fs.existsSync(INDEX_HTML), 'index.html 必须存在');
   const html = fs.readFileSync(INDEX_HTML, 'utf8');
@@ -167,6 +189,10 @@ test('Web 看板 index.html 阶段图、产物流与呼吸徽标静态结构检�
   assert.ok(html.includes('.sf-arrow'), '应包含 .sf-arrow 样式');
   assert.ok(html.includes('.route-pill'), '应包含 .route-pill 样式');
   assert.ok(html.includes('.art-tag'), '应包含 .art-tag 样式');
+  assert.ok(html.includes('id="view-arena"'), '应包含 view-arena 导航按钮');
+  assert.ok(html.includes('id="arena-view"'), '应包含 arena-view 容器');
+  assert.ok(html.includes('.arm-card'), '应包含 .arm-card 样式');
+  assert.ok(html.includes('.rubric-bars'), '应包含 .rubric-bars 样式');
 
   // 4. JS 核心函数定义
   assert.ok(html.includes('function getStageSequence('), '应定义 getStageSequence');
@@ -230,6 +256,9 @@ test('Web 看板 index.html 交互动作面板与控制函数静态结构检查'
   assert.ok(html.includes('.act-btn'), '应包含 .act-btn 样式');
   assert.ok(html.includes('.act-input'), '应包含 .act-input 样式');
   assert.ok(html.includes('.act-log'), '应包含 .act-log 样式');
+  assert.ok(html.includes('.chip-preset'), '应包含 .chip-preset 快捷评语样式');
+  assert.ok(html.includes('.diff-box'), '应包含 .diff-box Git Diff 折叠容器样式');
+  assert.ok(html.includes('.diff-stat'), '应包含 .diff-stat 变更统计样式');
 
   // 2. JS 核心控制函数
   assert.ok(html.includes('function renderActionPanelHtml('), '应定义 renderActionPanelHtml');
@@ -238,6 +267,43 @@ test('Web 看板 index.html 交互动作面板与控制函数静态结构检查'
   assert.ok(html.includes('async function executeAbort('), '应定义 executeAbort');
   assert.ok(html.includes('async function fillGitChangedFiles('), '应定义 fillGitChangedFiles');
   assert.ok(html.includes('function copyCmd('), '应定义 copyCmd');
+  assert.ok(html.includes('function setDelegatedInput('), '应定义 setDelegatedInput');
+  assert.ok(html.includes('async function previewConfirmDoc('), '应定义 previewConfirmDoc');
+  assert.ok(html.includes('function formatGitDiffHtml('), '应定义 formatGitDiffHtml');
+  assert.ok(html.includes('async function toggleGitDiffBox('), '应定义 toggleGitDiffBox');
+  assert.ok(html.includes('async function executeApprove('), '应定义 executeApprove');
+  assert.ok(html.includes('async function executeReject('), '应定义 executeReject');
+  assert.ok(html.includes('function copyApprovalCmd('), '应定义 copyApprovalCmd');
+
+  // 3. 核心人件门审批 DOM 元素标记
+  assert.ok(html.includes('id="act-delegated-input"'), '应包含审批原话输入框 #act-delegated-input');
+  assert.ok(html.includes('id="act-diff-box"'), '应包含 Diff 展示容器 #act-diff-box');
+
+  // 4. DAG 阶段流转状态机拓扑视图静态结构检查 (方案2)
+  assert.ok(html.includes('.dag-container'), '应包含 .dag-container 样式');
+  assert.ok(html.includes('.dag-svg'), '应包含 .dag-svg 样式');
+  assert.ok(html.includes('.dag-toolbar'), '应包含 .dag-toolbar 样式');
+  assert.ok(html.includes('.dag-inspector'), '应包含 .dag-inspector 样式');
+  assert.ok(html.includes('data-tab="topology"'), '应包含阶段拓扑 Tab 按钮');
+  assert.ok(html.includes('function renderDagSvg('), '应定义 renderDagSvg');
+  assert.ok(html.includes('function loadRunTopology('), '应定义 loadRunTopology');
+  assert.ok(html.includes('function getPipelineDagStages('), '应定义 getPipelineDagStages');
+  assert.ok(html.includes('function inspectDagNode('), '应定义 inspectDagNode');
+  assert.ok(html.includes('function renderDagNodeDetailHtml('), '应定义 renderDagNodeDetailHtml');
+  assert.ok(html.includes('const STAGE_META ='), '应定义 STAGE_META 元数据映射');
+
+  // 5. 看门狗巡检与熔断状态机静态结构检查 (方案3)
+  assert.ok(html.includes('.watchdog-indicator'), '应包含 .watchdog-indicator 样式');
+  assert.ok(html.includes('.watchdog-banner'), '应包含 .watchdog-banner 样式');
+  assert.ok(html.includes('.dag-node.stalled'), '应包含 .dag-node.stalled 停滞节点高亮样式');
+  assert.ok(html.includes('.stall-chip'), '应包含 .stall-chip 卡片预警徽标样式');
+  assert.ok(html.includes('id="watchdog-indicator"'), '应包含看门狗健康状态徽标 #watchdog-indicator');
+  assert.ok(html.includes('id="watchdog-banner"'), '应包含看门狗全局告警横幅 #watchdog-banner');
+  assert.ok(html.includes('async function refreshWatchdog('), '应定义 refreshWatchdog');
+  assert.ok(html.includes('function renderWatchdogIndicator('), '应定义 renderWatchdogIndicator');
+  assert.ok(html.includes('function renderWatchdogBanner('), '应定义 renderWatchdogBanner');
+  assert.ok(html.includes('async function triggerCircuitBreak('), '应定义 triggerCircuitBreak');
+  assert.ok(html.includes('function openRunDrawerById('), '应定义 openRunDrawerById');
 });
 
 test('VS Code tasks.json 模板完整性与任务配置结构检查', () => {
@@ -311,4 +377,563 @@ test('pipeline 控制端点: /api/pipeline/next 与 /api/pipeline/gate 的校验
   } finally {
     server.close();
   }
+});
+
+test('git 端点: /api/git/diff 的校验分支与工作区 diff 输出', async () => {
+  const server = http.createServer(handleBoardRequest);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socketPort = server.address().port;
+  const srvHost = `127.0.0.1:8933`;
+
+  const request = (method, pathname, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: socketPort, method, path: pathname, headers: { Host: srvHost, ...headers } },
+        (res) => {
+          let raw = '';
+          res.on('data', (d) => { raw += d; });
+          res.on('end', () => {
+            let json = null;
+            try { json = JSON.parse(raw); } catch { /* 非 JSON 响应体原样忽略 */ }
+            resolve({ status: res.statusCode, json });
+          });
+        },
+      );
+      req.on('error', reject);
+      if (body !== undefined) req.write(JSON.stringify(body));
+      req.end();
+    });
+
+  try {
+    // 1. 非法请求方式 POST /api/git/diff -> 405
+    const badMethod = await request('POST', '/api/git/diff');
+    assert.equal(badMethod.status, 405);
+
+    // 2. 路径穿越与参数注入校验 -> 400
+    const traversal = await request('GET', '/api/git/diff?file=../../secret');
+    assert.equal(traversal.status, 400);
+    assert.match(traversal.json.error, /路径不合法/);
+
+    const flagInject = await request('GET', '/api/git/diff?file=-p');
+    assert.equal(flagInject.status, 400);
+    assert.match(flagInject.json.error, /路径不合法/);
+
+    // 3. 全局 diff 查询 -> 200
+    const fullDiff = await request('GET', '/api/git/diff');
+    assert.equal(fullDiff.status, 200);
+    assert.equal(fullDiff.json.ok, true);
+    assert.equal(typeof fullDiff.json.diff, 'string');
+
+    // 4. 单文件 diff 查询 -> 200
+    const fileDiff = await request('GET', '/api/git/diff?file=package.json');
+    assert.equal(fileDiff.status, 200);
+    assert.equal(fileDiff.json.ok, true);
+    assert.equal(fileDiff.json.file, 'package.json');
+    assert.equal(typeof fileDiff.json.diff, 'string');
+  } finally {
+    server.close();
+  }
+});
+
+test('pipeline 配置端点: /api/pipeline/config 的校验与结构读取', async () => {
+  const server = http.createServer(handleBoardRequest);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socketPort = server.address().port;
+  const srvHost = `127.0.0.1:8933`;
+
+  const request = (method, pathname, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: socketPort, method, path: pathname, headers: { Host: srvHost, ...headers } },
+        (res) => {
+          let raw = '';
+          res.on('data', (d) => { raw += d; });
+          res.on('end', () => {
+            let json = null;
+            try { json = JSON.parse(raw); } catch { /* ignore */ }
+            resolve({ status: res.statusCode, json });
+          });
+        },
+      );
+      req.on('error', reject);
+      if (body !== undefined) req.write(JSON.stringify(body));
+      req.end();
+    });
+
+  try {
+    // 1. 非法请求方式 POST /api/pipeline/config -> 405
+    const badMethod = await request('POST', '/api/pipeline/config');
+    assert.equal(badMethod.status, 405);
+
+    // 2. 正常获取 pipeline.json 配置 -> 200
+    const res = await request('GET', '/api/pipeline/config');
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.ok(Array.isArray(res.json.config.stages), 'config.stages 必须为数组');
+    assert.ok(res.json.config.stages.includes('verify'), 'config.stages 应包含 verify 阶段');
+    assert.ok(res.json.config.stageArtifacts, '应包含 stageArtifacts 契约映射');
+    assert.ok(res.json.config.onFail, '应包含 onFail 失败路由配置');
+  } finally {
+    server.close();
+  }
+});
+
+test('detectRunWatchdogAlert 与 inspectWatchdog 智能巡检与死锁检测规则', () => {
+  const now = 1732600000000;
+
+  // 1. 终态流水线不告警
+  assert.equal(detectRunWatchdogAlert({ runId: 'r1', stopType: 'done', updatedAt: new Date(now - 3600000).toISOString() }, { now }), null);
+  assert.equal(detectRunWatchdogAlert({ runId: 'r2', stopType: 'aborted', updatedAt: new Date(now - 3600000).toISOString() }, { now }), null);
+
+  // 2. 正常运行中，未超时 -> null
+  const normalRun = {
+    runId: 'r3',
+    stage: 'implement',
+    stopType: 'work-order',
+    updatedAt: new Date(now - 2 * 60 * 1000).toISOString(),
+  };
+  assert.equal(detectRunWatchdogAlert(normalRun, { now }), null);
+
+  // 3. 超时停滞预警 (>= 8 分钟)
+  const warnRun = {
+    runId: 'r4',
+    stage: 'implement',
+    stopType: 'work-order',
+    updatedAt: new Date(now - 10 * 60 * 1000).toISOString(),
+  };
+  const warnAlert = detectRunWatchdogAlert(warnRun, { now });
+  assert.ok(warnAlert);
+  assert.equal(warnAlert.type, 'timeout');
+  assert.equal(warnAlert.severity, 'warning');
+
+  // 4. 超时严重停滞 (>= 15 分钟)
+  const timeoutRun = {
+    runId: 'r5',
+    stage: 'verify',
+    stopType: 'gate-fail',
+    updatedAt: new Date(now - 20 * 60 * 1000).toISOString(),
+  };
+  const timeoutAlert = detectRunWatchdogAlert(timeoutRun, { now });
+  assert.ok(timeoutAlert);
+  assert.equal(timeoutAlert.type, 'timeout');
+  assert.equal(timeoutAlert.severity, 'critical');
+
+  // 5. 重试触顶 (retry cap exhausted)
+  const cappedRun = {
+    runId: 'r6',
+    stage: 'verify',
+    stopType: 'gate-fail',
+    route: { from: 'verify', to: 'implement', attempt: 3, cap: 3 },
+    updatedAt: new Date(now - 1000).toISOString(),
+  };
+  const cappedAlert = detectRunWatchdogAlert(cappedRun, { now });
+  assert.ok(cappedAlert);
+  assert.equal(cappedAlert.type, 'retry_cap');
+  assert.equal(cappedAlert.severity, 'critical');
+
+  // 6. 门禁连续同质报错空转震荡 (loop oscillation: 3 consecutive identical gate fails)
+  const oscillatingRun = {
+    runId: 'r7',
+    stage: 'verify',
+    stopType: 'gate-fail',
+    events: [
+      { type: 'gate', gate: 'unit-test', exit: 1 },
+      { type: 'gate', gate: 'unit-test', exit: 1 },
+      { type: 'gate', gate: 'unit-test', exit: 1 },
+    ],
+    updatedAt: new Date(now - 1000).toISOString(),
+  };
+  const oscAlert = detectRunWatchdogAlert(oscillatingRun, { now });
+  assert.ok(oscAlert);
+  assert.equal(oscAlert.type, 'loop_oscillation');
+  assert.equal(oscAlert.severity, 'critical');
+
+  // 7. 已被熔断的任务
+  const cbRun = {
+    runId: 'r8',
+    stage: 'verify',
+    circuitBreak: { at: new Date(now).toISOString(), reason: 'manual test' },
+    updatedAt: new Date(now - 1000).toISOString(),
+  };
+  const cbAlert = detectRunWatchdogAlert(cbRun, { now });
+  assert.ok(cbAlert);
+  assert.equal(cbAlert.type, 'circuit_break');
+  assert.equal(cbAlert.severity, 'critical');
+
+  // 8. inspectWatchdog 全局巡检聚合
+  const inspection = inspectWatchdog([normalRun, warnRun, cappedRun], { now, root: REPO });
+  assert.equal(inspection.ok, true);
+  assert.equal(inspection.health, 'critical');
+  assert.equal(inspection.activeRuns, 3);
+  assert.equal(inspection.stalledRuns, 2);
+  assert.equal(inspection.criticalAlerts, 1);
+  assert.equal(inspection.warningAlerts, 1);
+  assert.equal(inspection.alerts.length, 2);
+});
+
+test('executeCircuitBreak 原子熔断状态变更', async () => {
+  const tmpRoot = path.join(REPO, '.flow-kit-test-tmp-wd-' + Date.now());
+  const runsDir = path.join(tmpRoot, '.agents', 'cache', 'pipeline-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+
+  const testRunId = '2026-11-26-wd-test';
+  const testRunFile = path.join(runsDir, `${testRunId}.json`);
+  const initialData = {
+    runId: testRunId,
+    requirement: '看门狗熔断测试',
+    stage: 'verify',
+    stopType: 'gate-fail',
+    events: [{ type: 'gate', gate: 'check', exit: 1 }],
+  };
+  fs.writeFileSync(testRunFile, JSON.stringify(initialData, null, 2), 'utf8');
+
+  try {
+    const res = await executeCircuitBreak(testRunId, {
+      root: tmpRoot,
+      reason: '死锁超时熔断',
+      by: 'test_runner',
+      skipExec: true,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.runId, testRunId);
+    assert.equal(res.circuitBreak.reason, '死锁超时熔断');
+    assert.equal(res.circuitBreak.by, 'test_runner');
+
+    // 检查落盘文件内容
+    const updated = JSON.parse(fs.readFileSync(testRunFile, 'utf8'));
+    assert.equal(updated.stopType, 'aborted');
+    assert.ok(updated.circuitBreak);
+    assert.equal(updated.circuitBreak.reason, '死锁超时熔断');
+    const lastEv = updated.events[updated.events.length - 1];
+    assert.equal(lastEv.type, 'circuit-break');
+    assert.equal(lastEv.reason, '死锁超时熔断');
+
+    // 再次对同一任务重复熔断应平稳幂等或更新
+    const res2 = await executeCircuitBreak(testRunId, {
+      root: tmpRoot,
+      reason: '二次熔断测试',
+      skipExec: true,
+    });
+    assert.equal(res2.ok, true);
+
+    // 对不存在的任务熔断应抛出友好错误
+    await assert.rejects(
+      executeCircuitBreak('non-existent-run', { root: tmpRoot, skipExec: true }),
+      /找不到/
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('watchdog 端点: /api/watchdog/status 与 /api/watchdog/circuit-break 的校验与熔断执行', async () => {
+  const server = http.createServer(handleBoardRequest);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socketPort = server.address().port;
+  const srvHost = `127.0.0.1:8933`;
+
+  const request = (method, pathname, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: socketPort, method, path: pathname, headers: { Host: srvHost, ...headers } },
+        (res) => {
+          let raw = '';
+          res.on('data', (d) => { raw += d; });
+          res.on('end', () => {
+            let json = null;
+            try { json = JSON.parse(raw); } catch { /* ignore */ }
+            resolve({ status: res.statusCode, json });
+          });
+        },
+      );
+      req.on('error', reject);
+      if (body !== undefined) req.write(JSON.stringify(body));
+      req.end();
+    });
+
+  try {
+    // 1. /api/watchdog/status 仅接受 GET
+    const badStatusMethod = await request('POST', '/api/watchdog/status');
+    assert.equal(badStatusMethod.status, 405);
+
+    // 2. GET /api/watchdog/status 获取巡检状态
+    const statusRes = await request('GET', '/api/watchdog/status');
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.json.ok, true);
+    assert.ok(['ok', 'warning', 'critical'].includes(statusRes.json.health));
+    assert.ok(Array.isArray(statusRes.json.alerts));
+    assert.equal(typeof statusRes.json.activeRuns, 'number');
+
+    // 3. /api/watchdog/circuit-break 仅接受 POST
+    const badCbMethod = await request('GET', '/api/watchdog/circuit-break');
+    assert.equal(badCbMethod.status, 405);
+
+    // 4. POST /api/watchdog/circuit-break CSRF 拦截
+    const csrfFail = await request('POST', '/api/watchdog/circuit-break', { runId: '2026-11-21-test' }, { Origin: 'http://malicious.site' });
+    assert.equal(csrfFail.status, 403);
+    assert.match(csrfFail.json.error, /CSRF/);
+
+    // 5. POST /api/watchdog/circuit-break 缺少或非法 runId
+    const badRunId = await request('POST', '/api/watchdog/circuit-break', { runId: '../../etc/bad' }, { Origin: `http://${srvHost}` });
+    assert.equal(badRunId.status, 400);
+    assert.match(badRunId.json.error, /runId/);
+
+    const emptyRunId = await request('POST', '/api/watchdog/circuit-break', {}, { Origin: `http://${srvHost}` });
+    assert.equal(emptyRunId.status, 400);
+
+    // 6. POST /api/watchdog/circuit-break 不存在的合法 runId -> 404
+    const notFound = await request('POST', '/api/watchdog/circuit-break', { runId: '2026-99-99-non-existent' }, { Origin: `http://${srvHost}` });
+    assert.equal(notFound.status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test('isValidArenaTopic 校验器', () => {
+  assert.equal(isValidArenaTopic('perf-opt'), true);
+  assert.equal(isValidArenaTopic('plan_a'), true);
+  assert.equal(isValidArenaTopic('arm123'), true);
+
+  assert.equal(isValidArenaTopic('../bad'), false);
+  assert.equal(isValidArenaTopic('topic/sub'), false);
+  assert.equal(isValidArenaTopic(''), false);
+  assert.equal(isValidArenaTopic(null), false);
+  assert.equal(isValidArenaTopic(undefined), false);
+  assert.equal(isValidArenaTopic(123), false);
+});
+
+test('arena 与 eval 端点: topics/status/report/eval/adopt/cleanup/benchmarks 校验与处理', async () => {
+  const server = http.createServer(handleBoardRequest);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socketPort = server.address().port;
+  const srvHost = `127.0.0.1:8933`;
+
+  const request = (method, pathname, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: socketPort, method, path: pathname, headers: { Host: srvHost, ...headers } },
+        (res) => {
+          let raw = '';
+          res.on('data', (d) => { raw += d; });
+          res.on('end', () => {
+            let json = null;
+            try { json = JSON.parse(raw); } catch { /* ignore */ }
+            resolve({ status: res.statusCode, json });
+          });
+        },
+      );
+      req.on('error', reject);
+      if (body !== undefined) req.write(JSON.stringify(body));
+      req.end();
+    });
+
+  try {
+    // 1. GET /api/arena/topics 正常返回主题列表
+    const topicsRes = await request('GET', '/api/arena/topics');
+    assert.equal(topicsRes.status, 200);
+    assert.equal(topicsRes.json.ok, true);
+    assert.ok(Array.isArray(topicsRes.json.topics));
+
+    // 2. GET /api/arena/status 参数与存在性校验
+    const badStatusParam = await request('GET', '/api/arena/status');
+    assert.equal(badStatusParam.status, 400);
+
+    const nonExistentStatus = await request('GET', '/api/arena/status?topic=non-existent-topic');
+    assert.equal(nonExistentStatus.status, 404);
+
+    // 3. GET /api/arena/report 参数与存在性校验
+    const badReportParam = await request('GET', '/api/arena/report');
+    assert.equal(badReportParam.status, 400);
+
+    const nonExistentReport = await request('GET', '/api/arena/report?topic=non-existent-topic');
+    assert.equal(nonExistentReport.status, 404);
+
+    // 4. POST /api/arena/eval CSRF、参数与不存在校验
+    const evalBadMethod = await request('GET', '/api/arena/eval');
+    assert.equal(evalBadMethod.status, 405);
+
+    const evalCsrf = await request('POST', '/api/arena/eval', { topic: 'test' }, { Origin: 'http://malicious.org' });
+    assert.equal(evalCsrf.status, 403);
+
+    const evalBadTopic = await request('POST', '/api/arena/eval', { topic: '../bad' }, { Origin: `http://${srvHost}` });
+    assert.equal(evalBadTopic.status, 400);
+
+    const evalNotFound = await request('POST', '/api/arena/eval', { topic: 'non-existent-topic' }, { Origin: `http://${srvHost}` });
+    assert.equal(evalNotFound.status, 404);
+
+    // 5. POST /api/arena/adopt CSRF 与参数校验
+    const adoptBadMethod = await request('GET', '/api/arena/adopt');
+    assert.equal(adoptBadMethod.status, 405);
+
+    const adoptCsrf = await request('POST', '/api/arena/adopt', { topic: 'test', arm: 'arm-a' }, { Origin: 'http://evil.com' });
+    assert.equal(adoptCsrf.status, 403);
+
+    const adoptBadParams = await request('POST', '/api/arena/adopt', { topic: 'test' }, { Origin: `http://${srvHost}` });
+    assert.equal(adoptBadParams.status, 400);
+
+    // 6. POST /api/arena/cleanup CSRF 与参数校验
+    const cleanupBadMethod = await request('GET', '/api/arena/cleanup');
+    assert.equal(cleanupBadMethod.status, 405);
+
+    const cleanupCsrf = await request('POST', '/api/arena/cleanup', { topic: 'test' }, { Origin: 'http://evil.com' });
+    assert.equal(cleanupCsrf.status, 403);
+
+    const cleanupBadTopic = await request('POST', '/api/arena/cleanup', { topic: '' }, { Origin: `http://${srvHost}` });
+    assert.equal(cleanupBadTopic.status, 400);
+
+    // 7. GET /api/eval/benchmarks
+    const bmRes = await request('GET', '/api/eval/benchmarks');
+    assert.equal(bmRes.status, 200);
+    assert.equal(bmRes.json.ok, true);
+    assert.ok(Array.isArray(bmRes.json.results));
+  } finally {
+    server.close();
+  }
+});
+
+// D47（2026-11-27）：/tour 的文件名内联进 <script> 时转义；/api/tour/usage 写入补 Origin 校验。
+// 用量落盘在 ROOT=templates/engine 下，断言前备份、结束后还原，避免测试污染工作树。
+test('tour 路由: 文件名不得闭合 script 块，用量写入拒绝不受信任 Origin', async () => {
+  const server = http.createServer(handleBoardRequest);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socketPort = server.address().port;
+  const srvHost = '127.0.0.1:8933'; // Host 校验与 checkCsrf 白名单都按模块常量 PORT=8933 判定
+  const usageFile = path.join(REPO, 'templates', 'engine', '.agents', 'cache', 'tour-usage.jsonl');
+  const usageBefore = fs.existsSync(usageFile) ? fs.readFileSync(usageFile, 'utf8') : null;
+
+  const request = (method, pathname, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: socketPort, method, path: pathname, headers: { Host: srvHost, ...headers } },
+        (res) => {
+          let raw = '';
+          res.on('data', (d) => { raw += d; });
+          res.on('end', () => resolve({ status: res.statusCode, raw }));
+        },
+      );
+      req.on('error', reject);
+      if (body !== undefined) req.write(body);
+      req.end();
+    });
+
+  try {
+    const payload = 'intents/</script><script>globalThis.__PWNED__=1</script>.md';
+    const tour = await request('GET', '/tour?file=' + encodeURIComponent(payload));
+    assert.equal(tour.status, 200);
+    assert.ok(!tour.raw.includes('<script>globalThis.__PWNED__=1</script>'), '/tour 不得回显可闭合 script 的文件名');
+    assert.ok(tour.raw.includes('\\u003c/script'), '文件名应在脚本字符串内转义为 \\u003c 形式');
+
+    const usage = await request(
+      'POST',
+      '/api/tour/usage',
+      JSON.stringify({ doc: 'evil-cross-origin', view: 'x' }),
+      { Origin: 'http://evil.example', 'Content-Type': 'text/plain' },
+    );
+    assert.equal(usage.status, 403, '不受信任 Origin 的用量写入应 403');
+  } finally {
+    if (usageBefore === null) {
+      fs.rmSync(usageFile, { force: true });
+      try { fs.rmdirSync(path.dirname(usageFile)); } catch { /* 目录非空或不存在 */ }
+    } else {
+      fs.writeFileSync(usageFile, usageBefore, 'utf8');
+    }
+    server.close();
+  }
+});
+
+// 2026-11-27 watchdog-loop-scan 回归：生产 scanRuns 路径对每个 run 过 runCard，卡片曾丢掉 events，
+// 事件驱动的 loop_oscillation 在 /api/watchdog/status 恒无输入；gateTail 尾窗让检测器重新拿到门禁事件。
+test('scanRuns 投影后的卡片可触发 loop_oscillation', () => {
+  const now = 1732600000000;
+  const root = process.env.FLOW_KIT_PROJECT_ROOT
+    ? path.resolve(process.env.FLOW_KIT_PROJECT_ROOT)
+    : path.join(REPO, 'templates', 'engine'); // 与模块内 ROOT 缺省值同口径
+  const runsDir = path.join(root, '.agents', 'cache', 'pipeline-runs'); // 与模块内 PIPELINE_RUNS 同口径
+  const runId = `2026-11-27-wd-scan-${process.pid}-${Date.now()}`;
+  const runFile = path.join(runsDir, `${runId}.json`);
+  const oscillating = {
+    runId,
+    requirement: '看门狗 scanRuns 投影回归',
+    stage: 'verify',
+    stopType: 'gate-fail',
+    updatedAt: new Date(now - 1000).toISOString(),
+    events: [
+      { type: 'run-created', t: '2026-11-27T00:00:00.000Z' },
+      { type: 'gate', gate: 'check-loop', exit: 0, at: '2026-11-27T00:01:00.000Z' },
+      { type: 'gate', gate: 'unit-test', exit: 1, at: '2026-11-27T00:02:00.000Z' },
+      { type: 'gate', gate: 'unit-test', exit: 1, at: '2026-11-27T00:03:00.000Z' },
+      { type: 'gate', gate: 'unit-test', exit: 1, at: '2026-11-27T00:04:00.000Z' },
+    ],
+  };
+  fs.mkdirSync(runsDir, { recursive: true });
+  fs.writeFileSync(runFile, JSON.stringify(oscillating, null, 2), 'utf8');
+
+  try {
+    const card = scanRuns().find((c) => c.runId === runId);
+    assert.ok(card, 'scanRuns 应投影出新写入的 run 卡片');
+    assert.equal(card.events, undefined, '卡片不外发全量 events');
+    assert.equal(card.gateTail.length, DEFAULT_WATCHDOG_CONFIG.stallWindowSize);
+
+    const alert = detectRunWatchdogAlert(card, { now });
+    assert.ok(alert);
+    assert.equal(alert.type, 'loop_oscillation');
+    assert.equal(alert.severity, 'critical');
+
+    // /api/watchdog/status 同路径：inspectWatchdog 不传 runs → 内部 scanRuns → 逐卡片巡检
+    const status = inspectWatchdog(undefined, { now, root: REPO });
+    assert.ok(status.alerts.some((a) => a.runId === runId && a.type === 'loop_oscillation'), '巡检应报出该 run 的震荡告警');
+  } finally {
+    fs.rmSync(runFile, { force: true });
+    // 只回收本测试可能新建的空目录链；非空（真实运行数据）时 rmdir 失败即跳过
+    for (const dir of [runsDir, path.dirname(runsDir), path.dirname(path.dirname(runsDir))]) {
+      try { fs.rmdirSync(dir); } catch { /* 目录非空或不存在 */ }
+    }
+  }
+});
+
+test('runCard gateTail 尾窗封顶，不膨胀卡片', () => {
+  const manyGates = Array.from({ length: 10 }, (_, i) => ({
+    type: 'gate',
+    gate: i === 9 ? 'check-loop' : 'unit-test',
+    exit: 1,
+    at: `2026-11-27T00:0${i}:00.000Z`,
+    reason: '不该被投影',
+  }));
+  const card = runCard({
+    runId: '2026-11-27-gate-tail',
+    stage: 'verify',
+    stopType: 'gate-fail',
+    updatedAt: '2026-11-27T01:00:00.000Z',
+    events: [{ type: 'run-created' }, ...manyGates],
+  });
+
+  assert.equal(card.gateTail.length, DEFAULT_WATCHDOG_CONFIG.stallWindowSize);
+  assert.ok(card.gateTail.length <= DEFAULT_WATCHDOG_CONFIG.stallWindowSize);
+  assert.deepEqual(card.gateTail.map((e) => e.gate), ['unit-test', 'unit-test', 'check-loop']);
+  assert.deepEqual(Object.keys(card.gateTail[0]).sort(), ['exit', 'gate', 'type'], '只投影检测器消费的字段');
+  assert.equal(card.lastGateName, 'check-loop');
+  assert.equal(card.eventCount, 11);
+});
+
+test('raw run 直驱检测行为不变（无 gateTail 时仍吃全量 events）', () => {
+  const now = 1732600000000;
+  const rawRun = {
+    runId: '2026-11-27-raw-events',
+    stage: 'verify',
+    stopType: 'gate-fail',
+    updatedAt: new Date(now - 1000).toISOString(),
+    events: [
+      { type: 'gate', gate: 'unit-test', exit: 1 },
+      { type: 'gate', gate: 'unit-test', exit: 1 },
+      { type: 'gate', gate: 'unit-test', exit: 1 },
+      { type: 'run-created' }, // 尾窗外的非 gate 事件不影响判定
+    ],
+  };
+  assert.equal(rawRun.gateTail, undefined);
+
+  const alert = detectRunWatchdogAlert(rawRun, { now });
+  assert.ok(alert);
+  assert.equal(alert.type, 'loop_oscillation');
+  assert.equal(alert.severity, 'critical');
 });

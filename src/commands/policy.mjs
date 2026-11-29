@@ -6,19 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { writeAtomicSync } from '../install/atomic.mjs';
 import { readManifest, writeManifest, sha256File, sha256Text } from '../install/manifest.mjs';
 import { diffPolicyTexts, renderPolicyDiff, POLICY_REL } from '../install/policy-diff.mjs';
+import { resolveInside } from '../install/path-guard.mjs';
+import { resolveTarget } from '../install/target.mjs';
 
 function fail(code, message) {
   const err = new Error(message);
   err.code = code;
   throw err;
-}
-
-export function resolveTarget(args) {
-  const target = path.resolve(args.target || process.cwd());
-  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
-    fail('TARGET_MISSING', `target directory not found: ${target}`);
-  }
-  return target;
 }
 
 export function readLocalPolicy(target) {
@@ -55,6 +49,12 @@ function normalizeRemoteSource(url, target) {
 }
 
 export function resolveRemotePolicy({ url, ref, target, t }) {
+  // url/ref 以 - 开头会被 git 当作选项解析（如 --upload-pack 可执行本地命令），必须在 spawn 前拒绝。
+  for (const value of [url, ref]) {
+    if (typeof value === 'string' && value.startsWith('-')) {
+      fail('BAD_ARGS', t ? t('error.policyRemoteArg', { value }) : `remote policy url/ref must not start with '-': ${value}`);
+    }
+  }
   const source = normalizeRemoteSource(url, target);
   let cleanup = () => {};
   let rootDir = null;
@@ -66,7 +66,7 @@ export function resolveRemotePolicy({ url, ref, target, t }) {
         fs.rmSync(tmp, { recursive: true, force: true });
       } catch {}
     };
-    const cloneArgs = ['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), source.url, tmp];
+    const cloneArgs = ['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', source.url, tmp];
     const res = spawnSync('git', cloneArgs, { encoding: 'utf8', windowsHide: true });
     if (res.status !== 0) {
       cleanup();
@@ -144,7 +144,7 @@ export function checkPolicyDriftSync(target, localPolicy, remoteOverride = null,
   try {
     remoteHandle = resolveRemotePolicy({ url, ref, target, t });
   } catch (err) {
-    return { ok: false, error: err.message, url, ref };
+    return { ok: false, error: err.message, url, ref, code: err.code };
   }
 
   try {
@@ -158,7 +158,17 @@ export function checkPolicyDriftSync(target, localPolicy, remoteOverride = null,
     for (const key of keys) {
       const rel = surfaces[key];
       if (!rel) continue;
-      const localText = fs.existsSync(path.join(target, rel)) ? fs.readFileSync(path.join(target, rel), 'utf8') : '';
+      const localPath = resolveInside(target, rel);
+      if (!localPath) {
+        return {
+          ok: false,
+          error: t ? t('error.policySurfaceOutside', { path: rel }) : `policy surface path escapes target: ${rel}`,
+          url,
+          ref,
+          code: 'BAD_POLICY',
+        };
+      }
+      const localText = fs.existsSync(localPath) ? fs.readFileSync(localPath, 'utf8') : '';
       const remoteText = remoteHandle.readText(rel) ?? '';
       const surfaceDiffs = diffPolicyTexts(rel, localText, remoteText);
       changes.push(...surfaceDiffs);
@@ -217,7 +227,8 @@ function linkCommand({ args, t, target, asJson }) {
 
   const manifest = readManifest(target);
   if (manifest?.files && POLICY_REL in manifest.files) {
-    manifest.files[POLICY_REL] = sha256File(path.join(target, POLICY_REL));
+    // 与 manifest 其余条目同口径（文本哈希 CRLF→LF 归一，issue #87）：sha256File 原始字节会在 CRLF 检出下产生假阳性。
+    manifest.files[POLICY_REL] = sha256Text(fs.readFileSync(path.join(target, POLICY_REL), 'utf8'));
     writeManifest(target, manifest);
   }
 
@@ -240,6 +251,7 @@ function checkCommand({ args, t, target, asJson }) {
 
   const result = checkPolicyDriftSync(target, policy, remoteOverride, t);
   if (!result.ok) {
+    if (result.code === 'BAD_ARGS' || result.code === 'BAD_POLICY') fail(result.code, result.error);
     fail('POLICY_FETCH_FAILED', t('error.policyRemoteFetch', { error: result.error }));
   }
 
@@ -306,16 +318,18 @@ function syncCommand({ args, t, target, asJson }) {
     for (const key of keys) {
       const rel = surfaces[key];
       if (!rel) continue;
+      const localPath = resolveInside(target, rel);
+      if (!localPath) fail('BAD_POLICY', t('error.policySurfaceOutside', { path: rel }));
       const remoteText = remoteHandle.readText(rel);
       if (typeof remoteText === 'string') {
-        const localPath = path.join(target, rel);
         const normalized = remoteText.replace(/\r\n/g, '\n');
         const remoteHash = sha256Text(normalized);
         const managedHash = manifest?.files && rel in manifest.files ? manifest.files[rel] : null;
 
         // 用户改过的托管策略面不静默覆盖：与 manifest 对账后跳过，交由用户解决。
         if (managedHash && fs.existsSync(localPath)) {
-          const localHash = sha256File(localPath);
+          // 与 manifest 同口径（文本哈希 CRLF→LF 归一）：CRLF 检出不算用户修改（issue #87）。
+          const localHash = sha256Text(fs.readFileSync(localPath, 'utf8'));
           if (localHash !== managedHash) {
             conflicts.push({
               surface: key,
@@ -346,7 +360,8 @@ function syncCommand({ args, t, target, asJson }) {
     writeLocalPolicy(target, policy);
 
     if (manifest?.files) {
-      manifest.files[POLICY_REL] = sha256File(path.join(target, POLICY_REL));
+      // 与 manifest 其余条目同口径（文本哈希 CRLF→LF 归一，issue #87）：sha256File 原始字节会在 CRLF 检出下产生假阳性。
+      manifest.files[POLICY_REL] = sha256Text(fs.readFileSync(path.join(target, POLICY_REL), 'utf8'));
       writeManifest(target, manifest);
     }
 

@@ -16,7 +16,8 @@ import { RULE_FAMILIES } from '../install/gate-summary.mjs';
 import { buildAttestation, writeAttestation } from '../install/attest.mjs';
 import { compilePermissions, permissionDrift } from '../install/permissions.mjs';
 import { ROLE_NAMES, readInjectedModels, readLocalModelRoles } from '../models/resolve.mjs';
-import { computeEnterprise, GIT_HOOKS, PROOF_CHAIN_FILES, resolveTarget } from './install.mjs';
+import { resolveTarget } from '../install/target.mjs';
+import { computeEnterprise, GIT_HOOKS, PROOF_CHAIN_FILES } from './install.mjs';
 import { verifySbom } from './sbom.mjs';
 import { parseJsonc } from '../rules/jsonc.mjs';
 import { splitWaivers } from '../rules/model.mjs';
@@ -98,15 +99,21 @@ export function doctorCommand({ args, t }) {
       if (!fs.existsSync(path.join(target, rel))) add(false, `file ${rel}`, t('doctor.fileMissing'));
     }
     // 漂移是 advisory：用户改文件属正常，缺失已在上面按文件报错；明细交给 diff。
-    const drift = (diffResult = buildDiff({ target, manifest })).summary;
-    const drifting = drift.userModified + drift.kitUpdated + drift.orphan;
-    if (drifting > 0) {
-      add(true, 'manifest drift', t('doctor.drift', drift), t('doctor.driftHint'), { warn: true });
-    }
-    // issue #86：锚点外原文疑似被旧版安装覆盖（哈希可能一致，diff 默认不显示）——单独 advisory。
-    const overwritten = (diffResult.items || []).filter((item) => item.overwritten).map((item) => item.targetRel);
-    if (overwritten.length) {
-      add(true, 'derived overwritten', t('doctor.derivedOverwritten', { files: overwritten.join(', ') }), t('doctor.derivedOverwrittenHint'), { warn: true });
+    // 敌意/损坏的 manifest 条目会让 buildDiff 抛 BAD_MANIFEST：落成一条失败检查，其余检查继续。
+    try {
+      const drift = (diffResult = buildDiff({ target, manifest })).summary;
+      const drifting = drift.userModified + drift.kitUpdated + drift.orphan;
+      if (drifting > 0) {
+        add(true, 'manifest drift', t('doctor.drift', drift), t('doctor.driftHint'), { warn: true });
+      }
+      // issue #86：锚点外原文疑似被旧版安装覆盖——哈希可能一致，diff 默认不显示——单独 advisory。
+      const overwritten = (diffResult.items || []).filter((item) => item.overwritten).map((item) => item.targetRel);
+      if (overwritten.length) {
+        add(true, 'derived overwritten', t('doctor.derivedOverwritten', { files: overwritten.join(', ') }), t('doctor.derivedOverwrittenHint'), { warn: true });
+      }
+    } catch (err) {
+      if (err.code !== 'BAD_MANIFEST') throw err;
+      add(false, 'manifest entries', err.message);
     }
   }
 
@@ -173,7 +180,21 @@ export function doctorCommand({ args, t }) {
   }
 
   for (const hook of HOOK_FILES) {
-    add(fs.existsSync(path.join(target, '.githooks', hook)), `hook ${hook}`, '');
+    const hookPath = path.join(target, '.githooks', hook);
+    const hookExists = fs.existsSync(hookPath);
+    add(hookExists, `hook ${hook}`, '');
+    // POSIX 上 git 只执行带 x 位的 hook（无声静默跳过）；Windows 不看权限位，不做这项检查。
+    if (hookExists && process.platform !== 'win32') {
+      let executable = false;
+      try {
+        executable = (fs.statSync(hookPath).mode & 0o111) !== 0;
+      } catch {
+        executable = false;
+      }
+      add(executable, `hook ${hook} exec`,
+        executable ? '' : t('doctor.hookNotExecutable', { hook }),
+        executable ? '' : t('doctor.hookNotExecutableHint', { hook }));
+    }
   }
 
   let mcpPolicyCache;
@@ -480,7 +501,8 @@ export function doctorCommand({ args, t }) {
 
   runGate('architecture-redlines', '.agents/hooks/architecture-redlines.json', (d) => shape(d, () => {
     const known = ['forbidden', 'noNavigationProperties', 'catchRequires'];
-    const unknown = Object.keys(d).filter((k) => !known.includes(k));
+    const unknown = Object.keys(d).filter((k) => k !== '_note' && !known.includes(k));
+    if (d._note !== undefined && typeof d._note !== 'string') return { state: 'error', error: t('doctor.gateUnknownKeys', { keys: '_note' }) };
     if (unknown.length) return { state: 'error', error: t('doctor.gateUnknownKeys', { keys: unknown.join(', ') }) };
     const bad = known.find((k) => d[k] !== undefined && !Array.isArray(d[k]));
     if (bad) return { state: 'error', error: t('doctor.gateArrayField', { field: bad }) };
@@ -488,7 +510,8 @@ export function doctorCommand({ args, t }) {
   }));
 
   runGate('delete-guard', '.agents/hooks/delete-guard.json', (d) => shape(d, () => {
-    const unknown = Object.keys(d).filter((k) => k !== 'scan');
+    const unknown = Object.keys(d).filter((k) => k !== 'scan' && k !== '_note');
+    if (d._note !== undefined && typeof d._note !== 'string') return { state: 'error', error: t('doctor.gateUnknownKeys', { keys: '_note' }) };
     if (unknown.length) return { state: 'error', error: t('doctor.gateUnknownKeys', { keys: unknown.join(', ') }) };
     if (!Array.isArray(d.scan)) return { state: 'error', error: t('doctor.gateArrayField', { field: 'scan' }) };
     return d.scan.length ? {} : { state: 'error', error: t('doctor.gateEmptyField', { field: 'scan' }) };
@@ -496,7 +519,8 @@ export function doctorCommand({ args, t }) {
 
   runGate('audit-fields', '.agents/hooks/audit-fields.json', (d) => shape(d, () => {
     const known = ['fields', 'ext', 'allowFiles', 'allowLines'];
-    const unknown = Object.keys(d).filter((k) => !known.includes(k));
+    const unknown = Object.keys(d).filter((k) => k !== '_note' && !known.includes(k));
+    if (d._note !== undefined && typeof d._note !== 'string') return { state: 'error', error: t('doctor.gateUnknownKeys', { keys: '_note' }) };
     if (unknown.length) return { state: 'error', error: t('doctor.gateUnknownKeys', { keys: unknown.join(', ') }) };
     if (!Array.isArray(d.fields)) return { state: 'error', error: t('doctor.gateArrayField', { field: 'fields' }) };
     return d.fields.length ? {} : { state: 'error', error: t('doctor.gateEmptyField', { field: 'fields' }) };

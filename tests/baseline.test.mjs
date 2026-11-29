@@ -287,13 +287,9 @@ test('--baseline-only without a manifest exits 3', () => {
   assert.match(`${r.stdout}${r.stderr}`, /install/);
 });
 
-test('mergeThreeWay returns unavailable on signal-killed git (status null) and applyPlan preserves user file', () => {
-  const killed = mergeThreeWay(
-    { base: 'v1\n', ours: 'user v1\n', theirs: 'kit v2\n' },
-    { exec: () => ({ status: null, signal: 'SIGKILL', stdout: '' }) },
-  );
-  assert.deepEqual(killed, { status: 'unavailable' });
-
+test('applyPlan preserves user file when git is signal-killed', () => {
+  // mergeThreeWay 单源在 kernel（无 exec 注入点）；信号退出 → unavailable 的语义
+  // 由 kernel 内联保证（#82），本用例只保留真实 PATH 路径的验收。
   if (process.platform !== 'win32') {
     const dir = tmpRepo();
     const rel = 'notes/signal.txt';

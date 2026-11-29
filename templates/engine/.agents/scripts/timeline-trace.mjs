@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { loadPrescriptionStore } from './self-healing-prescriptions.mjs';
+import { t } from './lang.mjs';
 
 // ---------------------------------------------------------------------
 // 1. 常量与事件契约定义
@@ -69,7 +70,7 @@ function parseTimelineLines(content) {
     if (!line) continue;
     try {
       const parsed = JSON.parse(line);
-      if (parsed && typeof parsed === 'object') events.push(parsed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) events.push(parsed);
     } catch {
       // 单行损坏只丢弃该行
     }
@@ -138,23 +139,49 @@ export function appendTimelineEvent(root, event = {}) {
 }
 
 /**
+ * 加载指定 runId 的全量时序轨迹，按行解析：损坏行跳过并计数，不丢整条链
+ * @param {string} root - 项目根目录
+ * @param {string} runId - 运行标识
+ * @returns {{ events: Array<object>, skippedLines: number, totalLines: number }}
+ */
+export function loadTimelineTraceReport(root, runId) {
+  if (!runId) return { events: [], skippedLines: 0, totalLines: 0 };
+  const safeRunId = String(runId).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const traceFile = path.join(root, '.agents', 'traces', `${safeRunId}.timeline.jsonl`);
+
+  if (!fs.existsSync(traceFile)) return { events: [], skippedLines: 0, totalLines: 0 };
+
+  let content = '';
+  try {
+    content = fs.readFileSync(traceFile, 'utf8');
+  } catch {
+    return { events: [], skippedLines: 0, totalLines: 0 };
+  }
+
+  const lines = content.split('\n').map((line) => line.trim()).filter(Boolean);
+  const events = [];
+  let skippedLines = 0;
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) events.push(parsed);
+      else skippedLines += 1;
+    } catch {
+      skippedLines += 1;
+    }
+  }
+  events.sort((a, b) => a.seq - b.seq);
+  return { events, skippedLines, totalLines: lines.length };
+}
+
+/**
  * 加载指定 runId 的全量时序轨迹
  * @param {string} root - 项目根目录
  * @param {string} runId - 运行标识
  * @returns {Array<object>} 时序事件数组
  */
 export function loadTimelineTrace(root, runId) {
-  if (!runId) return [];
-  const safeRunId = String(runId).replace(/[^a-zA-Z0-9_-]/g, '_');
-  const traceFile = path.join(root, '.agents', 'traces', `${safeRunId}.timeline.jsonl`);
-
-  if (!fs.existsSync(traceFile)) return [];
-
-  try {
-    return parseTimelineLines(fs.readFileSync(traceFile, 'utf8'));
-  } catch {
-    return [];
-  }
+  return loadTimelineTraceReport(root, runId).events;
 }
 
 /**
@@ -377,7 +404,7 @@ export function diffTimelineNodes(eventA = {}, eventB = {}) {
  * @returns {object} 离线复盘包对象
  */
 export function exportPostMortemBundle(root, runId, options = {}) {
-  const events = loadTimelineTrace(root, runId);
+  const { events, skippedLines, totalLines } = loadTimelineTraceReport(root, runId);
   const keyframes = buildKeyframeIndex(events);
 
   // 尝试收集背书分片
@@ -413,6 +440,7 @@ export function exportPostMortemBundle(root, runId, options = {}) {
     runId,
     metrics: {
       totalEvents: events.length,
+      skippedLines,
       keyframesCount: keyframes.length,
       endorsementsCount: endorsements.length,
       prescriptionsCount: prescriptions.length,
@@ -422,6 +450,10 @@ export function exportPostMortemBundle(root, runId, options = {}) {
     endorsements,
     prescriptions,
   };
+
+  if (skippedLines > 0) {
+    bundle.warnings = [`跳过 ${skippedLines}/${totalLines} 行损坏记录——复盘包不完整`];
+  }
 
   if (options.saveToFile !== false) {
     const traceDir = path.join(root, '.agents', 'traces');
@@ -572,36 +604,53 @@ export function main() {
   const root = path.resolve(args.root || process.env.FLOW_KIT_PROJECT_ROOT || process.cwd());
 
   if (args.command === 'help') {
-    console.log('用法: node timeline-trace.mjs <command> [options]');
-    console.log('');
-    console.log('命令:');
-    console.log('  list    列出所有已记录的时序轨迹运行');
-    console.log('  query   查询指定 runId 的时序事件链');
-    console.log('  append  向指定 runId 追加一条时序事件');
-    console.log('  export  导出指定 runId 的离线复盘包与可视化 HTML');
-    console.log('  replay  重放指定 runId 在某个时刻或关键帧的状态快照');
-    console.log('');
-    console.log('选项:');
-    console.log('  --run <id>          指定流水线运行 ID');
-    console.log('  --stage <name>      按阶段过滤');
-    console.log('  --export-html <out> 导出单页离线复盘 HTML');
-    console.log('  --step <idx>        指定回溯步骤');
-    console.log('  --json              输出 JSON 格式');
+    console.log(t(
+      [
+        '用法: node timeline-trace.mjs <command> [options]',
+        '',
+        '命令:',
+        '  list    列出所有已记录的时序轨迹运行',
+        '  query   查询指定 runId 的时序事件链',
+        '  append  向指定 runId 追加一条时序事件',
+        '  export  导出指定 runId 的离线复盘包',
+        '  replay  重放指定 runId 在某个时刻的状态快照',
+        '',
+        '选项:',
+        '  --run <id>       指定流水线运行 ID',
+        '  --stage <name>   按阶段过滤',
+        '  --step <idx>     指定回溯步骤（replay）',
+        '  --json           输出 JSON 格式',
+      ].join('\n'),
+      [
+        'Usage: node timeline-trace.mjs <command> [options]',
+        '',
+        'Commands:',
+        '  list    List recorded timeline runs',
+        '  query   Query the timeline for a run id',
+        '  append  Append one timeline event to a run id',
+        '  export  Export the offline review bundle for a run id',
+        '  replay  Replay the state snapshot at a step or timestamp',
+        '',
+        'Options:',
+        '  --run <id>       Pipeline run id',
+        '  --stage <name>   Filter by stage',
+        '  --step <idx>     Step index for replay',
+        '  --json           Output JSON',
+      ].join('\n'),
+    ));
     process.exit(0);
   }
 
-  if (args.command === 'list' || (args.command === 'query' && !args.runId)) {
+  if (args.command === 'list') {
     const traces = listTimelineTraces(root);
     if (args.json) {
       console.log(JSON.stringify(traces, null, 2));
+    } else if (traces.length === 0) {
+      console.log(t('未找到任何时序轨迹（.agents/traces/ 暂无记录）', 'No timeline traces found (.agents/traces/ is empty)'));
     } else {
-      if (traces.length === 0) {
-        console.log('未找到任何时序轨迹（.agents/traces/ 暂无记录）');
-      } else {
-        console.log(`已记录的时序轨迹列表 (${traces.length} 条)：`);
-        for (const t of traces) {
-          console.log(`  - [${t.runId}] 事件数: ${t.eventCount} | 阶段: ${t.lastStage} | 状态: ${t.status} | 最终时间: ${t.lastTime}`);
-        }
+      console.log(t(`已记录的时序轨迹列表 (${traces.length} 条)：`, `Recorded timeline traces (${traces.length}):`));
+      for (const trace of traces) {
+        console.log(`  - [${trace.runId}] 事件数: ${trace.eventCount} | 阶段: ${trace.lastStage} | 状态: ${trace.status} | 最终时间: ${trace.lastTime}`);
       }
     }
     process.exit(0);
@@ -609,7 +658,7 @@ export function main() {
 
   if (args.command === 'append') {
     if (!args.runId) {
-      console.error('错误: append 命令必须通过 --run 指定 runId');
+      console.error(t('错误: append 命令必须通过 --run 指定 runId', 'Error: append requires --run <id>'));
       process.exit(1);
     }
     const traceFile = appendTimelineEvent(root, {
@@ -621,41 +670,46 @@ export function main() {
       actor: args.actor || 'cli',
     });
     if (args.json) console.log(JSON.stringify({ ok: true, runId: args.runId, traceFile }, null, 2));
-    else console.log(`[timeline] 事件已追加至: ${traceFile}`);
+    else console.log(t(`[timeline] 事件已追加至: ${traceFile}`, `[timeline] event appended to: ${traceFile}`));
     process.exit(0);
   }
 
   if (args.command === 'query') {
     if (!args.runId) {
-      console.error('错误: 请通过 --run 指定 runId');
+      console.error(t('错误: 请通过 --run 指定 runId', 'Error: pass --run <id>'));
       process.exit(1);
     }
-    const events = loadTimelineTrace(root, args.runId);
+    const { events, skippedLines, totalLines } = loadTimelineTraceReport(root, args.runId);
+    if (skippedLines > 0) {
+      console.error(t(
+        `[timeline] 警告: 跳过 ${skippedLines}/${totalLines} 行损坏记录——查询结果不完整`,
+        `[timeline] warning: skipped ${skippedLines}/${totalLines} corrupt lines — query is incomplete`,
+      ));
+    }
     const filtered = queryTimelineEvents(events, { stage: args.stage });
     console.log(JSON.stringify(filtered, null, 2));
-    process.exit(0);
+    process.exit(skippedLines > 0 && events.length === 0 ? 1 : 0);
   }
 
   if (args.command === 'export') {
     if (!args.runId) {
-      console.error('错误: 请通过 --run 指定 runId');
+      console.error(t('错误: 请通过 --run 指定 runId', 'Error: pass --run <id>'));
       process.exit(1);
     }
     const bundle = exportPostMortemBundle(root, args.runId);
-    if (args.exportHtml) {
-      const htmlPath = path.resolve(root, args.exportHtml);
-      fs.mkdirSync(path.dirname(htmlPath), { recursive: true });
-      fs.writeFileSync(htmlPath, renderPostMortemHtml(bundle), 'utf8');
-      bundle.htmlFile = htmlPath;
+    for (const warning of bundle.warnings || []) {
+      console.error(t(`[timeline] 警告: ${warning}`, `[timeline] warning: ${warning}`));
     }
-    if (args.json) console.log(JSON.stringify(bundle, null, 2));
-    else console.log(`[timeline] 成功导出复盘包: ${bundle.htmlFile || bundle.bundleFile}`);
-    process.exit(0);
+    console.log(t(
+      `[timeline] 成功导出复盘包: ${bundle.bundleFile}`,
+      `[timeline] exported review bundle: ${bundle.bundleFile}`,
+    ));
+    process.exit(bundle.metrics.skippedLines > 0 && bundle.metrics.totalEvents === 0 ? 1 : 0);
   }
 
   if (args.command === 'replay') {
     if (!args.runId) {
-      console.error('错误: 请通过 --run 指定 runId');
+      console.error(t('错误: 请通过 --run 指定 runId', 'Error: pass --run <id>'));
       process.exit(1);
     }
     const events = loadTimelineTrace(root, args.runId);

@@ -20,6 +20,21 @@ import { projectTasks } from './gen-workflow-index.mjs'; // 任务投影单源�
 import { funnelFromLedger, loadFirstAdded, scanReviews, calendarMonthsBetween } from './metrics-core.mjs';
 import { buildTour } from './dev-tour-model.mjs';
 import { resolveBoardPort } from './board-port.mjs';
+import { sanitizeExecEnv, redactSensitiveText } from './execution-guardrails.mjs';
+import {
+  DEFAULT_WATCHDOG_CONFIG,
+  detectRunWatchdogAlert,
+  inspectWatchdog as _inspectWatchdog,
+  executeCircuitBreak,
+} from './board-watchdog.mjs';
+import {
+  listArenaTopics,
+  statusArena,
+  evalArena,
+  reportArena,
+  adoptArena,
+  cleanupArena,
+} from './arena-run.mjs';
 
 const ROOT = process.env.FLOW_KIT_PROJECT_ROOT
   || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -84,6 +99,13 @@ export function parseRunFile(text) {
   return j;
 }
 
+// ---- 看门狗巡检与熔断状态机（实现已拆分至 board-watchdog.mjs，此处保留绑定默认 ROOT 的导出兼容）----
+export { DEFAULT_WATCHDOG_CONFIG, detectRunWatchdogAlert, executeCircuitBreak };
+
+export function inspectWatchdog(runs, options = {}) {
+  return _inspectWatchdog(runs, { root: ROOT, scanRuns, ...options });
+}
+
 // 单 run 卡片（/api/runs 载荷元素）：runId / requirement / stage / stopType / updatedAt / triage / 事件数 / 阶段条
 // 退回态（R6-1）：仅当 run 挂着未消费的 nextTarget 时，阶段条尾部追加「↩ 退回 <to>（<from> <attempt>/<cap>）」
 // ——attempt/cap 取该失败阶段最近一次 route 事件（stopGateFail 置 nextTarget 后必发 route）；route/route-enter
@@ -93,6 +115,11 @@ export function runCard(run) {
   const route = run.nextTarget
     ? [...events].reverse().find((e) => e.type === 'route' && e.from === run.stage)
     : null;
+  // 看门狗 loop_oscillation 依赖连续门禁事件，而卡片是 /api/board 全量载荷、不外发 events：
+  // 只带最后 stallWindowSize 条 gate 事件（检测器恰以连续 3 条同质失败判定），字段按检测器消费裁剪，避免卡片膨胀。
+  const gateEvents = events.filter((e) => e.type === 'gate');
+  const gateTail = gateEvents.slice(-DEFAULT_WATCHDOG_CONFIG.stallWindowSize)
+    .map((e) => ({ type: 'gate', gate: e.gate, exit: e.exit }));
   return {
     runId: run.runId,
     requirement: run.requirement || '',
@@ -101,6 +128,8 @@ export function runCard(run) {
     updatedAt: run.updatedAt || run.createdAt || '',
     triage: run.triage || null,
     eventCount: events.length,
+    gateTail,
+    lastGateName: gateEvents.length ? gateEvents[gateEvents.length - 1].gate : null,
     nextTarget: run.nextTarget || null,
     stageBar: stageBar(run) + (route ? ` ↩ 退回 ${route.to}（${route.from} ${route.attempt}/${route.cap}）` : ''),
     docs: run.docs || null,
@@ -109,6 +138,9 @@ export function runCard(run) {
     workOrder: run.workOrder ? { id: run.workOrder.id, kind: run.workOrder.kind, title: run.workOrder.title, goal: run.workOrder.goal } : null,
     awaitConfirm: run.awaitConfirm ? { doc: run.awaitConfirm.doc, points: run.awaitConfirm.points, ledger: Boolean(run.awaitConfirm.ledger) } : null,
     gateFail: run.gateFail ? { gate: run.gateFail.gate, exit: run.gateFail.exit, hint: run.gateFail.hint } : null,
+    inFlight: Boolean(run.inFlight),
+    circuitBreak: run.circuitBreak || null,
+    watchdogAlert: detectRunWatchdogAlert(run),
   };
 }
 
@@ -138,6 +170,18 @@ export function safeRunPath(rel) {
   const abs = path.resolve(PIPELINE_RUNS, rel);
   if (!abs.startsWith(PIPELINE_RUNS + path.sep) || !abs.endsWith('.json')) return null;
   return abs;
+}
+
+// Git 路径白名单检查（防路径穿越与参数注入，export 供测试直测）
+export function safeGitPath(rel, root = ROOT) {
+  if (!rel) return '';
+  const clean = String(rel).trim().replace(/\\/g, '/');
+  if (!clean || clean.startsWith('/') || clean.includes('../') || clean.includes('\0')) return null;
+  if (clean.startsWith('-')) return null;
+  const abs = path.resolve(root, clean);
+  const normalizedRoot = path.resolve(root);
+  if (!abs.startsWith(normalizedRoot + path.sep) && abs !== normalizedRoot) return null;
+  return clean;
 }
 
 // ---- 引擎台账聚合（2026-10-22 board-engine-views：A1 门禁成本趋势 / A3 判定流水）----
@@ -378,10 +422,22 @@ async function scanBoard() {
 }
 
 // ---- 路径白名单：resolve 后必须仍在 workflow/ 内 ----
-function safeDocPath(rel) {
+function safeDocPath(raw) {
+  let rel = String(raw || '').replace(/\\/g, '/');
+  if (rel.startsWith('workflow/')) rel = rel.slice('workflow/'.length);
   const abs = path.resolve(WORKFLOW, rel);
   if (!abs.startsWith(WORKFLOW + path.sep) || !abs.endsWith('.md')) return null;
   return abs;
+}
+
+// 内联 <script> 的 JSON 转义（2026-11-27 tour-xss）：JSON.stringify 不转义 </script>，文件名可闭合脚本块；
+// 把 < > 与 U+2028/U+2029 转成 \u 形式，运行时值与 JSON.stringify 一致。
+function jsonForScript(v) {
+  return JSON.stringify(v)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 // ---- 开发全景（/tour 实时视图 + /api/tour 数据，2026-11-09）----
@@ -461,9 +517,23 @@ function gitLog(rel) {
 // ---- SSE 广播：fs.watch 防抖 500ms（AI 写盘常连发多事件，合并为一次推送）----
 const sseClients = new Set();
 let debounceTimer = null;
-function broadcast(event) {
-  for (const res of sseClients) { if (!res.destroyed) res.write(`event: ${event}\ndata: {}\n\n`); }
+function broadcast(event, data = {}) {
+  const payload = typeof data === 'object' ? JSON.stringify(data) : String(data);
+  for (const res of sseClients) { if (!res.destroyed) res.write(`event: ${event}\ndata: ${payload}\n\n`); }
 }
+// 看门狗后台定期巡检（15s）：发现新增停滞/死锁告警主动广播推送
+let lastWatchdogAlertCount = 0;
+function runWatchdogTicker() {
+  try {
+    const status = inspectWatchdog(undefined, { root: ROOT });
+    const currentAlertCount = (status && Array.isArray(status.alerts)) ? status.alerts.length : 0;
+    if (currentAlertCount > 0 && currentAlertCount !== lastWatchdogAlertCount) {
+      broadcast('watchdog-alert', status);
+    }
+    lastWatchdogAlertCount = currentAlertCount;
+  } catch {}
+}
+setInterval(runWatchdogTicker, 15000).unref();
 // 统一监听回调：workflow/ 文档 + pipeline-runs/ 执行器 run 文件任一变化 → 500ms 防抖广播 changed
 function onWatchChange() {
   clearTimeout(debounceTimer);
@@ -573,6 +643,11 @@ export function isValidGateName(gate) {
   return typeof gate === 'string' && /^(check-[a-z0-9-]+|verify(-[a-z0-9-]+)?)$/.test(gate);
 }
 
+// 竞技场主题与候选臂名称格式校验防路径穿越与非法注入（字母、数字、连字符、下划线，1~64 字符）
+export function isValidArenaTopic(topic) {
+  return typeof topic === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(topic);
+}
+
 async function readReqJson(req, limit = 65536) {
   const chunks = [];
   let total = 0;
@@ -672,7 +747,7 @@ export async function handleBoardRequest(req, res) {
 
       execFile(process.execPath, [script, ...args], {
         cwd: ROOT,
-        env: { ...process.env, FLOW_KIT_PROJECT_ROOT: ROOT, FLOW_KIT_RUNTIME_SCRIPTS: SCRIPTS_DIR },
+        env: sanitizeExecEnv({ ...process.env, FLOW_KIT_PROJECT_ROOT: ROOT, FLOW_KIT_RUNTIME_SCRIPTS: SCRIPTS_DIR }),
         encoding: 'utf8',
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
@@ -681,8 +756,8 @@ export async function handleBoardRequest(req, res) {
         return sendJson(res, 200, {
           ok: !err,
           exit: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
-          stdout: stdout || '',
-          stderr: stderr || '',
+          stdout: redactSensitiveText(stdout || ''),
+          stderr: redactSensitiveText(stderr || ''),
         });
       });
       return;
@@ -711,7 +786,7 @@ export async function handleBoardRequest(req, res) {
 
       execFile(process.execPath, [script, ...args], {
         cwd: ROOT,
-        env: { ...process.env, FLOW_KIT_PROJECT_ROOT: ROOT, FLOW_KIT_RUNTIME_SCRIPTS: SCRIPTS_DIR },
+        env: sanitizeExecEnv({ ...process.env, FLOW_KIT_PROJECT_ROOT: ROOT, FLOW_KIT_RUNTIME_SCRIPTS: SCRIPTS_DIR }),
         encoding: 'utf8',
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
@@ -720,8 +795,8 @@ export async function handleBoardRequest(req, res) {
         return sendJson(res, 200, {
           ok: !err,
           exit: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
-          stdout: stdout || '',
-          stderr: stderr || '',
+          stdout: redactSensitiveText(stdout || ''),
+          stderr: redactSensitiveText(stderr || ''),
         });
       });
       return;
@@ -747,7 +822,7 @@ export async function handleBoardRequest(req, res) {
 
       execFile(process.execPath, [script], {
         cwd: ROOT,
-        env: { ...process.env, FLOW_KIT_PROJECT_ROOT: ROOT, FLOW_KIT_RUNTIME_SCRIPTS: SCRIPTS_DIR },
+        env: sanitizeExecEnv({ ...process.env, FLOW_KIT_PROJECT_ROOT: ROOT, FLOW_KIT_RUNTIME_SCRIPTS: SCRIPTS_DIR }),
         encoding: 'utf8',
         maxBuffer: 10 * 1024 * 1024,
         windowsHide: true,
@@ -756,8 +831,8 @@ export async function handleBoardRequest(req, res) {
           ok: !err,
           gate,
           exit: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
-          stdout: stdout || '',
-          stderr: stderr || '',
+          stdout: redactSensitiveText(stdout || ''),
+          stderr: redactSensitiveText(stderr || ''),
         });
       });
       return;
@@ -778,6 +853,270 @@ export async function handleBoardRequest(req, res) {
       return;
     }
 
+    if (url.pathname === '/api/git/diff') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const file = url.searchParams.get('file') || '';
+      const staged = url.searchParams.get('staged');
+      const safePath = safeGitPath(file, ROOT);
+      if (file && safePath === null) {
+        return sendJson(res, 400, { error: '路径不合法（必须为仓库内相对路径）' });
+      }
+
+      const runGitDiff = (args) => new Promise((resolve) => {
+        execFile('git', args, {
+          cwd: ROOT,
+          encoding: 'utf8',
+          maxBuffer: 10 * 1024 * 1024,
+          windowsHide: true,
+        }, (err, stdout, stderr) => {
+          const isErr = err && err.code !== 1 && !stdout;
+          resolve({ err: isErr ? err : null, stdout: redactSensitiveText(stdout || ''), stderr: redactSensitiveText(stderr || '') });
+        });
+      });
+
+      let gitArgs = [];
+      if (staged === '1') {
+        gitArgs = ['diff', '--cached'];
+      } else if (staged === '0') {
+        gitArgs = ['diff'];
+      } else {
+        gitArgs = ['diff', 'HEAD'];
+      }
+      if (safePath) {
+        gitArgs.push('--', safePath);
+      }
+
+      let resDiff = await runGitDiff(gitArgs);
+      if (resDiff.err && gitArgs[1] === 'HEAD') {
+        const fallbackArgs = ['diff'];
+        if (safePath) fallbackArgs.push('--', safePath);
+        resDiff = await runGitDiff(fallbackArgs);
+      }
+
+      if (!resDiff.err && !resDiff.stdout && safePath) {
+        const fullPath = path.resolve(ROOT, safePath);
+        if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+          const untrackedDiff = await runGitDiff(['diff', '--no-index', '--', '/dev/null', safePath]);
+          if (untrackedDiff.stdout) {
+            resDiff = untrackedDiff;
+          }
+        }
+      }
+
+      if (resDiff.err) {
+        return sendJson(res, 500, { error: `git diff 执行失败: ${resDiff.stderr || resDiff.err.message}` });
+      }
+
+      return sendJson(res, 200, {
+        ok: true,
+        file: safePath || '',
+        diff: resDiff.stdout || '',
+      });
+    }
+
+    if (url.pathname === '/api/pipeline/config') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const p = path.join(ROOT, '.agents', 'config', 'pipeline.json');
+      if (!fs.existsSync(p)) return sendJson(res, 404, { error: 'pipeline.json 不存在' });
+      try {
+        const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
+        return sendJson(res, 200, { ok: true, config: cfg });
+      } catch (e) {
+        return sendJson(res, 500, { error: `读取 pipeline.json 失败: ${e.message}` });
+      }
+    }
+
+    // 看门狗智能巡检端点（2026-11-26 watchdog-daemon）：读取当前流水线健康度、停滞与死循环告警
+    if (url.pathname === '/api/watchdog/status') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const timeoutMs = Number(url.searchParams.get('timeoutMs')) || undefined;
+      const warningMs = Number(url.searchParams.get('warningMs')) || undefined;
+      const status = inspectWatchdog(undefined, { root: ROOT, timeoutThresholdMs: timeoutMs, warningThresholdMs: warningMs });
+      return sendJson(res, 200, status);
+    }
+
+    // 看门狗紧急熔断端点（2026-11-26 watchdog-daemon）：一键终止失控/停滞/死锁流水线
+    if (url.pathname === '/api/watchdog/circuit-break') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
+      let body;
+      try {
+        body = await readReqJson(req);
+      } catch (e) {
+        return sendJson(res, 400, { error: `请求体解析失败: ${e.message}` });
+      }
+      const runId = String(body.runId || '').trim();
+      if (!isValidRunId(runId)) {
+        return sendJson(res, 400, { error: '缺少或非法的 runId' });
+      }
+      try {
+        const result = await executeCircuitBreak(runId, {
+          root: ROOT,
+          scriptsDir: SCRIPTS_DIR,
+          reason: body.reason,
+          to: body.to,
+          by: 'user_board_action',
+        });
+        broadcast('changed');
+        broadcast('watchdog-alert', result);
+        return sendJson(res, 200, result);
+      } catch (e) {
+        const code = e.message.includes('找不到') ? 404 : 500;
+        return sendJson(res, code, { error: `熔断执行失败: ${e.message}` });
+      }
+    }
+
+    // 方案5 竞技场与多模型评测端点
+    if (url.pathname === '/api/arena/topics') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      try {
+        const topics = listArenaTopics(ROOT);
+        return sendJson(res, 200, { ok: true, topics });
+      } catch (e) {
+        return sendJson(res, 500, { error: `获取竞技场主题失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/arena/status') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const topic = url.searchParams.get('topic');
+      if (!topic || !isValidArenaTopic(topic)) {
+        return sendJson(res, 400, { error: '缺少或非法的 topic 参数' });
+      }
+      try {
+        const status = statusArena({ root: ROOT, topic });
+        return sendJson(res, 200, { ok: true, ...status });
+      } catch (e) {
+        const code = e.code === 'ARENA_NOT_FOUND' || e.message.includes('未找到') || e.message.includes('未初始化') || e.message.includes('不存在') ? 404 : 500;
+        return sendJson(res, code, { error: `获取打擂状态失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/arena/report') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const topic = url.searchParams.get('topic');
+      if (!topic || !isValidArenaTopic(topic)) {
+        return sendJson(res, 400, { error: '缺少或非法的 topic 参数' });
+      }
+      try {
+        const resReport = reportArena({ root: ROOT, topic });
+        return sendJson(res, 200, { ok: true, topic, ...resReport });
+      } catch (e) {
+        const code = e.code === 'ARENA_NOT_FOUND' || e.message.includes('未找到') || e.message.includes('未初始化') || e.message.includes('不存在') ? 404 : 500;
+        return sendJson(res, code, { error: `生成对质报告失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/arena/eval') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
+      let body;
+      try {
+        body = await readReqJson(req);
+      } catch (e) {
+        return sendJson(res, 400, { error: `请求体解析失败: ${e.message}` });
+      }
+      const topic = String(body.topic || '').trim();
+      if (!isValidArenaTopic(topic)) {
+        return sendJson(res, 400, { error: '缺少或非法的 topic 参数' });
+      }
+      if (body.testCmd !== undefined && typeof body.testCmd !== 'string') {
+        return sendJson(res, 400, { error: 'testCmd 必须为字符串' });
+      }
+      try {
+        const result = evalArena({
+          root: ROOT,
+          topic,
+          testCmd: body.testCmd,
+          timeoutMs: body.timeoutMs ? Number(body.timeoutMs) : undefined,
+        });
+        broadcast('changed');
+        broadcast('arena-eval', { topic, result });
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (e) {
+        const code = e.code === 'UNSAFE_TEST_CMD' ? 400
+          : (e.code === 'ARENA_NOT_FOUND' || e.message.includes('未找到') || e.message.includes('不存在') ? 404 : 500);
+        return sendJson(res, code, { error: `跑测评估失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/arena/adopt') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
+      let body;
+      try {
+        body = await readReqJson(req);
+      } catch (e) {
+        return sendJson(res, 400, { error: `请求体解析失败: ${e.message}` });
+      }
+      const topic = String(body.topic || '').trim();
+      const arm = String(body.arm || '').trim();
+      if (!isValidArenaTopic(topic) || !isValidArenaTopic(arm)) {
+        return sendJson(res, 400, { error: '缺少或非法的 topic 或 arm 参数' });
+      }
+      try {
+        const result = adoptArena({
+          root: ROOT,
+          topic,
+          arm,
+          clean: Boolean(body.clean),
+        });
+        broadcast('changed');
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (e) {
+        return sendJson(res, 500, { error: `采纳方案失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/arena/cleanup') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
+      let body;
+      try {
+        body = await readReqJson(req);
+      } catch (e) {
+        return sendJson(res, 400, { error: `请求体解析失败: ${e.message}` });
+      }
+      const topic = String(body.topic || '').trim();
+      if (!isValidArenaTopic(topic)) {
+        return sendJson(res, 400, { error: '缺少或非法的 topic 参数' });
+      }
+      try {
+        const result = cleanupArena({
+          root: ROOT,
+          topic,
+          force: Boolean(body.force),
+        });
+        broadcast('changed');
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (e) {
+        return sendJson(res, 500, { error: `收擂清理失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/eval/benchmarks') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const resultsFile = path.join(ROOT, '.agents', 'evals', 'results.jsonl');
+      if (!fs.existsSync(resultsFile)) {
+        return sendJson(res, 200, { ok: true, results: [] });
+      }
+      try {
+        const content = fs.readFileSync(resultsFile, 'utf8');
+        const results = [];
+        for (const line of content.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          try {
+            results.push(JSON.parse(line));
+          } catch {
+            // ignore malformed line
+          }
+        }
+        return sendJson(res, 200, { ok: true, results });
+      } catch (e) {
+        return sendJson(res, 500, { error: `读取评测基准记录失败: ${e.message}` });
+      }
+    }
+
     // 开发全景：/api/tour 返回模型；/tour 返回单页模板（模板内 __TOUR_FILE__ 指向当前文档）
     if (url.pathname === '/api/tour') {
       const rel = tourDocRel(url.searchParams.get('file'));
@@ -795,7 +1134,7 @@ export async function handleBoardRequest(req, res) {
       try {
         let html = fs.readFileSync(TOUR_TEMPLATE, 'utf8');
         html = html.replace('__TOUR_DATA__', 'null')
-          .replace('__TOUR_FILE__', JSON.stringify(rel))
+          .replace('__TOUR_FILE__', jsonForScript(rel))
           .replace('__TOUR_MODE__', '"live"');
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end(html);
@@ -808,6 +1147,7 @@ export async function handleBoardRequest(req, res) {
     // 低用视图（口径见 dev-tour SKILL 边界节），刻意不建查询聚合页。读写失败如实 500，不吞异常。
     if (url.pathname === '/api/tour/usage') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
       const chunks = [];
       let total = 0;
       for await (const c of req) {

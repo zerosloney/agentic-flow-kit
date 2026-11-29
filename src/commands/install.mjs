@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { flag } from '../cli/args.mjs';
 import { makeT } from '../i18n.mjs';
 import { buildPlan, CI_MODES, ciModeFor, ciTemplateRels, TEMPLATES, LOCALES } from '../install/plan.mjs';
@@ -9,13 +8,17 @@ import { forgeFromRemote, originUrl } from '../install/forge.mjs';
 import { parseProfileArgs, STACKS } from '../install/profiles.mjs';
 import { stackMarkers } from '../install/stack-registry.mjs';
 import { applyPlan, readPlanEntry, summaryLine } from '../install/apply.mjs';
-import { DERIVED_ARTIFACTS, DERIVED_RELS } from '../install/derived.mjs';
+import {
+  DERIVED_ARTIFACTS, DERIVED_RELS, generateDerivedArtifacts, rehashDerivedArtifacts,
+} from '../install/derived.mjs';
+export { rehashDerivedArtifacts };
 import { emptyManifest, readManifest, sha256Text, writeManifest } from '../install/manifest.mjs';
 import { acquireInstallLock } from '../install/lock.mjs';
 import { cleanupMigratedFiles } from '../install/migrations.mjs';
 import { scanGateConfigs } from '../install/gate-summary.mjs';
 import { buildVars } from '../render/tokens.mjs';
 import { HOST_NAMES, HOSTS, resolveHost, canonicalHostName } from '../hosts/registry.mjs';
+import { cliProbeAllowed } from '../models/probe.mjs';
 import { detectHosts } from '../hosts/detect.mjs';
 import { configureGit, HOOKS_PATH, isGitRepo, readLocalHooksPath } from '../git/config.mjs';
 import { isBinaryPath, writeBaseline } from '../install/baseline.mjs';
@@ -31,7 +34,8 @@ import {
 // 既有外部导入方（tools/lint-templates、tui/hud、workspace、bundle）零变化，模块内 KIT_VERSION 照常可用。
 import { readKitVersion } from '../install/version.mjs';
 import { detectProductMode, detectProductModeDetailed } from '../install/product-detect.mjs';
-export { readKitVersion, detectProductMode };
+import { resolveTarget } from '../install/target.mjs';
+export { readKitVersion, detectProductMode, resolveTarget };
 
 const KIT_VERSION = readKitVersion();
 
@@ -44,23 +48,6 @@ export function parsePortNumber(raw) {
   if (typeof raw === 'string' && !/^\d+$/.test(raw.trim())) return null;
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
-}
-
-export function resolveTarget(args) {
-  const target = path.resolve(args.target || process.cwd());
-  if (!fs.existsSync(target)) {
-    const err = new Error(`target not found: ${target}`);
-    err.code = 'TARGET_MISSING';
-    throw err;
-  }
-  if (!fs.statSync(target).isDirectory()) {
-    // 复用 TARGET_MISSING 让退出码落在目标类（3）；专用映射需改 src/cli/exit.mjs（本次范围外）。
-    const t = makeT(args.lang || 'zh-CN');
-    const err = new Error(t('error.targetNotDirectory', { target }));
-    err.code = 'TARGET_MISSING';
-    throw err;
-  }
-  return target;
 }
 
 // 安装时间戳沿用已装 engine.json 的 createdAt（重跑 / 崩溃续装字节幂等）；读取口径与重放共用：replay.mjs 的 readInstalledAt。读不到（首装 / 损坏）返回 null。
@@ -176,42 +163,6 @@ export function installLogNotable(action, msg) {
   return false;
 }
 
-// 派生工件会改写已写入的托管文件（如 workflow/INDEX.md）；重算这些文件的哈希，
-// 否则 manifest 记录的是生成前的文本，fresh install 会立刻显示为漂移。
-// 被生成器改写的文件登记到 derived，diff 不对其做静态模板比对。
-export function rehashDerivedArtifacts({ target, result, derived, beforeDerived, baselineEnabled, warn, claimed = [] }) {
-  const claimedSet = new Set(claimed);
-  for (const rel of result.written || []) {
-    // 三方合并冲突/合并文件保留旧哈希，供 diff / doctor 继续提示未解决。
-    if ((result.skipRehash || []).includes(rel)) continue;
-    let text;
-    try {
-      text = fs.readFileSync(path.join(target, rel), 'utf8');
-    } catch (err) {
-      if (err?.code === 'ENOENT') {
-        /* 生成器删除的文件不保留 manifest 记录 */
-        delete result.files[rel];
-        derived.delete(rel);
-      } else {
-        // 瞬时读错误（Windows EBUSY/EPERM，杀毒/索引服务常见）：写入已成功、记录是写入文本的哈希，
-        // 保留记录留下可见漂移（doctor 可检出）而非静默失忆（升级永久 skip / uninstall 不清理）；
-        // 不 fail-loud，避免把瞬时错误放大成重跑半安装。
-        warn?.(`${rel}（读取失败 ${err?.code || err}，保留 manifest 记录）`);
-      }
-      continue;
-    }
-    const nextHash = sha256Text(text);
-    result.files[rel] = nextHash;
-    // 认领的派生工件即使本次生成器未改字节，也必须留在 derived 集合（issue #86：
-    // 否则 diff 拿静态模板比对，存量仓永久假漂移）。
-    if (beforeDerived[rel] !== nextHash || claimedSet.has(rel)) {
-      derived.add(rel);
-      // 派生工件在安装期重写，基线同步为最终文本，避免下次升级误判。
-      if (baselineEnabled) writeBaseline(target, rel, text);
-    } else derived.delete(rel);
-  }
-}
-
 // CLI 缺省进度行：action 前缀 + 消息（TUI 经 onLog 接管渲染）
 function logLine(action, msg) {
   console.log(formatInstallLog(action, msg));
@@ -220,30 +171,6 @@ function logLine(action, msg) {
 function normalizeModelMode(value) {
   const v = String(value || 'recommend').toLowerCase();
   return ['recommend', 'detect', 'inherit'].includes(v) ? v : 'recommend';
-}
-
-// 派生工件（索引/生效策略/引擎地图）从单源现场取数生成，不能静态随模板漂移。
-// 运行时实现已随包分发，因此从包内脚本执行，只把 cwd/根指向目标项目。
-// 只重生成「本次已装进目标」的产物：--scaffold none 时目标没有 workflow/ 面，
-// 生成器若照跑会凭空造出 workflow/ 目录（破坏「无脚手架即无 workflow」契约）。
-// skip：安装器判定「用户改过、保留现状」的产物——整文件生成的产物被跳过时，
-// 生成器不得再覆盖用户的改动（issue #86 静默吃数据）。
-function generateDerivedArtifacts(target, { skip = new Set() } = {}) {
-  for (const { script, rel } of DERIVED_ARTIFACTS) {
-    if (!fs.existsSync(path.join(target, rel))) continue; // 未装该产物 → 不生成（保持脚手架档语义）
-    if (skip.has(rel)) continue; // 用户改过且已保留现状 → 不重生成
-    const abs = path.join(RUNTIME_SCRIPTS, script);
-    if (!fs.existsSync(abs)) continue;
-    try {
-      spawnSync(process.execPath, [abs], {
-        cwd: target,
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: 30000,
-        env: { ...process.env, FLOW_KIT_PROJECT_ROOT: target },
-      });
-    } catch { /* 派生工件失败不阻断安装；verify/dream 会报漂移 */ }
-  }
 }
 
 const TIERS = ['lean', 'standard', 'enterprise'];
@@ -334,6 +261,9 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       : (...line) => console.log(...line);
   const logger = onLog || (quiet || asJson ? () => {} : logLine);
   const previous = readManifest(target);
+  // 语言重放（与 upgrade/add-host 同口径）：不带 --lang 的重跑沿用 manifest 记录的语言，
+  // 否则 en 装户加装宿主/栈时会被整盘改写回 zh-CN；显式 --lang 仍可切换。
+  const currentLang = args.lang || previous?.language || lang;
   const profile = parseProfileArgs({
     stackArg: args.stacks,
     surfaceArgs: args.surfaces || [],
@@ -463,13 +393,14 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     ? readInjectedModels({ target, hosts: planHosts })
     : {};
   // --probe-models 非交互路径无法逐条确认：探测前把宿主声明的命令打到人类进度流（审计痕迹；--json 时走 stderr）。
+  // 只预告会真正执行的探测；被拒绝的探测由 probeModels 输出拒绝原因与放行方式（--host-manifest）。
   if (flag(args, 'probe-models') && shouldProbe && modelMode !== 'inherit') {
     for (const host of planHosts) {
       const commands = (HOSTS[host]?.modelProbe?.cli || [])
         .filter((c) => c?.command)
         .map((c) => [c.command, ...(c.args || [])].join(' '))
         .join('; ');
-      if (commands) emit(t('install.probeCli', { host, commands }));
+      if (commands && cliProbeAllowed(host)) emit(t('install.probeCli', { host, commands }));
     }
   }
   const models = flag(args, 'no-model-config') ? null : resolveModels({
@@ -501,7 +432,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     : (flag(args, 'devcontainer') ? true : previous?.devcontainer !== false);
 
   const plan = buildPlan({
-    target, hosts: planHosts, lang, stack, stacks, projectName, categories, models: models?.hosts, tier, hardened,
+    target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, hardened,
     mcp: mcpEnabled, surfaces,
     managedPermissions: previous?.managedPermissions || {},
     devcontainer: devcontainerEnabled,
@@ -517,7 +448,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     projectName,
     stack,
     stacks,
-    language: lang,
+    language: currentLang,
     hosts: hostSet,
     kitVersion: KIT_VERSION,
     installedAt,
@@ -535,11 +466,9 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       err.code = 'NO_MANIFEST';
       throw err;
     }
-    // 语言重放（与 upgrade 同口径）：en 装户不带 --lang 重跑时按 manifest 语言渲染，
-    // 否则模板语言与磁盘不符会整盘 skipped。只影响本分支；主流程 lang 语义不变。
-    const rebuildLang = args.lang || previous.language || lang;
+    // 语言重放与主流程同源（manifest 优先）；模板语言与磁盘不符会整盘 skipped。
     const rebuildPlan = buildPlan({
-      target, hosts: planHosts, lang: rebuildLang, stack, stacks, projectName, categories, models: models?.hosts, tier, hardened,
+      target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, hardened,
       mcp: mcpEnabled, surfaces,
       managedPermissions: previous?.managedPermissions || {},
       devcontainer: devcontainerEnabled,
@@ -553,7 +482,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       projectName,
       stack,
       stacks,
-      language: rebuildLang,
+      language: currentLang,
       hosts: hostSet,
       kitVersion: KIT_VERSION,
       installedAt,
@@ -610,7 +539,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
   const policyDiff = explainPolicy ? explainPolicyDiff({ target, plan, vars }) : null;
 
   emit(t('install.start', { command: commandLabel, target }));
-  emit(t('install.plan', { hosts: hostSet.join(', '), stack: stacks.join(', '), lang, count: plan.entries.length }));
+  emit(t('install.plan', { hosts: hostSet.join(', '), stack: stacks.join(', '), lang: currentLang, count: plan.entries.length }));
   // 探测有结果 → 说明依据；无结果 → 也要出声（静默回退缺省会让误判无从发现）。
   if (detected?.mode) emit(t('install.productDetected', { product, reason: detected.reason }));
   else if (detected) emit(t('install.productUndetected', { product }));
@@ -632,7 +561,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
   if (dryRun) emit(t('install.dryRun'));
   const manifest = previous || emptyManifest({
     kitVersion: KIT_VERSION,
-    language: lang,
+    language: currentLang,
     hosts: hostSet,
     stack,
   });
@@ -683,7 +612,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       ...manifest,
       version: KIT_VERSION,
       installedAt,
-      language: lang,
+      language: currentLang,
       hosts: hostSet,
       stack,
       surfaces,
@@ -803,7 +732,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       command: commandLabel,
       target,
       dryRun,
-      language: lang,
+      language: currentLang,
       stack,
       stacks,
       surfaces,

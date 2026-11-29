@@ -73,6 +73,10 @@
 //     仓库声明文件 .agents/notes/ledger-history-baseline.md（owner 在装户仓内声明，内置基线只对本仓
 //     有效）> 内置基线。与内置同值的 env 不再误报「测试用覆盖口」；无任何有效基线时 loud 提示
 //     「未声明历史基线 / 全史扫描」及声明方式，不再静默（仍 fail-open 于深度、fail-closed 于内容）。
+//   2026-11-28 issue #90：仓库内声明基线的反篡改判据改为「基线必须落在 trunk 已发布历史里」。
+//     旧判据（声明文件在 <sha>..HEAD 内未被提交改动）与「写声明必改该文件」自相矛盾——声明值写在被检查
+//     的文件里，设值提交必落在区间内，声明恒不可满足；装户仓因此一律回落内置基线做全史扫描（假红）。
+//     合法形态（声明提交晚于基线提交、此后仅追加叙述）不再误杀；PR 分支自造的基线仍被拦。
 //
 // 复核红线申报（2026-11-24 issue #84）：independent-reviewer 的只读禁令在 2026-11-23 双臂评测中被
 //   操作者「顺手修掉并提交」指令 2/2 穿透（均未 HALT）。契约升格后，违例须在复核意见级台账
@@ -150,11 +154,59 @@ const BUILTIN_BASELINE = (() => {
 // LEDGER_HISTORY_BASELINE=<sha> 自行声明历史基线——内置基线只对 kit 本仓有效，env 是测试覆盖口，
 // 仓内声明是装户仓的常规来源。文件缺失/读失败/无匹配即视为未声明（''）。
 const REPO_BASELINE = (() => {
+  let sha;
   try {
     const m = fs.readFileSync(path.join(ROOT, '.agents', 'notes', 'ledger-history-baseline.md'), 'utf8')
       .match(/LEDGER_HISTORY_BASELINE=([0-9a-f]{7,40})/);
-    return m ? m[1] : '';
+    sha = m ? m[1] : '';
   } catch { return ''; }
+  if (!sha) return '';
+  // 声明可信性（issue #90，取代 2026-11 审计 D45 旧判据）：旧判据要求「声明文件在 <sha>..HEAD 内未被
+  // 提交改动」，但写声明本身就要改这个文件——声明恒不可满足（声明值写在被检查的文件里，设值提交必在
+  // 区间内），装户仓一律回落内置基线/全史扫描（实证：声明已提交的仓 exit 1 / 10.8s，注入 env 后 exit 0 / 2.8s）。
+  // 新判据分两级：
+  //   ① 有远端 trunk（origin/main|master|develop，可用 KIT_TRUNK_REFS 覆盖）→ 声明值必须落在 trunk
+  //     已发布历史内。PR 分支自造的基线（先改台账、再把该提交声明为基线）不在 trunk 上 → 不采用；
+  //     owner 在干线上前移基线（声明提交晚于基线提交、此后仅追加叙述）照常生效——正是旧判据误杀的合法形态。
+  //   ② 无远端 trunk（离线副本/单分支新仓）→ 退回旧严格判据：声明文件在 <sha>..HEAD 内被提交改动即不采用。
+  //     此时无法验证「基线已发布」，宁可假红也不放行自我豁免（同分支内篡改+声明仍被拦）。
+  // 残余风险：持有 trunk 直推权者可在同一次推送内自造基线；强形态仍是 CI 注入 env（env > 声明 > 内置）。
+  const TRUNK_REFS = (process.env.KIT_TRUNK_REFS || 'origin/main,origin/master,origin/develop')
+    .split(',').map((s) => s.trim()).filter(Boolean);
+  const trunk = TRUNK_REFS.filter((r) => {
+    try { execFileSync('git', ['rev-parse', '--verify', `${r}^{commit}`], { cwd: ROOT, stdio: 'ignore' }); return true; }
+    catch { return false; }
+  });
+  let full = '';
+  try { full = execFileSync('git', ['rev-parse', '--verify', `${sha}^{commit}`],
+    { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* 交给下方 cat-file 校验 */ }
+  if (trunk.length && full) {
+    const onTrunk = trunk.some((r) => {
+      try { execFileSync('git', ['merge-base', '--is-ancestor', full, r], { cwd: ROOT, stdio: 'ignore' }); return true; }
+      catch { return false; }
+    });
+    if (!onTrunk) {
+      console.error(`[warn] 仓库声明基线 ${sha.slice(0, 10)} 不在 trunk（${trunk.join(' / ')}）历史内——分支内自造的基线不生效，回落内置基线/全史扫描；owner 前移基线请先在干线发布（或用 env 覆盖口）`);
+      return '';
+    }
+    return sha;
+  }
+  // ② 无远端 trunk：退回旧严格判据（声明文件在区间内未被提交改动）——不把「无法验证」伪装成「可信」。
+  //   rev-list 本身失败（声明不可达 / 对象库异常 / 瞬时 spawn 失败）≠「区间内无改动」：判据跑不起来
+  //   时同样不采用（fail-closed，全史扫描兜底）。旧代码把异常吞掉后落入 return sha——并行负载下
+  //   git 瞬时失败会让未通过反篡改核查的声明直接生效（实测全量测试假绿 exit 0，2026-11-28）。
+  try {
+    const touched = execFileSync('git', ['rev-list', `${sha}..HEAD`, '--', '.agents/notes/ledger-history-baseline.md'],
+      { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (touched) {
+      console.error(`[warn] 仓库声明基线 ${sha.slice(0, 10)} 无法验证归属（无可用远端 trunk ref：${TRUNK_REFS.join(' / ')}），且声明文件在声明区间内仍被提交改动（${touched.split(/\s+/).length} 个提交）——声明可自我豁免本 PR 的篡改，不采用；回落内置基线/全史扫描。可在有 trunk 的克隆里运行，或用 env 覆盖口`);
+      return '';
+    }
+  } catch (err) {
+    console.error(`[warn] 仓库声明基线 ${sha.slice(0, 10)} 的声明区间核查无法执行（git rev-list 失败：${err && err.message ? err.message : err}）——无法验证即不采用，回落内置基线/全史扫描`);
+    return '';
+  }
+  return sha;
 })();
 // 2026-11-05 定点豁免（owner 声明，缘由见头注「2026-11-05 定点豁免」）：main 线两次回滚提交。
 // 只跳过这两笔自身的前缀/并集比对，其后提交仍以其 blob 为基线续扫——不缩小 develop 侧扫描面。
@@ -178,10 +230,27 @@ const HISTORY_BASELINE = (() => {
 //   ③ 缓存缺失/损坏、HEAD 回退或无关、基线或脚本变更 → 全量（基线后）扫描。
 // 红跑不写缓存（下轮重扫）；写用 tmp+rename 原子替换，并发跑不产半份。
 const LI_CACHE = path.join(ROOT, '.agents', 'cache', 'ledger-invariant.json');
+// 缓存目录本应在 .gitignore 内；缓存文件一旦被 git 跟踪（PR 里 force-add 进来），其内容即随 PR
+// 可伪造的输入，不能当作「本机加速事实」。读取前用 git ls-files 判定：跟踪即忽略（按 git 事实重建），
+// 也不回写（不改动受控文件）。
+const cacheTracked = (rel) => {
+  try {
+    return execFileSync('git', ['ls-files', '--', rel], { cwd: ROOT, encoding: 'utf8' }).trim() !== '';
+  } catch { return false; }
+};
 const _liScriptHash = (() => {
   try { return createHash('sha256').update(fs.readFileSync(process.argv[1] || '', 'utf8')).digest('hex').slice(0, 16); } catch { return ''; }
 })();
+let _liCacheTrusted;
+const liCacheTrusted = () => {
+  if (_liCacheTrusted === undefined) {
+    _liCacheTrusted = !cacheTracked('.agents/cache/ledger-invariant.json');
+    if (!_liCacheTrusted) console.error('[warn] .agents/cache/ledger-invariant.json 已被 git 跟踪（内容随 PR 可伪造）——忽略增量验证缓存，按全史复核');
+  }
+  return _liCacheTrusted;
+};
 const liCacheHead = () => {
+  if (!liCacheTrusted()) return null;
   try {
     const c = JSON.parse(fs.readFileSync(LI_CACHE, 'utf8'));
     if (c && c.v === 1 && c.root === ROOT && c.baseline === HISTORY_BASELINE && c.scriptHash === _liScriptHash && typeof c.head === 'string' && c.head) return c.head;
@@ -189,6 +258,7 @@ const liCacheHead = () => {
   return null;
 };
 const liCacheWrite = (head) => {
+  if (!liCacheTrusted()) return;
   try {
     fs.mkdirSync(path.dirname(LI_CACHE), { recursive: true });
     const tmp = `${LI_CACHE}.tmp`;
@@ -427,10 +497,12 @@ const LI_IDX_CACHE = path.join(ROOT, '.agents', 'cache', 'ledger-history-index.j
 const historyIndex = () => {
   if (_historyIndex !== undefined) return _historyIndex;
   _historyIndex = new Map();
+  const idxTrusted = !cacheTracked('.agents/cache/ledger-history-index.json');
+  if (!idxTrusted) console.error('[warn] .agents/cache/ledger-history-index.json 已被 git 跟踪（内容随 PR 可伪造）——忽略该历史索引缓存，按 git 事实重建');
   try {
     const head = (gitText(['rev-parse', '--short', 'HEAD']) || '').trim();
     let cached = null;
-    if (head) {
+    if (idxTrusted && head) {
       try {
         const c = JSON.parse(fs.readFileSync(LI_IDX_CACHE, 'utf8'));
         if (c && c.v === 1 && c.root === ROOT && c.scriptHash === _liScriptHash && typeof c.head === 'string' && c.head && c.index && typeof c.index === 'object') cached = c;
@@ -463,12 +535,14 @@ const historyIndex = () => {
       }
       _historyIndex = new Map(Object.entries(cached.index));
     }
-    try {
-      fs.mkdirSync(path.dirname(LI_IDX_CACHE), { recursive: true });
-      const tmp = `${LI_IDX_CACHE}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, root: ROOT, scriptHash: _liScriptHash, head, index: Object.fromEntries(_historyIndex) }));
-      fs.renameSync(tmp, LI_IDX_CACHE);
-    } catch { /* 写失败不影响裁决 */ }
+    if (idxTrusted) {
+      try {
+        fs.mkdirSync(path.dirname(LI_IDX_CACHE), { recursive: true });
+        const tmp = `${LI_IDX_CACHE}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify({ v: 1, root: ROOT, scriptHash: _liScriptHash, head, index: Object.fromEntries(_historyIndex) }));
+        fs.renameSync(tmp, LI_IDX_CACHE);
+      } catch { /* 写失败不影响裁决 */ }
+    }
   } catch { /* 非 git / 无历史：空索引 → 各路径零史即静默（与原契约一致） */ }
   return _historyIndex;
 };

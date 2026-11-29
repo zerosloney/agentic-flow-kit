@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { flag } from '../cli/args.mjs';
-import { readManifest, writeManifest } from '../install/manifest.mjs';
+import { readManifest, requireManifest, writeManifest } from '../install/manifest.mjs';
 import { acquireInstallLock } from '../install/lock.mjs';
 import { makeT } from '../i18n.mjs';
-import { resolveTarget } from './install.mjs';
+import { resolveTarget } from '../install/target.mjs';
 import { buildDiff } from './diff.mjs';
 import { pruneBaselines } from '../install/baseline.mjs';
+import { resolveInside } from '../install/path-guard.mjs';
 
 // 删除空目录，向上冒泡到 target 根为止；遇到非空目录或根目录即停止。
 export function cleanEmptyDirs(target, absFile) {
@@ -43,18 +44,20 @@ export function pruneCommand({ args, t }) {
 
 function pruneUnlocked({ args, t }) {
   const target = resolveTarget(args);
-  const manifest = readManifest(target);
-  if (!manifest) {
-    const err = new Error(t('error.noManifest'));
-    err.code = 'NO_MANIFEST';
-    throw err;
-  }
+  const manifest = requireManifest(target, t);
   const dryRun = flag(args, 'dry-run');
   const force = flag(args, 'force');
   const asJson = flag(args, 'json');
   const print = asJson ? () => {} : (...line) => console.log(...line);
   // 未显式 --lang 时跟随已安装语言，避免英文项目输出中文。
   const tt = args.lang ? t : makeT(manifest.language || 'zh-CN');
+  // manifest 可被篡改：解析到 target 之外的 key 绝不能进入删除流程。
+  const unsafeRel = Object.keys(manifest.files || {}).find((rel) => !resolveInside(target, rel));
+  if (unsafeRel) {
+    const err = new Error(tt('error.prunePathOutside', { path: unsafeRel }));
+    err.code = 'BAD_MANIFEST';
+    throw err;
+  }
   const result = buildDiff({ target, manifest });
   const orphans = result.items.filter((item) => item.kind === 'orphan');
   const items = [];

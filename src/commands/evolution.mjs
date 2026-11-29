@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { EVOLUTION_COMMAND_FLAGS, flag } from '../cli/args.mjs';
+import { flag } from '../cli/args.mjs';
 import {
   resolveRuntimeRoot,
   resolveRuntimeScript,
@@ -7,29 +7,177 @@ import {
   RUNTIME_ROOT,
 } from './runtime.mjs';
 
-const WRAPPER_VALUE_FLAGS = new Set(['--target', '--root', '--lang']);
-
-function adaptEvolutionArgs(rawArgv, { stripBoolean = [], renameValues = {} } = {}) {
-  const stripSet = new Set(['--json', '--strict', ...stripBoolean.map((f) => `--${f}`)]);
-  const src = Array.isArray(rawArgv) ? rawArgv : [];
+// 包装层帮助里的旗标，和脚本自己的位置子命令不是同一套。
+// 这里把帮助承诺的旗标译成脚本 argv。脚本已经认识的位置子命令原样通过。
+function pullFlag(args, name, { valued = false } = {}) {
   const out = [];
-  for (let i = 0; i < src.length; i += 1) {
-    const token = src[i];
-    const eq = token.indexOf('=');
-    const flagKey = eq >= 0 ? token.slice(0, eq) : token;
-    if (stripSet.has(flagKey)) continue;
-    if (WRAPPER_VALUE_FLAGS.has(flagKey)) {
-      if (eq < 0 && i + 1 < src.length && !src[i + 1].startsWith('--')) i += 1;
+  let found = false;
+  let value;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== name) {
+      out.push(args[i]);
       continue;
     }
-    if (Object.prototype.hasOwnProperty.call(renameValues, flagKey)) {
-      const targetFlag = renameValues[flagKey];
-      if (eq >= 0) {
-        out.push(`${targetFlag}=${token.slice(eq + 1)}`);
-      } else {
-        out.push(targetFlag);
-        if (i + 1 < src.length && !src[i + 1].startsWith('--')) out.push(src[++i]);
-      }
+    found = true;
+    if (!valued) continue;
+    const next = args[i + 1];
+    if (next == null || next.startsWith('--')) return { error: `${name} 缺少数值` };
+    value = next;
+    i += 1;
+  }
+  return { args: out, found, value };
+}
+
+function passthrough(argv) {
+  return argv.length > 0 && !argv[0].startsWith('--');
+}
+
+export function translateTimelineArgs(argv) {
+  if (passthrough(argv)) return { argv };
+  let rest = argv;
+  const run = pullFlag(rest, '--run', { valued: true });
+  if (run.error) return run;
+  rest = run.args;
+  const stage = pullFlag(rest, '--stage', { valued: true });
+  if (stage.error) return stage;
+  rest = stage.args;
+  const list = pullFlag(rest, '--list');
+  if (list.error) return list;
+  rest = list.args;
+  const html = pullFlag(rest, '--export-html');
+  if (html.error) return html;
+  rest = html.args;
+  const step = pullFlag(rest, '--step', { valued: true });
+  if (step.error) return step;
+  rest = step.args;
+  if (step.found) return { error: '--step 没有对应的脚本命令' };
+  if (!list.found && !html.found && !run.found && rest.length === 0) return { help: true };
+  if (list.found && html.found) return { error: '--list 与 --export-html 只能选一个' };
+  if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
+  const out = [html.found ? 'export' : 'query'];
+  if (run.found) out.push('--run', run.value);
+  if (stage.found) out.push('--stage', stage.value);
+  return { argv: out };
+}
+
+export function translateShadowArgs(argv) {
+  if (passthrough(argv)) return { argv };
+  let rest = argv;
+  const task = pullFlag(rest, '--task', { valued: true });
+  if (task.error) return task;
+  rest = task.args;
+  const steps = pullFlag(rest, '--max-steps', { valued: true });
+  if (steps.error) return steps;
+  rest = steps.args;
+  const timeout = pullFlag(rest, '--timeout', { valued: true });
+  if (timeout.error) return timeout;
+  rest = timeout.args;
+  const clean = pullFlag(rest, '--clean');
+  if (clean.error) return clean;
+  rest = clean.args;
+  const keep = pullFlag(rest, '--keep');
+  if (keep.error) return keep;
+  rest = keep.args;
+  if (!task.found && !steps.found && !timeout.found && !clean.found && !keep.found && rest.length === 0) return { help: true };
+  if (clean.found && keep.found) return { error: '--clean 与 --keep 不能同时使用' };
+  if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
+  const out = ['shadow'];
+  if (task.found) out.push('--task', task.value);
+  if (steps.found) out.push('--max-steps', steps.value);
+  if (timeout.found) out.push('--timeout-ms', timeout.value);
+  if (keep.found) out.push('--keep');
+  return { argv: out };
+}
+
+export function translateEvalArgs(argv) {
+  if (passthrough(argv)) return { argv };
+  let rest = argv;
+  const benchmark = pullFlag(rest, '--benchmark');
+  if (benchmark.error) return benchmark;
+  rest = benchmark.args;
+  const rubric = pullFlag(rest, '--rubric');
+  if (rubric.error) return rubric;
+  rest = rubric.args;
+  const threshold = pullFlag(rest, '--threshold', { valued: true });
+  if (threshold.error) return threshold;
+  rest = threshold.args;
+  const fixture = pullFlag(rest, '--fixture', { valued: true });
+  if (fixture.error) return fixture;
+  rest = fixture.args;
+  const model = pullFlag(rest, '--model', { valued: true });
+  if (model.error) return model;
+  rest = model.args;
+  const runner = pullFlag(rest, '--runner', { valued: true });
+  if (runner.error) return runner;
+  rest = runner.args;
+  const report = pullFlag(rest, '--report', { valued: true });
+  if (report.error) return report;
+  rest = report.args;
+  const record = pullFlag(rest, '--record');
+  if (record.error) return record;
+  rest = record.args;
+  const any = benchmark.found || rubric.found || threshold.found || fixture.found || model.found || runner.found || report.found || record.found;
+  if (!any && rest.length === 0) return { help: true };
+  if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
+  const out = ['run'];
+  if (rubric.found) out.push('--rubric');
+  if (threshold.found) out.push('--threshold', threshold.value);
+  if (fixture.found) out.push('--fixture', fixture.value);
+  if (model.found) out.push('--model', model.value);
+  if (runner.found) out.push('--runner', runner.value);
+  if (report.found) out.push('--report', report.value);
+  if (record.found) out.push('--record');
+  return { argv: out };
+}
+
+export function translateOptimizeArgs(argv) {
+  if (passthrough(argv)) return { argv };
+  let rest = argv;
+  const extract = pullFlag(rest, '--extract');
+  if (extract.error) return extract;
+  rest = extract.args;
+  const arbitrate = pullFlag(rest, '--arbitrate');
+  if (arbitrate.error) return arbitrate;
+  rest = arbitrate.args;
+  const apply = pullFlag(rest, '--apply');
+  if (apply.error) return apply;
+  rest = apply.args;
+  const rollback = pullFlag(rest, '--rollback');
+  if (rollback.error) return rollback;
+  rest = rollback.args;
+  const skill = pullFlag(rest, '--skill', { valued: true });
+  if (skill.error) return skill;
+  rest = skill.args;
+  const dry = pullFlag(rest, '--dry-run');
+  if (dry.error) return dry;
+  rest = dry.args;
+  const delta = pullFlag(rest, '--min-delta', { valued: true });
+  if (delta.error) return delta;
+  rest = delta.args;
+  if (extract.found && (arbitrate.found || apply.found || rollback.found)) return { error: '--extract 不能与 --arbitrate / --apply / --rollback 同时使用' };
+  const any = extract.found || arbitrate.found || apply.found || rollback.found || skill.found || dry.found || delta.found;
+  if (!any && rest.length === 0) return { help: true };
+  if (!extract.found && !arbitrate.found && !apply.found && !rollback.found) return { error: '需要 --extract、--arbitrate、--apply 或 --rollback' };
+  if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
+  const out = [extract.found ? 'extract' : rollback.found ? 'rollback' : 'optimize'];
+  if (skill.found) out.push('--skill', skill.value);
+  if (apply.found) out.push('--apply');
+  if (dry.found) out.push('--dry-run');
+  if (delta.found) out.push('--min-delta', delta.value);
+  return { argv: out };
+}
+
+// args.mjs 的全局契约同时认 --key value 与 --key=value；包装层只剔除空格形式，
+// 等号形式会漏进翻译层被当成未知参数。这里两种拼写一并消费，空值（--key=）留给翻译层拒。
+function stripConsumed(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    const eq = token.indexOf('=');
+    const name = eq === -1 ? token : token.slice(0, eq);
+    if (name === '--root' || name === '--target') {
+      if (eq === -1) i += 1;
+      else if (eq === token.length - 1) out.push(token);
       continue;
     }
     out.push(token);
@@ -58,51 +206,58 @@ function runRuntimeScript(scriptName, { args, scriptArgs, capture = false }) {
   });
 }
 
-function forwardToScript(scriptName, { args, scriptArgs, helpText }) {
+function forwardToScript(scriptName, { args, helpText, translate, rawArgv = process.argv.slice(3) }) {
   if (args._[1] === 'help' || flag(args, 'help') || flag(args, 'h')) {
     console.log(helpText.trim());
     return 0;
   }
-  const run = runRuntimeScript(scriptName, { args, scriptArgs });
+
+  // 从 args 中剔除第一位子命令名（自身名字）。--root / --target 已用于定位仓库，不传给脚本。
+  // rawArgv 由入口按 commandIndex 切片传入；直接调用时回落到 process.argv.slice(3)。
+  const cleanedArgv = stripConsumed(rawArgv.filter((a) => a !== '--json' && a !== '--strict'));
+  let filtered = cleanedArgv;
+  if (translate) {
+    const translated = translate(cleanedArgv);
+    if (translated.error) {
+      console.error(translated.error);
+      console.log(helpText.trim());
+      return 2;
+    }
+    if (translated.help) {
+      console.log(helpText.trim());
+      return 0;
+    }
+    filtered = translated.argv;
+  }
+  if (flag(args, 'json')) filtered.push('--json');
+
+  const run = runRuntimeScript(scriptName, { args, scriptArgs: filtered });
   return run.status ?? 1;
 }
 
-export function timelineCommand({ args, rawArgv = process.argv.slice(3) }) {
+export function timelineCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
   const helpText = `
-用法：flow-kit timeline [--run <id>] [--export-html <path>] [--list] [--step <idx>] [--stage <name>] [--json]
+用法：flow-kit timeline [--run <id>] [--list] [--stage <name>] [--json]
+      flow-kit timeline export --run <id> [--stage <name>] [--json]
 
 参数：
   --run <id>          指定流水线运行 ID
-  --list              查询规范时序事件流或列出所有运行记录
-  --export-html <out> 导出自包含离线单页 HTML 复盘包
-  --step <idx>        时间旅行关键帧快照重放
-  --stage <name>      按阶段过滤事件流
+  --list              查询规范时序事件流（须与 --run 同用；缺 --run 会退出并提示）
   --json              输出 JSON 格式
+
+export 子命令：flow-kit timeline export --run <id> 导出自包含离线单页 HTML 复盘包（文件按 runId 命名）
 `;
-  const cleaned = adaptEvolutionArgs(rawArgv, { stripBoolean: EVOLUTION_COMMAND_FLAGS.timeline });
-  const knownSubs = new Set(['append', 'query', 'export', 'replay', 'list', 'help']);
-  if (!knownSubs.has(cleaned[0])) {
-    if (args['export-html'] != null) cleaned.unshift('export');
-    else if (args.step != null) cleaned.unshift('replay');
-    else if (flag(args, 'list')) {
-      if (args.run != null) cleaned.unshift('query');
-      else cleaned.unshift('list');
-    } else if (args.run != null) {
-      cleaned.unshift('query');
-    }
-  }
-  return forwardToScript('timeline-trace', { args, scriptArgs: cleaned, helpText });
+  return forwardToScript('timeline-trace', { args, helpText, translate: translateTimelineArgs, rawArgv });
 }
 
-export function shadowRunCommand({ args, rawArgv = process.argv.slice(3), t }) {
+export function shadowRunCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
   const helpText = `
-用法：flow-kit shadow-run [--task <desc>] [--max-steps <n>] [--timeout <ms>] [--stages <s1,s2>] [--clean] [--status] [--json]
+用法：flow-kit shadow-run [--task <desc>] [--max-steps <n>] [--timeout <ms>] [--clean] [--status] [--keep] [--json]
 
 参数：
   --task <desc>       指定影子沙箱执行的目标任务
   --max-steps <n>     硬性步数预算上限（默认 50）
   --timeout <ms>      最大墙钟耗时熔断（毫秒）
-  --stages <s1,s2>    流水线执行阶段列表（默认 plan,implement,verify）
   --clean             清理/重置影子沙箱目录
   --status            查询残留或活跃影子沙箱状态
   --keep              保留影子工作区（默认自动清理）
@@ -125,21 +280,18 @@ export function shadowRunCommand({ args, rawArgv = process.argv.slice(3), t }) {
     else console.log(t('shadowRun.cleaned', { count: cleaned }));
     return res.status ?? 0;
   }
-  const cleaned = adaptEvolutionArgs(rawArgv, {
-    stripBoolean: ['clean', 'status'],
-    renameValues: { '--timeout': '--timeout-ms' },
-  });
-  const knownSubs = new Set(['shadow', 'clean', 'status', 'help']);
-  if (!knownSubs.has(cleaned[0])) {
-    if (flag(args, 'status') || args._[1] === 'status') cleaned.unshift('status');
-    else cleaned.unshift('shadow');
+  if (flag(args, 'status') && !args.task && args['max-steps'] == null && args.timeout == null && args._[1] !== 'shadow' && args._[1] !== 'status') {
+    const res = runRuntimeScript('headless-driver', { args, scriptArgs: ['status'], capture: true });
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.stderr) process.stderr.write(res.stderr);
+    return res.status ?? 0;
   }
-  return forwardToScript('headless-driver', { args, scriptArgs: cleaned, helpText });
+  return forwardToScript('headless-driver', { args, helpText, translate: translateShadowArgs, rawArgv });
 }
 
-export function evalCommand({ args, rawArgv = process.argv.slice(3) }) {
+export function evalCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
   const helpText = `
-用法：flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--category <cat>] [--record] [--report <path>] [--json]
+用法：flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--runner <cmd>] [--report <path>] [--record] [--json]
 
 参数：
   --benchmark         执行标准研发任务基准套件
@@ -147,35 +299,26 @@ export function evalCommand({ args, rawArgv = process.argv.slice(3) }) {
   --threshold <n>     准入分数阈值（默认 0.8）
   --model <name>      指定被测智能体模型标识
   --fixture <id>      指定单项基准评测任务
-  --category <cat>    按分类筛选评测用例（repair/refactor/security/governance/resilience）
-  --record            将评测通过凭证自动登记至 agent-eval 门禁
+  --runner <cmd>      指定单用例测试命令
   --report <path>     导出 Markdown 格式评测复盘报告
+  --record            将评测通过凭证自动登记至 agent-eval 门禁
   --json              输出 JSON 格式
 `;
-  const cleaned = adaptEvolutionArgs(rawArgv, { stripBoolean: ['benchmark'] });
-  const knownSubs = new Set(['run', 'list']);
-  if (!knownSubs.has(cleaned[0])) cleaned.unshift('run');
-  return forwardToScript('agent-evaluator', { args, scriptArgs: cleaned, helpText });
+  return forwardToScript('agent-evaluator', { args, helpText, translate: translateEvalArgs, rawArgv });
 }
 
-export function optimizeSkillCommand({ args, rawArgv = process.argv.slice(3) }) {
+export function optimizeSkillCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
   const helpText = `
-用法：flow-kit optimize-skill [--skill <name>] [--extract] [--apply] [--rollback] [--min-delta <0..1>] [--json]
+用法：flow-kit optimize-skill [--skill <name>] [--extract] [--arbitrate] [--apply] [--rollback] [--min-delta <0..1>] [--json]
 
 参数：
   --skill <name>      目标技能名称
   --extract           从历史处方提取缺陷模式与优化建议
+  --arbitrate         在影子沙箱执行 A/B 双臂对抗裁决
   --apply             零回归安全应用胜出版本
   --rollback          一键回滚最近一次技能优化
   --min-delta <n>     胜出所需的最小通过率提升门槛（默认 0.10）
   --json              输出 JSON 格式
 `;
-  const cleaned = adaptEvolutionArgs(rawArgv, { stripBoolean: ['extract', 'arbitrate', 'rollback'] });
-  const knownSubs = new Set(['extract', 'optimize', 'rollback', 'help']);
-  if (!knownSubs.has(cleaned[0])) {
-    if (args._[1] === 'rollback' || flag(args, 'rollback')) cleaned.unshift('rollback');
-    else if (flag(args, 'extract')) cleaned.unshift('extract');
-    else if (cleaned.length > 0 || flag(args, 'arbitrate') || flag(args, 'json')) cleaned.unshift('optimize');
-  }
-  return forwardToScript('skill-optimizer', { args, scriptArgs: cleaned, helpText });
+  return forwardToScript('skill-optimizer', { args, helpText, translate: translateOptimizeArgs, rawArgv });
 }

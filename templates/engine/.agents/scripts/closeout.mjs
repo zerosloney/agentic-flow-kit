@@ -31,14 +31,38 @@ for (let i = 0; i < argv.length; i++) {
 const DRY = argv.includes('--dry-run');
 const ROOT = path.resolve(argOf('--root') || process.env.FLOW_KIT_PROJECT_ROOT || path.join(SCRIPT_DIR, '..', '..'));
 
-const USAGE = '用法：flow-kit run closeout.mjs <workflow/{intents,specs,plans,incidents}/x.md> --delegated "<用户原话>" [--msg "<主题>"] [--root <仓库根>] [--dry-run]';
+const USAGE = '用法：flow-kit run closeout.mjs <workflow/{intents,specs,plans,incidents}/x.md | workflow/archive/YYYY-MM/{intents,specs,plans,incidents}/x.md> --delegated "<用户原话>" [--msg "<主题>"] [--root <仓库根>] [--dry-run]';
 const RECOVER = (doc) => `恢复：修掉报错原因后重跑同一命令（已完成的步骤幂等跳过）：flow-kit run closeout.mjs ${doc} --delegated "<用户原话>" [--msg "<主题>"]`;
 if (positional.length !== 1) { console.error(`❌ 需且仅需一份文档\n${USAGE}`); process.exit(1); }
-const doc = positional[0].replace(/\\/g, '/');
-if (!/^workflow\/(intents|specs|plans|incidents)\/[^/\\]+\.md$/.test(doc)) {
+let doc = positional[0].replace(/\\/g, '/');
+// 档案路径重入：archive-on-close 会把文档 git mv 进 workflow/archive/<终态月>/<类型>/；
+// 步骤④被拒后按恢复提示重跑时允许直接传档案路径（①按终态幂等跳过，③④照常收尾）。
+const DOC_RE = /^workflow\/(intents|specs|plans|incidents)\/([^/\\]+)\.md$/;
+const DOC_ARCHIVE_RE = /^workflow\/archive\/\d{4}-\d{2}\/(intents|specs|plans|incidents)\/[^/\\]+\.md$/;
+if (!DOC_RE.test(doc) && !DOC_ARCHIVE_RE.test(doc)) {
   console.error(`❌ 文档路径不合法：${doc}\n${USAGE}`); process.exit(1);
 }
-const abs = path.join(ROOT, doc);
+let abs = path.join(ROOT, doc);
+if (!fs.existsSync(abs) && DOC_RE.test(doc)) {
+  // 原路径失联 = 文档已被本序列归档移走（步骤④被拒后的重跑场景）：
+  // 到档案月目录找回同名同族文档，恢复命令才能原样重跑，而不是死在「文档不存在」。
+  const m = doc.match(DOC_RE);
+  let hits = [];
+  try {
+    hits = fs.readdirSync(path.join(ROOT, 'workflow', 'archive'))
+      .filter((d) => /^\d{4}-\d{2}$/.test(d))
+      .map((month) => `workflow/archive/${month}/${m[1]}/${m[2]}.md`)
+      .filter((p) => fs.existsSync(path.join(ROOT, p)));
+  } catch { /* 档案目录不存在 = 从未归档，按文档不存在处理 */ }
+  if (hits.length === 1) {
+    doc = hits[0];
+    abs = path.join(ROOT, doc);
+    console.log(`[closeout] 原路径已归档，续跑档案文档：${doc}`);
+  } else if (hits.length > 1) {
+    console.error(`❌ 原路径已归档且命中多个档案月（${hits.join('、')}），请直接传档案路径重跑`);
+    process.exit(1);
+  }
+}
 if (!fs.existsSync(abs)) { console.error(`❌ 文档不存在：${abs}`); process.exit(1); }
 
 const base = path.basename(doc, '.md');
@@ -49,6 +73,12 @@ const candidates = [
   `.agents/confirmations.d/${base}.jsonl`,
   '.agents/confirmations.jsonl',
 ];
+// confirm-doc 的 archive-on-close 会把同名家族整体 git mv 进 workflow/archive/<月>/<类型>/；
+// 该移动是本序列的产物，须与候选路径同等放行，否则步④恒拒绝提交。
+const archivedOf = (p) => {
+  const m = p.match(/^workflow\/archive\/\d{4}-\d{2}\/(intents|specs|plans|incidents)\/([^/]+)\.md$/);
+  return Boolean(m) && m[2] === base;
+};
 const TERMINAL = ['done', 'closed', 'cancelled', 'superseded'];
 function statusOf() {
   const nl = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
@@ -105,13 +135,14 @@ if (!terminal) {
 }
 // ② 索引（生成器按磁盘重写 GENERATED 区，幂等）
 run('② gen-workflow-index', [path.join(SCRIPT_DIR, 'gen-workflow-index.mjs')]);
-// ③ git add 固定路径清单（只 add 有变更的候选）
-const changed = porcelain(['status', '--porcelain', '--', ...candidates]);
+// ③ git add 固定路径清单（只 add 有变更且仍在磁盘的候选——归档移动后源路径已删，add 它会 pathspec 失败）
+const changed = porcelain(['status', '--porcelain', '--', ...candidates])
+  .filter((p) => fs.existsSync(path.join(ROOT, p)));
 if (changed.length) run('③ git add', ['add', '--', ...changed], { cmd: 'git' });
 else console.log('[closeout] ③ 候选路径无变更，跳过 git add');
 // 提交前安全边界：暂存区若有候选清单之外的路径，拒绝提交（用户其它在途改动须自己提交）
 const staged = nameOnly(['diff', '--cached', '--name-only']);
-const foreign = staged.filter((p) => !candidates.includes(p));
+const foreign = staged.filter((p) => !candidates.includes(p) && !archivedOf(p));
 if (foreign.length) {
   console.error(`❌ 步骤 ④ 拒绝提交：暂存区有本序列之外的路径（${foreign.slice(0, 5).join('、')}${foreign.length > 5 ? '…' : ''}）——不夹带其它在途改动`);
   console.error(`   先单独提交或撤销这些路径，再重跑（本次已落态与索引，重跑幂等跳过）\n${RECOVER(doc)}`);
@@ -123,5 +154,12 @@ if (!staged.length) {
 }
 console.log(`[closeout] 待提交：${staged.join('、')}`);
 const subject = msg || `docs(workflow): ${base} 关单`;
-run('④ git commit', ['commit', '-m', subject], { cmd: 'git' });
+// ④ 会真实 commit：CI/容器等无身份环境里 git 构不出 author 会 exit 128，序列在此卡死；
+// 用 git 自带的身份探针判定，仅在确实构不出时注入回退身份，不覆盖任何已有身份来源。
+let identArgs = [];
+if (git(['var', 'GIT_AUTHOR_IDENT']).status !== 0 || git(['var', 'GIT_COMMITTER_IDENT']).status !== 0) {
+  console.log('[closeout] ⚠️ 环境缺 git 身份（CI/容器常见），本次关单提交以回退身份 flow-kit <flow-kit@localhost> 落账');
+  identArgs = ['-c', 'user.email=flow-kit@localhost', '-c', 'user.name=flow-kit'];
+}
+run('④ git commit', [...identArgs, 'commit', '-m', subject], { cmd: 'git' });
 console.log(`[closeout] ✅ 关单提交完成：${subject}`);
