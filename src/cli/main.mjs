@@ -28,6 +28,7 @@ import { archCommand } from '../commands/arch.mjs';
 import { sandboxCommand } from '../commands/sandbox.mjs';
 import { gateCommand, ciCommand } from '../commands/gate.mjs';
 import { hudCommand } from '../commands/hud.mjs';
+import { wikiCommand } from '../commands/wiki.mjs';
 import { KIT_ROOT } from '../install/plan.mjs';
 
 const SUPPORTED_LANGS = new Set(LANGUAGES);
@@ -38,7 +39,7 @@ const COMMANDS = [
   'doctor', 'diff', 'status', 'workspace', 'devcontainer', 'add-skill', 'remove-skill',
   'skills', 'new-host', 'explain', 'list-hosts', 'policy', 'bundle', 'sbom',
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
-  'gate', 'ci', 'hud', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'run', 'hook', 'help',
+  'gate', 'ci', 'hud', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'run', 'hook', 'help',
 ];
 
 function normalizeLang(input) {
@@ -73,7 +74,7 @@ async function main(argv) {
     console.log(readVersion());
     return 0;
   }
-  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp']);
+  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp', 'wiki']);
   if (command === 'help' && args._[1] && SELF_HELP_COMMANDS.has(args._[1])) {
     command = args._[1];
     args._ = [command, 'help', ...args._.slice(2)];
@@ -186,6 +187,8 @@ async function main(argv) {
       const { optimizeSkillCommand } = await import('../commands/evolution.mjs');
       return optimizeSkillCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
     }
+    case 'wiki':
+      return wikiCommand({ args, t, lang });
     default:
       {
         const err = new Error(`unknown command: ${command} (available: ${COMMANDS.join(', ')})`);
