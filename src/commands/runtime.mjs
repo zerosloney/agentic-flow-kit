@@ -90,7 +90,7 @@ export function resolveRuntimeHook(name, dir = RUNTIME_HOOKS) {
   return file;
 }
 
-export function listRuntime(dir, ext) {
+function listRuntime(dir, ext) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(ext) && !entry.name.endsWith('.test.mjs'))
@@ -142,7 +142,7 @@ export function parseRuntimeArgs(argv) {
   return out;
 }
 
-export function runChild({ file, target, args }) {
+function runChild({ file, target, args }) {
   const result = spawnSync(process.execPath, [file, ...args], {
     cwd: target,
     stdio: 'inherit',

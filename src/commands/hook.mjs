@@ -35,16 +35,22 @@ export function resolveRuntimeRoot({ root, cwd = process.cwd(), env = process.en
   return path.resolve(cwd);
 }
 
+// 语义与 runtime.mjs 的同名权威版本一致；本地副本是因为 hook.mjs 与 runtime.mjs
+// 相互 import 会成环，不能抽成共享模块（架构收敛另行决策）。
 export function resolveRuntimeHook(name, dir = RUNTIME_HOOKS) {
-  const base = String(name || '').replace(/\.cjs$/, '');
+  const raw = String(name || '');
+  const base = raw.replace(/\.(cjs|mjs)$/, '');
   if (!NAME_RE.test(base)) {
     const err = new Error(`invalid runtime hook: ${name}`);
     err.code = 'UNKNOWN_HOOK';
     throw err;
   }
-  const file = path.join(dir, `${base}.cjs`);
-  if (!fs.existsSync(file)) {
-    const err = new Error(`unknown runtime hook: ${name}`);
+  const candidates = raw.endsWith('.cjs') || raw.endsWith('.mjs')
+    ? [path.join(dir, raw)]
+    : [path.join(dir, `${base}.cjs`), path.join(dir, `${base}.mjs`)];
+  const file = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!file) {
+    const err = new Error(`unknown runtime hook: ${base}`);
     err.code = 'UNKNOWN_HOOK';
     throw err;
   }
@@ -131,6 +137,14 @@ export function parseHookArgs(argv) {
     if (arg.startsWith('--root=')) { out.root = arg.slice('--root='.length); i += 1; continue; }
     if (arg === '--target' && argv[i + 1]) { out.target = argv[++i]; i += 1; continue; }
     if (arg.startsWith('--target=')) { out.target = arg.slice('--target='.length); i += 1; continue; }
+    // 透传契约（对齐 runtime.mjs parseRuntimeArgs）：直执行与 run 子命令下，名字一旦确定，
+    // 其后所有参数原样进 rest 交给 hook 适配器（含 --json 等入口已知旗标），
+    // 仅 --root/--target 例外仍由入口消费（等价于入口注入项目根）。
+    if ((out.subcommand === null || out.subcommand === 'run') && out.name) {
+      out.rest.push(arg);
+      i += 1;
+      continue;
+    }
     if (arg === '--command' && argv[i + 1]) { out.command = argv[++i]; i += 1; continue; }
     if (arg.startsWith('--command=')) { out.command = arg.slice('--command='.length); i += 1; continue; }
     if (arg === '--file' && argv[i + 1]) { out.file = argv[++i]; i += 1; continue; }
@@ -169,12 +183,6 @@ export function parseHookArgs(argv) {
       }
     }
 
-    if ((out.subcommand === null || out.subcommand === 'run') && out.name) {
-      out.rest.push(arg);
-      i += 1;
-      continue;
-    }
-
     if (arg.startsWith('-')) {
       const err = new Error(`unknown option: ${arg}`);
       err.code = 'MISSING_ARG';
@@ -192,9 +200,8 @@ export function readProjectGates(target) {
   const projectFile = path.join(target, '.agents', 'hooks', 'gates.json');
   const runtimeFile = path.join(RUNTIME_HOOKS, 'gates.json');
   const file = fs.existsSync(projectFile) ? projectFile : runtimeFile;
-  const isCustom = file === projectFile;
   if (!fs.existsSync(file)) {
-    return { file: null, raw: '', data: null, spec: null, isCustom: false };
+    return { file: null, raw: '', data: null, spec: null };
   }
   const raw = fs.readFileSync(file, 'utf8');
   let data = null;
@@ -204,7 +211,7 @@ export function readProjectGates(target) {
     // ignore parse error
   }
   const spec = data ? parseHookSpec(raw) : null;
-  return { file, raw, data, spec, isCustom };
+  return { file, raw, data, spec };
 }
 
 export function hookList({ target = process.cwd(), json = false, legacyList = false, t }) {
@@ -269,7 +276,8 @@ export function hookCheck({ target = process.cwd(), strict = false, json = false
   } else {
     try {
       const raw = fs.readFileSync(projectFile, 'utf8');
-      const data = JSON.parse(raw);
+      // JSON.parse 只留校验副作用：非法 JSON 由 catch 上报 checkGatesJsonError。
+      JSON.parse(raw);
       const spec = parseHookSpec(raw);
       if (!spec || !spec.length) {
         checks.push({
@@ -454,7 +462,7 @@ export function hookCheck({ target = process.cwd(), strict = false, json = false
   return ok ? 0 : 1;
 }
 
-export function hookStatus({ target = process.cwd(), json = false, t }) {
+export function hookStatus({ target = process.cwd(), json = false, t, lang = 'zh-CN' }) {
   const { file: gatesFile, data: gatesData, spec } = readProjectGates(target);
   const allow = Array.isArray(gatesData?.allow) ? gatesData.allow.length : 0;
   const deny = Array.isArray(gatesData?.deny) ? gatesData.deny.length : 0;
@@ -508,7 +516,9 @@ export function hookStatus({ target = process.cwd(), json = false, t }) {
     console.log(`    - ${h.id} (${h.event}/${h.tool}, ${h.timeout || 0}s): ${h.statusMessage || ''}`);
   }
   console.log(`  ${t('hook.statusWiredHosts')}: ${wiredHosts.map((h) => h.host).join(', ') || 'none'}`);
-  console.log(`  ${t('hook.statusGitHooks')}: ${gitHooks.installed ? '.githooks installed' : 'none'} (core.hooksPath: ${gitHooks.hooksPath || 'not set'})`);
+  // githooks 接线行的三个状态碎片不进 locale 文件，按 lang 三元化（不新增键）。
+  const en = lang === 'en';
+  console.log(`  ${t('hook.statusGitHooks')}: ${gitHooks.installed ? (en ? '.githooks installed' : '已接线 .githooks') : (en ? 'none' : '无')} (core.hooksPath: ${gitHooks.hooksPath || (en ? 'not set' : '未设置')})`);
   return 0;
 }
 
@@ -534,7 +544,15 @@ export function hookTest({
   let payload = null;
   let testType = 'generic';
 
-  if (command || hookName.includes('shell')) {
+  // 显式 --input 优先：带 shell/write 名字的 hook 也允许直接注入原始 payload，
+  // 否则按名字嗅探的分支会把 --input 静默吞掉。
+  if (input) {
+    try {
+      payload = JSON.parse(input);
+    } catch {
+      payload = input;
+    }
+  } else if (command || hookName.includes('shell')) {
     testType = 'shell';
     const cmd = command || 'npm test';
     payload = {
@@ -550,12 +568,6 @@ export function hookTest({
       tool_input: { file_path: fPath },
       cwd: target,
     };
-  } else if (input) {
-    try {
-      payload = JSON.parse(input);
-    } catch {
-      payload = input;
-    }
   } else {
     payload = {};
   }
@@ -586,9 +598,16 @@ export function hookTest({
     }
   }
 
+  // spawn 失败（进程没跑起来或无退出码）不得报成 ALLOW：审计工具须显式标错并退出 1。
+  const spawnFailed = Boolean(result.error) || result.status === null;
+  if (spawnFailed) {
+    decision = 'error';
+    reason = result.error?.message || 'hook process did not exit normally';
+  }
+
   if (json) {
     console.log(JSON.stringify({
-      ok: true,
+      ok: !spawnFailed,
       hook: hookName,
       type: testType,
       target,
@@ -615,9 +634,9 @@ export function hookTest({
   return result.status === 0 ? 0 : 1;
 }
 
-export function hookRun({ target = process.cwd(), name, args = [] }) {
+export function hookRun({ target = process.cwd(), name, args = [], t = makeT('zh-CN') }) {
   if (!name) {
-    const err = new Error('missing hook name');
+    const err = new Error(t('runtime.missingName'));
     err.code = 'MISSING_ARG';
     throw err;
   }
@@ -654,7 +673,7 @@ export function hookCommand(argv) {
 
   if (opts.subcommand === 'status') {
     const target = resolveRuntimeRoot({ root: opts.root || opts.target });
-    return hookStatus({ target, json: opts.json, t });
+    return hookStatus({ target, json: opts.json, t, lang });
   }
 
   if (opts.subcommand === 'test') {
@@ -672,7 +691,7 @@ export function hookCommand(argv) {
 
   if (opts.subcommand === 'run' || (!opts.subcommand && opts.name)) {
     const target = resolveRuntimeRoot({ root: opts.root || opts.target });
-    return hookRun({ target, name: opts.name, args: opts.rest });
+    return hookRun({ target, name: opts.name, args: opts.rest, t });
   }
 
   throw usageError(t('runtime.missingName'), 'MISSING_ARG');

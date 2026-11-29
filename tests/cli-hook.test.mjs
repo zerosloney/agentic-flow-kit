@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseHookArgs } from '../src/commands/hook.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -169,4 +170,75 @@ test('flow-kit hook maintains direct hook execution and error exits', () => {
 
   assert.equal(cli(KIT, ['hook']).status, 2);
   assert.equal(cli(KIT, ['hook', 'no-such-hook']).status, 2);
+});
+
+test('flow-kit hook resolves .mjs runtime adapters instead of unknown hook', () => {
+  const dir = tmpRepo();
+
+  // P0 回归：check-confirm-order / local-pre-commit 是 .mjs 适配器，解析器丢弃 .mjs 时会
+  // exit 2 并报 unknown runtime hook，导致已装项目 git commit 被误阻断。
+  // 直执行显式 --root（同上既有用例惯例）：Temp 目录向上 walk-up 会命中与本测试无关的 .agents。
+  const r = cli(dir, ['hook', '--root', dir, 'check-confirm-order']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /unknown runtime hook/);
+
+  const rLocal = cli(dir, ['hook', '--root', dir, 'local-pre-commit']);
+  assert.equal(rLocal.status, 0, rLocal.stderr);
+  assert.doesNotMatch(rLocal.stderr, /unknown runtime hook/);
+
+  const jsonRes = cli(dir, ['hook', 'list', '--json']);
+  assert.equal(jsonRes.status, 0, jsonRes.stderr);
+  const data = JSON.parse(jsonRes.stdout);
+  assert.ok(data.adapters.includes('check-confirm-order'));
+  assert.ok(data.adapters.includes('local-pre-commit'));
+});
+
+test('parseHookArgs forwards args after the hook name to rest', () => {
+  // 透传契约（对齐 parseRuntimeArgs）：直执行下名字之后一切原样进 rest（含 --json 等已知旗标），
+  // json 不被置位。
+  const forwarded = parseHookArgs(['myhook', '--json', 'extra', '--lang', 'en']);
+  assert.equal(forwarded.name, 'myhook');
+  assert.deepEqual(forwarded.rest, ['--json', 'extra', '--lang', 'en']);
+  assert.equal(forwarded.json, false);
+
+  // --root 在名字之后仍由入口消费（等价入口注入项目根）。
+  const rooted = parseHookArgs(['myhook', '--root', 'X', 'tail']);
+  assert.equal(rooted.root, 'X');
+  assert.deepEqual(rooted.rest, ['tail']);
+
+  // run 子命令同契约；test 子命令旗标位置无关（--command 仍被消费，帮助文案承诺后置旗标）。
+  const run = parseHookArgs(['run', 'myhook', '--json', '--strict']);
+  assert.equal(run.subcommand, 'run');
+  assert.deepEqual(run.rest, ['--json', '--strict']);
+
+  const test = parseHookArgs(['test', '--command', 'npm test', 'pre-shell-check']);
+  assert.equal(test.subcommand, 'test');
+  assert.equal(test.command, 'npm test');
+  assert.equal(test.name, 'pre-shell-check');
+});
+
+test('flow-kit hook test honors explicit --input over name-based payload sniffing', () => {
+  const dir = installTarget();
+
+  // --input 优先：注入 payload 直接生效。旧实现按名字嗅探先走 shell 分支，--input 被静默吞掉，
+  // 用默认 npm test 得到 allow；现在 git push -f 命中强制推送红线 → deny。
+  const r = cli(dir, ['hook', 'test', 'pre-shell-check', '--input', JSON.stringify({
+    tool_name: 'Bash',
+    tool_input: { command: 'git push -f' },
+  })]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /DENY/);
+  assert.match(r.stdout, /强制推送/);
+});
+
+test('flow-kit hook status localizes git hooks wiring line', () => {
+  const dir = installTarget();
+
+  const en = cli(dir, ['hook', 'status', '--lang', 'en']);
+  assert.equal(en.status, 0, en.stderr);
+  assert.match(en.stdout, /\.githooks installed/);
+
+  const zh = cli(dir, ['hook', 'status', '--lang', 'zh-CN']);
+  assert.equal(zh.status, 0, zh.stderr);
+  assert.match(zh.stdout, /已接线 \.githooks/);
 });
