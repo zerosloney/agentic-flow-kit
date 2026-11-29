@@ -59,7 +59,7 @@ async function main(argv) {
     return runtimeCommand(argv[0], argv.slice(1));
   }
   const args = parseArgs(argv);
-  const command = args._[0] || 'help';
+  let command = args._[0] || 'help';
   const lang = normalizeLang(args.lang);
   const t = makeT(lang);
 
@@ -68,13 +68,16 @@ async function main(argv) {
     && process.stdin.isTTY && process.stdout.isTTY;
 
   // --version / help 类请求（--help / -h / help）不读宿主注册表（help 是静态目录文案），
-  // 先于外部宿主加载短路，避免项目层坏 manifest 挡住版本与帮助输出；演进命令（timeline 等）自行处理专属帮助
+  // 先于外部宿主加载短路，避免项目层坏 manifest 挡住版本与帮助输出；演进命令（timeline 等）与 MCP 自行处理专属帮助
   if (flag(args, 'version') || flag(args, 'v')) {
     console.log(readVersion());
     return 0;
   }
-  const EVOLUTION_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill']);
-  if (!wizardPath && !EVOLUTION_COMMANDS.has(command) && (flag(args, 'help') || flag(args, 'h') || command === 'help' || command === '-h')) {
+  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp']);
+  if (command === 'help' && args._[1] && SELF_HELP_COMMANDS.has(args._[1])) {
+    command = args._[1];
+    args._ = [command, 'help', ...args._.slice(2)];
+  } else if (!wizardPath && !SELF_HELP_COMMANDS.has(command) && (flag(args, 'help') || flag(args, 'h') || command === 'help' || command === '-h')) {
     console.log(t('help', { version: readVersion(), stacks: STACKS.join('|') }));
     return 0;
   }
@@ -150,7 +153,7 @@ async function main(argv) {
     case 'handoff':
       return handoffCommand({ args, t });
     case 'mcp':
-      return mcpCommand({ args, t });
+      return mcpCommand({ args, t, lang });
     case 'metrics':
       return metricsCommand({ args, t });
     case 'arch':

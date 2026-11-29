@@ -4,6 +4,7 @@ import {
   evaluateMcpCall,
   recordMcpAudit,
   queryMcpAudit,
+  readGatewayPolicy,
 } from '../install/mcp-gateway.mjs';
 
 function fail(detail, code = 'MCP_ERROR') {
@@ -12,8 +13,169 @@ function fail(detail, code = 'MCP_ERROR') {
   throw err;
 }
 
-export function mcpCommand({ args, t }) {
-  const subcommand = args._[1] || 'audit';
+function getMcpHelp(sub, lang) {
+  const isEn = lang === 'en';
+  if (sub === 'audit') {
+    return isEn
+      ? `Usage: flow-kit mcp audit [options]
+
+Query MCP tool invocation audit logs.
+
+Options:
+  --days <n>         Look back days (default: 7)
+  --role <role>      Filter by agent role (e.g. planner, coder, reviewer)
+  --server <server>  Filter by MCP server name (e.g. flow-kit-wiki)
+  --tool <tool>      Filter by tool name (e.g. wiki_search)
+  --decision <d>     Filter by decision (ALLOWED, DENIED_ROLE, DENIED_PARAM, etc.)
+  --limit <n>        Maximum entries to return (default: 50)
+  --summary          Show summary only
+  --json             Output in JSON format
+  --target <dir>     Target project directory (default: cwd)
+  -h, --help         Show this help message`
+      : `用法: flow-kit mcp audit [选项]
+
+查询 MCP 工具调用审计日志。
+
+选项:
+  --days <n>         查询过去天数（默认：7）
+  --role <role>      按智能体角色过滤（如 planner, coder, reviewer）
+  --server <server>  按 MCP 服务器名过滤（如 flow-kit-wiki）
+  --tool <tool>      按工具名过滤（如 wiki_search）
+  --decision <d>     按拦截或放行决策过滤（ALLOWED, DENIED_ROLE, DENIED_PARAM 等）
+  --limit <n>        最多返回条数（默认：50）
+  --summary          仅显示摘要统计
+  --json             以 JSON 格式输出
+  --target <dir>     目标项目目录（默认：当前目录）
+  -h, --help         显示帮助信息`;
+  }
+
+  if (sub === 'check-call') {
+    return isEn
+      ? `Usage: flow-kit mcp check-call <tool> [options]
+
+Pre-flight check MCP tool permissions against security gateway policy.
+
+Options:
+  --role <role>      Caller agent role (default: coder)
+  --server <server>  MCP server name (default: unknown)
+  --args '<json>'    Tool call arguments as JSON string
+  --tokens <n>       Estimated token consumption
+  --record           Record this check into audit log
+  --json             Output in JSON format
+  --target <dir>     Target project directory (default: cwd)
+  -h, --help         Show this help message`
+      : `用法: flow-kit mcp check-call <工具名> [选项]
+
+根据安全网关策略对 MCP 工具调用进行权限预检。
+
+选项:
+  --role <role>      调用方角色（默认：coder）
+  --server <server>  MCP 服务器名（默认：unknown）
+  --args '<json>'    JSON 格式工具参数字符串
+  --tokens <n>       预估 Token 消耗数
+  --record           将预检结果记录至审计日志
+  --json             以 JSON 格式输出
+  --target <dir>     目标项目目录（默认：当前目录）
+  -h, --help         显示帮助信息`;
+  }
+
+  if (sub === 'policy') {
+    return isEn
+      ? `Usage: flow-kit mcp policy [options]
+
+Inspect effective MCP security gateway policy.
+
+Options:
+  --role <role>      Inspect policy for a specific role (planner, reviewer, coder, admin)
+  --json             Output in JSON format
+  --target <dir>     Target project directory (default: cwd)
+  -h, --help         Show this help message`
+      : `用法: flow-kit mcp policy [选项]
+
+查看当前生效的 MCP 工具安全网关策略。
+
+选项:
+  --role <role>      查看指定角色的策略（planner, reviewer, coder, admin）
+  --json             以 JSON 格式输出
+  --target <dir>     目标项目目录（默认：当前目录）
+  -h, --help         显示帮助信息`;
+  }
+
+  if (sub === 'stats') {
+    return isEn
+      ? `Usage: flow-kit mcp stats [options]
+
+Show MCP tool usage statistics.
+
+Options:
+  --days <n>         Look back days (default: 30)
+  --json             Output in JSON format
+  --target <dir>     Target project directory (default: cwd)
+  -h, --help         Show this help message`
+      : `用法: flow-kit mcp stats [选项]
+
+查看 MCP 工具调用与拦截统计。
+
+选项:
+  --days <n>         统计过去天数（默认：30）
+  --json             以 JSON 格式输出
+  --target <dir>     目标项目目录（默认：当前目录）
+  -h, --help         显示帮助信息`;
+  }
+
+  return isEn
+    ? `Usage: flow-kit mcp <subcommand> [options]
+
+Model Context Protocol (MCP) security gateway and tool audit CLI.
+
+Subcommands:
+  audit       Query MCP tool invocation audit logs
+  check-call  Pre-flight check MCP tool permissions against security gateway policy
+  policy      Inspect effective MCP security gateway policy
+  stats       Show MCP tool usage statistics
+
+Options:
+  --target <dir>     Target project directory (default: cwd)
+  --json             Output in JSON format
+  -h, --help         Show this help message
+
+Run 'flow-kit mcp <subcommand> --help' for details on a specific subcommand.`
+    : `用法: flow-kit mcp <子命令> [选项]
+
+Model Context Protocol (MCP) 工具安全网关与审计命令行。
+
+子命令:
+  audit       查询 MCP 工具调用审计日志
+  check-call  根据安全网关策略对 MCP 工具调用进行权限预检
+  policy      查看当前生效的 MCP 工具安全网关策略
+  stats       查看 MCP 工具调用与拦截统计
+
+选项:
+  --target <dir>     目标项目目录（默认：当前目录）
+  --json             以 JSON 格式输出
+  -h, --help         显示帮助信息
+
+运行 'flow-kit mcp <子命令> --help' 查看指定子命令的详细帮助。`;
+}
+
+export function mcpCommand({ args, t, lang = 'zh-CN' }) {
+  const isEn = lang === 'en' || flag(args, 'en') || args.lang === 'en';
+  const effectiveLang = isEn ? 'en' : 'zh-CN';
+  const hasHelpFlag = flag(args, 'help') || flag(args, 'h') || args._.includes('-h') || args._.includes('--help');
+  const rawSub = args._.slice(1).find((a) => !a.startsWith('-')) || null;
+
+  if (args._[1] === 'help' || args._[1] === '-h' || args._[1] === '--help') {
+    const targetSub = args._[2] && !args._[2].startsWith('-') ? args._[2] : null;
+    console.log(getMcpHelp(targetSub, effectiveLang));
+    return 0;
+  }
+
+  if (hasHelpFlag) {
+    console.log(getMcpHelp(rawSub, effectiveLang));
+    return 0;
+  }
+
+  const subcommand = rawSub || 'audit';
   const target = resolveTarget(args);
 
   switch (subcommand) {
@@ -120,6 +282,54 @@ export function mcpCommand({ args, t }) {
         reason: evalRes.reason,
       }));
       return 1;
+    }
+
+    case 'policy': {
+      const policy = readGatewayPolicy(target);
+      const role = args.role || null;
+      const isJson = flag(args, 'json');
+
+      if (role) {
+        const roleConfig = policy.roles?.[role];
+        if (!roleConfig) {
+          fail(t('error.mcpUnknownRole', { role }), 'BAD_ARGS');
+        }
+        if (isJson) {
+          console.log(JSON.stringify({ role, ...roleConfig }, null, 2));
+          return 0;
+        }
+        console.log(t('mcp.policyRoleTitle', { role }));
+        console.log(`  Allowed: ${roleConfig.allow.join(', ') || '(none)'}`);
+        console.log(`  Denied:  ${roleConfig.deny.join(', ') || '(none)'}`);
+        return 0;
+      }
+
+      if (isJson) {
+        console.log(JSON.stringify(policy, null, 2));
+        return 0;
+      }
+
+      console.log(t('mcp.policyTitle'));
+      console.log('\nRoles:');
+      for (const [r, cfg] of Object.entries(policy.roles || {})) {
+        console.log(`  - ${r}:`);
+        console.log(`      allow: ${cfg.allow.join(', ') || '(none)'}`);
+        console.log(`      deny:  ${cfg.deny.join(', ') || '(none)'}`);
+      }
+      console.log('\nSecurity Levels:');
+      for (const [lvl, tools] of Object.entries(policy.levels || {})) {
+        console.log(`  - ${lvl}: ${tools.join(', ')}`);
+      }
+      if (policy.parameterRules?.length) {
+        console.log(`\nParameter Rules: ${policy.parameterRules.length} rule(s) configured`);
+      }
+      if (policy.rateLimits) {
+        console.log('\nRate Limits:');
+        for (const [k, v] of Object.entries(policy.rateLimits)) {
+          console.log(`  - ${k}: ${v}`);
+        }
+      }
+      return 0;
     }
 
     case 'stats': {
