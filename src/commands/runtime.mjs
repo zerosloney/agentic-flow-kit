@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeT, LANGUAGES } from '../i18n.mjs';
+import { hookCommand } from './hook.mjs';
 
 import {
   KIT_ROOT,
@@ -89,7 +90,7 @@ export function resolveRuntimeHook(name, dir = RUNTIME_HOOKS) {
   return file;
 }
 
-function listRuntime(dir, ext) {
+export function listRuntime(dir, ext) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(ext) && !entry.name.endsWith('.test.mjs'))
@@ -141,7 +142,7 @@ export function parseRuntimeArgs(argv) {
   return out;
 }
 
-function runChild({ file, target, args }) {
+export function runChild({ file, target, args }) {
   const result = spawnSync(process.execPath, [file, ...args], {
     cwd: target,
     stdio: 'inherit',
@@ -163,6 +164,9 @@ function runChild({ file, target, args }) {
 }
 
 export function runtimeCommand(kind, argv) {
+  if (kind === 'hook') {
+    return hookCommand(argv);
+  }
   const requestedLang = parseLang(argv);
   const lang = LANGUAGES.includes(requestedLang) ? requestedLang : 'zh-CN';
   const t = makeT(lang);
