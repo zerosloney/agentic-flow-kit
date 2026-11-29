@@ -50,9 +50,22 @@ export function translateTimelineArgs(argv) {
   const step = pullFlag(rest, '--step', { valued: true });
   if (step.error) return step;
   rest = step.args;
-  if (step.found) return { error: '--step 没有对应的脚本命令' };
-  if (!list.found && !html.found && !run.found && rest.length === 0) return { help: true };
+  const replay = pullFlag(rest, '--replay');
+  if (replay.error) return replay;
+  rest = replay.args;
+
+  const isReplay = replay.found || step.found;
+  if (!list.found && !html.found && !run.found && !isReplay && rest.length === 0) return { help: true };
   if (list.found && html.found) return { error: '--list 与 --export-html 只能选一个' };
+  if (isReplay) {
+    if (list.found || html.found) return { error: `${step.found ? '--step' : '--replay'} 不能与 --list 或 --export-html 同时使用` };
+    if (!run.found) return { error: `${step.found ? '--step' : '--replay'} 须与 --run 一起使用` };
+    if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
+    const out = ['replay', '--run', run.value];
+    if (step.found) out.push('--step', step.value);
+    if (stage.found) out.push('--stage', stage.value);
+    return { argv: out };
+  }
   if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
   const out = [html.found ? 'export' : 'query'];
   if (run.found) out.push('--run', run.value);
@@ -176,7 +189,7 @@ function stripConsumed(argv) {
     const token = argv[i];
     const eq = token.indexOf('=');
     const name = eq === -1 ? token : token.slice(0, eq);
-    if (name === '--root' || name === '--target') {
+    if (name === '--root' || name === '--target' || name === '--lang') {
       if (eq === -1) i += 1;
       else if (eq === token.length - 1) out.push(token);
       continue;
@@ -237,22 +250,52 @@ function forwardToScript(scriptName, { args, helpText, translate, rawArgv = proc
 }
 
 export function timelineCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
-  const helpText = `
-用法：flow-kit timeline [--run <id>] [--list] [--stage <name>] [--json]
+  const isEn = lang === 'en';
+  const helpText = isEn ? `
+Usage: flow-kit timeline [--run <id>] [--list] [--stage <name>] [--step <idx>] [--json]
+       flow-kit timeline export --run <id> [--stage <name>] [--json]
+       flow-kit timeline replay --run <id> [--step <idx>] [--json]
+
+Options:
+  --run <id>          Pipeline run ID
+  --list              Query canonical timeline event stream (requires --run)
+  --step <idx>        Step index for replay (requires --run)
+  --json              Output in JSON format
+
+Subcommands:
+  export              flow-kit timeline export --run <id> exports self-contained offline HTML review bundle
+  replay              flow-kit timeline replay --run <id> [--step <idx>] replays state snapshot
+` : `
+用法：flow-kit timeline [--run <id>] [--list] [--stage <name>] [--step <idx>] [--json]
       flow-kit timeline export --run <id> [--stage <name>] [--json]
+      flow-kit timeline replay --run <id> [--step <idx>] [--json]
 
 参数：
   --run <id>          指定流水线运行 ID
   --list              查询规范时序事件流（须与 --run 同用；缺 --run 会退出并提示）
+  --step <idx>        指定回溯步骤（replay，须与 --run 同用）
   --json              输出 JSON 格式
 
 export 子命令：flow-kit timeline export --run <id> 导出自包含离线单页 HTML 复盘包（文件按 runId 命名）
+replay 子命令：flow-kit timeline replay --run <id> [--step <idx>] 重放指定运行在某步骤的状态快照
 `;
   return forwardToScript('timeline-trace', { args, helpText, translate: translateTimelineArgs, rawArgv });
 }
 
 export function shadowRunCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
-  const helpText = `
+  const isEn = lang === 'en';
+  const helpText = isEn ? `
+Usage: flow-kit shadow-run [--task <desc>] [--max-steps <n>] [--timeout <ms>] [--clean] [--status] [--keep] [--json]
+
+Options:
+  --task <desc>       Target task for shadow sandbox execution
+  --max-steps <n>     Hard step budget ceiling (default 50)
+  --timeout <ms>      Maximum wall-clock timeout fuse (milliseconds)
+  --clean             Clean/reset shadow sandbox directories
+  --status            Inspect lingering or active shadow sandboxes
+  --keep              Keep shadow sandbox workspace (auto-cleaned by default)
+  --json              Output in JSON format
+` : `
 用法：flow-kit shadow-run [--task <desc>] [--max-steps <n>] [--timeout <ms>] [--clean] [--status] [--keep] [--json]
 
 参数：
@@ -291,7 +334,21 @@ export function shadowRunCommand({ args, rawArgv = process.argv.slice(3), t, lan
 }
 
 export function evalCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
-  const helpText = `
+  const isEn = lang === 'en';
+  const helpText = isEn ? `
+Usage: flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--runner <cmd>] [--report <path>] [--record] [--json]
+
+Options:
+  --benchmark         Execute standard engineering benchmark suite
+  --rubric            Compute 5-dimension scorecard and render radar chart
+  --threshold <n>     Pass threshold (default 0.8)
+  --model <name>      Target agent model identifier
+  --fixture <id>      Specify individual benchmark task fixture
+  --runner <cmd>      Specify individual test command runner
+  --report <path>     Export Markdown evaluation review report
+  --record            Register passing benchmark credential to agent-eval gate
+  --json              Output in JSON format
+` : `
 用法：flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--runner <cmd>] [--report <path>] [--record] [--json]
 
 参数：
@@ -309,7 +366,19 @@ export function evalCommand({ args, rawArgv = process.argv.slice(3), t, lang }) 
 }
 
 export function optimizeSkillCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
-  const helpText = `
+  const isEn = lang === 'en';
+  const helpText = isEn ? `
+Usage: flow-kit optimize-skill [--skill <name>] [--extract] [--arbitrate] [--apply] [--rollback] [--min-delta <0..1>] [--json]
+
+Options:
+  --skill <name>      Target skill name
+  --extract           Extract defect patterns and suggestions from historical prescriptions
+  --arbitrate         Run A/B two-arm adversarial arbitration in shadow sandbox
+  --apply             Safely apply winning version with zero regressions
+  --rollback          One-click rollback of latest skill optimization
+  --min-delta <n>     Minimum pass rate gain required to win (default 0.10)
+  --json              Output in JSON format
+` : `
 用法：flow-kit optimize-skill [--skill <name>] [--extract] [--arbitrate] [--apply] [--rollback] [--min-delta <0..1>] [--json]
 
 参数：

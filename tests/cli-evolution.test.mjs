@@ -423,3 +423,42 @@ test('cli: 未知旗标的等号形式仍按未知参数拒绝', () => {
   assert.equal(run.status, 2, run.stdout);
   assert.match(run.stderr, /未知参数: --bogus=x/);
 });
+
+test('cli: evolution commands support English help via --lang en', () => {
+  const tlRun = runCli(['timeline', '--help', '--lang', 'en']);
+  assert.equal(tlRun.status, 0);
+  assert.match(tlRun.stdout, /Usage: flow-kit timeline/);
+  assert.match(tlRun.stdout, /Options:/);
+  assert.match(tlRun.stdout, /Subcommands:/);
+
+  const shadowRun = runCli(['shadow-run', '--help', '--lang', 'en']);
+  assert.equal(shadowRun.status, 0);
+  assert.match(shadowRun.stdout, /Usage: flow-kit shadow-run/);
+  assert.match(shadowRun.stdout, /Options:/);
+
+  const evalRun = runCli(['eval', '--help', '--lang', 'en']);
+  assert.equal(evalRun.status, 0);
+  assert.match(evalRun.stdout, /Usage: flow-kit eval/);
+  assert.match(evalRun.stdout, /Options:/);
+
+  const optRun = runCli(['optimize-skill', '--help', '--lang', 'en']);
+  assert.equal(optRun.status, 0);
+  assert.match(optRun.stdout, /Usage: flow-kit optimize-skill/);
+  assert.match(optRun.stdout, /Options:/);
+});
+
+test('cli: timeline --step requires --run and routes to replay snapshot', () => {
+  const errRun = runCli(['timeline', '--step', '0']);
+  assert.notEqual(errRun.status, 0);
+  assert.match(errRun.stderr, /--step 须与 --run 一起使用/);
+
+  const dir = makeTmp('flow-kit-tl-step-');
+  appendTimelineEvent(dir, { runId: 'run-step-test', stage: 'plan', eventType: 'RUN_STARTED', summary: 'start' });
+  appendTimelineEvent(dir, { runId: 'run-step-test', stage: 'implement', eventType: 'STAGE_ENTER', summary: 'code' });
+
+  const replayRun = runCli(['timeline', '--run', 'run-step-test', '--step', '0', '--target', dir, '--json']);
+  assert.equal(replayRun.status, 0, replayRun.stderr);
+  const snapshot = JSON.parse(replayRun.stdout);
+  assert.equal(typeof snapshot, 'object');
+  assert.equal(snapshot.currentStage, 'plan');
+});
