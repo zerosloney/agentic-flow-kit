@@ -79,18 +79,23 @@ export function listRuntime(dir, ext) {
     .sort();
 }
 
+// 子进程环境单源：dispatch（runChild）与 hook test 共用，避免注入变量漂移。
+export function runtimeEnv(target) {
+  return {
+    ...process.env,
+    FLOW_KIT_PROJECT_ROOT: target,
+    FLOW_KIT_RUNTIME_ROOT: RUNTIME_ROOT,
+    FLOW_KIT_RUNTIME_SCRIPTS: RUNTIME_SCRIPTS,
+    FLOW_KIT_RUNTIME_HOOKS: RUNTIME_HOOKS,
+  };
+}
+
 export function runChild({ file, target, args }) {
   const result = spawnSync(process.execPath, [file, ...args], {
     cwd: target,
     stdio: 'inherit',
     windowsHide: true,
-    env: {
-      ...process.env,
-      FLOW_KIT_PROJECT_ROOT: target,
-      FLOW_KIT_RUNTIME_ROOT: RUNTIME_ROOT,
-      FLOW_KIT_RUNTIME_SCRIPTS: RUNTIME_SCRIPTS,
-      FLOW_KIT_RUNTIME_HOOKS: RUNTIME_HOOKS,
-    },
+    env: runtimeEnv(target),
   });
   if (result.error) {
     const err = new Error(`runtime command failed: ${result.error.message}`);

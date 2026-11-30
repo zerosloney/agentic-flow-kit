@@ -2,15 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { makeT, LANGUAGES } from '../i18n.mjs';
-import {
-  RUNTIME_ROOT,
-  RUNTIME_HOOKS,
-} from '../install/runtime-paths.mjs';
+import { RUNTIME_HOOKS } from '../install/runtime-paths.mjs';
 import {
   resolveRuntimeRoot,
   resolveRuntimeHook,
   listRuntime,
   runChild,
+  runtimeEnv,
   parseLang,
 } from './runtime-helpers.mjs';
 import { parseHookSpec, findHookDrift } from '../install/hooks.mjs';
@@ -501,12 +499,7 @@ export function hookTest({
     input: inputStr,
     encoding: 'utf8',
     windowsHide: true,
-    env: {
-      ...process.env,
-      FLOW_KIT_PROJECT_ROOT: target,
-      FLOW_KIT_RUNTIME_ROOT: RUNTIME_ROOT,
-      FLOW_KIT_RUNTIME_HOOKS: RUNTIME_HOOKS,
-    },
+    env: runtimeEnv(target),
   });
 
   let decision = 'allow';

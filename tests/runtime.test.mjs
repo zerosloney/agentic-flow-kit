@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resolveRuntimeHook, resolveRuntimeRoot, resolveRuntimeScript } from '../src/commands/runtime-helpers.mjs';
+import { resolveRuntimeHook, resolveRuntimeRoot, resolveRuntimeScript, runtimeEnv } from '../src/commands/runtime-helpers.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -47,6 +47,14 @@ test('runtime root walks up to the nearest .agents project', () => {
     () => resolveRuntimeRoot({ root: path.join(dir, 'missing'), env: {} }),
     (error) => error.code === 'TARGET_MISSING',
   );
+});
+
+test('runtimeEnv injects the runtime paths shared by dispatch and hook test', () => {
+  const env = runtimeEnv('/tmp/flow-kit-project');
+  assert.equal(env.FLOW_KIT_PROJECT_ROOT, '/tmp/flow-kit-project');
+  assert.match(env.FLOW_KIT_RUNTIME_ROOT, /[\\/]\.agents$/);
+  assert.match(env.FLOW_KIT_RUNTIME_SCRIPTS, /[\\/]scripts$/);
+  assert.match(env.FLOW_KIT_RUNTIME_HOOKS, /[\\/]hooks$/);
 });
 
 test('runtime script resolution rejects traversal and unknown names', () => {
