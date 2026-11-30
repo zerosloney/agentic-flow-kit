@@ -6,6 +6,12 @@ import { SECRETS_CONFIG_REL } from '../install/secrets-guard.mjs';
 import { MCP_GATEWAY_CONFIG_REL, DEFAULT_GATEWAY_POLICY } from '../install/mcp-gateway.mjs';
 import { SANDBOX_CONFIG_REL, initSandboxConfig } from '../install/sandbox.mjs';
 import { evaluateGovernancePosture } from './posture.mjs';
+import {
+  RUNTIME_CONFIG_REL,
+  CIRCUIT_STATE_REL,
+  DEFAULT_RUNTIME_DEFENSE_CONFIG,
+  resetCircuit,
+} from './runtime-defense.mjs';
 
 /**
  * 治理差距自愈处理器注册表 (Fixer Registry)
@@ -252,6 +258,54 @@ export const GAP_FIXERS = {
         action: exists ? 'updated' : 'created',
         file: '.agents/config/policy.json',
         description: 'Created enterprise governance policy baseline',
+      };
+    },
+  },
+
+  'gap-runtime-config': {
+    targetRel: RUNTIME_CONFIG_REL,
+    description: 'Runtime defense, taint tracking and circuit breaker configuration',
+    tier: 'L3',
+    fix(target, { dryRun, force }) {
+      const file = path.join(target, RUNTIME_CONFIG_REL);
+      const exists = fs.existsSync(file);
+
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: RUNTIME_CONFIG_REL };
+      }
+
+      if (!dryRun) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(
+          file,
+          JSON.stringify(DEFAULT_RUNTIME_DEFENSE_CONFIG, null, 2) + '\n',
+          'utf8',
+        );
+      }
+
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: RUNTIME_CONFIG_REL,
+        description: 'Created runtime defense baseline configuration',
+      };
+    },
+  },
+
+  'gap-circuit-break': {
+    targetRel: CIRCUIT_STATE_REL,
+    description: 'Reset tripped circuit breaker to restore normal execution state',
+    tier: 'L4',
+    fix(target, { dryRun }) {
+      if (!dryRun) {
+        resetCircuit(target, { operator: 'govern-fixer', reason: 'Auto-remediated by governance gap fixer' });
+      }
+
+      return {
+        applied: true,
+        action: 'reset',
+        file: CIRCUIT_STATE_REL,
+        description: 'Reset tripped circuit breaker to CLOSED',
       };
     },
   },

@@ -6,6 +6,7 @@ import { runGovernanceProbes } from './probes.mjs';
 import { resolvePublicKeyPath } from '../install/notary.mjs';
 import { findSkillDatasets } from '../skills/eval-harness.mjs';
 import { SANDBOX_CONFIG_REL } from '../install/sandbox.mjs';
+import { RUNTIME_CONFIG_REL } from './runtime-defense.mjs';
 
 /**
  * 治理成熟度等级定义
@@ -160,7 +161,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
   const dim2Score = Math.round(secEval.score * 0.6 + notaryEval.score * 0.4);
 
   // 维度 3: 网关与沙箱隔离 (Confinement & RBAC) - 25%
-  // 关联探针: mcp (50%), sandbox (50%)
+  // 关联探针: mcp (35%), sandbox (35%), runtime (30%)
   const mcpEval = probeScoreAndGap(byId.mcp, {
     skippedBaseline: 80,
     missingConfigHint: t('govern.gapMcpNoConfig') || 'MCP 工具网关未配置自定义规则',
@@ -191,7 +192,35 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       fixable: true,
     });
   }
-  const dim3Score = Math.round(mcpEval.score * 0.5 + sandboxEval.score * 0.5);
+
+  const hasRuntimeConfig = fs.existsSync(path.join(absTarget, RUNTIME_CONFIG_REL));
+  const runtimeEval = probeScoreAndGap(byId.runtime, {
+    skippedBaseline: hasRuntimeConfig ? 90 : 70,
+    missingConfigHint: hasRuntimeConfig ? '' : (t('govern.gapRuntimeNoConfig') || '未声明运行时动态防御与熔断策略配置（.agents/config/runtime-defense.json）'),
+  });
+  if (runtimeEval.gap) {
+    if (byId.runtime?.status === 'failed') {
+      const isCircuit = /circuit|熔断/i.test(byId.runtime.reason || '');
+      gaps.push({
+        id: isCircuit ? 'gap-circuit-break' : 'gap-taint-incident',
+        dimension: 'confinement',
+        probe: 'runtime',
+        severity: 'critical',
+        message: runtimeEval.gap,
+        fixable: isCircuit,
+      });
+    } else if (!hasRuntimeConfig) {
+      gaps.push({
+        id: 'gap-runtime-config',
+        dimension: 'confinement',
+        probe: 'runtime',
+        severity: 'medium',
+        message: runtimeEval.gap,
+        fixable: true,
+      });
+    }
+  }
+  const dim3Score = Math.round(mcpEval.score * 0.35 + sandboxEval.score * 0.35 + runtimeEval.score * 0.3);
 
   // 维度 4: 研发效能与策略基线 (Evolution & Compliance) - 25%
   // 关联探针: skills (35%), policy (35%), metrics (30%)
@@ -295,7 +324,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
         title: t('govern.dimConfinementTitle') || '网关与沙箱隔离 (Confinement & RBAC)',
         weight: 0.25,
         score: dim3Score,
-        probes: ['mcp', 'sandbox'],
+        probes: ['mcp', 'sandbox', 'runtime'],
       },
       {
         id: 'evolution',
@@ -338,7 +367,7 @@ export function renderMarkdownReport({ posture, probeBatch, t = (k) => k, date =
 
   lines.push(`---`);
   lines.push(``);
-  lines.push(`## 二、 8 核心治理探针状态清单 (Probes Matrix)`);
+  lines.push(`## 二、 ${(probeBatch.probes || []).length} 核心治理探针状态清单 (Probes Matrix)`);
   lines.push(``);
   lines.push(`| # | 探针标识 | 探针名称 | 评估状态 | 耗时 | 说明与诊断 |`);
   lines.push(`| :-: | :--- | :--- | :-: | :-: | :--- |`);
@@ -360,7 +389,7 @@ export function renderMarkdownReport({ posture, probeBatch, t = (k) => k, date =
   lines.push(`## 三、 差距分析与改进指引 (Gap Analysis)`);
   lines.push(``);
   if (posture.gaps.length === 0) {
-    lines.push(`> 🎉 **当前未发现明显治理差距**。全仓 8 大探针运转健康，满足零信任架构要求。`);
+    lines.push(`> 🎉 **当前未发现明显治理差距**。全仓探针运转健康，满足零信任架构要求。`);
   } else {
     lines.push(`发现 **${posture.gaps.length}** 项可改进差距：`);
     lines.push(``);

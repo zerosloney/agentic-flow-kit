@@ -84,7 +84,7 @@ test('renderMarkdownReport & renderHtmlReport: render valid compliance reports',
   const md = renderMarkdownReport({ posture, probeBatch, t });
   assert.match(md, /# 治理合规态势与成熟度审计报告/);
   assert.match(md, /## 一、 四维成熟度大盘/);
-  assert.match(md, /## 二、 8 核心治理探针状态清单/);
+  assert.match(md, /## 二、 \d+ 核心治理探针状态清单/);
   assert.match(md, /## 三、 差距分析与改进指引/);
   assert.match(md, /`secrets`/);
   assert.match(md, /`arch`/);
@@ -123,14 +123,14 @@ test('CLI: flow-kit govern status outputs probe table and respects --json', () =
   const r1 = run(['govern', 'status', '--target', tmp]);
   assert.equal(r1.status, 0);
   assert.match(r1.stdout, /flow-kit govern status/);
-  assert.match(r1.stdout, /探针总数: 8/);
+  assert.match(r1.stdout, /探针总数: 9/);
 
   const rJson = run(['govern', 'status', '--target', tmp, '--json']);
   assert.equal(rJson.status, 0);
   const parsed = JSON.parse(rJson.stdout);
-  assert.equal(parsed.summary.total, 8);
+  assert.equal(parsed.summary.total, 9);
   assert.ok(Array.isArray(parsed.probes));
-  assert.equal(parsed.probes.length, 8);
+  assert.equal(parsed.probes.length, 9);
 });
 
 test('CLI: flow-kit govern posture outputs maturity dashboard and respects --json', () => {
@@ -192,7 +192,7 @@ test('CLI: flow-kit govern respects --lang en localization', () => {
   const tmp = makeTmp('cli-gov-en-');
   const rStatus = run(['govern', 'status', '--target', tmp, '--lang', 'en']);
   assert.equal(rStatus.status, 0);
-  assert.match(rStatus.stdout, /Total Probes: 8/);
+  assert.match(rStatus.stdout, /Total Probes: 9/);
   assert.match(rStatus.stdout, /Passed:/);
 
   const rPosture = run(['govern', 'posture', '--target', tmp, '--lang', 'en']);
@@ -230,6 +230,7 @@ test('fixGovernanceGaps: auto-fixes gaps and elevates composite score and tier',
   assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'sandbox.json')));
   assert.ok(fs.existsSync(path.join(tmp, '.agents', 'evals', 'skills', 'baseline.json')));
   assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'policy.json')));
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'runtime-defense.json')));
 
   // 二次自愈：已无任何待自愈缺口
   const res2 = await fixGovernanceGaps(tmp, { t });
@@ -349,4 +350,77 @@ test('CLI: flow-kit govern fix respects --gap and --lang en', () => {
   assert.match(rEn.stdout, /Governance Posture Transition/);
   assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'sandbox.json')));
   assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')), false);
+});
+
+test('CLI: flow-kit govern circuit and taint manage runtime defense states', () => {
+  const tmp = makeTmp('cli-gov-circuit-taint-');
+
+  // 1. 默认 circuit status 为 CLOSED
+  const rCircuitInit = run(['govern', 'circuit', '--target', tmp]);
+  assert.equal(rCircuitInit.status, 0);
+  assert.match(rCircuitInit.stdout, /flow-kit govern circuit/);
+  assert.match(rCircuitInit.stdout, /CLOSED/);
+
+  // 2. 模拟熔断器触发为 OPEN
+  fs.mkdirSync(path.join(tmp, '.agents', 'runtime'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, '.agents', 'runtime', 'circuit-state.json'),
+    JSON.stringify({
+      state: 'OPEN',
+      failures: [{ timestamp: new Date().toISOString(), reason: 'Critical taint injection' }],
+      halfOpenSuccesses: 0,
+      reason: 'Critical injection quarantined',
+    }),
+    'utf8'
+  );
+
+  const rCircuitOpen = run(['govern', 'circuit', '--target', tmp]);
+  assert.equal(rCircuitOpen.status, 1);
+  assert.match(rCircuitOpen.stdout, /OPEN/);
+
+  // 3. 执行 circuit reset 复位
+  const rReset = run(['govern', 'circuit', 'reset', '--target', tmp]);
+  assert.equal(rReset.status, 0);
+  assert.match(rReset.stdout, /CLOSED/);
+
+  const rCircuitResetStatus = run(['govern', 'circuit', '--target', tmp, '--json']);
+  assert.equal(rCircuitResetStatus.status, 0);
+  const circuitJson = JSON.parse(rCircuitResetStatus.stdout);
+  assert.equal(circuitJson.state, 'CLOSED');
+
+  // 4. taint status 初始无事件
+  const rTaintEmpty = run(['govern', 'taint', '--target', tmp]);
+  assert.equal(rTaintEmpty.status, 0);
+  assert.match(rTaintEmpty.stdout, /无指令注入与污染事件记录/);
+
+  // 5. 写入污染事件
+  fs.writeFileSync(
+    path.join(tmp, '.agents', 'runtime', 'taint-ledger.json'),
+    JSON.stringify({
+      version: 1,
+      events: [
+        {
+          id: 'taint-test-1',
+          timestamp: new Date().toISOString(),
+          source: 'test-tool',
+          findings: [{ id: 'inst-override', name: 'Instruction Override', severity: 'critical' }],
+          severity: 'critical',
+          resolved: false,
+        },
+      ],
+    }),
+    'utf8'
+  );
+
+  const rTaintCrit = run(['govern', 'taint', '--target', tmp]);
+  assert.equal(rTaintCrit.status, 1);
+  assert.match(rTaintCrit.stdout, /Instruction Override/);
+
+  // 6. 执行 taint clear
+  const rTaintClear = run(['govern', 'taint', 'clear', '--target', tmp]);
+  assert.equal(rTaintClear.status, 0);
+  assert.match(rTaintClear.stdout, /清理 1 条记录/);
+
+  const rTaintAfter = run(['govern', 'taint', '--target', tmp]);
+  assert.equal(rTaintAfter.status, 0);
 });

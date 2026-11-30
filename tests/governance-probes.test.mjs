@@ -16,6 +16,12 @@ import { recordMcpAudit, MCP_GATEWAY_CONFIG_REL } from '../src/install/mcp-gatew
 import { generateKeyPair, signPayload, writeSignatureFile } from '../src/install/notary.mjs';
 import { createHandoffEnvelope, writeHandoffFile } from '../src/install/handoff.mjs';
 import { buildAttestation } from '../src/install/attest.mjs';
+import {
+  initRuntimeDefenseConfig,
+  recordCircuitFailure,
+  recordTaintEvent,
+  resetCircuit,
+} from '../src/governance/runtime-defense.mjs';
 
 const t = makeT('zh-CN');
 
@@ -26,21 +32,22 @@ test('runGovernanceProbes: empty project returns skipped/passed baseline', () =>
   assert.equal(res.target, tmp);
   assert.ok(typeof res.durationMs === 'number');
   assert.ok(res.summary);
-  assert.equal(res.summary.total, 8);
+  assert.equal(res.summary.total, 9);
   assert.equal(res.summary.failed, 0);
 
   // Probes in baseline:
-  // arch, skills, mcp, sandbox, notary, policy are skipped; metrics and secrets are passed
+  // arch, skills, mcp, sandbox, notary, policy, runtime are skipped; metrics and secrets are passed
   assert.equal(res.byId.arch.status, 'skipped');
   assert.equal(res.byId.skills.status, 'skipped');
   assert.equal(res.byId.mcp.status, 'skipped');
   assert.equal(res.byId.sandbox.status, 'skipped');
   assert.equal(res.byId.notary.status, 'skipped');
   assert.equal(res.byId.policy.status, 'skipped');
+  assert.equal(res.byId.runtime.status, 'skipped');
   assert.equal(res.byId.metrics.status, 'passed');
   assert.equal(res.byId.secrets.status, 'passed');
 
-  assert.equal(res.summary.skipped, 6);
+  assert.equal(res.summary.skipped, 7);
   assert.equal(res.summary.passed, 2);
   assert.equal(res.summary.warned, 0);
 
@@ -48,7 +55,7 @@ test('runGovernanceProbes: empty project returns skipped/passed baseline', () =>
   const verdict = toGateVerdict(res, { strict: false });
   assert.equal(verdict.passed, true);
   assert.equal(verdict.verdict, 'APPROVED');
-  assert.equal(verdict.guards.length, 8);
+  assert.equal(verdict.guards.length, 9);
 });
 
 test('runGovernanceProbes: filters by selected probes subset', () => {
@@ -487,4 +494,49 @@ test('resolveGuardRemediation: existing-but-invalid config reasons are not auto-
   const notaryGuard = rNotary.guards.find((g) => g.name === 'notary');
   assert.equal(notaryGuard.fixable, true, 'missing-key reason stays auto-fixable');
   assert.equal(notaryGuard.gapId, 'gap-notary-sign');
+});
+
+test('runGovernanceProbes: runtime probe lifecycle and remediation mapping', () => {
+  const tmp = makeTmp('gov-runtime-probe-');
+
+  // 1. Skipped on baseline without config
+  const r1 = runGovernanceProbes({ target: tmp, probes: ['runtime'], t });
+  assert.equal(r1.byId.runtime.status, 'skipped');
+
+  // 2. Passed when configured and healthy
+  initRuntimeDefenseConfig(tmp);
+  const r2 = runGovernanceProbes({ target: tmp, probes: ['runtime'], t });
+  assert.equal(r2.byId.runtime.status, 'passed');
+
+  // 3. Failed when circuit breaker is OPEN (fixable via gap-circuit-break)
+  recordCircuitFailure(tmp, {
+    tool: 'execute_command',
+    error: 'Critical injection attempt detected: rm -rf /',
+    forceTrip: true,
+  });
+  const r3 = runGovernanceProbes({ target: tmp, probes: ['runtime'], t });
+  assert.equal(r3.byId.runtime.status, 'failed');
+  assert.ok(r3.byId.runtime.reason.includes('OPEN') || r3.byId.runtime.reason.includes('熔断'));
+
+  const v3 = toGateVerdict(r3, { t });
+  const runtimeGuard = v3.guards.find((g) => g.name === 'runtime');
+  assert.equal(runtimeGuard.status, 'failed');
+  assert.equal(runtimeGuard.fixable, true);
+  assert.equal(runtimeGuard.gapId, 'gap-circuit-break');
+
+  // 4. Critical taint incident maps to non-auto-fixable incident
+  resetCircuit(tmp);
+  recordTaintEvent(tmp, {
+    source: 'github-pr',
+    payload: 'inject evil instructions',
+    taintTags: ['CRITICAL'],
+    severity: 'CRITICAL',
+    details: 'Unverified prompt injection payload',
+  });
+  const r4 = runGovernanceProbes({ target: tmp, probes: ['runtime'], t });
+  assert.equal(r4.byId.runtime.status, 'failed');
+  const v4 = toGateVerdict(r4, { t });
+  const g4 = v4.guards.find((g) => g.name === 'runtime');
+  assert.equal(g4.fixable, false);
+  assert.equal(g4.gapId, 'gap-taint-incident');
 });

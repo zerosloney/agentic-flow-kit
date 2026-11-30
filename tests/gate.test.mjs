@@ -706,3 +706,67 @@ test('CLI gate --fix refuses to auto-overwrite a corrupt config; --force stays a
   assert.equal(r4.status, 0);
   assert.match(r4.stdout, /APPROVED/);
 });
+
+test('runGateChecks blocks when runtime circuit breaker is OPEN and auto-repairs via gate --fix', () => {
+  const dir = makeTmp('flow-kit-gate-circuit-');
+  fs.mkdirSync(path.join(dir, '.agents', 'runtime'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.agents', 'runtime', 'circuit-state.json'),
+    JSON.stringify({
+      state: 'OPEN',
+      failures: [{ timestamp: new Date().toISOString(), reason: 'Critical prompt injection breach' }],
+      halfOpenSuccesses: 0,
+      reason: 'Quarantined due to repeated security violations',
+    }),
+    'utf8'
+  );
+
+  // 1. 门禁检查被阻断 REJECTED
+  const res = runGateChecks({ target: dir, strict: false, t });
+  assert.equal(res.passed, false);
+  assert.equal(res.verdict, 'REJECTED');
+  const runtimeGuard = res.guards.find((g) => g.name === 'runtime');
+  assert.ok(runtimeGuard);
+  assert.equal(runtimeGuard.status, 'failed');
+  assert.equal(runtimeGuard.gapId, 'gap-circuit-break');
+  assert.equal(runtimeGuard.fixable, true);
+
+  // 2. 通过 gate --fix 自动复位熔断器
+  const rFix = run(['gate', '--target', dir, '--fix'], dir);
+  assert.equal(rFix.status, 0);
+  assert.match(rFix.stdout, /APPROVED/);
+
+  const stateAfter = JSON.parse(fs.readFileSync(path.join(dir, '.agents', 'runtime', 'circuit-state.json'), 'utf8'));
+  assert.equal(stateAfter.state, 'CLOSED');
+});
+
+test('runGateChecks blocks when unresolved critical prompt injection taint exists', () => {
+  const dir = makeTmp('flow-kit-gate-taint-');
+  fs.mkdirSync(path.join(dir, '.agents', 'runtime'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.agents', 'runtime', 'taint-ledger.json'),
+    JSON.stringify({
+      version: 1,
+      events: [
+        {
+          id: 'taint-crit-1',
+          timestamp: new Date().toISOString(),
+          source: 'untrusted-pr',
+          findings: [{ id: 'inst-override', name: 'Instruction Override', severity: 'critical' }],
+          severity: 'critical',
+          resolved: false,
+        },
+      ],
+    }),
+    'utf8'
+  );
+
+  const res = runGateChecks({ target: dir, strict: false, t });
+  assert.equal(res.passed, false);
+  assert.equal(res.verdict, 'REJECTED');
+  const runtimeGuard = res.guards.find((g) => g.name === 'runtime');
+  assert.ok(runtimeGuard);
+  assert.equal(runtimeGuard.status, 'failed');
+  assert.equal(runtimeGuard.gapId, 'gap-taint-incident');
+  assert.equal(runtimeGuard.fixable, false);
+});

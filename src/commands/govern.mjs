@@ -9,6 +9,12 @@ import {
   renderHtmlReport,
 } from '../governance/posture.mjs';
 import { fixGovernanceGaps } from '../governance/fixer.mjs';
+import {
+  readCircuitState,
+  resetCircuit,
+  readTaintLedger,
+  clearTaintLedger,
+} from '../governance/runtime-defense.mjs';
 import { box, bold, cyan, dim, green, red, yellow } from '../tui/ansi.mjs';
 
 /**
@@ -142,28 +148,88 @@ function renderTerminalFix(fixResult, t) {
   return box(cyan(bold(` flow-kit govern fix `)), lines).join('\n');
 }
 
+/**
+ * 终端打印运行时熔断器状态视图
+ */
+function renderTerminalCircuit(circuit, t) {
+  const lines = [];
+  let stateTag = green('[CLOSED]');
+  if (circuit.state === 'OPEN') stateTag = red('[OPEN]');
+  else if (circuit.state === 'HALF_OPEN') stateTag = yellow('[HALF_OPEN]');
+
+  lines.push(`${bold(t('govern.circuitState') || '熔断状态')}: ${stateTag}`);
+  lines.push(`${dim(t('govern.circuitFailuresInWindow') || '窗口内失败次数')}: ${circuit.failuresInWindow || (circuit.failures?.length || 0)}`);
+  lines.push(`${dim(t('govern.circuitProbationSuccesses') || '试探成功次数')}: ${circuit.halfOpenSuccesses || 0}`);
+  lines.push(`${dim(t('govern.circuitLastTransition') || '最后转换时间')}: ${circuit.lastTransition || 'N/A'}`);
+  if (circuit.reason) {
+    lines.push(`${dim('↳')} ${circuit.reason}`);
+  }
+  return box(cyan(bold(` flow-kit govern circuit `)), lines).join('\n');
+}
+
+/**
+ * 终端打印指令污染追踪台账视图
+ */
+function renderTerminalTaint(ledger, t) {
+  const lines = [];
+  const total = ledger.events.length;
+  const active = ledger.activeCount || ledger.events.filter((e) => !e.resolved).length;
+  const critical = ledger.events.filter((e) => !e.resolved && e.severity === 'critical').length;
+
+  lines.push(
+    `${t('govern.taintTotal') || '总事件数'}: ${total}  |  ` +
+    `${yellow(`${t('govern.taintActive') || '未解决'}: ${active}`)}  |  ` +
+    `${critical > 0 ? red(`${t('govern.taintCritical') || '高危'}: ${critical}`) : dim(`${t('govern.taintCritical') || '高危'}: 0`)}`
+  );
+  lines.push(dim('─'.repeat(68)));
+
+  if (total === 0) {
+    lines.push(green(`✓ ${t('govern.taintEmpty') || '无指令注入与污染事件记录'}`));
+  } else {
+    for (const ev of ledger.events.slice(-5)) {
+      const tag = ev.severity === 'critical' ? red('[CRIT]') : yellow('[WARN]');
+      const resolvedTag = ev.resolved ? dim('[RESOLVED]') : red('[ACTIVE]');
+      lines.push(`${tag} ${resolvedTag} ${bold(ev.source || 'unknown')} - ${dim(ev.timestamp || '')}`);
+      if (ev.sinkPath) {
+        lines.push(`       ${dim('sink:')} ${ev.sinkPath}`);
+      }
+      if (Array.isArray(ev.findings)) {
+        for (const f of ev.findings) {
+          lines.push(`       ${dim('↳')} ${f.name} (${f.id})`);
+        }
+      }
+    }
+  }
+
+  return box(cyan(bold(` flow-kit govern taint `)), lines).join('\n');
+}
+
 function governHelp(lang) {
   return lang === 'en'
-    ? `Usage: flow-kit govern [status|posture|report|fix] [options]
+    ? `Usage: flow-kit govern [status|posture|report|fix|circuit|taint] [options]
 
 Subcommands:
-  status    Run the 8 governance probes and print the status table
+  status    Run all 9 governance probes and print the status table
   posture   Maturity dashboard (default): tier, four-dimension radar, gap analysis
   report    Export the compliance audit report (--format markdown|html|json, --out <file>)
   fix       Self-heal governance gaps (--gap <id> | --tier <L1..L4>; --dry-run preview; --force overwrite)
+  circuit   Inspect or reset runtime circuit breaker (flow-kit govern circuit [status|reset])
+  taint     Inspect or clear prompt injection taint ledger (flow-kit govern taint [status|clear])
 
 Options:
   --target <dir>   Target project directory (default: cwd)
   --json           Output JSON
   --strict         Strict mode (status forbids warnings; posture requires L3+)
   -h, --help       Show this help message`
-    : `用法: flow-kit govern [status|posture|report|fix] [选项]
+    : `用法: flow-kit govern [status|posture|report|fix|circuit|taint] [选项]
 
 子命令:
-  status    运行 8 大治理探针并输出状态清单
+  status    运行全要素 9 大治理探针并输出状态清单
   posture   成熟度态势大盘（默认）：等级定级、四维雷达、差距分析
   report    导出治理合规审计报告（--format markdown|html|json，--out <file>）
   fix       治理差距自愈修复（--gap <id> 或 --tier <L1..L4>；--dry-run 预览；--force 覆盖）
+  circuit   查看或重置运行时熔断器状态（flow-kit govern circuit [status|reset]）
+  taint     查看或清理提示词注入污染台账（flow-kit govern taint [status|clear]）
 
 选项:
   --target <dir>   目标项目目录（默认当前目录）
@@ -188,12 +254,59 @@ export async function governCommand({ args, t, lang = 'zh-CN' }) {
   const isStatus = sub === 'status' || flag(args, 'status');
   const isReport = sub === 'report' || flag(args, 'report');
   const isFix = sub === 'fix' || flag(args, 'fix');
-  const isPosture = sub === 'posture' || flag(args, 'posture') || (!isStatus && !isReport && !isFix);
+  const isCircuit = sub === 'circuit';
+  const isTaint = sub === 'taint';
+  const isPosture = sub === 'posture' || flag(args, 'posture') || (!isStatus && !isReport && !isFix && !isCircuit && !isTaint);
 
   const isJson = flag(args, 'json');
   const isStrict = flag(args, 'strict');
 
-  // 1. 自动修复子命令 (govern fix)
+  // 1. 运行时熔断器管理子命令 (govern circuit [status|reset])
+  if (isCircuit) {
+    const action = (args._[2] || 'status').toLowerCase();
+    if (action === 'reset') {
+      const state = resetCircuit(target, { operator: 'cli', reason: 'manual reset via govern circuit reset' });
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern circuit reset', ...state }, null, 2));
+      } else {
+        console.log(green(`✓ ${t('govern.circuitResetSuccess') || 'Circuit breaker has been reset to CLOSED state.'}`));
+      }
+      return 0;
+    }
+
+    const state = readCircuitState(target);
+    if (isJson) {
+      console.log(JSON.stringify({ command: 'govern circuit status', ...state }, null, 2));
+    } else {
+      console.log(renderTerminalCircuit(state, t));
+    }
+    return state.state === 'OPEN' ? 1 : 0;
+  }
+
+  // 2. 指令污染与注入事件管理子命令 (govern taint [status|clear])
+  if (isTaint) {
+    const action = (args._[2] || 'status').toLowerCase();
+    if (action === 'clear') {
+      const res = clearTaintLedger(target);
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern taint clear', ...res }, null, 2));
+      } else {
+        console.log(green(`✓ ${t('govern.taintClearedSuccess', { count: res.cleared }) || `Cleared ${res.cleared} taint event(s) from ledger.`}`));
+      }
+      return 0;
+    }
+
+    const ledger = readTaintLedger(target);
+    if (isJson) {
+      console.log(JSON.stringify({ command: 'govern taint status', ...ledger }, null, 2));
+    } else {
+      console.log(renderTerminalTaint(ledger, t));
+    }
+    const criticalUnresolved = ledger.events.filter((e) => !e.resolved && e.severity === 'critical').length;
+    return criticalUnresolved > 0 ? 1 : 0;
+  }
+
+  // 3. 自动修复子命令 (govern fix)
   if (isFix) {
     const isDryRun = flag(args, 'dry-run');
     const isForce = flag(args, 'force');
