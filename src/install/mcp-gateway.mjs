@@ -475,6 +475,20 @@ export function recordMcpAudit(target, entry) {
   return record;
 }
 
+// 审计行字段来自用户可改日志：角色/工具键若为 __proto__ 等保留名，普通赋值会改原型而非建自有键，
+// 既丢统计又污染全局；defineProperty 保证任何字符串键都落成自有可枚举属性。
+function auditBucket(map, key) {
+  if (!Object.hasOwn(map, key)) {
+    Object.defineProperty(map, key, {
+      value: { total: 0, allowed: 0, denied: 0 },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return map[key];
+}
+
 export function queryMcpAudit(target, options = {}) {
   const auditFile = path.join(target, MCP_AUDIT_LOG_REL);
   if (!fs.existsSync(auditFile)) {
@@ -540,19 +554,19 @@ export function queryMcpAudit(target, options = {}) {
       if (item.decision === 'DENIED_RATE_LIMIT') summary.rateLimitedCalls += 1;
       summary.anomalies.push(item);
     }
-    summary.totalTokens += (item.tokens || 0);
+    summary.totalTokens += Number.isFinite(item.tokens) ? item.tokens : 0;
 
-    const r = item.role || 'unknown';
-    if (!summary.byRole[r]) summary.byRole[r] = { total: 0, allowed: 0, denied: 0 };
-    summary.byRole[r].total += 1;
-    if (item.decision === 'ALLOWED') summary.byRole[r].allowed += 1;
-    else summary.byRole[r].denied += 1;
+    const r = typeof item.role === 'string' && item.role ? item.role : 'unknown';
+    const roleBucket = auditBucket(summary.byRole, r);
+    roleBucket.total += 1;
+    if (item.decision === 'ALLOWED') roleBucket.allowed += 1;
+    else roleBucket.denied += 1;
 
-    const t = item.tool || 'unknown';
-    if (!summary.byTool[t]) summary.byTool[t] = { total: 0, allowed: 0, denied: 0 };
-    summary.byTool[t].total += 1;
-    if (item.decision === 'ALLOWED') summary.byTool[t].allowed += 1;
-    else summary.byTool[t].denied += 1;
+    const t = typeof item.tool === 'string' && item.tool ? item.tool : 'unknown';
+    const toolBucket = auditBucket(summary.byTool, t);
+    toolBucket.total += 1;
+    if (item.decision === 'ALLOWED') toolBucket.allowed += 1;
+    else toolBucket.denied += 1;
 
     if (role && item.role !== role) continue;
     if (server && item.server !== server) continue;

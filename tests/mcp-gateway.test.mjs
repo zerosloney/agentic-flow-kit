@@ -294,6 +294,31 @@ test('queryMcpAudit skips corrupt audit lines instead of crashing or inflating c
   assert.ok(!Number.isNaN(new Date(entry.timestamp).getTime()));
 });
 
+test('queryMcpAudit normalizes hostile role/tool/tokens shapes without prototype pollution', () => {
+  const tmp = makeTmp('flow-kit-mcp-audit-shape-');
+  const auditPath = path.join(tmp, MCP_AUDIT_LOG_REL);
+  fs.mkdirSync(path.dirname(auditPath), { recursive: true });
+  const ts = new Date().toISOString();
+  const line = (extra) => JSON.stringify({ schema: 'flow-kit-mcp-audit/v1', timestamp: ts, ...extra });
+  fs.writeFileSync(auditPath, [
+    line({ role: '__proto__', tool: {}, decision: 'ALLOWED', tokens: 'abc' }),
+    line({ role: {}, tool: [], decision: 'DENIED_PARAM', tokens: 5 }),
+    line({ role: 'coder', tool: 'read-file', decision: 'ALLOWED', tokens: 7 }),
+  ].join('\n') + '\n', 'utf8');
+
+  const { summary } = queryMcpAudit(tmp, { days: 7 });
+  assert.equal(summary.totalCalls, 3);
+  assert.equal(summary.totalTokens, 12); // 'abc' 归 0，数值照常累加
+  assert.equal(summary.byRole.unknown.total, 1);
+  assert.equal(Object.hasOwn(summary.byRole, '__proto__'), true); // 保留字键落成自有属性
+  assert.equal(summary.byRole['__proto__'].total, 1);
+  assert.equal(summary.byTool.unknown.total, 2);
+  assert.equal(summary.byRole.coder.allowed, 1);
+  assert.equal(Object.hasOwn(Object.prototype, 'total'), false); // 不写全局原型
+  assert.equal(Object.prototype.total, undefined);
+  assert.doesNotThrow(() => JSON.stringify(summary));
+});
+
 test('mcp governance probe detects anomalies and config validity', () => {
   const tmp = makeTmp('flow-kit-mcp-health-');
   const t = makeT('zh-CN');
