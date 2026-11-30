@@ -34,6 +34,8 @@ Thumbs.db
 /.qwen/
 /.claude/
 /.flow-kit/hosts/
+/.audit/
+/.zcode/
 
 # Caches and temp workspaces
 .cache/

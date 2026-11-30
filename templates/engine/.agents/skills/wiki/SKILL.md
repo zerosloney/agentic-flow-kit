@@ -30,7 +30,7 @@ description: 项目 wiki 整理与验证技能。负责将散落文档归位到 
 3. **文件迁移**：
     - 将文件复制到 `wiki/<主题>/` 并按规范重命名。
     - 将原文件副本复制到 `drafts-archive/` 留溯源。
-4. **索引更新**：运行 `flow-kit run gen-wiki-board.mjs`。
+4. **索引更新**：运行 `flow-kit wiki build`（或 `flow-kit run gen-wiki-board.mjs`）。
 5. **描述补全**：在 `wiki/INDEX.md` 速览表的「用途」列为新主题补全描述，然后再次运行生成器。
 
 ### 2. 单篇文档新增
@@ -42,9 +42,10 @@ description: 项目 wiki 整理与验证技能。负责将散落文档归位到 
 ## 验证机制
 每次改动后必须运行：
 ```bash
-flow-kit run verify-wiki-consistency.mjs
+flow-kit wiki check
 flow-kit run memory-wiki.mjs --check   # 记忆表示（wiki/_memory）是否最新
 ```
+> 注：`flow-kit wiki check` 校验三方一致性，等价于底层的 `flow-kit run verify-wiki-consistency.mjs`。
 **验收标准**：
 - `exit 0` 且输出 `✅ wiki 三方一致`；`memory-wiki --check` 无漂移（漂移则跑无参生成；生成区未生成/未入库时仅提示，exit 0）。
 - 检查项涵盖：磁盘 $\leftrightarrow$ INDEX $\leftrightarrow$ 看板 DATA $\leftrightarrow$ 数据维护台账 $\leftrightarrow$ 链接可达性。

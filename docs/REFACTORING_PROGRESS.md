@@ -87,3 +87,40 @@
 - [x] 运行工程检查套件：`check:i18n` (147 文件)、`lint:templates` (5 矩阵)、`policy:check` (46 机制)、`devcontainer:check` (9 栈) 全部通过
 - [x] Fast-Forward 合入 `main` 分支并清理临时 worktree
 - [x] 更新 ADR 与架构治理总报告工件
+
+### Batch 6: 工作流全生命周期与治理套件增强（Native CLI、技能面与文档面）
+- [x] 新增 `flow-kit workflow` / `flow-kit pipeline` 首选 CLI 入口（status / check / build）
+- [x] 扩展 `flow-kit workflow` / `pipeline` P0 子命令：`board`（实时看板探活与拉起）与 `archive`（终态文档批量安全归档）
+- [x] 强化 `archive-sweep.mjs` 空仓库与 Git 缺失边界容错（`loadLastTouch` try-catch 保护）
+- [x] 新增 `templates/engine/.agents/skills/workflow/SKILL.md` 权威技能契约与英文覆盖
+- [x] 联动对齐 `workflow-closeout` 与 `wiki` 技能，推荐一等 CLI 命令
+- [x] 全面更新工程文档与脚手架指南（`README.md`、`docs/AI_NATIVE_ENGINE_HANDBOOK.md`、`docs/AI_NATIVE_ENGINE_HANDBOOK.html`、`templates/scaffold/workflow/README.md`）
+- [x] 补充 `tests/skills.test.mjs` 与 `tests/en.test.mjs` 端到端回归断言
+- [x] 新增 `flow-kit workflow new`（别名 `init-task` / `create`）P1 任务创建脚手架：
+  - 自动化受限 frontmatter 结构与日期、模块自动发现
+  - 强制纯英文连字符命名（kebab-case）格式校验
+  - 智能定级路由（L0/L1 默认 plan + `--lite` 3 节版，L2/L3 默认 intent）
+  - 支持 `--type`（plan/intent/spec/incident）、`--dry-run`、`--force`、`--json`
+- [x] 新增 `flow-kit pipeline step / next / start / abort / watchdog` P2 流水线单步步进与看门狗守卫：
+  - `step`（别名 `next`）：单步推进状态机至下一阶段边界或携带参数断点续跑，支持 `--delegated`、`--gate`、`--retry`
+  - `start`：基于需求描述原文启动并初始化新流水线 Run，支持 `--hint` 与 `--step`
+  - `abort`：安全放弃在途 Run，并将已批准关联文档置为放弃态（superseded/cancelled）
+  - `watchdog`：看门狗健康巡检，检测门禁死循环震荡、心跳超时与停机信号，支持 `--strict` 与 `--circuit-break` 紧急原子熔断
+  - `workflow` 与 `pipeline` 全子命令双向对称支持，提供中英双语帮助与 `--json` 机器可读输出
+- [x] 新增 `flow-kit workflow scope / diff-scope` 与 `flow-kit pipeline scope` P3 改动范围与语义沙箱护栏：
+  - 自动定位活跃 Plan（按 implementing > in_progress > approved > review 优先级排序）或显式指定 Plan
+  - 对账 Plan 声明的改动面白名单（`Scope` / `Changes` / `Tasks` / `Verification`）与实际 git diff 变更集
+  - 自动挂接 AST 静态分析（`verifySemanticSandbox`）检测导出面与受冻结符号篡改
+  - 综合计算爆炸半径风险等级（`LOW` / `MEDIUM` / `HIGH` / `CRITICAL`）
+  - 支持 `--base <sha>`、`--staged`、`--strict` 门禁阻断与 `--json` 结构化输出
+- [x] 新增 `flow-kit workflow test-impact / impact-tests / test-target` 与 `flow-kit pipeline test-impact` P4 智能选测与动态测试路由：
+  - 智能输入源解析：支持显式 `--files`、Plan 声明范围（`--plan`）、Git diff（工作区、`--staged`、`--base`），并在工作区干净时自动定位在途活跃 Plan 前置预测
+  - 多语言 AST 与正则依赖图谱追溯（JS/TS/Go/Python），精准计算受波及的单测与集成测试文件
+  - 计算测试过滤加速比（`acceleration`），核心基建或未映射文件变更时安全回退全量测试
+  - 一键执行（`--run`）智能适配项目单测执行器（`node --test`、`pytest`、`go test`、`npm test`）
+  - 支持 `--strict` 安全兜底阻断与 `--json` 拓扑机器可读输出
+- [x] 新增 `flow-kit workflow handoff / card / sheet` 与 `flow-kit pipeline handoff` P5 上下文收敛与任务交接卡片：
+  - 自动状态与范围萃取：自动定位在途活跃 Plan（或 `--plan`），提取背景目标、未完成 Checklist（待办）、已完成项，并整合 Git 状态获取变动文件清单（Touch-Set）
+  - 信息安全污点扫描：多层级敏感词与指令注入扫描（Secret Leaks、Injection Directives），支持 `--strict` 阻断退出（exit 1，`CONTEXT_TAINTED`）
+  - 结构化交接卡片生成：在 `workflow/handoffs/` 生成携带严谨 YAML frontmatter 的标准化 Markdown 卡片（包含任务背景、核心约束、已完成/待办事项、变动文件清单与下任会话恢复启动指令）
+  - 支持 `handoff list` 列表查看、`handoff show` 详情展示、`--dry-run` 终端预览与 `--json` 结构化输出

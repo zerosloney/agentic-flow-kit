@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { flag } from '../cli/args.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { RUNTIME_SCRIPTS } from '../install/runtime-paths.mjs';
+import { scanTaint, generateHandoffId } from '../install/handoff.mjs';
 
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
 
@@ -116,6 +117,76 @@ export function scanPipelineRuns(target) {
   };
 }
 
+export function loadPipelineRuns(target) {
+  let runsDir = path.join(target, '.agents', 'cache', 'pipeline-runs');
+  if (!fs.existsSync(runsDir)) {
+    const fallbackDir = path.join(target, '.agents', 'pipeline-runs');
+    if (fs.existsSync(fallbackDir)) runsDir = fallbackDir;
+  }
+  if (!fs.existsSync(runsDir)) return [];
+  let files = [];
+  try {
+    files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  const runs = [];
+  for (const f of files) {
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join(runsDir, f), 'utf8'));
+      if (data && typeof data === 'object') {
+        runs.push(data);
+      }
+    } catch {
+      // ignore corrupt cache file
+    }
+  }
+  return runs;
+}
+
+export function findActivePlan(target) {
+  const plansDir = path.join(target, 'workflow', 'plans');
+  if (!fs.existsSync(plansDir)) return null;
+
+  let files;
+  try {
+    files = fs.readdirSync(plansDir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+
+  const plans = [];
+  for (const f of files) {
+    if (!f.isFile() || !f.name.endsWith('.md') || f.name.startsWith('_')) continue;
+    const full = path.join(plansDir, f.name);
+    try {
+      const stat = fs.statSync(full);
+      const content = fs.readFileSync(full, 'utf8');
+      const { meta, title } = parseDocHeader(content);
+      const status = String(meta.status || meta['状态'] || '').toLowerCase();
+      plans.push({
+        file: path.join('workflow', 'plans', f.name).replace(/\\/g, '/'),
+        status,
+        mtime: stat.mtimeMs,
+        title,
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  if (plans.length === 0) return null;
+
+  const activeStatuses = ['implementing', 'in_progress', 'approved', 'review'];
+  for (const s of activeStatuses) {
+    const matched = plans.filter((p) => p.status === s).sort((a, b) => b.mtime - a.mtime);
+    if (matched.length > 0) return matched[0].file;
+  }
+
+  plans.sort((a, b) => b.mtime - a.mtime);
+  return plans[0].file;
+}
+
 export function getWorkflowHelp(subcommand, lang = 'zh-CN') {
   const isEn = lang === 'en';
   const sub = String(subcommand || '').toLowerCase();
@@ -184,22 +255,414 @@ Options:
   -h, --help      显示 status 子命令帮助`;
   }
 
+  if (sub === 'board') {
+    return isEn
+      ? `Usage: flow-kit workflow board [--target <dir>] [--port <port>] [--no-open] [--json]
+
+Launch or connect to the workflow live visual dashboard (read-only web board).
+
+Options:
+  --target <dir>  Target project root (default: current directory)
+  --port <port>   Explicit base port (default: 8933 or slot-based)
+  --no-open       Do not automatically open browser on fresh start
+  --json          Output connection info as JSON
+  -h, --help      Show help for board subcommand`
+      : `用法：flow-kit workflow board [--target <dir>] [--port <port>] [--no-open] [--json]
+
+启动或接入 workflow 实时可视化看板（本地只读 Web 服务）。
+
+选项：
+  --target <dir>  目标项目根目录（缺省为当前目录）
+  --port <port>   显式指定基准端口（缺省为 8933 或槽位偏移）
+  --no-open       全新启动时不自动打开本地浏览器
+  --json          以 JSON 格式输出连接与状态信息
+  -h, --help      显示 board 子命令帮助`;
+  }
+
+  if (sub === 'archive') {
+    return isEn
+      ? `Usage: flow-kit workflow archive [--target <dir>] [--window <days>] [--execute] [--json]
+
+Batch archive closed workflow documents by family into workflow/archive/<month>/.
+
+Options:
+  --target <dir>    Target project root (default: current directory)
+  --window <days>   Cooling window in days before archiving (default: 21)
+  --execute         Perform git mv archive actions (default: dry-run preview)
+  --json            Output archive candidates and results as JSON
+  -h, --help        Show help for archive subcommand`
+      : `用法：flow-kit workflow archive [--target <dir>] [--window <days>] [--execute] [--json]
+
+按同名家族将已关单（终态）的 workflow 任务文档批量归档至 workflow/archive/<月份>/。
+
+选项：
+  --target <dir>    目标项目根目录（缺省为当前目录）
+  --window <days>   归档冷却窗口天数（缺省为 21 天）
+  --execute         实际执行 git mv 归档操作（缺省为 dry-run 预览）
+  --json            以 JSON 格式输出候选与执行结果
+  -h, --help        显示 archive 子命令帮助`;
+  }
+
+  if (sub === 'new' || sub === 'init-task' || sub === 'create') {
+    return isEn
+      ? `Usage: flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite] [--target <dir>] [--dry-run] [--force] [--json]
+
+Scaffold a standardized workflow task document with automated frontmatter, date stamping, and English kebab-case validation.
+
+Options:
+  --topic <name>    Task topic name in English kebab-case (required, e.g. user-avatar-upload)
+  --level <level>   Task risk level: L0, L1, L2, L3 (default: L1)
+  --type <type>     Document type: plan, intent, spec, incident (default: plan for L0/L1, intent for L2/L3)
+  --module <name>   Target module name (default: from .agents/config/workflow-modules.txt, or pipeline)
+  --lite            Generate 3-section lite plan for L0/L1 tasks
+  --target <dir>    Target project root (default: current directory)
+  --dry-run         Preview document path, frontmatter, and content without writing to disk
+  --force           Overwrite existing document if it already exists
+  --json            Output result as structured JSON
+  -h, --help        Show help for new subcommand
+
+Aliases:
+  flow-kit workflow init-task ...
+  flow-kit workflow create ...`
+      : `用法：flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite] [--target <dir>] [--dry-run] [--force] [--json]
+
+脚手架自动化创建标准化 workflow 任务文档，自动注入 frontmatter 结构、日期与模块，并强制校验纯英文连字符命名。
+
+选项：
+  --topic <name>    英文小写连字符命名（必填，如 user-avatar-upload）
+  --level <level>   任务风险级别：L0、L1、L2、L3（缺省为 L1）
+  --type <type>     文档类型：plan、intent、spec、incident（缺省：L0/L1 为 plan，L2/L3 为 intent）
+  --module <name>   所属模块（缺省自动读取 .agents/config/workflow-modules.txt 或 pipeline）
+  --lite            生成 L0/L1 精简三节版 plan
+  --target <dir>    目标项目根目录（缺省为当前目录）
+  --dry-run         仅预览文档路径、frontmatter 与正文，不写盘
+  --force           若目标文件已存在则强制覆盖
+  --json            以结构化 JSON 格式输出结果
+  -h, --help        显示 new 子命令帮助
+
+别名：
+  flow-kit workflow init-task ...
+  flow-kit workflow create ...`;
+  }
+
+  if (sub === 'step' || sub === 'next') {
+    return isEn
+      ? `Usage: flow-kit pipeline step [--run <id>] [--target <dir>] [--triage <triage>] [--delegated <quote>] [--files <files>] [--parallel <list>] [--retry <n>] [--gate <script>] [--done] [--json]
+
+Advance the pipeline execution state machine to the next phase boundary or resume with instructions.
+
+Options:
+  --run <id>          Run ID to advance (default: latest active run)
+  --step              Pause at next phase boundary (default when invoked as step)
+  --triage <triage>   Triage decision override (e.g. "kind=fix level=L1 module=...")
+  --delegated <quote> User explicit confirmation quote for approval gates
+  --files <files>     Comma-separated list of affected files
+  --parallel <list>   Parallel task list (e.g. "task1,task2")
+  --retry <n>         Maximum retry cap for gate repair loops
+  --gate <script>     Specific gate script to verify
+  --done              Force mark current stage as done
+  --target <dir>      Target project root (default: current directory)
+  --json              Output execution result as JSON
+  -h, --help          Show help for step subcommand
+
+Aliases:
+  flow-kit pipeline next ...
+  flow-kit workflow step ...
+  flow-kit workflow next ...`
+      : `用法：flow-kit pipeline step [--run <id>] [--target <dir>] [--triage <工单>] [--delegated <原话>] [--files <文件>] [--parallel <列表>] [--retry <上限>] [--gate <门脚本>] [--done] [--json]
+
+推进 pipeline 闭环状态机单步执行至下一阶段边界，或携带参数恢复断点继续执行。
+
+选项：
+  --run <id>          目标 Run ID（缺省自动取最新活跃 Run）
+  --step              在下一阶段边界主动停机等待（step 子命令缺省启用）
+  --triage <工单>     分流判定覆写（如 "kind=fix level=L1 module=..."）
+  --delegated <原话>  用户显式授权确认原话（满足确认门阻断）
+  --files <文件>      本次变更涉及的文件列表（逗号分隔）
+  --parallel <列表>   并发任务切片（如 "task1,task2"）
+  --retry <上限>      质量修复回环重试上限
+  --gate <门脚本>     指定运行的质量门禁脚本
+  --done              强制标记当前阶段为完成
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出执行结果
+  -h, --help          显示 step 子命令帮助
+
+别名：
+  flow-kit pipeline next ...
+  flow-kit workflow step ...
+  flow-kit workflow next ...`;
+  }
+
+  if (sub === 'start') {
+    return isEn
+      ? `Usage: flow-kit pipeline start "<requirement>" [--hint <hint>] [--step] [--force-queue] [--target <dir>] [--json]
+
+Start a new pipeline run for a requirement string and initialize execution state machine.
+
+Options:
+  <requirement>       User requirement description (required positional argument)
+  --hint <hint>       Initial triage hints (e.g. "kind=feature level=L1 module=core")
+  --step              Pause at the first stop boundary (triage work-order)
+  --force-queue       Bypass queue limit brake if active runs exceed threshold
+  --target <dir>      Target project root (default: current directory)
+  --json              Output execution result as JSON
+  -h, --help          Show help for start subcommand
+
+Aliases:
+  flow-kit workflow start ...`
+      : `用法：flow-kit pipeline start "<需求原文>" [--hint <提示>] [--step] [--force-queue] [--target <dir>] [--json]
+
+针对输入的需求原文创建新的流水线 Run，并初始化闭环状态机。
+
+选项：
+  <需求原文>          用户需求描述原文（必填位置参数）
+  --hint <提示>       初始分流提示（如 "kind=feature level=L1 module=core"）
+  --step              在首个停机点（分流工单）暂停等待
+  --force-queue       当活跃任务数超限时强制入队绕过队列熔断
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出执行结果
+  -h, --help          显示 start 子命令帮助
+
+别名：
+  flow-kit workflow start ...`;
+  }
+
+  if (sub === 'abort') {
+    return isEn
+      ? `Usage: flow-kit pipeline abort --run <id> [--to <superseded|cancelled>] [--delegated <quote>] [--target <dir>] [--json]
+
+Safely abort an active pipeline run and mark associated approved documents.
+
+Options:
+  --run <id>          Target Run ID to abort (required)
+  --to <status>       Target abort status: superseded or cancelled (default: cancelled)
+  --delegated <quote> Confirmation quote or reason for aborting
+  --target <dir>      Target project root (default: current directory)
+  --json              Output abort result as JSON
+  -h, --help          Show help for abort subcommand
+
+Aliases:
+  flow-kit workflow abort ...`
+      : `用法：flow-kit pipeline abort --run <id> [--to <superseded|cancelled>] [--delegated <原话>] [--target <dir>] [--json]
+
+安全放弃活跃中的流水线任务，并将相关已批准文档置为放弃态。
+
+选项：
+  --run <id>          待放弃的目标 Run ID（必填）
+  --to <状态>         放弃终态：superseded 或 cancelled（缺省：cancelled）
+  --delegated <原话>  放弃理由或用户确认授权原话
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出执行结果
+  -h, --help          显示 abort 子命令帮助
+
+别名：
+  flow-kit workflow abort ...`;
+  }
+
+  if (sub === 'watchdog') {
+    return isEn
+      ? `Usage: flow-kit pipeline watchdog [--target <dir>] [--strict] [--circuit-break <runId>] [--reason <reason>] [--to <to>] [--json]
+
+Inspect pipeline health, detect deadlock / oscillation / heartbeat timeout, or execute emergency circuit breaking.
+
+Options:
+  --target <dir>              Target project root (default: current directory)
+  --strict                    Strict mode: exit with code 1 if critical alerts are detected
+  --circuit-break <runId>     Execute emergency circuit break for the specified run (alias: --break)
+  --reason <reason>           Reason for circuit break
+  --to <status>               Target abort status for circuit break (default: cancelled)
+  --json                      Output watchdog inspection or circuit break result as JSON
+  -h, --help                  Show help for watchdog subcommand
+
+Aliases:
+  flow-kit workflow watchdog ...`
+      : `用法：flow-kit pipeline watchdog [--target <dir>] [--strict] [--circuit-break <runId>] [--reason <原因>] [--to <状态>] [--json]
+
+巡检流水线健康状态，检测死循环震荡、心跳超时、全局停机信号，或对失控任务执行紧急熔断。
+
+选项：
+  --target <dir>              目标项目根目录（缺省为当前目录）
+  --strict                    严格模式：当存在致命级（critical）异常告警时以退出码 1 退出
+  --circuit-break <runId>     对指定 Run ID 执行紧急熔断与强行中断（别名：--break）
+  --reason <原因>             紧急熔断原因说明
+  --to <状态>                 熔断目标状态（缺省：cancelled）
+  --json                      以 JSON 格式输出巡检或熔断结果
+  -h, --help                  显示 watchdog 子命令帮助
+
+别名：
+  flow-kit workflow watchdog ...`;
+  }
+
+  if (sub === 'scope' || sub === 'diff-scope' || sub === 'check-scope') {
+    return isEn
+      ? `Usage: flow-kit workflow scope [plan-path] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
+  flow-kit pipeline diff-scope [plan-path] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
+
+Reconcile change scope and semantic sandbox against plan declarations to prevent scope creep.
+
+Options:
+  [plan-path]         Target plan path (default: auto-detected active plan in workflow/plans/)
+  --plan <path>       Explicit plan path
+  --base <sha>        Compare against specific commit sha (base..HEAD)
+  --staged            Compare only git staged changes
+  --strict            Strict mode: exit with code 1 if out-of-scope files or sandbox violations exist
+  --target <dir>      Target project root (default: current directory)
+  --json              Output scope and sandbox analysis as JSON
+  -h, --help          Show help for scope subcommand
+
+Aliases:
+  flow-kit workflow diff-scope ...
+  flow-kit pipeline diff-scope ...`
+      : `用法：flow-kit workflow scope [计划路径] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
+  flow-kit pipeline diff-scope [计划路径] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
+
+对账计划声明改动面与 Git 实际变更集，结合语义沙箱检测未声明越界文件与符号级破坏，防止改动蔓延。
+
+选项：
+  [计划路径]          目标 Plan 文件路径（缺省：自动查找 workflow/plans/ 下活跃计划）
+  --plan <路径>       显式指定 Plan 文件路径
+  --base <sha>        与指定 commit sha 比对已提交变更（base..HEAD）
+  --staged            仅比对暂存区变更
+  --strict            严格模式：当存在越界文件或沙箱违规时以退出码 1 退出
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出范围对账与沙箱分析结果
+  -h, --help          显示 scope 子命令帮助
+
+别名：
+  flow-kit workflow diff-scope ...
+  flow-kit pipeline diff-scope ...`;
+  }
+
+  if (sub === 'test-impact' || sub === 'impact-tests' || sub === 'test-target') {
+    return isEn
+      ? `Usage: flow-kit workflow test-impact [--plan <path>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
+  flow-kit pipeline test-impact [--plan <path>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
+
+Analyze dependency topology against changes or plan scope to compute and selectively run impacted tests.
+
+Options:
+  --plan <path>       Target plan path to predict test impact from declared scope (default: active plan if clean)
+  --base <sha>        Compare against specific commit sha (base..HEAD)
+  --staged            Compare only git staged changes
+  --files <a,b>       Explicit comma-separated list of changed files
+  --run               Directly execute the suggested test command for impacted tests
+  --strict            Strict mode: exit with code 1 if safety fallback triggered or warnings exist
+  --target <dir>      Target project root (default: current directory)
+  --json              Output test impact selection decision as JSON
+  -h, --help          Show help for test-impact subcommand
+
+Aliases:
+  flow-kit workflow impact-tests ...
+  flow-kit workflow test-target ...
+  flow-kit pipeline test-impact ...`
+      : `用法：flow-kit workflow test-impact [--plan <路径>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
+  flow-kit pipeline test-impact [--plan <路径>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
+
+分析源码与测试依赖拓扑，基于实际 Git 改动或 Plan 声明改动面逆向计算受影响测试集并支持动态执行。
+
+选项：
+  --plan <路径>       目标 Plan 文件路径（缺省在工作区无修改时自动探测活跃计划并预测测试面）
+  --base <sha>        与指定 commit sha 比对变更（base..HEAD）
+  --staged            仅比对暂存区变更
+  --files <a,b>       显式指定逗号分隔的变更文件清单
+  --run               直接执行针对受影响测试用例的测试命令
+  --strict            严格模式：当触碰安全兜底回退全量或存在未知依赖告警时以退出码 1 退出
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出测试影响决策与拓扑数据
+  -h, --help          显示 test-impact 子命令帮助
+
+别名：
+  flow-kit workflow impact-tests ...
+  flow-kit workflow test-target ...
+  flow-kit pipeline test-impact ...`;
+  }
+
+  if (sub === 'handoff' || sub === 'card' || sub === 'sheet') {
+    return isEn
+      ? `Usage: flow-kit workflow handoff [create|list|show] [--plan <path>] [--from <role>] [--to <role>] [--task <name>] [--summary <text>] [--run <id>] [--out <path>] [--strict] [--dry-run] [--target <dir>] [--json]
+  flow-kit pipeline handoff [create|list|show] [options]
+
+Extract task context, touch-set, and open checklist items into a structured handoff card for seamless session resumption.
+
+Sub-actions:
+  create              Generate or update a handoff card (default)
+  list                List existing handoff cards in workflow/handoffs/
+  show [card|task]    Display details of the specified or latest handoff card
+
+Options:
+  --plan <path>       Associate with plan file (default: active plan in workflow/plans/)
+  --from <role>       Source role handing off context (default: lead)
+  --to <role>         Target role receiving context (default: coder)
+  --task <name>       Explicit task identifier or topic
+  --summary <text>    Summary of completed work and context
+  --assumptions <str> Key architectural assumptions or constraints
+  --run <id>          Link to active or completed pipeline run
+  --out <path>        Custom output card file path (default: workflow/handoffs/YYYY-MM-DD-<task>.md)
+  --strict            Strict mode: fail on secret leaks or suspicious prompt injections
+  --dry-run           Preview card content without writing to disk
+  --target <dir>      Target project root (default: current directory)
+  --json              Output handoff data as JSON
+  -h, --help          Show help for handoff subcommand
+
+Aliases:
+  flow-kit workflow card ...
+  flow-kit pipeline handoff ...`
+      : `用法：flow-kit workflow handoff [create|list|show] [--plan <路径>] [--from <角色>] [--to <角色>] [--task <名称>] [--summary <摘要>] [--run <id>] [--out <路径>] [--strict] [--dry-run] [--target <dir>] [--json]
+  flow-kit pipeline handoff [create|list|show] [选项]
+
+将当前活跃任务上下文、代码触碰集与遗留待办自动萃取为符合规范的任务交接卡片，一键衔接新会话。
+
+子动作：
+  create              生成或更新交接卡片（缺省）
+  list                列出 workflow/handoffs/ 下已有的交接卡片
+  show [卡片|任务]    查看指定或最新的交接卡片详情
+
+选项：
+  --plan <路径>       关联的 Plan 路径（缺省自动探测 workflow/plans/ 活跃计划）
+  --from <角色>       交接发起角色（缺省：lead）
+  --to <角色>         交接收取角色（缺省：coder）
+  --task <名称>       显式指定任务代号或主题
+  --summary <摘要>    已完成工作与上下文摘要
+  --assumptions <说明>关键架构假设或契约约束
+  --run <id>          关联的流水线 Run ID
+  --out <路径>        自定义交接卡片输出路径（缺省：workflow/handoffs/YYYY-MM-DD-<task>.md）
+  --strict            严格模式：检测到敏感凭证泄露或可疑注入指令时以退出码 1 拦截
+  --dry-run           仅预览交接卡片内容，不写盘
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出交接卡片数据
+  -h, --help          显示 handoff 子命令帮助
+
+别名：
+  flow-kit workflow card ...
+  flow-kit pipeline handoff ...`;
+  }
+
   return isEn
     ? `Usage:
-  flow-kit workflow <check|build|status> [options]
-  flow-kit pipeline <check|build|status> [options]
+  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [options]
+  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [options]
 
 Subcommands:
-  check   Verify orchestration specs, state machine closure, and index consistency (default)
-  build   Generate or update workflow/INDEX.md active layers and task projections
-  status  Display active workflow documents, task projections, and pipeline run status
-  help    Show this help message or help for a specific subcommand
+  check        Verify orchestration specs, state machine closure, and index consistency (default)
+  build        Generate or update workflow/INDEX.md active layers and task projections
+  status       Display active workflow documents, task projections, and pipeline run status
+  board        Launch or connect to the workflow live visual dashboard (web board)
+  archive      Batch archive closed workflow document families into archive directories
+  new          Scaffold a new workflow task document with automated frontmatter (alias: init-task, create)
+  step         Advance pipeline state machine to next phase boundary (alias: next)
+  start        Start a new pipeline run for a requirement
+  abort        Safely abort an active pipeline run
+  watchdog     Inspect pipeline health, detect deadlocks/timeouts, or execute emergency circuit break
+  scope        Reconcile change scope and semantic sandbox against plan (alias: diff-scope)
+  test-impact  Analyze test impact and selectively run tests (alias: impact-tests, test-target)
+  handoff      Extract context, touch-set, and todos into task handoff card (alias: card)
+  help         Show this help message or help for a specific subcommand
 
 Options:
   --target <dir>     Target project root (default: current directory)
   --json             Output result as JSON
-  --strict           Strict mode: fail on warnings (for check)
-  --dry-run          Preview generation diff without writing to disk (for build)
+  --strict           Strict mode: fail on warnings (for check) or critical alerts (for watchdog)
+  --dry-run          Preview generation diff without writing to disk (for build/new/handoff)
   --lang zh-CN|en    Language for help output
   --help, -h         Show help
 
@@ -207,23 +670,49 @@ Examples:
   flow-kit workflow check
   flow-kit workflow build --dry-run
   flow-kit workflow status
-  flow-kit pipeline check
-  flow-kit workflow help check`
+  flow-kit workflow board --no-open
+  flow-kit workflow archive --window 21
+  flow-kit workflow new --topic fix-token-expiry --level L1
+  flow-kit pipeline step
+  flow-kit pipeline start "optimize sql query latency"
+  flow-kit pipeline abort --run 2026-11-30-query-latency
+  flow-kit pipeline watchdog --strict
+  flow-kit workflow scope
+  flow-kit workflow scope workflow/plans/my-feature.md --strict
+  flow-kit workflow test-impact
+  flow-kit workflow test-impact --run
+  flow-kit workflow test-impact --plan workflow/plans/my-feature.md
+  flow-kit pipeline test-impact --strict
+  flow-kit workflow handoff
+  flow-kit workflow handoff --to reviewer --strict
+  flow-kit workflow handoff list
+  flow-kit workflow handoff show
+  flow-kit workflow help step`
     : `用法：
-  flow-kit workflow <check|build|status> [选项]
-  flow-kit pipeline <check|build|status> [选项]
+  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [选项]
+  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [选项]
 
 子命令：
-  check   校验编排脚本规范、状态机闭包契约与索引一致性（缺省）
-  build   生成或刷新 workflow/INDEX.md 活跃层索引与任务投影
-  status  查看当前活跃文档、任务投影与流水线执行状态
-  help    显示帮助信息或指定子命令的帮助
+  check        校验编排脚本规范、状态机闭包契约与索引一致性（缺省）
+  build        生成或刷新 workflow/INDEX.md 活跃层索引与任务投影
+  status       查看当前活跃文档、任务投影与流水线执行状态
+  board        启动或接入本地可视化工作流看板（Web 只读面板）
+  archive      按同名家族批量归档已关单终态文档至 workflow/archive/
+  new          脚手架创建标准化 workflow 任务文档（别名：init-task、create）
+  step         单步推进流水线状态机至下一边界或恢复断点（别名：next）
+  start        针对需求原文创建并启动新的流水线 Run
+  abort        安全放弃活跃中的流水线任务并将文档归档至放弃态
+  watchdog     巡检流水线健康、检测死循环/停滞超时或执行紧急熔断
+  scope        对账计划声明改动面与语义沙箱护栏，防止改动蔓延（别名：diff-scope）
+  test-impact  分析源码拓扑并动态选测受影响用例（别名：impact-tests、test-target）
+  handoff      萃取上下文、改动面与待办至任务交接卡片（别名：card）
+  help         显示帮助信息或指定子命令的帮助
 
 选项：
   --target <dir>     目标项目根目录（缺省为当前目录）
   --json             以 JSON 格式输出结果
-  --strict           严格模式：遇告警返回非零退出码（用于 check）
-  --dry-run          仅预览生成差异，不写盘（用于 build）
+  --strict           严格模式：遇告警（check）或致命异常（watchdog）返回非零退出码
+  --dry-run          仅预览生成差异，不写盘（用于 build/new/handoff）
   --lang zh-CN|en    帮助信息输出语言
   --help, -h         显示帮助信息
 
@@ -231,8 +720,68 @@ Examples:
   flow-kit workflow check
   flow-kit workflow build --dry-run
   flow-kit workflow status
-  flow-kit pipeline check
-  flow-kit workflow help check`;
+  flow-kit workflow board --no-open
+  flow-kit workflow archive --window 21
+  flow-kit workflow new --topic fix-token-expiry --level L1
+  flow-kit pipeline step
+  flow-kit pipeline start "优化 SQL 查询延迟"
+  flow-kit pipeline abort --run 2026-11-30-query-latency
+  flow-kit pipeline watchdog --strict
+  flow-kit workflow scope
+  flow-kit workflow scope workflow/plans/my-feature.md --strict
+  flow-kit workflow test-impact
+  flow-kit workflow test-impact --run
+  flow-kit workflow test-impact --plan workflow/plans/my-feature.md
+  flow-kit pipeline test-impact --strict
+  flow-kit workflow handoff
+  flow-kit workflow handoff --to reviewer --strict
+  flow-kit workflow handoff list
+  flow-kit workflow handoff show
+  flow-kit workflow help step`;
+}
+
+function renderIncident({ topic, level = 'L1', module = 'general', date }) {
+  const fm = `---\n状态: open\n级别: ${level}\n发现: ${date}\n来源: self\n影响环境: none\n模块: ${module}\n---\n`;
+  const body = `# INCIDENT — ${date} ${topic}
+<!-- 复制为 YYYY-MM-DD-<主题>.md；线上或实测发现的功能缺陷都记录，历史 BUG 可回填 -->
+<!-- frontmatter 受限子集（2026-09-13）：状态∈open/fixed/closed（严格枚举，附注写备注键）；级别∈L1/L2/L3；闭环引擎启用前的回填件加一行 \`流程: legacy\`（豁免级别/配对检查）；正文不再写状态/级别/发现行 -->
+<!-- 归因两键（2026-10-11 incident-attribution 起新建件必填，check-loop 检查 24 校验）：锚前存量不回填；「来源」是缺陷发现方（供来源×环境交叉表机器复算，替代逐件人工判读），「影响环境」写实际触达环境（未触达写 none） -->
+
+## 时间线
+- <发现 → 定位 → 止血 → 恢复，带时刻>
+- 用户确认：草稿过目通过（${date}）
+
+## 影响面
+- <页面 / 接口 / 数据范围>
+
+## 根因
+<一句话；深层原因另起一行>
+
+## 为什么之前没拦住
+<门禁 / 测试 / 规范各查一遍：哪一层本可以拦住>
+
+## 复盘三件套（缺一不可）
+
+> 目的：让事故真正回到 Plan，不让「防复发」承诺停留在文档里。模块已逐步上线，事故可能来自 dev / staging / prod 任一环境。
+
+1. 结构性修复
+   - 修复 commit：<SHA + 改动文件清单>
+   - 影响环境：dev / staging / prod（已上线模块若波及 prod，需附影响用户数 / 持续时长 / 是否回滚）
+   - 是否需要新 intent：
+     - 是 → ../intents/${date}-${topic}.md（根因属「门禁缺位 / 规范未落地 / 系统性问题」时强制立，即使结构性修复已完成）
+     - 否 → 理由：<根因属实现 bug、单点修复已完成，且已有规范条目覆盖>
+
+2. 防复发验证（必须落到自动化用例或回归清单条目，禁止只写「已人工验证」）
+   - 自动化用例：tests/<测试文件>（<用例名 / 数量>）
+   - 或 test 步骤：.agents/commands/stages.md Test 章 + <具体操作>
+   - 或回归清单条目：workflow/regression-checklist.md（防复发验证节追加一行）
+
+3. 规范条目（必须有可追溯的落点）
+   - 落点（多选）：AGENTS.md <章节> / 包内运行时脚本（\`flow-kit run\`，上游工程包）/ .agents/skills/<skill> / .agents/commands/<cmd> / 回归清单 §<章节>
+   - 引用：commit <SHA> / 文件:<路径>#L<行>
+   - 若无新增条目，理由：<已有条目覆盖，说明条目位置>
+`;
+  return fm + body;
 }
 
 function runScript({ scriptFile, target, args = [], isJson = false }) {
@@ -273,6 +822,8 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
   }
 
   const subcommand = (rawSub || 'check').toLowerCase();
+  const subIdx = rawSub ? args._.indexOf(rawSub) : -1;
+  const positionalAfterSub = subIdx >= 0 ? args._.slice(subIdx + 1) : [];
   const target = resolveTarget(args);
   const isJson = flag(args, 'json');
   const isStrict = flag(args, 'strict');
@@ -493,6 +1044,1365 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           ? `  Execution: No active run (${pipeStatus.historyCount} history records)`
           : `  执行状态：无活跃运行中 Run（共 ${pipeStatus.historyCount} 条历史记录）`);
       }
+
+      return 0;
+    }
+
+    case 'board':
+    case 'web': {
+      const boardDir = path.join(target, '.agents', 'board');
+      if (!fs.existsSync(boardDir) || !fs.existsSync(path.join(boardDir, 'index.html'))) {
+        const err = new Error(t('error.boardAssetsMissing'));
+        err.code = 'TARGET_MISSING';
+        throw err;
+      }
+      const script = path.join(RUNTIME_SCRIPTS, 'ensure-board.mjs');
+      if (!fs.existsSync(script)) {
+        const err = new Error(`workflow script not found: ${script}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+      const passArgs = [];
+      const portVal = args.port || args['port'];
+      if (portVal) {
+        passArgs.push('--port', String(portVal));
+      }
+      if (flag(args, 'no-open')) {
+        passArgs.push('--no-open');
+      }
+      const res = runScript({ scriptFile: script, target, args: passArgs, isJson });
+      if (isJson) {
+        const output = (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim();
+        const mUrl = output.match(/https?:\/\/127\.0\.0\.1:\d+/);
+        const mPid = output.match(/pid\s+(\d+)/);
+        console.log(JSON.stringify({
+          ok: res.status === 0,
+          exitCode: res.status,
+          url: mUrl ? mUrl[0] : null,
+          pid: mPid ? Number(mPid[1]) : null,
+          output,
+        }, null, 2));
+        return res.status === 0 ? 0 : 1;
+      }
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      return res.status ?? 1;
+    }
+
+    case 'archive':
+    case 'sweep': {
+      if (!fs.existsSync(wfDir)) {
+        const err = new Error(t('error.workflowDirMissing', { dir: wfDir }));
+        err.code = 'TARGET_MISSING';
+        throw err;
+      }
+      const script = path.join(RUNTIME_SCRIPTS, 'archive-sweep.mjs');
+      if (!fs.existsSync(script)) {
+        const err = new Error(`workflow script not found: ${script}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+      const passArgs = [];
+      const windowVal = args.window ?? args['window'];
+      if (windowVal !== undefined && windowVal !== null && windowVal !== '') {
+        passArgs.push(`--window=${windowVal}`);
+      }
+      const execute = flag(args, 'execute');
+      if (execute) {
+        passArgs.push('--execute');
+      }
+      const res = runScript({ scriptFile: script, target, args: passArgs, isJson });
+      if (isJson) {
+        const output = (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim();
+        const candMatch = output.match(/候选\s+(\d+)\s+篇\s*\/\s*(\d+)\s+族/);
+        const windowMatch = output.match(/窗口\s+(\d+)\s+天/);
+        console.log(JSON.stringify({
+          ok: res.status === 0,
+          exitCode: res.status,
+          execute,
+          windowDays: windowMatch ? Number(windowMatch[1]) : (windowVal ? Number(windowVal) : 21),
+          candidates: candMatch ? Number(candMatch[1]) : 0,
+          families: candMatch ? Number(candMatch[2]) : 0,
+          output,
+        }, null, 2));
+        return res.status === 0 ? 0 : 1;
+      }
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      return res.status ?? 1;
+    }
+
+    case 'new':
+    case 'init-task':
+    case 'create': {
+      const topic = args.topic || args['topic'];
+      if (!topic || typeof topic !== 'string' || !topic.trim()) {
+        const err = new Error(t('error.workflowNewMissingTopic'));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+      const cleanTopic = topic.trim();
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(cleanTopic)) {
+        const err = new Error(t('error.workflowNewInvalidTopic', { topic: cleanTopic }));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+
+      const rawLevel = args.level || args['level'] || 'L1';
+      const level = String(rawLevel).toUpperCase();
+      if (!['L0', 'L1', 'L2', 'L3'].includes(level)) {
+        const err = new Error(t('error.workflowNewInvalidLevel', { level: rawLevel }));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+
+      let type = String(args.type || args['type'] || '').toLowerCase();
+      if (!type) {
+        type = (level === 'L0' || level === 'L1') ? 'plan' : 'intent';
+      } else {
+        if (!['plan', 'intent', 'spec', 'incident'].includes(type)) {
+          const err = new Error(t('error.workflowNewInvalidType', { type }));
+          err.code = 'BAD_ARGS';
+          throw err;
+        }
+      }
+
+      let moduleName = args.module || args['module'] || '';
+      if (!moduleName) {
+        const modFile = path.join(target, '.agents', 'config', 'workflow-modules.txt');
+        if (fs.existsSync(modFile)) {
+          try {
+            const lines = fs.readFileSync(modFile, 'utf8')
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l && !l.startsWith('#'));
+            if (lines.length > 0) {
+              moduleName = lines[0];
+            }
+          } catch {}
+        }
+      }
+      if (!moduleName) {
+        moduleName = type === 'incident' ? 'general' : 'pipeline';
+      }
+
+      const dirMap = {
+        plan: 'plans',
+        intent: 'intents',
+        spec: 'specs',
+        incident: 'incidents',
+      };
+      const today = new Date().toISOString().slice(0, 10);
+      const fileName = `${today}-${cleanTopic}.md`;
+      const relPath = `workflow/${dirMap[type]}/${fileName}`;
+      const absPath = path.join(target, 'workflow', dirMap[type], fileName);
+
+      const force = flag(args, 'force');
+      const dryRun = flag(args, 'dry-run');
+
+      if (fs.existsSync(absPath) && !force && !dryRun) {
+        const err = new Error(t('error.workflowNewFileExists', { file: relPath }));
+        err.code = 'FILE_EXISTS';
+        throw err;
+      }
+
+      const lite = flag(args, 'lite') || level === 'L0';
+      const notes = args.notes || args['notes'] || '';
+      let content = '';
+
+      if (type === 'plan') {
+        const { renderPlan } = await import(pathToFileURL(path.join(RUNTIME_SCRIPTS, 'fill-plan.mjs')).href);
+        const res = renderPlan({ topic: cleanTopic, level, date: today, lite });
+        content = res.body;
+        if (moduleName !== 'pipeline') {
+          content = content.replace(/^模块:\s*pipeline$/m, `模块: ${moduleName}`);
+        }
+      } else if (type === 'intent') {
+        const { renderIntent } = await import(pathToFileURL(path.join(RUNTIME_SCRIPTS, 'fill-intent.mjs')).href);
+        const res = renderIntent({ topic: cleanTopic, module: moduleName, level, notes, date: today });
+        content = res.body;
+      } else if (type === 'spec') {
+        const { renderSpec } = await import(pathToFileURL(path.join(RUNTIME_SCRIPTS, 'fill-spec.mjs')).href);
+        const res = renderSpec({ topic: cleanTopic, level, date: today });
+        content = res.body;
+        if (moduleName !== 'pipeline') {
+          content = content.replace(/^模块:\s*pipeline$/m, `模块: ${moduleName}`);
+        }
+      } else if (type === 'incident') {
+        content = renderIncident({ topic: cleanTopic, level, module: moduleName, date: today });
+      }
+
+      if (dryRun) {
+        if (isJson) {
+          console.log(JSON.stringify({
+            ok: true,
+            dryRun: true,
+            file: relPath,
+            absolutePath: absPath,
+            type,
+            level,
+            module: moduleName,
+            topic: cleanTopic,
+            content,
+          }, null, 2));
+          return 0;
+        }
+        console.log(isEn
+          ? `[dry-run] Would create ${relPath} (type: ${type}, level: ${level}, module: ${moduleName})`
+          : `[dry-run] 将生成 ${relPath}（类型: ${type}，级别: ${level}，模块: ${moduleName}）`);
+        console.log('\n' + content);
+        return 0;
+      }
+
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      fs.writeFileSync(absPath, content, 'utf8');
+
+      if (isJson) {
+        console.log(JSON.stringify({
+          ok: true,
+          dryRun: false,
+          file: relPath,
+          absolutePath: absPath,
+          type,
+          level,
+          module: moduleName,
+          topic: cleanTopic,
+        }, null, 2));
+        return 0;
+      }
+
+      console.log(t('workflow.newCreated', { file: relPath, type, level, module: moduleName }));
+      return 0;
+    }
+
+    case 'step':
+    case 'next': {
+      const pipelineScript = fs.existsSync(path.join(target, '.agents', 'scripts', 'pipeline-run.mjs'))
+        ? path.join(target, '.agents', 'scripts', 'pipeline-run.mjs')
+        : path.join(RUNTIME_SCRIPTS, 'pipeline-run.mjs');
+      if (!fs.existsSync(pipelineScript)) {
+        const err = new Error(`workflow script not found: ${pipelineScript}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+
+      const passArgs = ['next'];
+      if (subcommand === 'step' || flag(args, 'step')) {
+        passArgs.push('--step');
+      }
+      const runId = args.run || (positionalAfterSub.length > 0 ? positionalAfterSub[0] : null);
+      if (runId) passArgs.push('--run', String(runId));
+      if (args.triage) passArgs.push('--triage', String(args.triage));
+      if (args.delegated) passArgs.push('--delegated', String(args.delegated));
+      if (args.files) passArgs.push('--files', String(args.files));
+      if (args.parallel) passArgs.push('--parallel', String(args.parallel));
+      if (args.retry !== undefined && args.retry !== null && args.retry !== '') {
+        passArgs.push('--retry', String(args.retry));
+      }
+      if (args.gate) passArgs.push('--gate', String(args.gate));
+      if (flag(args, 'done')) passArgs.push('--done');
+      if (flag(args, 'interactive-gate')) passArgs.push('--interactive-gate');
+      if (args['review-downgrade']) passArgs.push('--review-downgrade', String(args['review-downgrade']));
+      if (flag(args, 'dual-review')) passArgs.push('--dual-review');
+      if (flag(args, 'heterogeneous')) passArgs.push('--heterogeneous');
+
+      const res = runScript({ scriptFile: pipelineScript, target, args: passArgs, isJson });
+      if (isJson) {
+        console.log(JSON.stringify({
+          ok: res.status === 0,
+          exitCode: res.status ?? 0,
+          command: subcommand,
+          output: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim(),
+        }, null, 2));
+        return res.status === 0 ? 0 : 1;
+      }
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      return res.status ?? 0;
+    }
+
+    case 'start': {
+      const pipelineScript = fs.existsSync(path.join(target, '.agents', 'scripts', 'pipeline-run.mjs'))
+        ? path.join(target, '.agents', 'scripts', 'pipeline-run.mjs')
+        : path.join(RUNTIME_SCRIPTS, 'pipeline-run.mjs');
+      if (!fs.existsSync(pipelineScript)) {
+        const err = new Error(`workflow script not found: ${pipelineScript}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+
+      const req = args.req || args.requirement || (positionalAfterSub.length > 0 ? positionalAfterSub.join(' ') : '');
+      if (!req || !req.trim()) {
+        const err = new Error(t('error.pipelineStartMissingRequirement'));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+
+      const passArgs = ['start', req.trim()];
+      if (args.hint) passArgs.push('--hint', String(args.hint));
+      if (flag(args, 'step')) passArgs.push('--step');
+      if (flag(args, 'force-queue')) passArgs.push('--force-queue');
+
+      const res = runScript({ scriptFile: pipelineScript, target, args: passArgs, isJson });
+      if (isJson) {
+        console.log(JSON.stringify({
+          ok: res.status === 0,
+          exitCode: res.status ?? 0,
+          command: 'start',
+          output: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim(),
+        }, null, 2));
+        return res.status === 0 ? 0 : 1;
+      }
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      return res.status ?? 0;
+    }
+
+    case 'abort': {
+      const pipelineScript = fs.existsSync(path.join(target, '.agents', 'scripts', 'pipeline-run.mjs'))
+        ? path.join(target, '.agents', 'scripts', 'pipeline-run.mjs')
+        : path.join(RUNTIME_SCRIPTS, 'pipeline-run.mjs');
+      if (!fs.existsSync(pipelineScript)) {
+        const err = new Error(`workflow script not found: ${pipelineScript}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+
+      const runId = args.run || (positionalAfterSub.length > 0 ? positionalAfterSub[0] : null);
+      if (!runId) {
+        const err = new Error(t('error.pipelineAbortMissingRun'));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+
+      const passArgs = ['abort', '--run', String(runId)];
+      if (args.to) passArgs.push('--to', String(args.to));
+      if (args.delegated) passArgs.push('--delegated', String(args.delegated));
+
+      const res = runScript({ scriptFile: pipelineScript, target, args: passArgs, isJson });
+      if (isJson) {
+        console.log(JSON.stringify({
+          ok: res.status === 0,
+          exitCode: res.status ?? 0,
+          command: 'abort',
+          output: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim(),
+        }, null, 2));
+        return res.status === 0 ? 0 : 1;
+      }
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      return res.status ?? 0;
+    }
+
+    case 'watchdog': {
+      const wdScriptFile = path.join(RUNTIME_SCRIPTS, 'board-watchdog.mjs');
+      if (!fs.existsSync(wdScriptFile)) {
+        const err = new Error(`workflow script not found: ${wdScriptFile}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+
+      const { inspectWatchdog, executeCircuitBreak } = await import(pathToFileURL(wdScriptFile).href);
+
+      let targetRunId = typeof args['circuit-break'] === 'string' ? args['circuit-break'] : (typeof args['break'] === 'string' ? args['break'] : null);
+      if (!targetRunId && (flag(args, 'circuit-break') || flag(args, 'break')) && positionalAfterSub.length > 0) {
+        targetRunId = positionalAfterSub[0];
+      }
+
+      if (targetRunId) {
+        const reason = args.reason || (isEn ? 'Manual circuit break via flow-kit watchdog' : '通过 flow-kit watchdog 执行手动紧急熔断');
+        const to = args.to || 'cancelled';
+        try {
+          const result = await executeCircuitBreak(targetRunId, {
+            root: target,
+            reason,
+            to,
+            scriptsDir: RUNTIME_SCRIPTS,
+          });
+          if (isJson) {
+            console.log(JSON.stringify({
+              ok: true,
+              action: 'circuit_break',
+              result,
+            }, null, 2));
+            return 0;
+          }
+          console.log(t('workflow.watchdogCircuitBreakSuccess', { runId: targetRunId, reason }));
+          return 0;
+        } catch (cbErr) {
+          if (isJson) {
+            console.log(JSON.stringify({
+              ok: false,
+              action: 'circuit_break',
+              error: cbErr.message,
+            }, null, 2));
+            return 1;
+          }
+          console.error(t('error.watchdogCircuitBreakFailed', { error: cbErr.message }));
+          return 1;
+        }
+      }
+
+      const runs = loadPipelineRuns(target);
+      const inspection = inspectWatchdog(runs, { root: target, now: Date.now() });
+
+      if (isJson) {
+        console.log(JSON.stringify(inspection, null, 2));
+        const failStrict = isStrict && inspection.criticalAlerts > 0;
+        return failStrict ? 1 : 0;
+      }
+
+      console.log(t('workflow.watchdogTitle'));
+      const badge = inspection.status === 'ok'
+        ? `🟢 ${isEn ? 'Healthy' : '健康'} (Score: ${inspection.summary.healthScore}/100)`
+        : inspection.status === 'warning'
+          ? `🟡 ${isEn ? 'Warning' : '告警'} (Score: ${inspection.summary.healthScore}/100)`
+          : `🔴 ${isEn ? 'Critical' : '致命风险'} (Score: ${inspection.summary.healthScore}/100)`;
+      console.log(`  ${isEn ? 'Status' : '状态'}：${badge}`);
+
+      const sum = inspection.summary;
+      console.log(isEn
+        ? `  Runs: ${sum.totalRuns} total | ${sum.activeRuns} active | ${sum.healthyRuns} healthy | ${sum.stalledRuns} stalled | ${sum.circuitBrokenRuns} circuit-broken`
+        : `  流水线统计：总计 ${sum.totalRuns} ｜ 活跃 ${sum.activeRuns} ｜ 健康 ${sum.healthyRuns} ｜ 停滞 ${sum.stalledRuns} ｜ 熔断中断 ${sum.circuitBrokenRuns}`);
+
+      if (inspection.alerts && inspection.alerts.length > 0) {
+        console.log(isEn ? `\n  Alerts (${inspection.alerts.length}):` : `\n  异常告警（${inspection.alerts.length}）：`);
+        for (const a of inspection.alerts) {
+          const sevTag = a.severity === 'critical' ? '[CRITICAL]' : '[WARNING]';
+          console.log(`    - ${sevTag} [${a.type}] Run: ${a.runId} (${a.stage}) — ${a.message}`);
+          if (a.suggestedAction) {
+            console.log(`      ${isEn ? 'Suggested action' : '建议处置'}: ${a.suggestedAction}`);
+          }
+        }
+      } else {
+        console.log(isEn
+          ? '  No active deadlocks, oscillations, or heartbeat timeouts detected.'
+          : '  未发现死循环、震荡或心跳超时等异常情况。');
+      }
+
+      if (isStrict && inspection.criticalAlerts > 0) {
+        return 1;
+      }
+      return 0;
+    }
+
+    case 'scope':
+    case 'diff-scope':
+    case 'check-scope': {
+      let planPath = args.plan || (positionalAfterSub.length > 0 ? positionalAfterSub[0] : null);
+      if (!planPath) {
+        planPath = findActivePlan(target);
+      }
+      if (!planPath) {
+        if (isJson) {
+          console.log(JSON.stringify({ ok: false, error: t('error.workflowScopeNoPlan') }, null, 2));
+          return 1;
+        }
+        const err = new Error(t('error.workflowScopeNoPlan'));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+
+      const absPlanPath = path.isAbsolute(planPath) ? planPath : path.join(target, planPath);
+      if (!fs.existsSync(absPlanPath) || !fs.statSync(absPlanPath).isFile()) {
+        if (isJson) {
+          console.log(JSON.stringify({ ok: false, error: t('error.workflowScopePlanNotFound', { file: planPath }) }, null, 2));
+          return 1;
+        }
+        const err = new Error(t('error.workflowScopePlanNotFound', { file: planPath }));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+
+      const relPlanPath = path.relative(target, absPlanPath).replace(/\\/g, '/');
+
+      const checkScopeScript = path.join(RUNTIME_SCRIPTS, 'check-scope.mjs');
+      const sandboxScript = path.join(RUNTIME_SCRIPTS, 'semantic-sandbox.mjs');
+
+      if (!fs.existsSync(checkScopeScript)) {
+        const err = new Error(`workflow script not found: ${checkScopeScript}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+
+      const { extractDeclared, WHITELIST_RE, matches } = await import(pathToFileURL(checkScopeScript).href);
+      let parsePlanSymbolRules = null;
+      let hasSymbolRules = null;
+      let verifySemanticSandbox = null;
+
+      if (fs.existsSync(sandboxScript)) {
+        try {
+          const mod = await import(pathToFileURL(sandboxScript).href);
+          parsePlanSymbolRules = mod.parsePlanSymbolRules;
+          hasSymbolRules = mod.hasSymbolRules;
+          verifySemanticSandbox = mod.verifySemanticSandbox;
+        } catch {
+          // sandbox optional if loading fails
+        }
+      }
+
+      const planContent = fs.readFileSync(absPlanPath, 'utf8');
+      const declared = extractDeclared(absPlanPath);
+
+      let changed = [];
+      let source = 'worktree';
+      const baseSha = args.base || null;
+      const stagedOnly = flag(args, 'staged');
+
+      if (baseSha) {
+        source = `${baseSha}..HEAD`;
+        const r = spawnSync('git', ['diff', '--name-only', `${baseSha}..HEAD`], { cwd: target, encoding: 'utf8' });
+        if (r.status !== 0) {
+          const err = new Error(r.stderr || 'git diff failed');
+          err.code = 'IO';
+          throw err;
+        }
+        changed = r.stdout.split(/\r?\n/).filter(Boolean);
+      } else if (stagedOnly) {
+        source = 'staged';
+        const r = spawnSync('git', ['diff', '--name-only', '--cached'], { cwd: target, encoding: 'utf8' });
+        if (r.status !== 0) {
+          const err = new Error(r.stderr || 'git diff failed');
+          err.code = 'IO';
+          throw err;
+        }
+        changed = r.stdout.split(/\r?\n/).filter(Boolean);
+      } else {
+        source = 'worktree';
+        const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
+        if (r.status !== 0) {
+          const err = new Error(r.stderr || 'git status failed');
+          err.code = 'IO';
+          throw err;
+        }
+        changed = r.stdout.split(/\r?\n/).filter(Boolean).map((l) => {
+          const body = l.slice(3);
+          const ren = body.match(/.* -> (.*)$/);
+          return (ren ? ren[1] : body).trim().replace(/^"(.*)"$/, '$1');
+        });
+      }
+
+      changed = [...new Set(changed.map((f) => String(f).replace(/\\/g, '/')).filter(Boolean))];
+
+      const norm = (p) => String(p).replace(/\\/g, '/');
+      const outOfScope = changed.filter((f) => !WHITELIST_RE.test(norm(f)) && !declared.some((df) => matches(norm(f), df)));
+      const inScope = changed.filter((f) => WHITELIST_RE.test(norm(f)) || declared.some((df) => matches(norm(f), df)));
+      const notLanded = declared.filter((df) => !changed.some((f) => matches(norm(f), df)));
+
+      let sandboxViolations = [];
+      if (parsePlanSymbolRules && hasSymbolRules && verifySemanticSandbox) {
+        const symbolRules = parsePlanSymbolRules(planContent);
+        if (hasSymbolRules(symbolRules) || flag(args, 'sandbox')) {
+          const sandboxRes = verifySemanticSandbox({
+            root: target,
+            gitBaseSha: baseSha || 'HEAD',
+            changedFiles: changed,
+            rules: {
+              allowedSymbols: symbolRules.allowedSymbols,
+              frozenSymbols: symbolRules.frozenSymbols,
+              fileFreezeExports: symbolRules.fileFreezeExports,
+            },
+          });
+          sandboxViolations = sandboxRes.violations || [];
+        }
+      }
+
+      let blastRadius = 'LOW';
+      if (sandboxViolations.length > 0) {
+        blastRadius = 'CRITICAL';
+      } else if (outOfScope.length > 0) {
+        const touchesCore = outOfScope.some((f) =>
+          /^(package\.json|package-lock\.json|src\/kernel\/|src\/install\/|\.github\/|\.agents\/rules\/)/i.test(f)
+        );
+        blastRadius = touchesCore ? 'CRITICAL' : 'HIGH';
+      } else if (notLanded.length > 0) {
+        blastRadius = 'MEDIUM';
+      } else {
+        blastRadius = 'LOW';
+      }
+
+      const hasViolations = outOfScope.length > 0 || sandboxViolations.length > 0;
+      const ok = !hasViolations;
+
+      if (isJson) {
+        console.log(JSON.stringify({
+          ok,
+          plan: relPlanPath,
+          source,
+          blastRadius,
+          counts: {
+            declared: declared.length,
+            changed: changed.length,
+            inScope: inScope.length,
+            outOfScope: outOfScope.length,
+            notLanded: notLanded.length,
+            sandboxViolations: sandboxViolations.length,
+          },
+          declared,
+          changed,
+          inScope,
+          outOfScope,
+          notLanded,
+          sandboxViolations,
+          strict: isStrict,
+        }, null, 2));
+        if (isStrict && hasViolations) return 1;
+        return 0;
+      }
+
+      console.log(isEn
+        ? '▶ Change Scope & Semantic Sandbox Check'
+        : '▶ 改动范围与语义沙箱对账（Scope & Sandbox Check）');
+      console.log(`  ${isEn ? 'Plan' : '计划'}: ${relPlanPath}`);
+      console.log(`  ${isEn ? 'Summary' : '概览'}: ${isEn ? 'Source' : '范围'}=${source} | ${isEn ? 'Declared' : '声明'}=${declared.length} | ${isEn ? 'Changed' : '变更'}=${changed.length} | ${isEn ? 'In-Scope' : '授权'}=${inScope.length} | ${isEn ? 'Out-of-Scope' : '越界'}=${outOfScope.length} | ${isEn ? 'Not-Landed' : '待落地'}=${notLanded.length}`);
+      console.log(`  ${isEn ? 'Blast Radius Assessment' : '爆炸半径评级'}: ${blastRadius}`);
+
+      if (inScope.length > 0) {
+        console.log(`\n  ${isEn ? `Authorized Changes (In Scope, ${inScope.length}):` : `授权变更（In Scope，${inScope.length} 个）:`}`);
+        for (const f of inScope) {
+          console.log(`    ✔ ${f}`);
+        }
+      }
+
+      if (outOfScope.length > 0) {
+        console.log(`\n  ${isEn ? `Out of Scope Changes (Unauthorized, ${outOfScope.length}):` : `越界变更（Out of Scope，改了未声明，${outOfScope.length} 个）:`}`);
+        for (const f of outOfScope) {
+          console.log(`    ✖ ${f}`);
+        }
+      }
+
+      if (notLanded.length > 0) {
+        console.log(`\n  ${isEn ? `Not Landed Yet (Declared but untouched, ${notLanded.length}):` : `尚未落地（Not Landed，声明未变更，${notLanded.length} 个）:`}`);
+        for (const f of notLanded) {
+          console.log(`    - ${f}`);
+        }
+      }
+
+      if (sandboxViolations.length > 0) {
+        console.log(`\n  ${isEn ? `Semantic Sandbox Violations (${sandboxViolations.length}):` : `语义沙箱违规（${sandboxViolations.length} 项）:`}`);
+        for (const v of sandboxViolations) {
+          console.log(`    ✖ [${v.code}] ${v.filePath}: ${v.message}`);
+        }
+      }
+
+      if (!hasViolations && notLanded.length === 0) {
+        console.log(`\n  ${t('workflow.scopeAligned') || (isEn ? '✅ Change scope is fully aligned; no out-of-scope files or symbol violations detected.' : '✅ 改动范围完全对齐，未检测到越界件与符号破坏。')}`);
+      } else if (!isStrict) {
+        console.log(`\n  ${isEn ? '(advisory report -- use --strict to fail on violations)' : '（advisory 提示报告——使用 --strict 时存在越界件或沙箱违规将拦截）'}`);
+      }
+
+      if (isStrict && hasViolations) {
+        return 1;
+      }
+      return 0;
+    }
+
+    case 'test-impact':
+    case 'impact-tests':
+    case 'test-target': {
+      const explicitPlan = args.plan || (positionalAfterSub.length > 0 && (positionalAfterSub[0].endsWith('.md') || positionalAfterSub[0].includes('/')) ? positionalAfterSub[0] : null);
+      const baseSha = args.base || null;
+      const stagedOnly = flag(args, 'staged');
+      const explicitFiles = args.files ? args.files.split(',').map((f) => String(f).trim().replace(/\\/g, '/')).filter(Boolean) : null;
+      const shouldRun = flag(args, 'run') || flag(args, 'execute');
+
+      const checkScopeScript = path.join(RUNTIME_SCRIPTS, 'check-scope.mjs');
+      let extractDeclaredFn = null;
+      if (fs.existsSync(checkScopeScript)) {
+        try {
+          const mod = await import(pathToFileURL(checkScopeScript).href);
+          extractDeclaredFn = mod.extractDeclared;
+        } catch {
+          // optional helper
+        }
+      }
+
+      let changed = [];
+      let source = 'worktree';
+      let planMeta = null;
+
+      if (explicitFiles && explicitFiles.length > 0) {
+        changed = explicitFiles;
+        source = 'files';
+      } else if (explicitPlan) {
+        const absPlanPath = path.isAbsolute(explicitPlan) ? explicitPlan : path.join(target, explicitPlan);
+        if (!fs.existsSync(absPlanPath) || !fs.statSync(absPlanPath).isFile()) {
+          if (isJson) {
+            console.log(JSON.stringify({ ok: false, error: t('error.workflowScopePlanNotFound', { file: explicitPlan }) }, null, 2));
+            return 1;
+          }
+          const err = new Error(t('error.workflowScopePlanNotFound', { file: explicitPlan }));
+          err.code = 'BAD_ARGS';
+          throw err;
+        }
+        const rel = path.relative(target, absPlanPath).replace(/\\/g, '/');
+        planMeta = { absPath: absPlanPath, relPath: rel };
+        if (extractDeclaredFn) {
+          changed = extractDeclaredFn(absPlanPath);
+        }
+        source = `plan:${rel}`;
+      } else {
+        if (baseSha) {
+          source = `${baseSha}..HEAD`;
+          const r = spawnSync('git', ['diff', '--name-only', `${baseSha}..HEAD`], { cwd: target, encoding: 'utf8' });
+          if (r.status !== 0) {
+            const err = new Error(r.stderr || 'git diff failed');
+            err.code = 'IO';
+            throw err;
+          }
+          changed = r.stdout.split(/\r?\n/).filter(Boolean);
+        } else if (stagedOnly) {
+          source = 'staged';
+          const r = spawnSync('git', ['diff', '--name-only', '--cached'], { cwd: target, encoding: 'utf8' });
+          if (r.status !== 0) {
+            const err = new Error(r.stderr || 'git diff failed');
+            err.code = 'IO';
+            throw err;
+          }
+          changed = r.stdout.split(/\r?\n/).filter(Boolean);
+        } else {
+          source = 'worktree';
+          const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
+          if (r.status === 0) {
+            changed = r.stdout.split(/\r?\n/).filter(Boolean).map((l) => {
+              const body = l.slice(3);
+              const ren = body.match(/.* -> (.*)$/);
+              return (ren ? ren[1] : body).trim().replace(/^"(.*)"$/, '$1');
+            });
+          }
+        }
+
+        changed = [...new Set(changed.map((f) => String(f).replace(/\\/g, '/')).filter(Boolean))];
+
+        // 若工作区干净无代码改动，且未显式指定文件，自动探测是否有在途 active plan 并预测测试面
+        if (changed.length === 0) {
+          const activePlan = findActivePlan(target);
+          if (activePlan) {
+            const absActive = path.isAbsolute(activePlan) ? activePlan : path.join(target, activePlan);
+            if (fs.existsSync(absActive) && extractDeclaredFn) {
+              const rel = path.relative(target, absActive).replace(/\\/g, '/');
+              changed = extractDeclaredFn(absActive);
+              source = `plan:${rel} (active)`;
+              planMeta = { absPath: absActive, relPath: rel };
+            }
+          }
+        }
+      }
+
+      // 寻找 dynamic-test-impact.mjs 脚本
+      const scriptCandidates = [
+        path.join(target, '.agents', 'scripts', 'dynamic-test-impact.mjs'),
+        path.join(RUNTIME_SCRIPTS, 'dynamic-test-impact.mjs'),
+      ];
+      const dynamicScript = scriptCandidates.find((s) => fs.existsSync(s));
+
+      if (!dynamicScript) {
+        const msg = t('error.workflowTestImpactNoScript', { file: 'dynamic-test-impact.mjs' });
+        if (isJson) {
+          console.log(JSON.stringify({ ok: false, error: msg }, null, 2));
+          return 1;
+        }
+        const err = new Error(msg);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
+      }
+
+      // 执行选测分析
+      const res = runScript({
+        scriptFile: dynamicScript,
+        target,
+        args: ['--root', target, '--files', changed.join(','), '--json'],
+        isJson: true,
+      });
+
+      let decision;
+      try {
+        decision = JSON.parse(res.stdout);
+      } catch {
+        const err = new Error(res.stderr || 'failed to parse test-impact output');
+        err.code = 'IO';
+        throw err;
+      }
+
+      // 推导测试执行命令
+      let suggestedCommand = null;
+      const hasPkg = fs.existsSync(path.join(target, 'package.json'));
+      const hasPy = fs.existsSync(path.join(target, 'pyproject.toml')) || fs.existsSync(path.join(target, 'requirements.txt'));
+      const hasGo = fs.existsSync(path.join(target, 'go.mod'));
+
+      if (decision.mode === 'none') {
+        suggestedCommand = null;
+      } else if (decision.mode === 'full') {
+        if (hasPkg) suggestedCommand = 'npm test';
+        else if (hasPy) suggestedCommand = 'pytest';
+        else if (hasGo) suggestedCommand = 'go test ./...';
+        else suggestedCommand = 'npm test';
+      } else if (decision.impactedTests && decision.impactedTests.length > 0) {
+        if (hasPkg) {
+          suggestedCommand = `node --test ${decision.impactedTests.join(' ')}`;
+        } else if (hasPy) {
+          suggestedCommand = `pytest ${decision.impactedTests.join(' ')}`;
+        } else if (hasGo) {
+          const dirs = [...new Set(decision.impactedTests.map((f) => path.posix.dirname(f)))];
+          suggestedCommand = `go test ${dirs.join(' ')}`;
+        } else {
+          suggestedCommand = `node --test ${decision.impactedTests.join(' ')}`;
+        }
+      }
+
+      let runResult = null;
+      if (shouldRun) {
+        if (decision.mode === 'none') {
+          runResult = { executed: false, status: 0, reason: 'skipped (no tests impacted)' };
+        } else if (suggestedCommand) {
+          const parts = suggestedCommand.split(' ');
+          const cmd = parts[0];
+          const cmdArgs = parts.slice(1);
+          const r = spawnSync(cmd, cmdArgs, {
+            cwd: target,
+            stdio: 'inherit',
+            shell: true,
+          });
+          runResult = { executed: true, status: r.status ?? 0, command: suggestedCommand };
+        }
+      }
+
+      const hasSafetyFallback = decision.mode === 'full' && ((decision.warnings && decision.warnings.length > 0) || (decision.unmappedFiles && decision.unmappedFiles.length > 0));
+
+      if (isJson) {
+        console.log(JSON.stringify({
+          ...decision,
+          source,
+          plan: planMeta,
+          suggestedCommand,
+          run: runResult,
+          strict: isStrict,
+        }, null, 2));
+        if (runResult && runResult.status !== 0) return runResult.status;
+        if (isStrict && hasSafetyFallback) return 1;
+        return 0;
+      }
+
+      console.log(isEn
+        ? '🧪 Test Impact Selection (flow-kit workflow test-impact)'
+        : '🧪 智能测试影响分析与动态选测（Test Impact Selection）');
+      console.log(`  ${isEn ? 'Source' : '变更来源'}: ${source} (${changed.length} ${isEn ? 'files' : '个文件'})`);
+      console.log(`  ${isEn ? 'Mode' : '选测模式'}: ${decision.mode} (${decision.reason})`);
+      console.log(`  ${isEn ? 'Coverage' : '覆盖概览'}: ${decision.impactedTests.length}/${decision.totalKnownTests} ${isEn ? 'tests' : '个用例'} | ${isEn ? 'Skipped' : '跳过'}=${decision.skippedTestsCount} (${(decision.accelerationRatio * 100).toFixed(1)}% ${isEn ? 'speedup' : '加速比'})`);
+
+      if (decision.directImpactedTests && decision.directImpactedTests.length > 0) {
+        console.log(`\n  ${isEn ? `Directly Impacted Tests (${decision.directImpactedTests.length}):` : `直接受影响测试（${decision.directImpactedTests.length} 个）:`}`);
+        for (const t of decision.directImpactedTests) {
+          console.log(`    ✔ ${t}`);
+        }
+      }
+
+      if (decision.transitiveImpactedTests && decision.transitiveImpactedTests.length > 0) {
+        console.log(`\n  ${isEn ? `Transitively Impacted Tests (${decision.transitiveImpactedTests.length}):` : `间接受影响测试（${decision.transitiveImpactedTests.length} 个）:`}`);
+        for (const t of decision.transitiveImpactedTests) {
+          console.log(`    ↻ ${t}`);
+        }
+      }
+
+      if (decision.warnings && decision.warnings.length > 0) {
+        console.log(`\n  ${isEn ? 'Warnings & Safety Fallbacks:' : '安全兜底与告警：'}`);
+        for (const w of decision.warnings) {
+          console.log(`    ⚠️ ${w}`);
+        }
+      }
+
+      if (suggestedCommand) {
+        console.log(`\n  ${isEn ? 'Suggested Test Command:' : '推荐测试命令:'}`);
+        console.log(`    ${suggestedCommand}`);
+      } else if (decision.mode === 'none') {
+        console.log(`\n  ${t('workflow.testImpactSkipped') || (isEn ? '✅ Tests skipped (changes do not affect source or test files)' : '✅ 无需执行测试（变更不涉及源码与测试文件）')}`);
+      }
+
+      if (runResult) {
+        if (runResult.status === 0) {
+          console.log(`\n  ${t('workflow.testImpactRunPass') || (isEn ? '✅ Selected test execution passed' : '✅ 动态选测执行通过')}`);
+        } else {
+          console.log(`\n  ${t('workflow.testImpactRunFail', { code: runResult.status }) || (isEn ? `❌ Selected test execution failed (exit code: ${runResult.status})` : `❌ 动态选测执行失败（退出码: ${runResult.status}）`)}`);
+          return runResult.status;
+        }
+      }
+
+      if (isStrict && hasSafetyFallback) {
+        return 1;
+      }
+      return 0;
+    }
+
+    case 'handoff':
+    case 'card':
+    case 'sheet': {
+      const subAction = (positionalAfterSub[0] || '').toLowerCase();
+      const isList = subAction === 'list';
+      const isShow = subAction === 'show' || (subAction.endsWith('.md') && fs.existsSync(path.resolve(target, subAction)));
+      const isDryRun = flag(args, 'dry-run');
+
+      const handoffsDir = path.join(target, 'workflow', 'handoffs');
+
+      // 1. List action
+      if (isList) {
+        const cards = [];
+        if (fs.existsSync(handoffsDir)) {
+          try {
+            const files = fs.readdirSync(handoffsDir, { withFileTypes: true });
+            for (const f of files) {
+              if (!f.isFile() || !f.name.endsWith('.md') || f.name.startsWith('_')) continue;
+              const fullPath = path.join(handoffsDir, f.name);
+              try {
+                const content = fs.readFileSync(fullPath, 'utf8');
+                const { meta, title } = parseDocHeader(content);
+                const stat = fs.statSync(fullPath);
+                cards.push({
+                  file: path.join('workflow', 'handoffs', f.name).replace(/\\/g, '/'),
+                  id: meta.id || f.name.replace(/\.md$/, ''),
+                  task: meta.task || meta.topic || 'general',
+                  date: meta.date || '',
+                  from: meta.from || 'unknown',
+                  to: meta.to || 'unknown',
+                  status: meta.status || 'ready',
+                  title,
+                  mtime: stat.mtimeMs,
+                });
+              } catch {
+                continue;
+              }
+            }
+          } catch {
+            // ignore read error
+          }
+        }
+        cards.sort((a, b) => b.mtime - a.mtime);
+
+        if (isJson) {
+          console.log(JSON.stringify({
+            ok: true,
+            total: cards.length,
+            handoffs: cards,
+          }, null, 2));
+          return 0;
+        }
+
+        if (cards.length === 0) {
+          console.log(t('workflow.handoffNone'));
+          return 0;
+        }
+
+        console.log(t('workflow.handoffListTitle', { count: cards.length }));
+        for (const c of cards) {
+          console.log(`  - ${c.file}: ${c.from} ➔ ${c.to} [${c.status}] (task: ${c.task}${c.title ? `, ${c.title}` : ''})`);
+        }
+        return 0;
+      }
+
+      // 2. Show action
+      if (subAction === 'show' || isShow) {
+        const query = (subAction === 'show' ? positionalAfterSub[1] : subAction) || '';
+        let targetCard = null;
+
+        if (query) {
+          const directAbs = path.isAbsolute(query) ? query : path.resolve(target, query);
+          if (fs.existsSync(directAbs) && fs.statSync(directAbs).isFile()) {
+            targetCard = directAbs;
+          } else if (fs.existsSync(handoffsDir)) {
+            const files = fs.readdirSync(handoffsDir).filter((f) => f.endsWith('.md'));
+            let matched = files.find((f) => f === query || f === `${query}.md` || f.includes(query));
+            if (!matched) {
+              for (const f of files) {
+                try {
+                  const content = fs.readFileSync(path.join(handoffsDir, f), 'utf8');
+                  const { meta } = parseDocHeader(content);
+                  if (meta.id === query || meta.task === query) {
+                    matched = f;
+                    break;
+                  }
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            if (matched) {
+              targetCard = path.join(handoffsDir, matched);
+            }
+          }
+        } else if (fs.existsSync(handoffsDir)) {
+          // Default: latest card
+          const files = fs.readdirSync(handoffsDir, { withFileTypes: true })
+            .filter((f) => f.isFile() && f.name.endsWith('.md') && !f.name.startsWith('_'))
+            .map((f) => ({ name: f.name, path: path.join(handoffsDir, f.name), mtime: fs.statSync(path.join(handoffsDir, f.name)).mtimeMs }))
+            .sort((a, b) => b.mtime - a.mtime);
+          if (files.length > 0) {
+            targetCard = files[0].path;
+          }
+        }
+
+        if (!targetCard || !fs.existsSync(targetCard)) {
+          const msg = t('error.workflowHandoffNotFound', { file: query || 'latest' });
+          if (isJson) {
+            console.log(JSON.stringify({ ok: false, error: msg }, null, 2));
+            return 1;
+          }
+          const err = new Error(msg);
+          err.code = 'FILE_NOT_FOUND';
+          throw err;
+        }
+
+        const rawContent = fs.readFileSync(targetCard, 'utf8');
+        const { meta, title } = parseDocHeader(rawContent);
+
+        if (isJson) {
+          console.log(JSON.stringify({
+            ok: true,
+            file: path.relative(target, targetCard).replace(/\\/g, '/'),
+            meta,
+            title,
+            content: rawContent,
+          }, null, 2));
+          return 0;
+        }
+
+        console.log(rawContent);
+        return 0;
+      }
+
+      // 3. Create action (default or explicit create)
+      const explicitPlan = args.plan
+        || (positionalAfterSub.length > 0 && positionalAfterSub[0] !== 'create' && (positionalAfterSub[0].endsWith('.md') || positionalAfterSub[0].includes('plans/')) ? positionalAfterSub[0] : null);
+
+      let planPath = explicitPlan;
+      if (!planPath) {
+        planPath = findActivePlan(target);
+      }
+
+      let planRel = null;
+      let planMeta = {};
+      let planTitle = '';
+      let planContent = '';
+
+      if (planPath) {
+        const absPlan = path.isAbsolute(planPath) ? planPath : path.resolve(target, planPath);
+        if (fs.existsSync(absPlan) && fs.statSync(absPlan).isFile()) {
+          planRel = path.relative(target, absPlan).replace(/\\/g, '/');
+          try {
+            planContent = fs.readFileSync(absPlan, 'utf8');
+            const parsed = parseDocHeader(planContent);
+            planMeta = parsed.meta;
+            planTitle = parsed.title;
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      // 提取 Checklist 项目
+      const completedItems = [];
+      const openItems = [];
+      if (planContent) {
+        for (const line of planContent.split(/\r?\n/)) {
+          const mDone = line.match(/^\s*-\s*\[[xX]\]\s*(.+)$/);
+          if (mDone) {
+            completedItems.push(mDone[1].trim());
+            continue;
+          }
+          const mTodo = line.match(/^\s*-\s*\[\s\]\s*(.+)$/);
+          if (mTodo) {
+            openItems.push(mTodo[1].trim());
+            continue;
+          }
+        }
+      }
+
+      if (args.todos) {
+        const extraTodos = String(args.todos).split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
+        openItems.push(...extraTodos);
+      }
+
+      // 提取 Git 改动面
+      const changedFiles = [];
+      const modified = [];
+      const addedAndUntracked = [];
+      try {
+        const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
+        if (r.status === 0) {
+          for (const l of r.stdout.split(/\r?\n/).filter(Boolean)) {
+            const st = l.slice(0, 2);
+            const body = l.slice(3);
+            const ren = body.match(/.* -> (.*)$/);
+            const f = (ren ? ren[1] : body).trim().replace(/^"(.*)"$/, '$1').replace(/\\/g, '/');
+            if (f.startsWith('workflow/handoffs/') || f.startsWith('.agents/handoffs/')) continue;
+            changedFiles.push(f);
+            if (st.includes('?') || st.includes('A')) {
+              addedAndUntracked.push(f);
+            } else {
+              modified.push(f);
+            }
+          }
+        }
+      } catch {
+        // git unavailable
+      }
+
+      // 若 git 无改动但 plan 声明了文件，提取作为触碰集备选
+      if (changedFiles.length === 0 && planPath) {
+        const absPlan = path.isAbsolute(planPath) ? planPath : path.resolve(target, planPath);
+        const checkScopeScript = path.join(RUNTIME_SCRIPTS, 'check-scope.mjs');
+        if (fs.existsSync(absPlan) && fs.existsSync(checkScopeScript)) {
+          try {
+            const mod = await import(pathToFileURL(checkScopeScript).href);
+            if (mod.extractDeclared) {
+              const declared = mod.extractDeclared(absPlan);
+              if (declared && declared.length > 0) {
+                for (const d of declared) {
+                  changedFiles.push(d);
+                  modified.push(d);
+                }
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      // 任务代号与角色
+      const explicitTask = args.task || args.topic;
+      let taskSlug = explicitTask;
+      if (!taskSlug) {
+        if (planMeta.name) taskSlug = planMeta.name;
+        else if (planRel) {
+          const baseName = path.basename(planRel, '.md');
+          taskSlug = baseName.replace(/^\d{4}-\d{2}-\d{2}-/, '');
+        } else {
+          taskSlug = 'task';
+        }
+      }
+      taskSlug = String(taskSlug).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'task';
+
+      const fromRole = args.from || 'lead';
+      const toRole = args.to || 'coder';
+      const date = new Date().toISOString().slice(0, 10);
+      const handoffId = generateHandoffId();
+
+      // 流水线 Run 链接
+      let linkedRun = null;
+      if (args.run) {
+        linkedRun = { id: String(args.run) };
+      } else {
+        const pipelineStatus = scanPipelineRuns(target);
+        if (pipelineStatus.activeRun) {
+          linkedRun = pipelineStatus.activeRun;
+        }
+      }
+
+      // 摘要与假设
+      const rawSummary = args.summary
+        ? String(args.summary).trim()
+        : (planRel
+          ? (isEn ? `Advancing task based on ${planRel}, partial verification complete, handing off pending todos.` : `基于计划 ${planRel} 推进中，已完成部分验证，交接剩余待办。`)
+          : (isEn ? `Context convergence and task handoff for ${taskSlug}.` : `会话上下文收敛与任务交接（${taskSlug}）。`));
+
+      const assumptions = args.assumptions
+        ? String(args.assumptions).split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+        : [];
+
+      // 污点与敏感信息扫描
+      const taintSummary = scanTaint(rawSummary);
+      const taintAssumptions = scanTaint(assumptions.join('\n'));
+      const taintTodos = scanTaint(openItems.join('\n'));
+      const allFindings = [...taintSummary.findings, ...taintAssumptions.findings, ...taintTodos.findings];
+
+      const hasSecretLeak = allFindings.some((f) => f.type === 'SECRET_LEAK' || f.type === 'SECRET_FILE');
+      const hasSuspiciousDirective = allFindings.some((f) => f.type === 'SUSPICIOUS_DIRECTIVE');
+
+      if (hasSecretLeak || (isStrict && (hasSecretLeak || hasSuspiciousDirective))) {
+        const detail = allFindings.map((f) => `${f.type}: ${f.name}`).join('; ');
+        const errMsg = t('error.workflowHandoffTainted', { detail });
+        if (isJson) {
+          console.log(JSON.stringify({
+            ok: false,
+            error: errMsg,
+            code: 'CONTEXT_TAINTED',
+            taintFindings: allFindings,
+          }, null, 2));
+          return 1;
+        }
+        const err = new Error(errMsg);
+        err.code = 'CONTEXT_TAINTED';
+        throw err;
+      }
+
+      // 渲染卡片内容
+      const cardRel = (args.out
+        ? path.relative(target, path.resolve(target, args.out))
+        : path.join('workflow', 'handoffs', `${date}-${taskSlug}.md`)).replace(/\\/g, '/');
+      const absCard = path.resolve(target, cardRel);
+
+      const displayTitle = planTitle || explicitTask || taskSlug;
+      const stage = linkedRun ? `${linkedRun.stage || 'in-flight'}` : 'implementation';
+      const cardStatus = openItems.length === 0 && completedItems.length > 0 ? 'completed' : 'ready';
+
+      const cardLines = isEn ? [
+        '---',
+        'type: handoff',
+        `id: ${handoffId}`,
+        `task: ${taskSlug}`,
+        `plan: ${planRel || 'none'}`,
+        `date: ${date}`,
+        `from: ${fromRole}`,
+        `to: ${toRole}`,
+        `status: ${cardStatus}`,
+        ...(linkedRun ? [`run: ${linkedRun.runId || linkedRun.id}`] : []),
+        '---',
+        '',
+        `# Task Handoff Card — ${date} ${displayTitle}`,
+        '',
+        '## 1. Background & Core Objectives',
+        `- **Task**: \`${taskSlug}\``,
+        `- **Handoff**: \`${fromRole}\` ➔ \`${toRole}\``,
+        `- **Associated Plan**: \`${planRel || 'none'}\``,
+        `- **Current Stage**: \`${stage}\``,
+        `- **Summary**: ${rawSummary}`,
+        '',
+        '## 2. Touch-Set & Changed Files',
+        `- **Modified Files** (${modified.length}):`,
+        ...(modified.length > 0 ? modified.map((f) => `  - \`${f}\``) : ['  - (none)']),
+        `- **Added Files** (${addedAndUntracked.length}):`,
+        ...(addedAndUntracked.length > 0 ? addedAndUntracked.map((f) => `  - \`${f}\``) : ['  - (none)']),
+        '',
+        '## 3. Key Architectural Decisions & Constraints',
+        '- **Zero External Dependencies**: Use native Node.js APIs and approved project libraries.',
+        '- **Contract Compatibility**: Maintain backward compatibility for state machine and public commands.',
+        ...(assumptions.length > 0 ? assumptions.map((a) => `- **Assumption**: ${a}`) : ['- **Discipline**: Follow minimal diff surgery principles.']),
+        '',
+        '## 4. Verification Status & Remaining Todos',
+        '- **Completed**:',
+        ...(completedItems.length > 0 ? completedItems.map((item) => `  - [x] ${item}`) : ['  - (none recorded)']),
+        '- **Remaining Checklist**:',
+        ...(openItems.length > 0 ? openItems.map((item) => `  - [ ] ${item}`) : ['  - [ ] Continue development and verification']),
+        '',
+        '## 5. Session Resumption Guide',
+        'When opening a fresh session, submit the following prompt to seamlessly resume work:',
+        `> Resume task \`${taskSlug}\`. First read handoff card \`${cardRel}\` and associated plan \`${planRel || 'workflow/plans/'}\`. Currently in \`${toRole}\` stage; please continue completing the remaining checklist items and run quality gates.`,
+        '',
+      ] : [
+        '---',
+        'type: handoff',
+        `id: ${handoffId}`,
+        `task: ${taskSlug}`,
+        `plan: ${planRel || 'none'}`,
+        `date: ${date}`,
+        `from: ${fromRole}`,
+        `to: ${toRole}`,
+        `status: ${cardStatus}`,
+        ...(linkedRun ? [`run: ${linkedRun.runId || linkedRun.id}`] : []),
+        '---',
+        '',
+        `# 任务交接卡片 — ${date} ${displayTitle}`,
+        '',
+        '## 1. 任务背景与核心目标',
+        `- **任务代号**: \`${taskSlug}\``,
+        `- **交接方向**: \`${fromRole}\` ➔ \`${toRole}\``,
+        `- **关联计划**: \`${planRel || 'none'}\``,
+        `- **当前阶段**: \`${stage}\``,
+        `- **核心摘要**: ${rawSummary}`,
+        '',
+        '## 2. 代码触碰集与改动面 (Touch-Set)',
+        `- **修改文件** (${modified.length} 个):`,
+        ...(modified.length > 0 ? modified.map((f) => `  - \`${f}\``) : ['  - （无）']),
+        `- **新增文件** (${addedAndUntracked.length} 个):`,
+        ...(addedAndUntracked.length > 0 ? addedAndUntracked.map((f) => `  - \`${f}\``) : ['  - （无）']),
+        '',
+        '## 3. 关键架构决策与约束',
+        '- **技术规范**: 零外部依赖，使用 Node.js 原生 API 与已批准依赖。',
+        '- **兼容契约**: 保持公共 API、CLI 语法与状态机向后兼容。',
+        ...(assumptions.length > 0 ? assumptions.map((a) => `- **约束与假设**: ${a}`) : ['- **约束与假设**: 遵循最小 diff 与单源规范。']),
+        '',
+        '## 4. 验证状态与遗留待办',
+        '- **已完成项**:',
+        ...(completedItems.length > 0 ? completedItems.map((item) => `  - [x] ${item}`) : ['  - （无显式标记已完成项）']),
+        '- **待完成项 (Checklist)**:',
+        ...(openItems.length > 0 ? openItems.map((item) => `  - [ ] ${item}`) : ['  - [ ] 接续完成后续开发与验证']),
+        '',
+        '## 5. 新会话恢复指引 (Resume Guide)',
+        '新会话开启时，向 Agent 发送以下提示词即可一键恢复上下文：',
+        `> 继续推进任务 \`${taskSlug}\`。请先阅读交接卡片 \`${cardRel}\` 与关联计划 \`${planRel || 'workflow/plans/'}\`，当前处于 \`${toRole}\` 阶段，请直接接续完成待办列表中的剩余项并执行质量门禁。`,
+        '',
+      ];
+
+      const cardBody = cardLines.join('\n');
+
+      if (!isDryRun) {
+        fs.mkdirSync(path.dirname(absCard), { recursive: true });
+        fs.writeFileSync(absCard, cardBody, 'utf8');
+      }
+
+      if (isJson) {
+        console.log(JSON.stringify({
+          ok: true,
+          id: handoffId,
+          file: cardRel,
+          path: cardRel,
+          absPath: absCard,
+          card: {
+            id: handoffId,
+            path: cardRel,
+            plan: planRel,
+            task: taskSlug,
+            checklist: {
+              total: openItems.length + completedItems.length,
+              completed: completedItems.length,
+              pending: openItems.length,
+            },
+            touchSet: changedFiles.map((f) => ({ file: f, modified: modified.includes(f) })),
+          },
+          task: taskSlug,
+          date,
+          from: fromRole,
+          to: toRole,
+          status: cardStatus,
+          plan: planRel,
+          stage,
+          touchSet: {
+            total: changedFiles.length,
+            modified,
+            added: addedAndUntracked,
+          },
+          checklist: {
+            total: openItems.length + completedItems.length,
+            completed: completedItems.length,
+            pending: openItems.length,
+          },
+          openItems,
+          completedItems,
+          assumptions,
+          summary: rawSummary,
+          warnings: allFindings.filter((f) => f.type === 'SUSPICIOUS_DIRECTIVE').map((f) => f.name),
+          dryRun: isDryRun,
+        }, null, 2));
+        return 0;
+      }
+
+      console.log(isEn
+        ? '📋 Task Handoff & Session Compression (flow-kit workflow handoff)'
+        : '📋 任务交接卡片与上下文收敛（Task Handoff & Session Compression）');
+      console.log(`  ${isEn ? 'File' : '卡片文件'}: ${cardRel}${isDryRun ? (isEn ? ' [dry-run]' : ' [仅预览]') : ''}`);
+      console.log(`  ${isEn ? 'Task' : '任务代号'}: ${taskSlug} (${isEn ? 'Plan' : '关联计划'}: ${planRel || 'none'})`);
+      console.log(`  ${isEn ? 'Handoff' : '交接方向'}: ${fromRole} ➔ ${toRole} [${cardStatus}]`);
+      console.log(`  ${isEn ? 'Touch-Set' : '代码触碰'}: ${changedFiles.length} ${isEn ? 'files' : '个文件'} (${isEn ? 'modified' : '修改'}: ${modified.length}, ${isEn ? 'added' : '新增'}: ${addedAndUntracked.length})`);
+      console.log(`  ${isEn ? 'Checklist' : '待办事项'}: ${openItems.length} ${isEn ? 'pending' : '项待完成'} (${isEn ? 'completed' : '已完成'}: ${completedItems.length} ${isEn ? 'items' : '项'})`);
+
+      if (allFindings.length > 0) {
+        console.log(`\n  ${isEn ? 'Warnings:' : '合规提示：'}`);
+        for (const w of allFindings) {
+          console.log(`    ⚠️ [${w.type}] ${w.name}`);
+        }
+      }
+
+      console.log(`\n  ${isEn ? 'Resume Prompt:' : '新会话恢复提示词:'}`);
+      console.log(`    > ${isEn ? `Resume task "${taskSlug}". Read handoff card ${cardRel} and continue pending checklist items.` : `继续推进任务 "${taskSlug}"。请先阅读交接卡片 ${cardRel} 并完成待办事项。`}`);
 
       return 0;
     }

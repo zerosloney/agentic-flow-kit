@@ -143,6 +143,12 @@ test('en claude install writes English skill pointer and English descriptions', 
     assert.ok(!body.includes('触发与定位'), `${name} must not fall back to the zh body`);
     assert.match(read(dir, `.claude/skills/${name}/SKILL.md`), /Authoritative skill/i);
   }
+  const wfBody = read(dir, '.agents/skills/workflow/SKILL.md');
+  assert.ok(wfBody.includes('Triggers and Use Cases'), 'workflow must use the English override');
+  assert.ok(!wfBody.includes('触发条件与场景'), 'workflow must not fall back to the zh body');
+  assert.match(read(dir, '.claude/skills/workflow/SKILL.md'), /Authoritative skill/i);
+  const wfCloseout = read(dir, '.agents/skills/workflow-closeout/SKILL.md');
+  assert.ok(wfCloseout.includes('Close-out confirmation gate') && !wfCloseout.includes('关单确认门'));
   const modelUpgradeBody = read(dir, '.agents/skills/model-upgrade/SKILL.md');
   assert.match(modelUpgradeBody, /# model-upgrade — Model Upgrade Governance/);
   assert.ok(!modelUpgradeBody.includes('模型升级治理'), 'model-upgrade must not fall back to the zh body');

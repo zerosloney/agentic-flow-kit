@@ -28,7 +28,7 @@ Build and maintain a structured project knowledge base, ensuring three-way consi
 3. **File migration**:
     - Copy the file to `wiki/<主题>/` and rename it per the convention.
     - Copy the original file into `drafts-archive/` for provenance.
-4. **Index update**: run `flow-kit run gen-wiki-board.mjs`.
+4. **Index update**: run `flow-kit wiki build` (or `flow-kit run gen-wiki-board.mjs`).
 5. **Description completion**: fill in a description for the new topic in the "Purpose" column of the quick-view table in `wiki/INDEX.md`, then run the generator again.
 
 ### 2. Add a single document
@@ -40,8 +40,10 @@ Build and maintain a structured project knowledge base, ensuring three-way consi
 ## Verification mechanism
 Run after every change:
 ```bash
-flow-kit run verify-wiki-consistency.mjs
+flow-kit wiki check
+flow-kit run memory-wiki.mjs --check   # check whether memory representation (wiki/_memory) is up to date
 ```
+> Note: `flow-kit wiki check` performs three-way consistency verification, equivalent to the underlying `flow-kit run verify-wiki-consistency.mjs`.
 **Acceptance criteria**:
 - `exit 0` and output `✅ wiki 三方一致`.
 - Checks cover: disk $\leftrightarrow$ INDEX $\leftrightarrow$ board DATA $\leftrightarrow$ data-maintenance ledger $\leftrightarrow$ link reachability.

@@ -146,9 +146,14 @@ export function loadLedgerTs(root) {
 // （同 blob 内容天然去重，批量提交里 193 个文件多为同一份 frontmatter 改写，实际读取量远小于文件数）。
 export function loadLastTouch(root) {
  const out = {};
- const raw = execFileSync('git', ['log', '--raw', '--no-renames', '--format=%x01%cI', '--', 'workflow'], {
- cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
- });
+ let raw = '';
+ try {
+   raw = execFileSync('git', ['log', '--raw', '--no-renames', '--format=%x01%cI', '--', 'workflow'], {
+     cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
+   });
+ } catch {
+   return out;
+ }
  // 收集待比对项：按 path 分组，保留**全部**历史条目（新→旧），逐条比对直到找到正文变更
  const byPath = new Map();
  for (const entry of raw.split('\u0001')) {

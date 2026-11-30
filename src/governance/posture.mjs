@@ -1,0 +1,401 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { readManifest } from '../install/manifest.mjs';
+import { readKitVersion } from '../install/version.mjs';
+import { runGovernanceProbes } from './probes.mjs';
+import { resolvePublicKeyPath } from '../install/notary.mjs';
+import { findSkillDatasets } from '../skills/eval-harness.mjs';
+import { SANDBOX_CONFIG_REL } from '../install/sandbox.mjs';
+
+/**
+ * 治理成熟度等级定义
+ */
+export const MATURITY_TIERS = {
+  L1: {
+    id: 'L1',
+    nameKey: 'govern.tierL1Name',
+    defaultName: 'Ad-Hoc',
+    labelKey: 'govern.tierL1Label',
+    defaultLabel: '初始探索级',
+    minScore: 0,
+  },
+  L2: {
+    id: 'L2',
+    nameKey: 'govern.tierL2Name',
+    defaultName: 'Standard',
+    labelKey: 'govern.tierL2Label',
+    defaultLabel: '规范门禁级',
+    minScore: 60,
+  },
+  L3: {
+    id: 'L3',
+    nameKey: 'govern.tierL3Name',
+    defaultName: 'Automated',
+    labelKey: 'govern.tierL3Label',
+    defaultLabel: '持续自动化级',
+    minScore: 80,
+  },
+  L4: {
+    id: 'L4',
+    nameKey: 'govern.tierL4Name',
+    defaultName: 'Zero-Trust Hardened',
+    labelKey: 'govern.tierL4Label',
+    defaultLabel: '零信任闭环级',
+    minScore: 95,
+  },
+};
+
+/**
+ * 格式化百分比进度条（如 [██████████░░░░░░░░░░] 50%）
+ */
+export function formatProgressBar(score, width = 20) {
+  const clamped = Math.max(0, Math.min(100, Math.round(score || 0)));
+  const filled = Math.round((clamped / 100) * width);
+  const empty = Math.max(0, width - filled);
+  return `[${'█'.repeat(filled)}${'░'.repeat(empty)}] ${String(clamped).padStart(3)}%`;
+}
+
+/**
+ * 评估单探针得分与差距项 (0~100)
+ */
+function probeScoreAndGap(probe, { skippedBaseline = 70, missingConfigHint = '' } = {}) {
+  if (!probe) {
+    return {
+      score: 50,
+      gap: missingConfigHint || 'Probe definition missing or skipped',
+    };
+  }
+
+  switch (probe.status) {
+    case 'passed':
+      return { score: 100, gap: null };
+    case 'skipped':
+      return {
+        score: skippedBaseline,
+        gap: probe.reason || missingConfigHint || null,
+      };
+    case 'warned':
+      return {
+        score: 50,
+        gap: probe.reason || probe.hint || 'Probe reported warning status',
+      };
+    case 'failed':
+      return {
+        score: 0,
+        gap: probe.reason || probe.hint || 'Probe evaluation failed',
+      };
+    default:
+      return { score: 50, gap: probe.reason || null };
+  }
+}
+
+/**
+ * 评估治理成熟度态势（四维评分 + 等级定级 + 差距诊断）
+ */
+export function evaluateGovernancePosture(target, { probesResult = null, manifest = null, t = (k) => k } = {}) {
+  const absTarget = path.resolve(target || process.cwd());
+  const actualManifest = manifest || readManifest(absTarget) || {};
+  let kitVersion = 'unknown';
+  try {
+    kitVersion = readKitVersion();
+  } catch {}
+
+  // 1. 获取探针状态
+  const probeBatch = probesResult || runGovernanceProbes({ target: absTarget, policy: { sync: false }, t });
+  const byId = probeBatch.byId || {};
+
+  const gaps = [];
+
+  // 维度 1: 架构与边界防线 (Architecture & Boundary Guard) - 25%
+  // 关联探针: arch
+  const archEval = probeScoreAndGap(byId.arch, {
+    skippedBaseline: 70,
+    missingConfigHint: t('govern.gapArchNoConfig') || '未声明系统分层架构配置（.agents/config/architecture.json），仅具备默认基线检查',
+  });
+  if (archEval.gap) {
+    gaps.push({
+      id: 'gap-arch-config',
+      dimension: 'arch',
+      probe: 'arch',
+      severity: byId.arch?.status === 'failed' ? 'high' : 'medium',
+      message: archEval.gap,
+      fixable: byId.arch?.status !== 'failed',
+    });
+  }
+  const dim1Score = archEval.score;
+
+  // 维度 2: 凭据与零信任防线 (Secrets & Identity Trust) - 25%
+  // 关联探针: secrets (60%), notary (40%)
+  const secEval = probeScoreAndGap(byId.secrets, {
+    skippedBaseline: 100,
+    missingConfigHint: '',
+  });
+  if (secEval.gap) {
+    gaps.push({
+      id: 'gap-secrets-leak',
+      dimension: 'trust',
+      probe: 'secrets',
+      severity: 'critical',
+      message: secEval.gap,
+      fixable: false,
+    });
+  }
+
+  const hasNotaryKey = fs.existsSync(resolvePublicKeyPath(absTarget)) || Boolean(byId.notary?.hasPublicKey);
+  const notaryEval = probeScoreAndGap(byId.notary, {
+    skippedBaseline: hasNotaryKey ? 90 : 60,
+    missingConfigHint: hasNotaryKey ? '' : (t('govern.gapNotaryNoSign') || '未配置 Ed25519 签名公钥或公证账本，多智能体代码交接信封尚未建立防篡改链'),
+  });
+  if (notaryEval.gap && (!hasNotaryKey || byId.notary?.status === 'failed')) {
+    gaps.push({
+      id: 'gap-notary-sign',
+      dimension: 'trust',
+      probe: 'notary',
+      severity: byId.notary?.status === 'failed' ? 'high' : 'low',
+      message: notaryEval.gap,
+      fixable: true,
+    });
+  }
+  const dim2Score = Math.round(secEval.score * 0.6 + notaryEval.score * 0.4);
+
+  // 维度 3: 网关与沙箱隔离 (Confinement & RBAC) - 25%
+  // 关联探针: mcp (50%), sandbox (50%)
+  const mcpEval = probeScoreAndGap(byId.mcp, {
+    skippedBaseline: 80,
+    missingConfigHint: t('govern.gapMcpNoConfig') || 'MCP 工具网关未配置自定义规则',
+  });
+  if (mcpEval.gap) {
+    gaps.push({
+      id: 'gap-mcp-config',
+      dimension: 'confinement',
+      probe: 'mcp',
+      severity: byId.mcp?.status === 'failed' ? 'high' : 'medium',
+      message: mcpEval.gap,
+      fixable: true,
+    });
+  }
+
+  const hasSandboxConfig = fs.existsSync(path.join(absTarget, SANDBOX_CONFIG_REL));
+  const sandboxEval = probeScoreAndGap(byId.sandbox, {
+    skippedBaseline: hasSandboxConfig ? 85 : 60,
+    missingConfigHint: hasSandboxConfig ? '' : (t('govern.gapSandboxNoConfig') || '沙箱容器引擎未配置或降级为本地进程执行'),
+  });
+  if (sandboxEval.gap && (!hasSandboxConfig || byId.sandbox?.status === 'failed')) {
+    gaps.push({
+      id: 'gap-sandbox-config',
+      dimension: 'confinement',
+      probe: 'sandbox',
+      severity: byId.sandbox?.status === 'failed' ? 'high' : 'medium',
+      message: sandboxEval.gap,
+      fixable: true,
+    });
+  }
+  const dim3Score = Math.round(mcpEval.score * 0.5 + sandboxEval.score * 0.5);
+
+  // 维度 4: 研发效能与策略基线 (Evolution & Compliance) - 25%
+  // 关联探针: skills (35%), policy (35%), metrics (30%)
+  const hasSkillDatasets = findSkillDatasets(absTarget).length > 0;
+  const skillsEval = probeScoreAndGap(byId.skills, {
+    skippedBaseline: hasSkillDatasets ? 90 : 60,
+    missingConfigHint: hasSkillDatasets ? '' : (t('govern.gapSkillsNoDataset') || '未发现技能基线评测数据集（.agents/skills-eval/），缺少回归测试保障'),
+  });
+  if (skillsEval.gap && (!hasSkillDatasets || byId.skills?.status === 'failed')) {
+    gaps.push({
+      id: 'gap-skills-eval',
+      dimension: 'evolution',
+      probe: 'skills',
+      severity: byId.skills?.status === 'failed' ? 'high' : 'low',
+      message: skillsEval.gap,
+      fixable: true,
+    });
+  }
+
+  const policyEval = probeScoreAndGap(byId.policy, {
+    skippedBaseline: 70,
+    missingConfigHint: t('govern.gapPolicyNoSync') || '企业集中策略未开启或未执行远程同步对账',
+  });
+  if (policyEval.gap) {
+    gaps.push({
+      id: 'gap-policy-config',
+      dimension: 'evolution',
+      probe: 'policy',
+      severity: byId.policy?.status === 'failed' ? 'high' : 'low',
+      message: policyEval.gap,
+      fixable: true,
+    });
+  }
+
+  const metricsEval = probeScoreAndGap(byId.metrics, {
+    skippedBaseline: 80,
+    missingConfigHint: t('govern.gapMetricsNoLog') || 'AI DORA 效能指标数据稀疏或尚未产生足量交付样本',
+  });
+  if (metricsEval.gap) {
+    gaps.push({
+      id: 'gap-metrics-data',
+      dimension: 'evolution',
+      probe: 'metrics',
+      severity: byId.metrics?.status === 'failed' ? 'high' : 'low',
+      message: metricsEval.gap,
+      fixable: false,
+    });
+  }
+  const dim4Score = Math.round(skillsEval.score * 0.35 + policyEval.score * 0.35 + metricsEval.score * 0.3);
+
+  // 综合总分计算 (等权 25% * 4)
+  const compositeScore = Math.round(dim1Score * 0.25 + dim2Score * 0.25 + dim3Score * 0.25 + dim4Score * 0.25);
+
+  // 等级判定
+  const hasFailedProbe = (probeBatch.summary?.failed || 0) > 0;
+  let tierKey = 'L1';
+
+  if (hasFailedProbe) {
+    // 任何失败探针直接一票否决至 L1
+    tierKey = 'L1';
+  } else if (compositeScore >= MATURITY_TIERS.L4.minScore && (Boolean(actualManifest.hardened) || probeBatch.summary?.warned === 0)) {
+    tierKey = 'L4';
+  } else if (compositeScore >= MATURITY_TIERS.L3.minScore) {
+    tierKey = 'L3';
+  } else if (compositeScore >= MATURITY_TIERS.L2.minScore) {
+    tierKey = 'L2';
+  } else {
+    tierKey = 'L1';
+  }
+
+  const tierMeta = MATURITY_TIERS[tierKey];
+
+  return {
+    target: absTarget,
+    projectName: actualManifest.projectName || path.basename(absTarget),
+    kitVersion,
+    tier: {
+      id: tierMeta.id,
+      name: t(tierMeta.nameKey) || tierMeta.defaultName,
+      label: t(tierMeta.labelKey) || tierMeta.defaultLabel,
+      hardened: Boolean(actualManifest.hardened),
+    },
+    compositeScore,
+    dimensions: [
+      {
+        id: 'arch',
+        title: t('govern.dimArchTitle') || '架构与边界防线 (Architecture & Boundary)',
+        weight: 0.25,
+        score: dim1Score,
+        probes: ['arch'],
+      },
+      {
+        id: 'trust',
+        title: t('govern.dimTrustTitle') || '凭据与零信任防线 (Secrets & Trust)',
+        weight: 0.25,
+        score: dim2Score,
+        probes: ['secrets', 'notary'],
+      },
+      {
+        id: 'confinement',
+        title: t('govern.dimConfinementTitle') || '网关与沙箱隔离 (Confinement & RBAC)',
+        weight: 0.25,
+        score: dim3Score,
+        probes: ['mcp', 'sandbox'],
+      },
+      {
+        id: 'evolution',
+        title: t('govern.dimEvolutionTitle') || '研发效能与策略基线 (Evolution & Compliance)',
+        weight: 0.25,
+        score: dim4Score,
+        probes: ['skills', 'policy', 'metrics'],
+      },
+    ],
+    probesSummary: probeBatch.summary || {},
+    gaps,
+  };
+}
+
+/**
+ * 渲染 Markdown 格式合规审计报告
+ */
+export function renderMarkdownReport({ posture, probeBatch, t = (k) => k, date = new Date() }) {
+  const lines = [];
+  lines.push(`# 治理合规态势与成熟度审计报告 (Governance Audit Report)`);
+  lines.push(``);
+  lines.push(`- **审计目标**: \`${posture.projectName}\` (\`${posture.target}\`)`);
+  lines.push(`- **评估时间**: ${date.toISOString()}`);
+  lines.push(`- **引擎版本**: agentic-flow-kit v${posture.kitVersion}`);
+  lines.push(`- **成熟度等级**: **${posture.tier.id} - ${posture.tier.name} (${posture.tier.label})**`);
+  lines.push(`- **综合治理得分**: **${posture.compositeScore} / 100**`);
+  lines.push(``);
+
+  lines.push(`---`);
+  lines.push(``);
+  lines.push(`## 一、 四维成熟度大盘 (Maturity Posture)`);
+  lines.push(``);
+  lines.push(`| 治理维度 | 权重 | 评估得分 | 状态条 | 关联探针 |`);
+  lines.push(`| :--- | :---: | :---: | :--- | :--- |`);
+  for (const d of posture.dimensions) {
+    const bar = formatProgressBar(d.score, 15);
+    lines.push(`| **${d.title}** | ${Math.round(d.weight * 100)}% | **${d.score}** | \`${bar}\` | \`${d.probes.join('`, `')}\` |`);
+  }
+  lines.push(``);
+
+  lines.push(`---`);
+  lines.push(``);
+  lines.push(`## 二、 8 核心治理探针状态清单 (Probes Matrix)`);
+  lines.push(``);
+  lines.push(`| # | 探针标识 | 探针名称 | 评估状态 | 耗时 | 说明与诊断 |`);
+  lines.push(`| :-: | :--- | :--- | :-: | :-: | :--- |`);
+  let idx = 1;
+  for (const p of probeBatch.probes || []) {
+    let icon = '⚪';
+    if (p.status === 'passed') icon = '🟢 PASSED';
+    else if (p.status === 'warned') icon = '🟡 WARNED';
+    else if (p.status === 'failed') icon = '🔴 FAILED';
+    else if (p.status === 'skipped') icon = '⚪ SKIPPED';
+
+    const detail = (p.reason || p.hint || '-').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+    lines.push(`| ${idx++} | \`${p.id}\` | ${p.title} | ${icon} | ${p.durationMs}ms | ${detail} |`);
+  }
+  lines.push(``);
+
+  lines.push(`---`);
+  lines.push(``);
+  lines.push(`## 三、 差距分析与改进指引 (Gap Analysis)`);
+  lines.push(``);
+  if (posture.gaps.length === 0) {
+    lines.push(`> 🎉 **当前未发现明显治理差距**。全仓 8 大探针运转健康，满足零信任架构要求。`);
+  } else {
+    lines.push(`发现 **${posture.gaps.length}** 项可改进差距：`);
+    lines.push(``);
+    for (const g of posture.gaps) {
+      const badge = g.severity === 'critical' ? '🚨 [严重]' : g.severity === 'high' ? '⚠️ [重要]' : 'ℹ️ [建议]';
+      lines.push(`- ${badge} **[${g.probe}]**: ${g.message}`);
+    }
+  }
+  lines.push(``);
+
+  return lines.join('\n');
+}
+
+/**
+ * 渲染简易 HTML 格式报告
+ */
+export function renderHtmlReport({ posture, probeBatch, t = (k) => k, date = new Date() }) {
+  const md = renderMarkdownReport({ posture, probeBatch, t, date });
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Governance Audit Report - ${posture.projectName}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; max-width: 900px; margin: 40px auto; padding: 0 20px; line-height: 1.6; color: #24292e; background: #fff; }
+    h1, h2, h3 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; }
+    table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+    th, td { border: 1px solid #dfe2e5; padding: 8px 12px; text-align: left; }
+    th { background: #f6f8fa; }
+    code { background: #f6f8fa; padding: 2px 4px; border-radius: 3px; font-size: 85%; }
+    pre { background: #f6f8fa; padding: 16px; border-radius: 6px; overflow: auto; }
+    blockquote { border-left: 4px solid #0366d6; color: #586069; margin: 0; padding: 0 16px; }
+  </style>
+</head>
+<body>
+<pre style="white-space: pre-wrap; font-family: inherit;">${md.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>
+</body>
+</html>`;
+}

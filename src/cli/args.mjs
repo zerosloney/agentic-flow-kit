@@ -11,7 +11,7 @@ export const EVOLUTION_COMMAND_FLAGS = Object.freeze({
 export const BOOLEAN_FLAGS = new Set([
   'all', 'allow-network', 'attest', 'auto-hosts',
   'badge', 'baseline', 'baseline-only', 'deep',
-  'devcontainer', 'diff', 'dry-run', 'explain-policy', 'fix',
+  'devcontainer', 'diff', 'dry-run', 'execute', 'explain-policy', 'fix',
   'force', 'git-config', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
   'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
@@ -23,14 +23,29 @@ export const BOOLEAN_FLAGS = new Set([
 // 同名双模开关按顶层命令消歧：
 // --version 仅在 metrics 子命令取值；
 // --summary 在 handoff 与 timeline 子命令取值；
-// --status 在 timeline 子命令取值（shadow-run 下为纯布尔）。
+// --status 在 timeline 子命令取值（shadow-run 下为纯布尔）；
+// --run 在 workflow/pipeline test-impact 下为纯布尔执行开关，在 pipeline abort/step 下取 runId。
 // 命令 token 尚未出现时（开关前置），summary/status 按取值处理，恢复基线语义。
 function isBooleanFlag(key, args) {
   if (key === 'version') return args._[0] !== 'metrics';
   if (key === 'summary' || key === 'status') {
     if (args._.length === 0) return false;
-    if (key === 'summary') return args._[0] !== 'handoff' && args._[0] !== 'timeline';
+    if (key === 'summary') {
+      const top = args._[0];
+      const sub = args._[1];
+      if (top === 'handoff' || top === 'timeline') return false;
+      if ((top === 'workflow' || top === 'pipeline') && (sub === 'handoff' || sub === 'card' || sub === 'sheet')) return false;
+      return true;
+    }
     return args._[0] !== 'timeline';
+  }
+  if (key === 'run') {
+    const top = args._[0];
+    const sub = args._[1];
+    if ((top === 'workflow' || top === 'pipeline') && (sub === 'test-impact' || sub === 'impact-tests' || sub === 'test-target')) {
+      return true;
+    }
+    return false;
   }
   if (BOOLEAN_FLAGS.has(key)) return true;
   return false;
@@ -40,14 +55,15 @@ function isBooleanFlag(key, args) {
 export const VALUE_FLAGS = new Set([
   'agent', 'agents', 'model', 'host-manifest', 'surface', 'stack', 'repos',
   'target', 'lang', 'tier', 'ci', 'product', 'scaffold', 'profile', 'preset', 'bundle',
-  'model-mode', 'api-port', 'web-port', 'name', 'out', 'format', 'days',
+  'model-mode', 'api-port', 'web-port', 'name', 'out', 'output', 'format', 'days', 'gap',
   'since', 'algorithm', 'sbom', 'file', 'key', 'pubkey', 'sig', 'root',
   'rules', 'ref', 'remote', 'provider', 'server', 'role', 'tool', 'decision', 'limit',
   'tokens', 'type', 'mode', 'engine', 'network', 'image', 'user', 'skill',
   'subdir', 'inherit', 'mcp', 'enforce', 'dataset', 'threshold', 'range',
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
-  'export-html', 'step', 'task', 'max-steps', 'timeout', 'interval',
+  'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event',
+  'todos', 'summary',
   'write-matcher', 'shell-matcher', 'shell-tool', 'model-field', 'root-memory',
   'badge-out', 'badge-format', 'max-cfr', 'max-mttr', 'max-rework', 'min-pass-rate',
 ]);

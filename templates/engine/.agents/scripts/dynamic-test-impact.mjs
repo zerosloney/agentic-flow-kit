@@ -861,17 +861,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   if (args.includes('--help') || args.includes('-h')) {
     console.log(t(
       [
-        '用法: node dynamic-test-impact.mjs [--files a,b] [--range <old> <new>] [--json]',
+        '用法: node dynamic-test-impact.mjs [--root <dir>] [--files a,b] [--range <old> <new>] [--json]',
         '',
         '选项:',
+        '  --root <dir>         目标项目根目录（缺省为环境变量 FLOW_KIT_PROJECT_ROOT 或默认根）',
         '  --files <list>       逗号分隔的变更文件。缺省时用 git diff HEAD 加未跟踪文件',
         '  --range <old> <new>  用 git diff old..new 作为变更集合',
         '  --json               输出 JSON',
       ].join('\n'),
       [
-        'Usage: node dynamic-test-impact.mjs [--files a,b] [--range <old> <new>] [--json]',
+        'Usage: node dynamic-test-impact.mjs [--root <dir>] [--files a,b] [--range <old> <new>] [--json]',
         '',
         'Options:',
+        '  --root <dir>         Target project root directory (default: env FLOW_KIT_PROJECT_ROOT or default root)',
         '  --files <list>       Comma-separated changed files. Default is git diff HEAD plus untracked files',
         '  --range <old> <new>  Use git diff old..new as the change set',
         '  --json               Print JSON',
@@ -883,6 +885,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   let files = [];
   let range = null;
 
+  let targetRoot = null;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--files') {
@@ -891,18 +894,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     } else if (a === '--range') {
       range = { oldSha: args[i + 1], newSha: args[i + 2] };
       i += 2;
+    } else if (a === '--root') {
+      targetRoot = path.resolve(args[i + 1]);
+      i++;
     }
   }
 
+  const effectiveRoot = targetRoot || ROOT;
   if (files.length === 0 && !range) {
-    const gitRes = changedFilesFromGit(null, ROOT);
+    const gitRes = changedFilesFromGit(null, effectiveRoot);
     files = gitRes.files;
   } else if (range) {
-    const gitRes = changedFilesFromGit(range, ROOT);
+    const gitRes = changedFilesFromGit(range, effectiveRoot);
     files = gitRes.files;
   }
 
-  const decision = selectDynamicTestImpact(ROOT, files);
+  const decision = selectDynamicTestImpact(effectiveRoot, files);
 
   if (jsonMode) {
     process.stdout.write(`${JSON.stringify(decision, null, 2)}\n`);

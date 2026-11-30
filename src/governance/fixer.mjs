@@ -1,0 +1,361 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { ARCH_CONFIG_REL, initArchConfig } from '../install/arch-guard.mjs';
+import { generateKeyPair } from '../install/notary.mjs';
+import { SECRETS_CONFIG_REL } from '../install/secrets-guard.mjs';
+import { MCP_GATEWAY_CONFIG_REL, DEFAULT_GATEWAY_POLICY } from '../install/mcp-gateway.mjs';
+import { SANDBOX_CONFIG_REL, initSandboxConfig } from '../install/sandbox.mjs';
+import { evaluateGovernancePosture } from './posture.mjs';
+
+/**
+ * 治理差距自愈处理器注册表 (Fixer Registry)
+ */
+export const GAP_FIXERS = {
+  'gap-arch-config': {
+    targetRel: ARCH_CONFIG_REL,
+    description: 'Architecture layered guard configuration',
+    tier: 'L2',
+    fix(target, { dryRun, force, t }) {
+      const file = path.join(target, ARCH_CONFIG_REL);
+      const exists = fs.existsSync(file);
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: ARCH_CONFIG_REL };
+      }
+      if (!dryRun) {
+        initArchConfig(target, { preset: 'clean', force, t });
+      }
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: ARCH_CONFIG_REL,
+        description: 'Initialized system layered architecture specification',
+      };
+    },
+  },
+
+  'gap-notary-sign': {
+    targetRel: '.agents/notary/public.pem',
+    description: 'Ed25519 notary keypair and trust chain',
+    tier: 'L2',
+    fix(target, { dryRun, force }) {
+      const notaryDir = path.join(target, '.agents', 'notary');
+      const pubKeyFile = path.join(notaryDir, 'public.pem');
+      const privKeyFile = path.join(notaryDir, 'private.pem');
+      const exists = fs.existsSync(pubKeyFile) && fs.existsSync(privKeyFile);
+
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: '.agents/notary/public.pem' };
+      }
+
+      if (!dryRun) {
+        const { privateKey, publicKey } = generateKeyPair('ed25519');
+        fs.mkdirSync(notaryDir, { recursive: true });
+        fs.writeFileSync(privKeyFile, privateKey, { mode: 0o600 });
+        fs.writeFileSync(pubKeyFile, publicKey, { mode: 0o644 });
+      }
+
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: '.agents/notary/public.pem',
+        description: 'Generated Ed25519 notary keypair (.agents/notary/)',
+      };
+    },
+  },
+
+  'gap-secrets-config': {
+    targetRel: SECRETS_CONFIG_REL,
+    description: 'Secrets guard exemptions and entropy baseline',
+    tier: 'L2',
+    fix(target, { dryRun, force }) {
+      const file = path.join(target, SECRETS_CONFIG_REL);
+      const exists = fs.existsSync(file);
+
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: SECRETS_CONFIG_REL };
+      }
+
+      if (!dryRun) {
+        const content = {
+          version: 1,
+          exemptions: {
+            files: [
+              '.env.example',
+              'tests/fixtures/**',
+              'locales/**',
+            ],
+          },
+          entropyThreshold: 4.5,
+        };
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(content, null, 2) + '\n', 'utf8');
+      }
+
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: SECRETS_CONFIG_REL,
+        description: 'Created secrets guard baseline configuration',
+      };
+    },
+  },
+
+  'gap-mcp-config': {
+    targetRel: MCP_GATEWAY_CONFIG_REL,
+    description: 'MCP tool gateway RBAC and rate limits',
+    tier: 'L3',
+    fix(target, { dryRun, force }) {
+      const file = path.join(target, MCP_GATEWAY_CONFIG_REL);
+      const exists = fs.existsSync(file);
+
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: MCP_GATEWAY_CONFIG_REL };
+      }
+
+      if (!dryRun) {
+        const content = {
+          version: 1,
+          policy: DEFAULT_GATEWAY_POLICY,
+        };
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(content, null, 2) + '\n', 'utf8');
+      }
+
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: MCP_GATEWAY_CONFIG_REL,
+        description: 'Created MCP gateway policy configuration',
+      };
+    },
+  },
+
+  'gap-sandbox-config': {
+    targetRel: SANDBOX_CONFIG_REL,
+    description: 'Container sandbox confinement and environment sanitizer',
+    tier: 'L3',
+    fix(target, { dryRun, force }) {
+      const file = path.join(target, SANDBOX_CONFIG_REL);
+      const exists = fs.existsSync(file);
+
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: SANDBOX_CONFIG_REL };
+      }
+
+      if (!dryRun) {
+        initSandboxConfig(target, { mode: 'auto', force });
+      }
+
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: SANDBOX_CONFIG_REL,
+        description: 'Created container sandbox policy configuration',
+      };
+    },
+  },
+
+  'gap-skills-eval': {
+    targetRel: '.agents/evals/skills/',
+    description: 'Skills regression evaluation baseline dataset',
+    tier: 'L3',
+    fix(target, { dryRun, force }) {
+      const skillsDir = path.join(target, '.agents', 'skills');
+      const evalsDir = path.join(target, '.agents', 'evals', 'skills');
+      const createdFiles = [];
+
+      let skillNames = [];
+      if (fs.existsSync(skillsDir)) {
+        try {
+          skillNames = fs.readdirSync(skillsDir, { withFileTypes: true })
+            .filter((d) => d.isDirectory())
+            .map((d) => d.name);
+        } catch {
+          // ignore
+        }
+      }
+
+      // 如果未安装技能，建立通用的 baseline 评测集
+      if (!skillNames.length) {
+        skillNames = ['baseline'];
+      }
+
+      let anyCreated = false;
+      for (const skill of skillNames) {
+        const dsFile = path.join(evalsDir, `${skill}.json`);
+        const exists = fs.existsSync(dsFile);
+        if (exists && !force) continue;
+
+        if (!dryRun) {
+          const dsContent = {
+            skill,
+            version: 1,
+            cases: [
+              {
+                id: `${skill}-smoke`,
+                prompt: `Verify ${skill} capability constraints and boundary checks`,
+                expectedOutcome: 'pass',
+              },
+            ],
+          };
+          fs.mkdirSync(evalsDir, { recursive: true });
+          fs.writeFileSync(dsFile, JSON.stringify(dsContent, null, 2) + '\n', 'utf8');
+        }
+        createdFiles.push(`.agents/evals/skills/${skill}.json`);
+        anyCreated = true;
+      }
+
+      if (!anyCreated) {
+        return { applied: false, reason: 'exists', file: '.agents/evals/skills/' };
+      }
+
+      return {
+        applied: true,
+        action: 'created',
+        file: createdFiles[0] || '.agents/evals/skills/',
+        description: `Scaffolded skill evaluation datasets (${createdFiles.length} skills)`,
+      };
+    },
+  },
+
+  'gap-policy-config': {
+    targetRel: '.agents/config/policy.json',
+    description: 'Enterprise policy baseline and sync schedule',
+    tier: 'L4',
+    fix(target, { dryRun, force }) {
+      const file = path.join(target, '.agents', 'config', 'policy.json');
+      const exists = fs.existsSync(file);
+
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: '.agents/config/policy.json' };
+      }
+
+      if (!dryRun) {
+        const content = {
+          version: 1,
+          mode: 'local',
+          enforce: false,
+          syncIntervalDays: 7,
+        };
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(content, null, 2) + '\n', 'utf8');
+      }
+
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: '.agents/config/policy.json',
+        description: 'Created enterprise governance policy baseline',
+      };
+    },
+  },
+};
+
+/**
+ * 执行治理差距自动修复与成熟度跃迁
+ */
+export async function fixGovernanceGaps(target, {
+  gapId = null,
+  dryRun = false,
+  force = false,
+  tier = null,
+  t = (k) => k,
+} = {}) {
+  const absTarget = path.resolve(target || process.cwd());
+
+  // 1. 评估修复前的初始态势
+  const beforePosture = evaluateGovernancePosture(absTarget, { t });
+  const beforeScore = beforePosture.compositeScore;
+  const beforeTier = beforePosture.tier;
+
+  // 2. 收集待修补的 Gap IDs
+  let targetGapIds = new Set();
+
+  if (gapId) {
+    if (!GAP_FIXERS[gapId]) {
+      const err = new Error(`Unknown gap id: ${gapId}. Available: ${Object.keys(GAP_FIXERS).join(', ')}`);
+      err.code = 'BAD_ARGS';
+      throw err;
+    }
+    targetGapIds.add(gapId);
+  } else if (tier) {
+    const tierNorm = String(tier).toUpperCase();
+    const tierOrder = { L1: 1, L2: 2, L3: 3, L4: 4 };
+    const targetLevel = tierOrder[tierNorm] || 3;
+
+    for (const [id, def] of Object.entries(GAP_FIXERS)) {
+      const itemLevel = tierOrder[def.tier] || 2;
+      if (itemLevel <= targetLevel) {
+        targetGapIds.add(id);
+      }
+    }
+  } else {
+    // 默认对当前检出的所有 fixable gaps 执行修复
+    for (const g of beforePosture.gaps || []) {
+      if (g.fixable !== false && GAP_FIXERS[g.id]) {
+        targetGapIds.add(g.id);
+      }
+    }
+    // 同时若为全新项目（L1/L2），默认补齐 L2 核心基线（arch, secrets, notary）
+    if (beforeTier.id === 'L1' || beforeTier.id === 'L2') {
+      targetGapIds.add('gap-arch-config');
+      targetGapIds.add('gap-notary-sign');
+      targetGapIds.add('gap-secrets-config');
+    }
+  }
+
+  // 3. 执行修补器动作
+  const applied = [];
+  const skipped = [];
+
+  for (const id of targetGapIds) {
+    const fixer = GAP_FIXERS[id];
+    if (!fixer) continue;
+
+    const res = fixer.fix(absTarget, { dryRun, force, t });
+    if (res.applied) {
+      applied.push({
+        gapId: id,
+        file: res.file,
+        action: dryRun ? 'would_create' : res.action,
+        description: res.description || fixer.description,
+      });
+    } else {
+      skipped.push({
+        gapId: id,
+        file: res.file,
+        reason: res.reason,
+        description: fixer.description,
+      });
+    }
+  }
+
+  // 4. 评估修复后的新态势（dryRun 模式下评估预估态势）
+  let afterPosture;
+  if (dryRun) {
+    // dryRun 下不写盘，返回原态势作为对比
+    afterPosture = beforePosture;
+  } else {
+    afterPosture = evaluateGovernancePosture(absTarget, { t });
+  }
+
+  return {
+    target: absTarget,
+    dryRun,
+    force,
+    applied,
+    skipped,
+    transition: {
+      before: {
+        score: beforeScore,
+        tier: beforeTier,
+      },
+      after: {
+        score: afterPosture.compositeScore,
+        tier: afterPosture.tier,
+      },
+      scoreDelta: afterPosture.compositeScore - beforeScore,
+    },
+    remainingGaps: afterPosture.gaps || [],
+  };
+}

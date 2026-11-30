@@ -75,11 +75,28 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
   }
 
   if (sub !== 'check' && sub !== 'run') {
-    badGateUsage(t('error.gateUsage') || 'Usage: flow-kit gate [check|badge|init-ci] [options]');
+    badGateUsage(t('error.gateUsage') || 'Usage: flow-kit gate [check|badge|init-ci] [--fix] [options]');
   }
 
   // 3. 执行零信任门禁卡口检查
   const { strict, rules, diff, since } = parseCommonGateOptions(args);
+  const doFix = flag(args, 'fix');
+
+  let fixRes = null;
+  if (doFix) {
+    const { fixGovernanceGaps } = await import('../governance/fixer.mjs');
+    fixRes = await fixGovernanceGaps(target, {
+      dryRun: false,
+      force: flag(args, 'force'),
+      t,
+    });
+    if (!flag(args, 'json') && fixRes.applied.length > 0) {
+      console.log(`\n🛠️  ${t('gate.fixSummaryTitle') || 'Executed governance self-healing repairs:'}`);
+      for (const item of fixRes.applied) {
+        console.log(`   ✔ [Auto-Fix] ${item.gapId}: ${item.description || item.file}`);
+      }
+    }
+  }
 
   const thresholds = {};
   const maxCfr = parseNumericThreshold(args, 'max-cfr');
@@ -100,6 +117,10 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
     since,
     t,
   });
+
+  if (doFix && fixRes) {
+    result.appliedFixes = fixRes.applied;
+  }
 
   // 处理输出报告
   let outputContent = '';

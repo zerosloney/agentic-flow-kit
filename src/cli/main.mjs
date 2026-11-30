@@ -28,6 +28,7 @@ import { archCommand } from '../commands/arch.mjs';
 import { sandboxCommand } from '../commands/sandbox.mjs';
 import { gateCommand, ciCommand } from '../commands/gate.mjs';
 import { hudCommand } from '../commands/hud.mjs';
+import { governCommand } from '../commands/govern.mjs';
 import { wikiCommand } from '../commands/wiki.mjs';
 import { workflowCommand } from '../commands/workflow.mjs';
 import { KIT_ROOT } from '../install/plan.mjs';
@@ -40,7 +41,7 @@ const COMMANDS = [
   'doctor', 'diff', 'status', 'workspace', 'devcontainer', 'add-skill', 'remove-skill',
   'skills', 'new-host', 'explain', 'list-hosts', 'policy', 'bundle', 'sbom',
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
-  'gate', 'ci', 'hud', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
+  'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
 ];
 
 function normalizeLang(input) {
@@ -195,6 +196,8 @@ async function main(argv) {
       return ciCommand({ args, t, lang });
     case 'hud':
       return hudCommand({ args, t, lang });
+    case 'govern':
+      return governCommand({ args, t, lang });
     case 'rules': {
       const { rulesCommand } = await import('../commands/rules.mjs');
       return rulesCommand({ args, t, lang });

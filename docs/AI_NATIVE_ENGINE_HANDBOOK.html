@@ -637,6 +637,22 @@ code {
 <li class="indent-0"><code>PIPELINE-STOP step &lt;runId&gt; &lt;阶段名&gt;</code>：单步断点暂停，供调试现场；</li>
 <li class="indent-0"><code>PIPELINE-STOP done &lt;runId&gt;</code>：全生命周期执行成功。</li>
 
+<h4 id="工作流与流水线-cli-原生管理-flow-kit-workflow-flow-kit-pipeline" class="heading-anchor"><a href="#工作流与流水线-cli-原生管理-flow-kit-workflow-flow-kit-pipeline" class="anchor-link">#</a>工作流与流水线 CLI 原生管理（<code>flow-kit workflow</code> / <code>flow-kit pipeline</code>）：</h4>
+<p>为使开发者与智能体能够在任意时刻透视工作流与流水线全局状态，引擎提供了统一的原生 CLI 控制面：</p>
+<li class="indent-0"><code>flow-kit workflow status</code>（或 <code>flow-kit pipeline status</code>）：实时汇总活跃需求（intents/specs/plans/incidents）、任务投影及在飞流水线状态；</li>
+<li class="indent-0"><code>flow-kit workflow check [--strict]</code>（或 <code>flow-kit pipeline check</code>）：执行流水线编排脚本规范（<code>.agents/pipelines/*.md</code>）、有限状态机闭包及 <code>workflow/INDEX.md</code> 一致性全要素体检；</li>
+<li class="indent-0"><code>flow-kit workflow build [--dry-run]</code>（或 <code>flow-kit pipeline build</code>）：重新聚合任务台账与投影，全量刷新 <code>workflow/INDEX.md</code> 活跃层；</li>
+<li class="indent-0"><code>flow-kit workflow board [--port &lt;n&gt;] [--no-open]</code>（或 <code>flow-kit pipeline board</code>）：启动或探活本地实时 SSE 任务看板服务；</li>
+<li class="indent-0"><code>flow-kit workflow archive [--window &lt;days&gt;] [--execute]</code>（或 <code>flow-kit pipeline archive</code>）：终态任务文档批量按族归档（缺省为 dry-run 演练）；</li>
+<li class="indent-0"><code>flow-kit workflow new --topic &lt;kebab-case&gt; [--level &lt;L0|L1|L2|L3&gt;] [--type &lt;plan|intent|spec|incident&gt;] [--module &lt;name&gt;] [--lite]</code>：脚手架自动化生成规范任务草稿，自动注入受限 frontmatter、日期与模块，强制纯英文连字符命名校验；</li>
+<li class="indent-0"><code>flow-kit pipeline step</code>（或 <code>flow-kit pipeline next</code>）：单步推进有限状态机执行至下一阶段边界，或在断点后携带参数恢复；</li>
+<li class="indent-0"><code>flow-kit pipeline start &quot;&lt;需求原文&gt;&quot;</code>：针对需求文本创建并初始化新的流水线 Run；</li>
+<li class="indent-0"><code>flow-kit pipeline abort --run &lt;id&gt;</code>：安全放弃活跃中的流水线任务，将已批准文档置为放弃态；</li>
+<li class="indent-0"><code>flow-kit pipeline watchdog [--strict] [--circuit-break &lt;runId&gt;]</code>：看门狗巡检全局与活跃任务健康状态，检测门禁连续死循环震荡、心跳超时、全局停机信号，支持原子紧急熔断；</li>
+<li class="indent-0"><code>flow-kit workflow scope [plan-path] [--base &lt;sha&gt;] [--staged] [--strict] [--json]</code>（或 <code>flow-kit pipeline diff-scope</code>）：改动范围与语义沙箱护栏对账，自动定位活跃 Plan 或指定 Plan，提取声明的改动面白名单与 AST 符号级沙箱规则，对比实际变更集，拦截越界文件与未授权符号篡改，评估爆炸半径风险（LOW/MEDIUM/HIGH/CRITICAL）；</li>
+<li class="indent-0"><code>flow-kit workflow test-impact [--files &lt;a,b&gt;] [--plan &lt;path&gt;] [--base &lt;sha&gt;] [--staged] [--run] [--strict] [--json]</code>（或 <code>flow-kit pipeline impact-tests</code> / <code>test-target</code>）：智能测试影响分析与动态选测，静态 AST/正则追溯 JS/TS/Go/Python 依赖图谱与测试拓扑，计算精准选测集与加速比；工作区干净时自动绑定活跃 Plan 预测影响集；支持一键适配测试器（<code>--run</code>）执行与安全兜底门禁（<code>--strict</code>）；</li>
+<li class="indent-0"><code>flow-kit workflow handoff [--summary &quot;&lt;摘要&gt;&quot;] [--assumptions &quot;&lt;假设&gt;&quot;] [--todos &quot;&lt;待办&gt;&quot;] [--strict] [--dry-run] [--json]</code>（或 <code>flow-kit pipeline handoff</code> / <code>card</code> / <code>sheet</code>）：上下文收敛与任务交接卡片生成，自动提取在途 Plan 进度与 Git 变动 Touch-Set，执行安全污点与指令注入扫描（<code>--strict</code> 阻断退出），输出标准化 Markdown 交接卡片与无损会话恢复指令；支持 <code>list</code> 与 <code>show</code> 历史卡片。</li>
+
 <hr />
 
 <h3 id="2-5-防脱缰与契约保护体系" class="heading-anchor"><a href="#2-5-防脱缰与契约保护体系" class="anchor-link">#</a>2.5 防脱缰与契约保护体系</h3>
@@ -663,11 +679,25 @@ code {
 </div>
 <li class="indent-0"><strong>文件级</strong>：<code>flow-kit run pipeline-run.mjs next --files &quot;src/services/order.ts&quot;</code>，计划外文件拒绝写入。</li>
 <li class="indent-0"><strong>符号级</strong>：语义沙箱通过 AST 解析，强制只能修改 <code>createOrder</code>，一旦触碰 <code>applyDiscount</code> 或改写导出面，AST 门禁阻断退出。</li>
+<li class="indent-0"><strong>命令行护栏</strong>：在任何单步推进前或 CI 阶段，执行 <code>flow-kit workflow scope [--strict]</code>（或 <code>flow-kit pipeline diff-scope</code>）自动比对当前 git diff，违规直接阻断。</li>
 
 <h4 id="3-跨模型独立复核背书-independent-review" class="heading-anchor"><a href="#3-跨模型独立复核背书-independent-review" class="anchor-link">#</a>3. 跨模型独立复核背书（Independent Review）</h4>
 <p>针对 L2/L3 需求，必须有独立 Reviewer 出具复核报告：</p>
 <li class="indent-0">背书记录在 <code>code-review.md</code> 中，标注 <code>&lt;角色&gt;@&lt;模型族&gt;</code>（例如：主开发由 Claude 完成，复核由 Gemini 独立完成）。</li>
 <li class="indent-0">模型认知隔离，避免同一模型产生的盲区与自圆其说。</li>
+
+<h4 id="4-智能测试影响分析与动态选测-dynamic-test-impact-routing" class="heading-anchor"><a href="#4-智能测试影响分析与动态选测-dynamic-test-impact-routing" class="anchor-link">#</a>4. 智能测试影响分析与动态选测（Dynamic Test Impact Routing）</h4>
+<p>为避免大型项目中每次微小变更都要耗费数分钟运行数千个无关单测，引擎集成了多语言静态依赖图谱与选测路由器：</p>
+<li class="indent-0"><strong>静态拓扑追踪</strong>：基于 AST 与正则递归遍历源文件与测试文件的 <code>import</code> / <code>require</code> / <code>from</code> 引用链，构建双向依赖拓扑。</li>
+<li class="indent-0"><strong>安全兜底保护</strong>：当改动命中根级核心基建（如 <code>package.json</code>、<code>tsconfig.json</code>、CI 流程文件、全局配置）、遇到不可解析的动态依赖或无法映射的文件时，自动全量兜底运行（<code>FULL_FALLBACK</code>），杜绝漏测。</li>
+<li class="indent-0"><strong>命令行与流水线原生挂接</strong>：单步推进或提交前运行 <code>flow-kit workflow test-impact --run</code> 毫秒级执行关联测试；CI 中传入 <code>--strict</code> 在发生兜底或语法破坏时拦截告警。</li>
+
+<h4 id="5-上下文收敛与任务交接卡片-task-handoff-cards-anti-taint" class="heading-anchor"><a href="#5-上下文收敛与任务交接卡片-task-handoff-cards-anti-taint" class="anchor-link">#</a>5. 上下文收敛与任务交接卡片（Task Handoff Cards & Anti-Taint）</h4>
+<p>当会话 token 膨胀、需要上下文压缩（compaction）或跨 Agent 轮班换岗时，如何防止任务细节丢失与恶意指令注入是核心挑战：</p>
+<li class="indent-0"><strong>自动状态与范围萃取</strong>：自动关联在途活跃 Plan（或 <code>--plan</code>），提取背景目标、未完成 Checklist（待办）、已完成项，并整合 Git 状态获取变动文件清单（Touch-Set）。</li>
+<li class="indent-0"><strong>信息安全污点扫描</strong>：在生成交接卡片前，对摘要、假设、待办及卡片全文运行敏感词与指令注入扫描（Secret Leaks、Injection Directives）；在 <code>--strict</code> 模式下一旦检测到风险直接阻断退出（exit 1，<code>CONTEXT_TAINTED</code>）。</li>
+<li class="indent-0"><strong>结构化交接卡片落盘</strong>：在 <code>workflow/handoffs/</code> 生成携带严谨 YAML frontmatter 的标准化 Markdown 卡片（包含任务背景、核心约束、已完成/待办事项、变动文件清单与<strong>下任会话恢复启动指令</strong>）。</li>
+<li class="indent-0"><strong>零上下文损耗衔接</strong>：新 Agent 读入交接卡片即可获得精准上下文，无需重新扫描全量代码库或猜测未竟事项。</li>
 
 <hr />
 
@@ -819,8 +849,16 @@ npx agentic-flow-kit run check-local-gates.mjs --fix</code></pre>
 <tbody>
 <tr><td><code>flow-kit init</code></td><td>-</td><td>向当前仓库全新注入工作流引擎与治理体系</td></tr>
 <tr><td><code>flow-kit doctor</code></td><td><code>--deep</code>, <code>--attest</code></td><td>全仓体检、宿主接线检查、出具密码学安装证明链</td></tr>
+<tr><td><code>flow-kit workflow</code></td><td><code>check</code>, <code>build</code>, <code>status</code>, <code>board</code>, <code>archive</code>, <code>new</code>, <code>step</code>, <code>next</code>, <code>start</code>, <code>abort</code>, <code>watchdog</code>, <code>scope</code>, <code>test-impact</code>, <code>handoff</code></td><td>工作流与流水线管理：编排校验、任务投影刷新、状态透视、实时看板、批量归档、任务脚手架、单步推进、任务起止、看门狗巡检与熔断、范围沙箱护栏、智能测试影响分析与选测、任务交接卡片（别名 <code>flow-kit pipeline</code>，含 <code>diff-scope</code>、<code>impact-tests</code>、<code>test-target</code>、<code>card</code>、<code>sheet</code>）</td></tr>
+<tr><td><code>flow-kit wiki</code></td><td><code>check</code>, <code>build</code>, <code>search</code></td><td>知识库引擎：三方一致性体检、看板与索引生成、语义检索</td></tr>
+<tr><td><code>flow-kit mcp</code></td><td><code>policy</code></td><td>MCP 策略与门禁：审计项目工具权限与模型角色映射策略</td></tr>
+<tr><td><code>flow-kit hook</code></td><td><code>list</code>, <code>check</code>, <code>status</code>, <code>test</code></td><td>宿主 Hook 适配器管理与门禁测试诊断</td></tr>
 <tr><td><code>flow-kit gate</code></td><td><code>check</code>, <code>init-ci</code></td><td>针对当前 PR/变更集执行零信任质量门；一键生成 CI 配置文件</td></tr>
 <tr><td><code>flow-kit rules</code></td><td><code>check</code>, <code>explain</code></td><td>运行分层规则包扫描；解释某条规则的触发原因与覆盖链</td></tr>
+<tr><td><code>flow-kit timeline</code></td><td>-</td><td>全生命周期时序复盘：提取任务事件、commits 与台账，生成 Mermaid 序列图</td></tr>
+<tr><td><code>flow-kit shadow-run</code></td><td>-</td><td>影子试跑沙盒：在隔离无头环境下运行流水线或任务验证，防爆防污染</td></tr>
+<tr><td><code>flow-kit eval</code></td><td>-</td><td>行为效能评测：运行黄金用例集与 5 维效能评分卡，防技能与模型退化</td></tr>
+<tr><td><code>flow-kit optimize-skill</code></td><td><code>--arbitrate</code></td><td>技能自优化：挖掘会话优化点，进行 A/B 双臂评测并给出正文调优建议</td></tr>
 <tr><td><code>flow-kit run &lt;script&gt;</code></td><td>-</td><td>在引擎受管运行时内执行 <code>.agents/scripts/</code> 中的内置工具</td></tr>
 <tr><td><code>flow-kit pipeline-run</code></td><td><code>start</code>, <code>next</code>, <code>status</code>, <code>watch</code></td><td>驱动全自动有限状态机工作流</td></tr>
 <tr><td><code>flow-kit run arena-run.mjs</code></td><td><code>init</code>, <code>status</code>, <code>eval</code>, <code>report</code>, <code>adopt</code>, <code>cleanup</code></td><td>方案打擂竞技场：物理 worktree 隔离沙盒与 5 维 Rubric 评测对质矩阵</td></tr>

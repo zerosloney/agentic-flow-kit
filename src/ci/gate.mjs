@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { runGovernanceProbes, toGateVerdict, notaryTouches } from '../governance/probes.mjs';
+import { runGovernanceProbes, toGateVerdict, resolveGuardRemediation, notaryTouches } from '../governance/probes.mjs';
 import { readKitVersion } from '../install/version.mjs';
 
-export { notaryTouches };
+export { notaryTouches, resolveGuardRemediation };
 
 /**
  * 解析 Git 差异变更集文件列表（用于增量卡口 / PR 范围收敛）
@@ -97,6 +97,7 @@ export function runGateChecks({
     strict,
     diffScoping,
     durationMs: Date.now() - startMs,
+    t,
   });
 }
 
@@ -209,6 +210,39 @@ export function renderGateText(result, t) {
 
   if (!isApproved) {
     lines.push(`\n🚨 ${t('gate.rejectedVerdict') || 'Verdict: REJECTED - Code changes violate AI safety/quality baselines.'}\n`);
+
+    if (result.remediation && (result.remediation.fixableCount > 0 || result.remediation.manualCount > 0)) {
+      const { fixableCount, manualCount, autoFixCommand, actions } = result.remediation;
+      lines.push(`======================================================================`);
+      lines.push(`🛠️  ${t('gate.remediationTitle') || 'Remediation Guidance'}`);
+      lines.push(`----------------------------------------------------------------------`);
+
+      if (fixableCount > 0) {
+        lines.push(`⚡ ${t('gate.autoFixAvailable', { count: fixableCount }) || `Found ${fixableCount} auto-fixable governance gap(s):`}`);
+        if (autoFixCommand) {
+          lines.push(`   ${t('gate.autoFixOneClick') || 'One-click auto-repair all issues:'}`);
+          lines.push(`   $ ${autoFixCommand}`);
+        }
+        const fixableActions = (actions || []).filter((a) => a.fixable && a.command);
+        if (fixableActions.length > 0) {
+          lines.push('');
+          lines.push(`   ${t('gate.autoFixSpecific') || 'Or repair specific gaps individually:'}`);
+          for (const act of fixableActions) {
+            lines.push(`   - ${act.guard.padEnd(8, ' ')} : ${act.command}`);
+          }
+        }
+      }
+
+      if (manualCount > 0) {
+        if (fixableCount > 0) lines.push('');
+        lines.push(`⚠️  ${t('gate.manualRequired', { count: manualCount }) || `Manual attention required (${manualCount} item(s)):`}`);
+        const manualActions = (actions || []).filter((a) => !a.fixable);
+        for (const act of manualActions) {
+          lines.push(`   - ${act.guard.padEnd(8, ' ')} : ${act.instruction || act.title}`);
+        }
+      }
+      lines.push(`======================================================================\n`);
+    }
   } else {
     lines.push(`\n✨ ${t('gate.approvedVerdict') || 'Verdict: APPROVED - All gate checks satisfied. Ready for merge.'}\n`);
   }
@@ -244,8 +278,13 @@ export function renderGateMarkdown(result, t) {
     else if (g.status === 'skipped') statusIcon = '⚪ Skip';
 
     const cleanReason = (g.reason || '').replace(/\|/g, '\\|');
-    const cleanHint = (g.hint || '-').replace(/\|/g, '\\|');
-    lines.push(`| ${statusIcon} | **${g.title}** | ${cleanReason} | ${cleanHint} |`);
+    let remedyText = (g.hint || '-').replace(/\|/g, '\\|');
+    if (g.remedyCommand) {
+      remedyText = `\`${g.remedyCommand}\``;
+    } else if (g.remedyInstruction) {
+      remedyText = g.remedyInstruction.replace(/\|/g, '\\|');
+    }
+    lines.push(`| ${statusIcon} | **${g.title}** | ${cleanReason} | ${remedyText} |`);
   }
 
   lines.push('');
@@ -260,6 +299,41 @@ export function renderGateMarkdown(result, t) {
   if (!isApproved) {
     lines.push(`> [!CAUTION]`);
     lines.push(`> **Pull Request Merge Blocked**: Please resolve the failing guardian checks listed above before requesting merge.`);
+
+    if (result.remediation) {
+      const { fixableCount, manualCount, autoFixCommand, actions } = result.remediation;
+      if ((fixableCount > 0 || manualCount > 0) && actions?.length) {
+        lines.push('');
+        lines.push(`### 🛠️ ${t('gate.remediationTitle') || 'Remediation Guidance'}`);
+        lines.push('');
+        if (fixableCount > 0 && autoFixCommand) {
+          lines.push(`> [!TIP]`);
+          lines.push(`> **${t('gate.tipOneClickTitle') || 'One-Click Local Auto-Repair'}**: ${t('gate.tipOneClickDesc', { count: fixableCount }) || `Run the following command in your terminal before pushing to auto-repair ${fixableCount} issue(s):`}`);
+          lines.push(`> \`\`\`bash`);
+          lines.push(`> ${autoFixCommand}`);
+          lines.push(`> \`\`\``);
+          lines.push('');
+        } else if (manualCount > 0) {
+          lines.push(`> [!IMPORTANT]`);
+          lines.push(`> **${t('gate.tipManualTitle') || 'Manual Action Required'}**: ${t('gate.tipManualDesc', { count: manualCount }) || `All ${manualCount} issue(s) require manual code or configuration modifications:`}`);
+          lines.push('');
+        }
+
+        lines.push(`| ${t('gate.tblColGuard') || 'Guardian'} | ${t('gate.tblColGap') || 'Gap ID'} | ${t('gate.tblColType') || 'Resolution'} | ${t('gate.tblColAction') || 'Action / Command'} |`);
+        lines.push(`| :--- | :---: | :---: | :--- |`);
+
+        for (const act of actions) {
+          const typeBadge = act.fixable
+            ? (t('gate.typeAutoFix') || '⚡ Auto-Fix')
+            : (t('gate.typeManual') || '⚠️ Manual');
+          const gapIdCode = act.gapId ? `\`${act.gapId}\`` : '-';
+          const actionCmdOrDesc = act.command
+            ? `\`${act.command}\``
+            : (act.instruction || '-').replace(/\|/g, '\\|');
+          lines.push(`| **${act.title}** | ${gapIdCode} | ${typeBadge} | ${actionCmdOrDesc} |`);
+        }
+      }
+    }
   } else {
     lines.push(`> [!NOTE]`);
     lines.push(`> **All Checks Passed**: The AI-Native workflow integrity and quality baselines are verified.`);

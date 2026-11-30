@@ -54,7 +54,7 @@ incident 从 `fixed` 到 `closed` 再跑一次。spec 标 `done` 时，第 1 步
 完成标准：目标文档状态已是 `done` 或 `closed`，正文在这次代录之后保持不动。
 
 ### 4. 索引
-跑 `flow-kit run gen-workflow-index.mjs`。
+跑 `flow-kit workflow build`（或底层的 `flow-kit run gen-workflow-index.mjs`）。
 
 完成标准：`workflow/INDEX.md` 已按磁盘重生成。
 

@@ -411,7 +411,7 @@ test('a corrupt skills.lock.json fails loudly and is left untouched', () => {
 });
 
 test('engine ships guard and execution skills to target project with host pointers', () => {
-  for (const name of ['api-contract-guard', 'db-migration-guard', 'tdd-cycle', 'diagnose-and-heal']) {
+  for (const name of ['api-contract-guard', 'db-migration-guard', 'tdd-cycle', 'diagnose-and-heal', 'workflow']) {
     const installed = path.join(target, '.agents', 'skills', name, 'SKILL.md');
     assert.equal(fs.existsSync(installed), true, `${name} must be installed in .agents/skills`);
     const content = fs.readFileSync(installed, 'utf8');
@@ -429,5 +429,6 @@ test('engine ships guard and execution skills to target project with host pointe
   assert.ok(manifest.files['.agents/skills/db-migration-guard/SKILL.md']);
   assert.ok(manifest.files['.agents/skills/tdd-cycle/SKILL.md']);
   assert.ok(manifest.files['.agents/skills/diagnose-and-heal/SKILL.md']);
+  assert.ok(manifest.files['.agents/skills/workflow/SKILL.md']);
 });
 

@@ -24,7 +24,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
   - **受控无头驱动与隔离影子试跑**（`shadow-run` / `headless-driver.mjs`）：在隔离临时沙箱试跑变更，步数预算与状态指纹掐断死循环。
   - **全生命周期时序复盘**（`timeline` / `timeline-trace.mjs`）：归一化重放任务事件、commits 与台账，控制台 ASCII 表与 Mermaid 序列图一键导出。
   - **技能自优化**（`optimize-skill` / `skill-optimizer.mjs` / `eval`）：从会话经验与失败中挖掘优化点，5 维效能评分卡双臂对比与零回归防退化。
-- **任务投影与看板**：`projectTasks` 单源聚合 INDEX.md 任务表 + 本地 SSE 看板（`workflow-board-server.mjs`）。
+- **任务投影与工作流命令**：通过 `workflow` / `pipeline` 命令族（`check` 编排规范体检、`build` 任务索引重建、`status` 活跃任务与执行透视、`board` 实时看板、`archive` 批量归档、`new` 任务创建脚手架、`step`/`next` 单步步进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与紧急熔断、`scope`/`diff-scope` 改动范围与语义沙箱护栏、`test-impact`/`impact-tests` 智能选测与动态测试路由）实现工作流生命周期控制，配合本地 SSE 看板（`workflow-board-server.mjs`）与 `workflow/INDEX.md` 聚合任务投影。
 - **证据链**：确认台账（原话代录 + 对质）、独立复核落盘、verify 证据绑定 runId、Spec / Tasks / Verify 三件套（`check-spec-packages` 可入 CI）。
 - **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。
 
@@ -118,13 +118,16 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `uninstall` | 删除全部托管文件（用户改过的默认保留，`--force` 覆盖） |
 | `diff` / `status` | 只读对比 manifest / 磁盘 / 模板；或摘要输出安装状态 |
 | `doctor` | 体检 manifest、在位文件、git 配置、钩子、宿主接线；`--deep` 跑本地门禁，`--attest` 出安装证明链 |
+| `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope` 范围与沙箱护栏、`test-impact` 智能动态选测、`handoff` 上下文收敛与任务交接卡片 |
+| `wiki` | 知识库引擎：`check` 校验三方一致性、`build` 重新生成看板与索引、`search` 语义检索知识库 |
+| `mcp` | MCP 策略与门禁：`policy` 审计项目工具与模型角色策略，管控高危接口 |
 | `rules` | 规则引擎：查看、审计与验证项目声明式规则与体积预算 |
 | `timeline` | 时序追踪：分析 run 事件与 git 提交，生成时序回放与 Mermaid 序列图 |
 | `shadow-run` | 影子试跑：在隔离无头沙盒中试运行流水线或任务验证，防爆防污染 |
 | `eval` | 行为评测：运行黄金用例集与 5 维效能评分卡，评估模型质量与技能触发准确度 |
 | `optimize-skill` | 技能自优化：分析会话日志并提出技能正文调优建议，双臂比对防退化 |
 | `run <script>` | 执行包内引擎脚本（`--list` 列出可用；评测记录用 `run agent-eval.mjs record`） |
-| `hook <hook>` | 执行包内宿主 hook 适配器（stdin 与参数透传） |
+| `hook <hook>` | 执行包内宿主 hook 适配器，支持 `list`/`check`/`status`/`test` 门禁测试与诊断（stdin 与参数透传） |
 | `skills` | `skills lint` 准入检查；`add-skill` / `remove-skill` 管理外部技能与 lockfile |
 | `workspace` | `workspace init` / `status`：多仓安装聚合 |
 | `new-host <name>` | 生成可安装的宿主插件（后续命令自动发现） |

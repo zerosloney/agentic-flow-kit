@@ -9,6 +9,7 @@ import { buildAttestation } from '../install/attest.mjs';
 import { listHandoffFiles, verifyHandoffEnvelope } from '../install/handoff.mjs';
 import { computeAiDoraMetrics, checkMetricsThresholds } from '../install/metrics.mjs';
 import { checkPolicyDriftSync } from '../commands/policy.mjs';
+import { SECRETS_CONFIG_REL, evaluateSecrets, secretsTouches } from '../install/secrets-guard.mjs';
 
 /**
  * 校验指定文件列表是否触碰公证签名与交接信封
@@ -44,7 +45,9 @@ function archTouches(target, changedFiles) {
   return changedFiles.some((f) => f.startsWith('src/') || f.includes('architecture.json'));
 }
 
-const PROBE_ORDER = ['arch', 'skills', 'mcp', 'sandbox', 'notary', 'policy', 'metrics'];
+export { secretsTouches, SECRETS_CONFIG_REL };
+
+const PROBE_ORDER = ['arch', 'skills', 'mcp', 'sandbox', 'notary', 'policy', 'metrics', 'secrets'];
 
 /**
  * 内部探针描述符表 (Declarative Descriptors)
@@ -763,6 +766,22 @@ const PROBE_DEFS = {
       }
     },
   },
+
+  secrets: {
+    titleKey: 'gate.guardSecretsTitle',
+    defaultTitle: 'Hardcoded Secrets & Credential Leak Guard',
+    diffTouches: (_target, changedFiles) => secretsTouches(changedFiles),
+    diffSkipReason: (count, t) => t('gate.diffSecretsNoChanges', { count })
+      || `0 secret-bearing text files modified in diff scope (${count} files changed)`,
+    evaluate(target, { secrets: secretsOpt = {}, changedFiles, diffScoping, t }) {
+      return evaluateSecrets(target, {
+        changedFiles,
+        diffScoping,
+        config: secretsOpt,
+        t,
+      });
+    },
+  },
 };
 
 /**
@@ -777,6 +796,7 @@ export function runGovernanceProbes({
   thresholds = {},
   notary = {},
   policy = {},
+  secrets = {},
   t = (k) => k,
 } = {}) {
   const absTarget = path.resolve(target);
@@ -827,7 +847,7 @@ export function runGovernanceProbes({
           doctorChecks: [],
         };
       } else {
-        res = def.evaluate(absTarget, { thresholds, notary, policy, t });
+        res = def.evaluate(absTarget, { thresholds, notary, policy, secrets, changedFiles, diffScoping, t });
       }
     } catch (err) {
       res = {
@@ -893,16 +913,141 @@ export function runGovernanceProbes({
 }
 
 /**
+ * 解析门禁守卫差距与自愈指引 (Guard-to-Gap Remediation Resolver)
+ */
+export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
+  const name = guard.name || guard.id;
+  const reason = String(guard.reason || '');
+
+  switch (name) {
+    case 'arch': {
+      if (/no\s+config|missing.*config|未声明.*配置/i.test(reason) || (!reason.includes('violation') && !reason.includes('违规') && !reason.includes('循环'))) {
+        return {
+          gapId: 'gap-arch-config',
+          fixable: true,
+          command: 'npx agentic-flow-kit govern fix --gap gap-arch-config',
+          instruction: t('gate.remedyArchConfig') || 'Initialize layered architecture configuration (.agents/config/architecture.json)',
+        };
+      }
+      return {
+        gapId: 'gap-arch-violation',
+        fixable: false,
+        command: null,
+        instruction: t('gate.remedyArchViolation') || 'Resolve cross-boundary layer violations and circular imports in source code',
+      };
+    }
+    case 'secrets': {
+      return {
+        gapId: 'gap-secrets-leak',
+        fixable: false,
+        command: null,
+        instruction: t('gate.remedySecretsLeak') || 'Remove hardcoded credentials from source code or append // secrets-lite:allow inline comment',
+      };
+    }
+    case 'notary': {
+      if (
+        /missing.*key|未配置.*公钥|缺少.*公钥|notaryMissingKey/i.test(reason)
+        || (!/tampered|drift|篡改|损坏/i.test(reason) && /missing|缺失|缺少/i.test(reason))
+      ) {
+        return {
+          gapId: 'gap-notary-sign',
+          fixable: true,
+          command: 'npx agentic-flow-kit govern fix --gap gap-notary-sign',
+          instruction: t('gate.remedyNotaryKey') || 'Generate Ed25519 notary keypair (.agents/notary/)',
+        };
+      }
+      return {
+        gapId: 'gap-notary-tampered',
+        fixable: false,
+        command: null,
+        instruction: t('gate.remedyNotaryTampered') || 'Verify payload integrity and re-sign artifacts with a valid notary key',
+      };
+    }
+    case 'mcp': {
+      if (/no\s+config|missing|invalid|未配置|非法/i.test(reason) || (!/denied|anomal|越权/i.test(reason) && /config/i.test(reason))) {
+        return {
+          gapId: 'gap-mcp-config',
+          fixable: true,
+          command: 'npx agentic-flow-kit govern fix --gap gap-mcp-config',
+          instruction: t('gate.remedyMcpConfig') || 'Create MCP tool gateway policy configuration (.agents/mcp-gateway.json)',
+        };
+      }
+      return {
+        gapId: 'gap-mcp-audit',
+        fixable: false,
+        command: null,
+        instruction: t('gate.remedyMcpAudit') || 'Audit MCP gateway logs (.agents/logs/mcp-gateway.log) for unauthorized privilege escalation',
+      };
+    }
+    case 'sandbox': {
+      if (/no\s+sandbox|missing|未配置/i.test(reason) || (!/runtime|crash|fail/i.test(reason) && /config/i.test(reason))) {
+        return {
+          gapId: 'gap-sandbox-config',
+          fixable: true,
+          command: 'npx agentic-flow-kit govern fix --gap gap-sandbox-config',
+          instruction: t('gate.remedySandboxConfig') || 'Initialize container sandbox configuration (.agents/sandbox.json)',
+        };
+      }
+      return {
+        gapId: 'gap-sandbox-error',
+        fixable: false,
+        command: null,
+        instruction: t('gate.remedySandboxError') || 'Verify local container runtime or configure sandbox fallback',
+      };
+    }
+    case 'skills': {
+      if (/no\s+dataset|missing.*dataset|未发现.*数据集/i.test(reason) || (!/fail|stale|未达标/i.test(reason) && /dataset/i.test(reason))) {
+        return {
+          gapId: 'gap-skills-eval',
+          fixable: true,
+          command: 'npx agentic-flow-kit govern fix --gap gap-skills-eval',
+          instruction: t('gate.remedySkillsDataset') || 'Initialize skills evaluation baseline datasets (.agents/skills-eval/)',
+        };
+      }
+      return {
+        gapId: 'gap-skills-regression',
+        fixable: false,
+        command: null,
+        instruction: t('gate.remedySkillsRegression') || 'Fix failing skill test cases or re-evaluate skill datasets',
+      };
+    }
+    case 'policy': {
+      return {
+        gapId: 'gap-policy-config',
+        fixable: true,
+        command: 'npx agentic-flow-kit govern fix --gap gap-policy-config',
+        instruction: t('gate.remedyPolicyConfig') || 'Initialize governance policy baseline configuration (.agents/policy.json)',
+      };
+    }
+    case 'metrics': {
+      return {
+        gapId: 'gap-metrics-data',
+        fixable: false,
+        command: null,
+        instruction: t('gate.remedyMetricsData') || 'Record delivery events via workflow commands or adjust declared DORA thresholds',
+      };
+    }
+    default:
+      return {
+        gapId: null,
+        fixable: false,
+        command: null,
+        instruction: guard.hint || guard.reason || '',
+      };
+  }
+}
+
+/**
  * 将探针批次映射为门禁裁决结构 (Gate Verdict Projection)
  */
-export function toGateVerdict(probeBatch, { strict = false, diffScoping = null, durationMs } = {}) {
+export function toGateVerdict(probeBatch, { strict = false, diffScoping = null, durationMs, t = (k) => k } = {}) {
   const guards = (probeBatch.probes || []).map((p) => {
     let status = p.status;
     // advisory 告警（旧 gate 的 ok:true + warn:true）strict 下不升级为失败。
     if (strict && status === 'warned' && !p.advisory) {
       status = 'failed';
     }
-    return {
+    const guardObj = {
       name: p.name || p.id,
       title: p.title,
       status,
@@ -912,6 +1057,21 @@ export function toGateVerdict(probeBatch, { strict = false, diffScoping = null, 
       details: p.details,
       durationMs: p.durationMs,
     };
+
+    if (status === 'failed' || status === 'warned') {
+      const rem = resolveGuardRemediation(guardObj, { t });
+      guardObj.gapId = rem.gapId;
+      guardObj.fixable = rem.fixable;
+      guardObj.remedyCommand = rem.command;
+      guardObj.remedyInstruction = rem.instruction;
+    } else {
+      guardObj.gapId = null;
+      guardObj.fixable = false;
+      guardObj.remedyCommand = null;
+      guardObj.remedyInstruction = null;
+    }
+
+    return guardObj;
   });
 
   const passedCount = guards.filter((g) => g.status === 'passed').length;
@@ -922,6 +1082,27 @@ export function toGateVerdict(probeBatch, { strict = false, diffScoping = null, 
   const blockingWarned = guards.filter((g) => g.status === 'warned' && !g.advisory).length;
   const passed = failedCount === 0 && (!strict || blockingWarned === 0);
   const verdict = passed ? 'APPROVED' : 'REJECTED';
+
+  // 聚合自愈指引
+  const problemGuards = guards.filter((g) => g.status === 'failed' || (strict && g.status === 'warned' && !g.advisory));
+  const fixableCount = problemGuards.filter((g) => g.fixable).length;
+  const manualCount = problemGuards.filter((g) => !g.fixable).length;
+  const autoFixCommand = fixableCount > 0 ? 'npx agentic-flow-kit gate --fix' : null;
+
+  const remediation = {
+    fixableCount,
+    manualCount,
+    autoFixCommand,
+    actions: problemGuards.map((g) => ({
+      guard: g.name,
+      title: g.title,
+      status: g.status,
+      gapId: g.gapId,
+      fixable: Boolean(g.fixable),
+      command: g.remedyCommand,
+      instruction: g.remedyInstruction,
+    })),
+  };
 
   return {
     verdict,
@@ -939,5 +1120,6 @@ export function toGateVerdict(probeBatch, { strict = false, diffScoping = null, 
       warned: warnedCount,
       skipped: skippedCount,
     },
+    remediation,
   };
 }

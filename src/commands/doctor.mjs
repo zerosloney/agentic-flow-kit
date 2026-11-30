@@ -705,10 +705,10 @@ export function doctorCommand({ args, t }) {
     }
   }
 
-  // 运行治理探针检测公证证明链、网关、架构、沙箱、技能回归
+  // 运行治理探针检测公证证明链、网关、架构、沙箱、技能回归、机密防泄露
   const govProbes = runGovernanceProbes({
     target,
-    probes: ['notary', 'mcp', 'arch', 'sandbox', 'skills'],
+    probes: ['notary', 'mcp', 'arch', 'sandbox', 'skills', 'secrets'],
     notary: { pubkey: args.pubkey, key: args.key, sbom: sbomPath, rebuildPayload: true },
     t,
   });
@@ -730,6 +730,9 @@ export function doctorCommand({ args, t }) {
     add(c.ok, c.name, c.detail, c.fix || '', c.warn ? { warn: true } : {});
   }
   for (const c of govProbes.byId.skills?.doctorChecks || []) {
+    add(c.ok, c.name, c.detail, c.fix || '', c.warn ? { warn: true } : {});
+  }
+  for (const c of govProbes.byId.secrets?.doctorChecks || []) {
     add(c.ok, c.name, c.detail, c.fix || '', c.warn ? { warn: true } : {});
   }
 

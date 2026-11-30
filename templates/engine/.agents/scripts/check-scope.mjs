@@ -35,7 +35,7 @@ export function extractDeclared(planAbs) {
   const lines = fs.readFileSync(planAbs, 'utf8').split(/\r?\n/);
   let inSec = false;
   for (const line of lines) {
-    if (/^##\s+(?:\d+[.、)]\s*)?(改动面|任务拆解|改动方案|验证计划|验证方式)/.test(line)) { inSec = true; continue; }
+    if (/^##\s+(?:\d+[.、)]\s*)?(改动面|任务拆解|改动方案|验证计划|验证方式|Scope|Changes|Tasks|Verification)/i.test(line)) { inSec = true; continue; }
     if (inSec && /^##\s+/.test(line)) { inSec = false; continue; }
     if (!inSec) continue;
     for (const m of line.matchAll(/([a-zA-Z0-9._\/\\-]+\.[a-zA-Z0-9]+)/g)) {

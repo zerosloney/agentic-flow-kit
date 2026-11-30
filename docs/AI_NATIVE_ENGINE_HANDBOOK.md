@@ -224,6 +224,22 @@ stateDiagram-v2
 - `PIPELINE-STOP step <runId> <阶段名>`：单步断点暂停，供调试现场；
 - `PIPELINE-STOP done <runId>`：全生命周期执行成功。
 
+#### 工作流与流水线 CLI 原生管理（`flow-kit workflow` / `flow-kit pipeline`）：
+为使开发者与智能体能够在任意时刻透视工作流与流水线全局状态，引擎提供了统一的原生 CLI 控制面：
+- `flow-kit workflow status`（或 `flow-kit pipeline status`）：实时汇总活跃需求（intents/specs/plans/incidents）、任务投影及在飞流水线状态；
+- `flow-kit workflow check [--strict]`（或 `flow-kit pipeline check`）：执行流水线编排脚本规范（`.agents/pipelines/*.md`）、有限状态机闭包及 `workflow/INDEX.md` 一致性全要素体检；
+- `flow-kit workflow build [--dry-run]`（或 `flow-kit pipeline build`）：重新聚合任务台账与投影，全量刷新 `workflow/INDEX.md` 活跃层；
+- `flow-kit workflow board [--port <n>] [--no-open]`（或 `flow-kit pipeline board`）：启动或探活本地实时 SSE 任务看板服务；
+- `flow-kit workflow archive [--window <days>] [--execute]`（或 `flow-kit pipeline archive`）：终态任务文档批量按族归档（缺省为 dry-run 演练）；
+- `flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite]`：脚手架自动化生成规范任务草稿，自动注入受限 frontmatter、日期与模块，强制纯英文连字符命名校验；
+- `flow-kit pipeline step`（或 `flow-kit pipeline next`）：单步推进有限状态机执行至下一阶段边界，或在断点后携带参数恢复；
+- `flow-kit pipeline start "<需求原文>"`：针对需求文本创建并初始化新的流水线 Run；
+- `flow-kit pipeline abort --run <id>`：安全放弃活跃中的流水线任务，将已批准文档置为放弃态；
+- `flow-kit pipeline watchdog [--strict] [--circuit-break <runId>]`：看门狗巡检全局与活跃任务健康状态，检测门禁连续死循环震荡、心跳超时、全局停机信号，支持原子紧急熔断；
+- `flow-kit workflow scope [plan-path] [--base <sha>] [--staged] [--strict] [--json]`（或 `flow-kit pipeline diff-scope`）：改动范围与语义沙箱护栏对账，自动定位活跃 Plan 或指定 Plan，提取声明的改动面白名单与 AST 符号级沙箱规则，对比实际变更集，拦截越界文件与未授权符号篡改，评估爆炸半径风险（LOW/MEDIUM/HIGH/CRITICAL）；
+- `flow-kit workflow test-impact [--files <a,b>] [--plan <path>] [--base <sha>] [--staged] [--run] [--strict] [--json]`（或 `flow-kit pipeline impact-tests` / `test-target`）：智能测试影响分析与动态选测，静态 AST/正则追溯 JS/TS/Go/Python 依赖图谱与测试拓扑，计算精准选测集与加速比；工作区干净时自动绑定活跃 Plan 预测影响集；支持一键适配测试器（`--run`）执行与安全兜底门禁（`--strict`）；
+- `flow-kit workflow handoff [--summary "<摘要>"] [--assumptions "<假设>"] [--todos "<待办>"] [--strict] [--dry-run] [--json]`（或 `flow-kit pipeline handoff` / `card` / `sheet`）：上下文收敛与任务交接卡片生成，自动提取在途 Plan 进度与 Git 变动 Touch-Set，执行安全污点与指令注入扫描（`--strict` 阻断退出），输出标准化 Markdown 交接卡片与无损会话恢复指令；支持 `list` 与 `show` 历史卡片。
+
 ---
 
 ### 2.5 防脱缰与契约保护体系
@@ -242,11 +258,25 @@ AI 在实施阶段汇报改动文件时，必须与 Plan 声明完全一致：
 ```
 - **文件级**：`flow-kit run pipeline-run.mjs next --files "src/services/order.ts"`，计划外文件拒绝写入。
 - **符号级**：语义沙箱通过 AST 解析，强制只能修改 `createOrder`，一旦触碰 `applyDiscount` 或改写导出面，AST 门禁阻断退出。
+- **命令行护栏**：在任何单步推进前或 CI 阶段，执行 `flow-kit workflow scope [--strict]`（或 `flow-kit pipeline diff-scope`）自动比对当前 git diff，违规直接阻断。
 
 #### 3. 跨模型独立复核背书（Independent Review）
 针对 L2/L3 需求，必须有独立 Reviewer 出具复核报告：
 - 背书记录在 `code-review.md` 中，标注 `<角色>@<模型族>`（例如：主开发由 Claude 完成，复核由 Gemini 独立完成）。
 - 模型认知隔离，避免同一模型产生的盲区与自圆其说。
+
+#### 4. 智能测试影响分析与动态选测（Dynamic Test Impact Routing）
+为避免大型项目中每次微小变更都要耗费数分钟运行数千个无关单测，引擎集成了多语言静态依赖图谱与选测路由器：
+- **静态拓扑追踪**：基于 AST 与正则递归遍历源文件与测试文件的 `import` / `require` / `from` 引用链，构建双向依赖拓扑。
+- **安全兜底保护**：当改动命中根级核心基建（如 `package.json`、`tsconfig.json`、CI 流程文件、全局配置）、遇到不可解析的动态依赖或无法映射的文件时，自动全量兜底运行（`FULL_FALLBACK`），杜绝漏测。
+- **命令行与流水线原生挂接**：单步推进或提交前运行 `flow-kit workflow test-impact --run` 毫秒级执行关联测试；CI 中传入 `--strict` 在发生兜底或语法破坏时拦截告警。
+
+#### 5. 上下文收敛与任务交接卡片（Task Handoff Cards & Anti-Taint）
+当会话 token 膨胀、需要上下文压缩（compaction）或跨 Agent 轮班换岗时，如何防止任务细节丢失与恶意指令注入是核心挑战：
+- **自动状态与范围萃取**：自动关联在途活跃 Plan（或 `--plan`），提取背景目标、未完成 Checklist（待办）、已完成项，并整合 Git 状态获取变动文件清单（Touch-Set）。
+- **信息安全污点扫描**：在生成交接卡片前，对摘要、假设、待办及卡片全文运行敏感词与指令注入扫描（Secret Leaks、Injection Directives）；在 `--strict` 模式下一旦检测到风险直接阻断退出（exit 1，`CONTEXT_TAINTED`）。
+- **结构化交接卡片落盘**：在 `workflow/handoffs/` 生成携带严谨 YAML frontmatter 的标准化 Markdown 卡片（包含任务背景、核心约束、已完成/待办事项、变动文件清单与**下任会话恢复启动指令**）。
+- **零上下文损耗衔接**：新 Agent 读入交接卡片即可获得精准上下文，无需重新扫描全量代码库或猜测未竟事项。
 
 ---
 
@@ -365,8 +395,16 @@ npx agentic-flow-kit run check-local-gates.mjs --fix
 | :--- | :--- | :--- |
 | `flow-kit init` | - | 向当前仓库全新注入工作流引擎与治理体系 |
 | `flow-kit doctor` | `--deep`, `--attest` | 全仓体检、宿主接线检查、出具密码学安装证明链 |
+| `flow-kit workflow` | `check`, `build`, `status`, `board`, `archive`, `new`, `step`, `next`, `start`, `abort`, `watchdog`, `scope`, `test-impact`, `handoff` | 工作流与流水线管理：编排校验、任务投影刷新、状态透视、实时看板、批量归档、任务脚手架、单步推进、任务起止、看门狗巡检与熔断、范围沙箱护栏、智能测试影响分析与选测、任务交接卡片（别名 `flow-kit pipeline`，含 `diff-scope`、`impact-tests`、`test-target`、`card`、`sheet`） |
+| `flow-kit wiki` | `check`, `build`, `search` | 知识库引擎：三方一致性体检、看板与索引生成、语义检索 |
+| `flow-kit mcp` | `policy` | MCP 策略与门禁：审计项目工具权限与模型角色映射策略 |
+| `flow-kit hook` | `list`, `check`, `status`, `test` | 宿主 Hook 适配器管理与门禁测试诊断 |
 | `flow-kit gate` | `check`, `init-ci` | 针对当前 PR/变更集执行零信任质量门；一键生成 CI 配置文件 |
 | `flow-kit rules` | `check`, `explain` | 运行分层规则包扫描；解释某条规则的触发原因与覆盖链 |
+| `flow-kit timeline` | - | 全生命周期时序复盘：提取任务事件、commits 与台账，生成 Mermaid 序列图 |
+| `flow-kit shadow-run` | - | 影子试跑沙盒：在隔离无头环境下运行流水线或任务验证，防爆防污染 |
+| `flow-kit eval` | - | 行为效能评测：运行黄金用例集与 5 维效能评分卡，防技能与模型退化 |
+| `flow-kit optimize-skill` | `--arbitrate` | 技能自优化：挖掘会话优化点，进行 A/B 双臂评测并给出正文调优建议 |
 | `flow-kit run <script>` | - | 在引擎受管运行时内执行 `.agents/scripts/` 中的内置工具 |
 | `flow-kit pipeline-run` | `start`, `next`, `status`, `watch` | 驱动全自动有限状态机工作流 |
 | `flow-kit run arena-run.mjs` | `init`, `status`, `eval`, `report`, `adopt`, `cleanup` | 方案打擂竞技场：物理 worktree 隔离沙盒与 5 维 Rubric 评测对质矩阵 |

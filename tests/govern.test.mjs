@@ -1,0 +1,255 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { makeTmp } from './helpers/tmp.mjs';
+import { makeT } from '../src/i18n.mjs';
+import {
+  evaluateGovernancePosture,
+  formatProgressBar,
+  renderMarkdownReport,
+  renderHtmlReport,
+  MATURITY_TIERS,
+} from '../src/governance/posture.mjs';
+import { runGovernanceProbes } from '../src/governance/probes.mjs';
+import { fixGovernanceGaps, GAP_FIXERS } from '../src/governance/fixer.mjs';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+const t = makeT('zh-CN');
+
+function run(args, cwd = KIT) {
+  return spawnSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+}
+
+test('formatProgressBar: renders accurate progress bars across boundaries', () => {
+  assert.equal(formatProgressBar(0, 10), '[░░░░░░░░░░]   0%');
+  assert.equal(formatProgressBar(50, 10), '[█████░░░░░]  50%');
+  assert.equal(formatProgressBar(100, 10), '[██████████] 100%');
+  assert.equal(formatProgressBar(-10, 10), '[░░░░░░░░░░]   0%');
+  assert.equal(formatProgressBar(150, 10), '[██████████] 100%');
+});
+
+test('evaluateGovernancePosture: clean baseline project yields valid posture and L2 tier', () => {
+  const tmp = makeTmp('gov-posture-clean-');
+  const posture = evaluateGovernancePosture(tmp, { t });
+
+  assert.equal(posture.target, tmp);
+  assert.ok(typeof posture.compositeScore === 'number');
+  assert.ok(posture.compositeScore >= 60 && posture.compositeScore <= 80);
+  assert.equal(posture.tier.id, 'L2');
+  assert.equal(posture.tier.name, 'Standard');
+  assert.equal(posture.dimensions.length, 4);
+  assert.ok(posture.gaps.length > 0); // 干净空项目提示缺少架构配置与沙箱配置
+});
+
+test('evaluateGovernancePosture: leaked credential drops tier to L1 (Ad-Hoc)', () => {
+  const tmp = makeTmp('gov-posture-dirty-');
+  // 注入泄露的 AWS 凭证
+  fs.writeFileSync(path.join(tmp, 'credentials.mjs'), 'export const key = "AKIAIOSFODNN7EXAMPLE";\n', 'utf8'); // secrets-lite:allow
+
+  const posture = evaluateGovernancePosture(tmp, { t });
+  assert.equal(posture.tier.id, 'L1');
+  assert.equal(posture.tier.name, 'Ad-Hoc');
+
+  const secGap = posture.gaps.find((g) => g.probe === 'secrets');
+  assert.ok(secGap, '必须检出机密泄露 Gap');
+  assert.equal(secGap.severity, 'critical');
+});
+
+test('renderMarkdownReport & renderHtmlReport: render valid compliance reports', () => {
+  const tmp = makeTmp('gov-report-');
+  const probeBatch = runGovernanceProbes({ target: tmp, t });
+  const posture = evaluateGovernancePosture(tmp, { probesResult: probeBatch, t });
+
+  const md = renderMarkdownReport({ posture, probeBatch, t });
+  assert.match(md, /# 治理合规态势与成熟度审计报告/);
+  assert.match(md, /## 一、 四维成熟度大盘/);
+  assert.match(md, /## 二、 8 核心治理探针状态清单/);
+  assert.match(md, /## 三、 差距分析与改进指引/);
+  assert.match(md, /`secrets`/);
+  assert.match(md, /`arch`/);
+
+  const html = renderHtmlReport({ posture, probeBatch, t });
+  assert.match(html, /<!DOCTYPE html>/);
+  assert.match(html, /<title>Governance Audit Report/);
+});
+
+test('CLI: flow-kit govern status outputs probe table and respects --json', () => {
+  const tmp = makeTmp('cli-gov-status-');
+  const r1 = run(['govern', 'status', '--target', tmp]);
+  assert.equal(r1.status, 0);
+  assert.match(r1.stdout, /flow-kit govern status/);
+  assert.match(r1.stdout, /探针总数: 8/);
+
+  const rJson = run(['govern', 'status', '--target', tmp, '--json']);
+  assert.equal(rJson.status, 0);
+  const parsed = JSON.parse(rJson.stdout);
+  assert.equal(parsed.summary.total, 8);
+  assert.ok(Array.isArray(parsed.probes));
+  assert.equal(parsed.probes.length, 8);
+});
+
+test('CLI: flow-kit govern posture outputs maturity dashboard and respects --json', () => {
+  const tmp = makeTmp('cli-gov-posture-');
+  const r1 = run(['govern', 'posture', '--target', tmp]);
+  assert.equal(r1.status, 0);
+  assert.match(r1.stdout, /flow-kit govern posture/);
+  assert.match(r1.stdout, /成熟度等级/);
+  assert.match(r1.stdout, /四维治理评估雷达/);
+
+  const rJson = run(['govern', 'posture', '--target', tmp, '--json']);
+  assert.equal(rJson.status, 0);
+  const parsed = JSON.parse(rJson.stdout);
+  assert.ok(parsed.tier);
+  assert.equal(parsed.tier.id, 'L2');
+  assert.ok(typeof parsed.compositeScore === 'number');
+  assert.equal(parsed.dimensions.length, 4);
+});
+
+test('CLI: flow-kit govern report exports markdown, html and writes to --out', () => {
+  const tmp = makeTmp('cli-gov-report-');
+
+  // 1. 标准输出 Markdown
+  const rMd = run(['govern', 'report', '--target', tmp]);
+  assert.equal(rMd.status, 0);
+  assert.match(rMd.stdout, /# 治理合规态势与成熟度审计报告/);
+
+  // 2. 标准输出 HTML
+  const rHtml = run(['govern', 'report', '--target', tmp, '--format', 'html']);
+  assert.equal(rHtml.status, 0);
+  assert.match(rHtml.stdout, /<!DOCTYPE html>/);
+
+  // 3. 落盘写入文件
+  const outPath = path.join(tmp, 'report.md');
+  const rOut = run(['govern', 'report', '--target', tmp, '--out', outPath]);
+  assert.equal(rOut.status, 0);
+  assert.ok(fs.existsSync(outPath));
+  const fileContent = fs.readFileSync(outPath, 'utf8');
+  assert.match(fileContent, /# 治理合规态势与成熟度审计报告/);
+});
+
+test('CLI: flow-kit govern flags --strict and failures exit 1', () => {
+  const tmp = makeTmp('cli-gov-strict-');
+
+  // 空基线项目评级为 L2，在 --strict 下应拦截（要求 L3+）
+  const rStrict = run(['govern', 'posture', '--target', tmp, '--strict']);
+  assert.equal(rStrict.status, 1);
+
+  // 注入泄露密钥时 status 和 posture 均应退出 1
+  fs.writeFileSync(path.join(tmp, 'leak.mjs'), 'const k = "AKIAIOSFODNN7EXAMPLE";\n', 'utf8'); // secrets-lite:allow
+  const rFailStatus = run(['govern', 'status', '--target', tmp]);
+  assert.equal(rFailStatus.status, 1);
+
+  const rFailPosture = run(['govern', 'posture', '--target', tmp]);
+  assert.equal(rFailPosture.status, 1);
+});
+
+test('CLI: flow-kit govern respects --lang en localization', () => {
+  const tmp = makeTmp('cli-gov-en-');
+  const rStatus = run(['govern', 'status', '--target', tmp, '--lang', 'en']);
+  assert.equal(rStatus.status, 0);
+  assert.match(rStatus.stdout, /Total Probes: 8/);
+  assert.match(rStatus.stdout, /Passed:/);
+
+  const rPosture = run(['govern', 'posture', '--target', tmp, '--lang', 'en']);
+  assert.equal(rPosture.status, 0);
+  assert.match(rPosture.stdout, /Maturity Tier/);
+  assert.match(rPosture.stdout, /Governance Score/);
+  assert.match(rPosture.stdout, /Four-Dimension Governance Radar/);
+});
+
+test('fixGovernanceGaps: dryRun collects actions but touches zero files on disk', async () => {
+  const tmp = makeTmp('gov-fix-dry-');
+  const res = await fixGovernanceGaps(tmp, { dryRun: true, t });
+
+  assert.equal(res.dryRun, true);
+  assert.ok(res.applied.length > 0, '应该规划有待应用的修复项');
+  assert.ok(res.transition.scoreDelta >= 0);
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')), false);
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'notary', 'private.pem')), false);
+});
+
+test('fixGovernanceGaps: auto-fixes gaps and elevates composite score and tier', async () => {
+  const tmp = makeTmp('gov-fix-apply-');
+  const res = await fixGovernanceGaps(tmp, { t });
+
+  assert.equal(res.dryRun, false);
+  assert.ok(res.applied.length >= 5, '至少应自愈 5 个核心缺口配置');
+  assert.ok(res.transition.after.score > res.transition.before.score);
+  assert.ok(res.transition.scoreDelta > 0);
+
+  // 验证各配置文件实际生成
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')));
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'notary', 'private.pem')));
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'notary', 'public.pem')));
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'mcp-gateway.json')));
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'sandbox.json')));
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'evals', 'skills', 'baseline.json')));
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'policy.json')));
+
+  // 二次自愈：已无任何待自愈缺口
+  const res2 = await fixGovernanceGaps(tmp, { t });
+  assert.equal(res2.applied.length, 0);
+  assert.equal(res2.remainingGaps.filter((g) => g.fixable).length, 0);
+
+  // 单个 Fixer 级防护：已有文件未提供 force 时返回 reason: 'exists'
+  const skipRes = await GAP_FIXERS['gap-arch-config'].fix(tmp, { force: false, t });
+  assert.equal(skipRes.applied, false);
+  assert.equal(skipRes.reason, 'exists');
+});
+
+test('fixGovernanceGaps: targets specific gap via gapId', async () => {
+  const tmp = makeTmp('gov-fix-singlegap-');
+  const res = await fixGovernanceGaps(tmp, { gapId: 'gap-arch-config', t });
+
+  assert.equal(res.applied.length, 1);
+  assert.equal(res.applied[0].gapId, 'gap-arch-config');
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')));
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'sandbox.json')), false);
+});
+
+test('CLI: flow-kit govern fix runs in terminal and respects --json and --dry-run', () => {
+  const tmp = makeTmp('cli-gov-fix-');
+
+  // 1. --dry-run
+  const rDry = run(['govern', 'fix', '--target', tmp, '--dry-run']);
+  assert.equal(rDry.status, 0);
+  assert.match(rDry.stdout, /flow-kit govern fix/);
+  assert.match(rDry.stdout, /DRY-RUN/);
+  assert.match(rDry.stdout, /\[WOULD_CREATE\]/);
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')), false);
+
+  // 2. --json 结构化自愈执行
+  const rJson = run(['govern', 'fix', '--target', tmp, '--json']);
+  assert.equal(rJson.status, 0);
+  const parsed = JSON.parse(rJson.stdout);
+  assert.equal(parsed.command, 'govern fix');
+  assert.equal(parsed.dryRun, false);
+  assert.ok(Array.isArray(parsed.applied));
+  assert.ok(parsed.applied.length >= 5);
+  assert.ok(parsed.transition.scoreDelta > 0);
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')));
+
+  // 3. 再次执行（无变更，提示无需要应用的自愈项）
+  const rRerun = run(['govern', 'fix', '--target', tmp]);
+  assert.equal(rRerun.status, 0);
+  assert.match(rRerun.stdout, /无需要应用的自动修复项/);
+});
+
+test('CLI: flow-kit govern fix respects --gap and --lang en', () => {
+  const tmp = makeTmp('cli-gov-fix-en-');
+  const rEn = run(['govern', 'fix', '--target', tmp, '--gap', 'gap-sandbox-config', '--lang', 'en']);
+  assert.equal(rEn.status, 0);
+  assert.match(rEn.stdout, /Applied Fixes/);
+  assert.match(rEn.stdout, /Governance Posture Transition/);
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'sandbox.json')));
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')), false);
+});

@@ -568,3 +568,81 @@ test('CLI flow-kit gate, ci and badge commands e2e integration', () => {
   assert.equal(r6.status, 1);
   assert.match(r6.stdout, /REJECTED/);
 });
+
+test('runGateChecks returns structured remediation metadata on guard failures', () => {
+  const dir = makeTmp('flow-kit-gate-remedy-meta-');
+  fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
+
+  // 写入待核验的 attestation.sig 但无 public.pem，触发 notary 守卫失败
+  fs.writeFileSync(path.join(dir, '.agents', 'attestation.sig'), JSON.stringify({ version: 1 }), 'utf8');
+
+  const res = runGateChecks({ target: dir, strict: false, t });
+  assert.equal(res.passed, false);
+  assert.equal(res.verdict, 'REJECTED');
+  assert.ok(res.remediation);
+  assert.ok(res.remediation.fixableCount >= 1);
+  assert.equal(res.remediation.autoFixCommand, 'npx agentic-flow-kit gate --fix');
+
+  const notaryAct = res.remediation.actions.find((a) => a.guard === 'notary');
+  assert.ok(notaryAct);
+  assert.equal(notaryAct.gapId, 'gap-notary-sign');
+  assert.equal(notaryAct.fixable, true);
+  assert.match(notaryAct.command, /govern fix --gap gap-notary-sign/);
+});
+
+test('renderGateText and renderGateMarkdown output actionable remediation blocks when blocked', () => {
+  const dir = makeTmp('flow-kit-gate-remedy-render-');
+  fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'attestation.sig'), JSON.stringify({ version: 1 }), 'utf8');
+
+  const res = runGateChecks({ target: dir, strict: false, t });
+  assert.equal(res.passed, false);
+
+  const text = renderGateText(res, t);
+  assert.match(text, /REJECTED/);
+  assert.match(text, /🛠️\s+门禁自愈与修复指引/);
+  assert.match(text, /npx agentic-flow-kit gate --fix/);
+  assert.match(text, /gap-notary-sign/);
+
+  const md = renderGateMarkdown(res, t);
+  assert.match(md, /🔴 \*\*REJECTED\*\*/);
+  assert.match(md, /### 🛠️ 门禁自愈与修复指引/);
+  assert.match(md, /npx agentic-flow-kit gate --fix/);
+  assert.match(md, /gap-notary-sign/);
+  assert.match(md, /⚡ 自动修复/);
+});
+
+test('CLI flow-kit gate --fix auto-repairs fixable gaps and re-evaluates gate', () => {
+  const dir = makeTmp('flow-kit-gate-cli-fix-');
+  fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'attestation.sig'), JSON.stringify({ version: 1 }), 'utf8');
+
+  // 1. 无 --fix: 门禁拦截退出码 1
+  const r1 = run(['gate', '--target', dir], dir);
+  assert.equal(r1.status, 1);
+  assert.match(r1.stdout, /REJECTED/);
+  assert.match(r1.stdout, /gate --fix/);
+
+  // 2. 带 --fix: 执行自愈生成公私钥
+  const r2 = run(['gate', '--target', dir, '--fix'], dir);
+  assert.match(r2.stdout, /Auto-Fix|已执行治理差距自动自愈/);
+  assert.equal(fs.existsSync(path.join(dir, '.agents', 'notary', 'public.pem')), true);
+});
+
+test('CLI flow-kit gate --fix turns REJECTED into APPROVED for fixable configuration gap', () => {
+  const dir = makeTmp('flow-kit-gate-cli-fix-approve-');
+  fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
+  // 写入损坏的 mcp-gateway.json
+  fs.writeFileSync(path.join(dir, '.agents', 'config', 'mcp-gateway.json'), 'INVALID_JSON_CONTENT{{{', 'utf8');
+
+  // 1. 未修复前检查失败
+  const r1 = run(['gate', '--target', dir], dir);
+  assert.equal(r1.status, 1);
+  assert.match(r1.stdout, /REJECTED/);
+
+  // 2. 带 --fix --force 自动修复配置并重新放行
+  const r2 = run(['gate', '--target', dir, '--fix', '--force'], dir);
+  assert.equal(r2.status, 0);
+  assert.match(r2.stdout, /APPROVED/);
+  assert.match(r2.stdout, /Auto-Fix|已执行治理差距自动自愈/);
+});

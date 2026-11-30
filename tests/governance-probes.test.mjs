@@ -8,6 +8,7 @@ import {
   runGovernanceProbes,
   toGateVerdict,
   notaryTouches,
+  secretsTouches,
 } from '../src/governance/probes.mjs';
 import { initArchConfig } from '../src/install/arch-guard.mjs';
 import { initSandboxConfig } from '../src/install/sandbox.mjs';
@@ -25,11 +26,11 @@ test('runGovernanceProbes: empty project returns skipped/passed baseline', () =>
   assert.equal(res.target, tmp);
   assert.ok(typeof res.durationMs === 'number');
   assert.ok(res.summary);
-  assert.equal(res.summary.total, 7);
+  assert.equal(res.summary.total, 8);
   assert.equal(res.summary.failed, 0);
 
   // Probes in baseline:
-  // arch, skills, mcp, sandbox, notary, policy are skipped; metrics is passed
+  // arch, skills, mcp, sandbox, notary, policy are skipped; metrics and secrets are passed
   assert.equal(res.byId.arch.status, 'skipped');
   assert.equal(res.byId.skills.status, 'skipped');
   assert.equal(res.byId.mcp.status, 'skipped');
@@ -37,16 +38,17 @@ test('runGovernanceProbes: empty project returns skipped/passed baseline', () =>
   assert.equal(res.byId.notary.status, 'skipped');
   assert.equal(res.byId.policy.status, 'skipped');
   assert.equal(res.byId.metrics.status, 'passed');
+  assert.equal(res.byId.secrets.status, 'passed');
 
   assert.equal(res.summary.skipped, 6);
-  assert.equal(res.summary.passed, 1);
+  assert.equal(res.summary.passed, 2);
   assert.equal(res.summary.warned, 0);
 
   // toGateVerdict on baseline
   const verdict = toGateVerdict(res, { strict: false });
   assert.equal(verdict.passed, true);
   assert.equal(verdict.verdict, 'APPROVED');
-  assert.equal(verdict.guards.length, 7);
+  assert.equal(verdict.guards.length, 8);
 });
 
 test('runGovernanceProbes: filters by selected probes subset', () => {
@@ -409,4 +411,33 @@ test('notaryTouches: matches exact notary artifacts', () => {
   assert.equal(notaryTouches(['.agents/keys/notary.pub.pem']), true);
   assert.equal(notaryTouches(['.agents/notary/public.pem']), true);
   assert.equal(notaryTouches(['src/domain/user.mjs', 'package.json']), false);
+});
+
+test('runGovernanceProbes: secrets probe detects leaked credentials and blocks gate', () => {
+  const tmp = makeTmp('gov-secrets-fail-');
+  fs.writeFileSync(path.join(tmp, 'app.mjs'), 'const key = "AKIAIOSFODNN7EXAMPLE";\n', 'utf8'); // secrets-lite:allow
+  const res = runGovernanceProbes({ target: tmp, probes: ['secrets'], t });
+  assert.equal(res.byId.secrets.status, 'failed');
+  assert.equal(res.byId.secrets.details.violations, 1);
+  assert.equal(res.byId.secrets.doctorChecks[0].ok, false);
+  assert.equal(toGateVerdict(res).verdict, 'REJECTED');
+});
+
+test('runGovernanceProbes: secrets probe diff scoping skips binary-only changes', () => {
+  const tmp = makeTmp('gov-secrets-diff-');
+  const res = runGovernanceProbes({
+    target: tmp,
+    probes: ['secrets'],
+    changedFiles: ['public/logo.png'],
+    t,
+  });
+  assert.equal(res.byId.secrets.status, 'passed');
+  assert.match(res.byId.secrets.reason, /(0 secret-bearing text files|未涉及可能泄漏机密的文本文件)/i);
+});
+
+test('secretsTouches: filters binary and skips paths', () => {
+  assert.equal(secretsTouches(['src/index.mjs']), true);
+  assert.equal(secretsTouches(['public/avatar.png', 'dist/bundle.js']), false);
+  assert.equal(secretsTouches(['.git/config']), false);
+  assert.equal(secretsTouches([]), false);
 });

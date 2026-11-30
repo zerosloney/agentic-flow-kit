@@ -54,7 +54,7 @@ Incident from `fixed` to `closed` run once more. When spec is marked `done`, ste
 Completion criteria: target document status is `done` or `closed`, body remains unchanged after this proxy record.
 
 ### 4. Index
-Run `flow-kit run gen-workflow-index.mjs`.
+Run `flow-kit workflow build` (or the underlying `flow-kit run gen-workflow-index.mjs`).
 
 Completion criteria: `workflow/INDEX.md` regenerated from disk.
 
