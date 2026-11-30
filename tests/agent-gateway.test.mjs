@@ -199,3 +199,22 @@ test('agent-gateway: auditWorkspaceAgentGateway reports status and health', () =
   assert.equal(audit.valid, true);
   assert.equal(audit.violations.length, 0);
 });
+
+test('agent-gateway: corrupt contracts fail closed', () => {
+  const tmp = makeTmp();
+  fs.mkdirSync(path.dirname(path.join(tmp, AGENT_CONTRACTS_REL)), { recursive: true });
+  fs.writeFileSync(path.join(tmp, AGENT_CONTRACTS_REL), '{bad', 'utf8');
+
+  const boundary = enforceAgentBoundary(tmp, { role: 'coder', action: 'write', filePath: 'src/main.mjs' });
+  assert.equal(boundary.allowed, false);
+  assert.equal(boundary.code, 'INVALID_CONTRACTS');
+
+  const handoff = verifyAgentHandoff(tmp, { fromRole: 'coder', toRole: 'reviewer' });
+  assert.equal(handoff.valid, false);
+  assert.equal(handoff.code, 'INVALID_CONTRACTS');
+
+  const audit = auditWorkspaceAgentGateway(tmp);
+  assert.equal(audit.configured, true);
+  assert.equal(audit.valid, false);
+  assert.ok(audit.issues.some((issue) => issue.includes('not valid JSON')));
+});

@@ -17,6 +17,7 @@ import {
   evaluateSandboxEgressPolicy,
   readRuntimeDefenseConfig,
   RUNTIME_CONFIG_REL,
+  CIRCUIT_STATE_REL,
 } from '../src/governance/runtime-defense.mjs';
 
 test('scanContentForTaint: detects instruction override and prompt injection patterns', () => {
@@ -236,4 +237,13 @@ test('evaluateSandboxEgressPolicy: correctly verifies sandbox egress settings', 
   );
   const rBad = evaluateSandboxEgressPolicy(dir);
   assert.equal(rBad.ok, false);
+});
+
+test('evaluateExecutionAllowed: unreadable circuit state fails closed', () => {
+  const dir = makeTmp('flow-kit-circuit-bad-');
+  fs.mkdirSync(path.dirname(path.join(dir, CIRCUIT_STATE_REL)), { recursive: true });
+  fs.writeFileSync(path.join(dir, CIRCUIT_STATE_REL), '{not json', 'utf8');
+  const res = evaluateExecutionAllowed(dir, { tool: 'write_file', content: 'hello' });
+  assert.equal(res.allowed, false);
+  assert.equal(res.decision, 'CIRCUIT_OPEN');
 });

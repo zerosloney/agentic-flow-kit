@@ -249,13 +249,12 @@ export function verifySkillSupplyChain(target, skillName, { trustStore = null } 
               publicKeyPem: pubPem,
             });
             signatureValid = verifyRes.ok;
+            if (verifyRes.ok) {
+              signerFingerprint = verifyRes.fingerprint;
+              trusted = store.allowedSigners.some((s) => s.fingerprint === signerFingerprint);
+            }
           }
         } catch {}
-      }
-
-      // 验证是否在企业受信签名人列表内
-      if (signerFingerprint) {
-        trusted = store.allowedSigners.some((s) => s.fingerprint === signerFingerprint);
       }
     }
   }
@@ -268,9 +267,11 @@ export function verifySkillSupplyChain(target, skillName, { trustStore = null } 
     safe = false;
     blockReason = `Critical prompt injection or covert exfiltration pattern detected (${poisonAudit.findings.length} findings)`;
   } else if (store.enforceSignedSkills) {
-    if (!signed) {
+    if (!signed || !signatureValid) {
       safe = false;
-      blockReason = 'Skill is unsigned while enforceSignedSkills is enabled';
+      blockReason = signed
+        ? 'Skill signature failed cryptographic verification'
+        : 'Skill is unsigned while enforceSignedSkills is enabled';
     } else if (!trusted) {
       safe = false;
       blockReason = `Signer fingerprint (${signerFingerprint}) is not in trust-store.json`;

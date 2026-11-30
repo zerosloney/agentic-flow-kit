@@ -122,10 +122,19 @@ export function readAgentContracts(target) {
   if (!fs.existsSync(absPath)) return null;
   try {
     const raw = fs.readFileSync(absPath, 'utf8');
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { invalid: true };
+    return parsed;
   } catch {
-    return null;
+    return { invalid: true };
   }
+}
+
+function resolveContracts(target, contracts) {
+  if (contracts) return contracts;
+  const loaded = readAgentContracts(target);
+  if (loaded?.invalid) return loaded;
+  return loaded || DEFAULT_AGENT_CONTRACTS;
 }
 
 /**
@@ -145,7 +154,8 @@ export function writeAgentContracts(target, contracts) {
  */
 export function initDefaultAgentContracts(target, { force = false } = {}) {
   const existing = readAgentContracts(target);
-  if (existing && !force) {
+  if (existing?.invalid && !force) return { applied: false, reason: 'invalid' };
+  if (existing && !existing.invalid && !force) {
     return { applied: false, reason: 'exists' };
   }
   writeAgentContracts(target, DEFAULT_AGENT_CONTRACTS);
@@ -238,8 +248,19 @@ export function queryGatewayAudit(target, { limit = 50, violationsOnly = false }
  * 判定 Agent 角色文件操作沙箱边界（Path Boundary Enforcer）
  */
 export function enforceAgentBoundary(target, { role, action = 'write', filePath, contracts = null }) {
-  const cfg = contracts || readAgentContracts(target) || DEFAULT_AGENT_CONTRACTS;
+  const cfg = resolveContracts(target, contracts);
   const normPath = String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (cfg?.invalid) {
+    const res = {
+      allowed: false,
+      code: 'INVALID_CONTRACTS',
+      role,
+      filePath: normPath,
+      reason: 'agent-contracts.json is not valid JSON',
+    };
+    recordGatewayEvent(target, { ...res, action, violation: true });
+    return res;
+  }
 
   if (!normPath) {
     return {
@@ -329,7 +350,14 @@ export function enforceAgentBoundary(target, { role, action = 'write', filePath,
  * 核验跨角色交接契约（Handoff Contract Verifier）
  */
 export function verifyAgentHandoff(target, handoffData, contracts = null) {
-  const cfg = contracts || readAgentContracts(target) || DEFAULT_AGENT_CONTRACTS;
+  const cfg = resolveContracts(target, contracts);
+  if (cfg?.invalid) {
+    return {
+      valid: false,
+      code: 'INVALID_CONTRACTS',
+      reason: 'agent-contracts.json is not valid JSON',
+    };
+  }
   const fromRole = String(handoffData?.fromRole || '').toLowerCase().trim();
   const toRole = String(handoffData?.toRole || '').toLowerCase().trim();
 
@@ -417,7 +445,18 @@ export function detectAgentOscillation(target, {
   maxOscillations = null,
   contracts = null,
 } = {}) {
-  const cfg = contracts || readAgentContracts(target) || DEFAULT_AGENT_CONTRACTS;
+  const cfg = resolveContracts(target, contracts);
+  if (cfg?.invalid) {
+    return {
+      oscillationDetected: false,
+      count: 0,
+      deadlock: false,
+      invalid: true,
+      limit: maxOscillations ?? 3,
+      roles: [roleA, roleB],
+      reason: 'agent-contracts.json is not valid JSON',
+    };
+  }
   const limit = maxOscillations ?? cfg.defaultMaxOscillations ?? 3;
 
   let pingPongCount = 0;
@@ -459,6 +498,17 @@ export function detectAgentOscillation(target, {
  */
 export function auditWorkspaceAgentGateway(target) {
   const contracts = readAgentContracts(target);
+  if (contracts?.invalid) {
+    return {
+      configured: true,
+      valid: false,
+      violations: [],
+      deadlockFound: false,
+      issues: ['agent-contracts.json is not valid JSON'],
+      warnings: [],
+      contracts: null,
+    };
+  }
   if (!contracts) {
     return {
       configured: false,

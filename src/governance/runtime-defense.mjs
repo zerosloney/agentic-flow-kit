@@ -297,11 +297,12 @@ export function readCircuitState(target) {
     return stateObj;
   } catch {
     return {
-      state: 'CLOSED',
+      state: 'OPEN',
       failures: [],
       halfOpenSuccesses: 0,
       lastTransition: new Date(now).toISOString(),
-      reason: null,
+      reason: 'Circuit state file is unreadable',
+      invalid: true,
     };
   }
 }
