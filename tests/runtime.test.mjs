@@ -147,7 +147,7 @@ test('leading value flags are skipped without swallowing the command word', () =
   assert.doesNotMatch(r.stderr, /unknown command/);
 });
 
-test('leading --v / --help stay entry-level short-circuits', () => {
+test('leading --v / --help / --h stay entry-level short-circuits', () => {
   const version = cli(KIT, ['--v', 'hook', 'list']);
   assert.equal(version.status, 0, version.stderr);
   assert.match(version.stdout, /^\d+\.\d+\.\d+/);
@@ -155,4 +155,10 @@ test('leading --v / --help stay entry-level short-circuits', () => {
   const help = cli(KIT, ['--help', 'hook', 'list']);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /flow-kit install/);
+
+  // 09fd7be 回归：--h 是 flag('h') 认可的 help 别名，扫描器若只把它当可跳过布尔旗标，
+  // 会转发给 runtime 解析器 → unknown option（该提交上 exit 2；回归前与 --help 同为 exit 0）。
+  const hAlias = cli(KIT, ['--h', 'hook', 'list']);
+  assert.equal(hAlias.status, 0, hAlias.stderr);
+  assert.match(hAlias.stdout, /flow-kit install/);
 });

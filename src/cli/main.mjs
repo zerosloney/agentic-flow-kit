@@ -56,7 +56,7 @@ function normalizeLang(input) {
 // 前置旗标（如 `--lang en hook list`）时 argv[0] 是旗标，run/hook 的早期分派失明，
 // 落到 switch default 误报 unknown command。用 args.mjs 的旗标表扫过前置旗标找命令词；
 // 命中 run/hook 时摘除命令词、其余原样交给 runtime 解析器（其自带 --lang/--root/--target
-// 入口选项语义，前置旗标因此不丢语义）。--help/--version 前置是入口级请求，不劫持；
+// 入口选项语义，前置旗标因此不丢语义）。--help/--h/--version 前置是入口级请求，不劫持；
 // 未知旗标/首个位置参数不是 run/hook 时返回 null 走常规 parseArgs 路径（保持原行为）。
 function findRuntimeDispatch(argv) {
   let i = 0;
@@ -64,7 +64,7 @@ function findRuntimeDispatch(argv) {
     const arg = argv[i];
     if (arg === 'run' || arg === 'hook') return { kind: arg, index: i };
     if (!arg.startsWith('--')) return null; // 单旗杠 token 是位置参数；非 run/hook 即常规路径
-    if (arg === '--help' || arg === '--v' || arg === '--version') return null;
+    if (arg === '--help' || arg === '--h' || arg === '--v' || arg === '--version') return null;
     const eq = arg.indexOf('=');
     const key = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
     if (eq >= 0) {
