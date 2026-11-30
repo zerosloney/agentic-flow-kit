@@ -12,7 +12,8 @@ import {
   DEFAULT_RUNTIME_DEFENSE_CONFIG,
   resetCircuit,
 } from './runtime-defense.mjs';
-import { ASBOM_REL, buildAsbom, writeAsbom } from './sbom.mjs';
+import { ASBOM_REL, buildAsbom, writeAsbom, verifyAsbomIntegrity } from './sbom.mjs';
+import { AGENT_CONTRACTS_REL, initDefaultAgentContracts } from './agent-gateway.mjs';
 
 /**
  * 治理差距自愈处理器注册表 (Fixer Registry)
@@ -307,6 +308,28 @@ export const GAP_FIXERS = {
         action: 'reset',
         file: CIRCUIT_STATE_REL,
         description: 'Reset tripped circuit breaker to CLOSED',
+      };
+    },
+  },
+
+  'gap-agent-contracts': {
+    targetRel: AGENT_CONTRACTS_REL,
+    description: 'Multi-agent drift & boundary gateway contracts configuration',
+    tier: 'L3',
+    fix(target, { dryRun, force }) {
+      const file = path.join(target, AGENT_CONTRACTS_REL);
+      const exists = fs.existsSync(file);
+      if (exists && !force) {
+        return { applied: false, reason: 'exists', file: AGENT_CONTRACTS_REL };
+      }
+      if (!dryRun) {
+        initDefaultAgentContracts(target, { force });
+      }
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: AGENT_CONTRACTS_REL,
+        description: 'Initialized multi-agent boundary contracts configuration',
       };
     },
   },

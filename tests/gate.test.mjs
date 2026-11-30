@@ -824,3 +824,72 @@ test('runGateChecks blocks on A-SBOM drift or missing manifest and self-heals vi
   assert.equal(asbom.schema, 'flow-kit-asbom/v1');
   assert.ok(asbom.components.some((c) => c.name === 'my-helper'));
 });
+
+test('runGateChecks blocks on multi-agent boundary violations in audit log', () => {
+  const dir = makeTmp('flow-kit-gate-gateway-violation-');
+  fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
+  fs.mkdirSync(path.join(dir, '.agents', 'runtime'), { recursive: true });
+
+  fs.writeFileSync(
+    path.join(dir, '.agents', 'config', 'agent-contracts.json'),
+    JSON.stringify({
+      version: 1,
+      roles: {
+        coder: { allowedDownstream: ['tester'], writablePaths: ['src/**'], forbiddenPaths: ['.agents/**'] },
+      },
+    }),
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    path.join(dir, '.agents', 'runtime', 'agent-gateway-audit.jsonl'),
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      role: 'coder',
+      filePath: '.agents/config/agent-contracts.json',
+      action: 'write',
+      allowed: false,
+      code: 'ROLE_FORBIDDEN_PATH',
+      violation: true,
+      reason: 'Prohibited write',
+    }) + '\n',
+    'utf8'
+  );
+
+  const res = runGateChecks({ target: dir, strict: false, t });
+  assert.equal(res.passed, false);
+  assert.equal(res.verdict, 'REJECTED');
+  const gwGuard = res.guards.find((g) => g.name === 'gateway');
+  assert.ok(gwGuard);
+  assert.equal(gwGuard.status, 'failed');
+  assert.equal(gwGuard.gapId, 'gap-agent-boundary-breach');
+  assert.equal(gwGuard.fixable, false);
+});
+
+test('runGateChecks blocks on missing agent-contracts when pipelines exist and auto-heals via gate --fix', () => {
+  const dir = makeTmp('flow-kit-gate-gateway-fix-');
+  fs.mkdirSync(path.join(dir, '.agents', 'pipelines'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'pipelines', 'task-1.json'), '{}', 'utf8');
+
+  // 1. 存在智能体工作流流水线但缺 agent-contracts.json
+  const res = runGateChecks({ target: dir, strict: false, t });
+  assert.equal(res.passed, false);
+  assert.equal(res.verdict, 'REJECTED');
+  const gwGuard = res.guards.find((g) => g.name === 'gateway');
+  assert.ok(gwGuard);
+  assert.equal(gwGuard.status, 'failed');
+  assert.equal(gwGuard.gapId, 'gap-agent-contracts');
+  assert.equal(gwGuard.fixable, true);
+
+  // 2. 通过 gate --fix 自动初始化契约配置
+  const rFix = run(['gate', '--target', dir, '--fix'], dir);
+  assert.equal(rFix.status, 0, rFix.stderr);
+  assert.match(rFix.stdout, /APPROVED/);
+
+  const contractFile = path.join(dir, '.agents', 'config', 'agent-contracts.json');
+  assert.ok(fs.existsSync(contractFile), '智能体契约配置必须已自动生成');
+  const contracts = JSON.parse(fs.readFileSync(contractFile, 'utf8'));
+  assert.ok(contracts.roles?.coder);
+  assert.ok(contracts.roles?.reviewer);
+});
+

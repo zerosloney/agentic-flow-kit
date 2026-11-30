@@ -23,6 +23,7 @@ import {
   resetCircuit,
 } from '../src/governance/runtime-defense.mjs';
 import { buildAsbom, writeAsbom } from '../src/governance/sbom.mjs';
+import { initDefaultAgentContracts, enforceAgentBoundary } from '../src/governance/agent-gateway.mjs';
 
 const t = makeT('zh-CN');
 
@@ -33,11 +34,11 @@ test('runGovernanceProbes: empty project returns skipped/passed baseline', () =>
   assert.equal(res.target, tmp);
   assert.ok(typeof res.durationMs === 'number');
   assert.ok(res.summary);
-  assert.equal(res.summary.total, 10);
+  assert.equal(res.summary.total, 11);
   assert.equal(res.summary.failed, 0);
 
   // Probes in baseline:
-  // arch, skills, mcp, sandbox, notary, policy, runtime, sbom are skipped; metrics and secrets are passed
+  // arch, skills, mcp, sandbox, notary, policy, runtime, sbom, gateway are skipped; metrics and secrets are passed
   assert.equal(res.byId.arch.status, 'skipped');
   assert.equal(res.byId.skills.status, 'skipped');
   assert.equal(res.byId.mcp.status, 'skipped');
@@ -46,10 +47,11 @@ test('runGovernanceProbes: empty project returns skipped/passed baseline', () =>
   assert.equal(res.byId.policy.status, 'skipped');
   assert.equal(res.byId.runtime.status, 'skipped');
   assert.equal(res.byId.sbom.status, 'skipped');
+  assert.equal(res.byId.gateway.status, 'skipped');
   assert.equal(res.byId.metrics.status, 'passed');
   assert.equal(res.byId.secrets.status, 'passed');
 
-  assert.equal(res.summary.skipped, 8);
+  assert.equal(res.summary.skipped, 9);
   assert.equal(res.summary.passed, 2);
   assert.equal(res.summary.warned, 0);
 
@@ -57,7 +59,7 @@ test('runGovernanceProbes: empty project returns skipped/passed baseline', () =>
   const verdict = toGateVerdict(res, { strict: false });
   assert.equal(verdict.passed, true);
   assert.equal(verdict.verdict, 'APPROVED');
-  assert.equal(verdict.guards.length, 10);
+  assert.equal(verdict.guards.length, 11);
 });
 
 test('runGovernanceProbes: filters by selected probes subset', () => {
@@ -582,4 +584,38 @@ test('runGovernanceProbes: sbom probe lifecycle and remediation mapping', () => 
   assert.equal(g4.status, 'failed');
   assert.equal(g4.fixable, false);
   assert.equal(g4.gapId, 'gap-supply-chain-poison');
+});
+
+test('runGovernanceProbes: gateway probe lifecycle and remediation mapping', () => {
+  const tmp = makeTmp('gov-gateway-probe-');
+
+  // 1. Skipped on clean project without AI assets
+  const r1 = runGovernanceProbes({ target: tmp, probes: ['gateway'], t });
+  assert.equal(r1.byId.gateway.status, 'skipped');
+
+  // 2. Failed when AI assets present but agent-contracts.json missing (auto-fixable via gap-agent-contracts)
+  fs.writeFileSync(path.join(tmp, 'AGENTS.md'), '# Project rules\n', 'utf8');
+
+  const r2 = runGovernanceProbes({ target: tmp, probes: ['gateway'], t });
+  assert.equal(r2.byId.gateway.status, 'failed');
+  const v2 = toGateVerdict(r2, { t });
+  const g2 = v2.guards.find((g) => g.name === 'gateway');
+  assert.equal(g2.status, 'failed');
+  assert.equal(g2.fixable, true);
+  assert.equal(g2.gapId, 'gap-agent-contracts');
+
+  // 3. Passed when contracts initialized
+  initDefaultAgentContracts(tmp);
+  const r3 = runGovernanceProbes({ target: tmp, probes: ['gateway'], t });
+  assert.equal(r3.byId.gateway.status, 'passed');
+
+  // 4. Failed when overreach breach event recorded (non-fixable via gap-agent-boundary-breach)
+  enforceAgentBoundary(tmp, { role: 'tester', filePath: 'src/core.mjs' });
+  const r4 = runGovernanceProbes({ target: tmp, probes: ['gateway'], t });
+  assert.equal(r4.byId.gateway.status, 'failed');
+  const v4 = toGateVerdict(r4, { t });
+  const g4 = v4.guards.find((g) => g.name === 'gateway');
+  assert.equal(g4.status, 'failed');
+  assert.equal(g4.fixable, false);
+  assert.equal(g4.gapId, 'gap-agent-boundary-breach');
 });

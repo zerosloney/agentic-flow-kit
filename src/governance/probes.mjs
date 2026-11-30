@@ -19,6 +19,7 @@ import {
 } from './runtime-defense.mjs';
 import { ASBOM_REL, readAsbom } from './sbom.mjs';
 import { auditWorkspaceSupplyChain } from './supply-chain.mjs';
+import { AGENT_CONTRACTS_REL, AGENT_AUDIT_LOG_REL, auditWorkspaceAgentGateway } from './agent-gateway.mjs';
 
 /**
  * 判断目标工作区是否具有 AI 相关资产或指令配置
@@ -76,6 +77,17 @@ export function sbomTouches(files) {
 }
 
 /**
+ * 校验指定文件列表是否触碰多智能体契约与边界网关配置或审计日志
+ */
+export function gatewayTouches(files) {
+  const list = Array.isArray(files) ? files : [];
+  return list.some((f) =>
+    f.includes('agent-contracts.json')
+    || f.includes('agent-gateway-audit.jsonl'),
+  );
+}
+
+/**
  * 校验指定文件列表是否触碰公证签名与交接信封
  */
 export function notaryTouches(files) {
@@ -109,7 +121,7 @@ function archTouches(target, changedFiles) {
   return changedFiles.some((f) => f.startsWith('src/') || f.includes('architecture.json'));
 }
 
-const PROBE_ORDER = ['arch', 'skills', 'mcp', 'sandbox', 'notary', 'policy', 'metrics', 'secrets', 'runtime', 'sbom'];
+const PROBE_ORDER = ['arch', 'skills', 'mcp', 'sandbox', 'notary', 'policy', 'metrics', 'secrets', 'runtime', 'sbom', 'gateway'];
 
 /**
  * 内部探针描述符表 (Declarative Descriptors)
@@ -1027,6 +1039,76 @@ const PROBE_DEFS = {
       };
     },
   },
+
+  gateway: {
+    titleKey: 'gate.guardGatewayTitle',
+    defaultTitle: 'Multi-Agent Drift & Boundary Gateway Guard',
+    diffTouches: (_target, changedFiles) => gatewayTouches(changedFiles),
+    diffSkipReason: (count, t) => t('gate.diffGatewayNoChanges', { count })
+      || `0 agent contract or gateway audit files modified in diff scope (${count} files changed)`,
+    evaluate(target, { t }) {
+      const hasContracts = fs.existsSync(path.join(target, AGENT_CONTRACTS_REL));
+      const hasAudit = fs.existsSync(path.join(target, AGENT_AUDIT_LOG_REL));
+      const hasPipelines = fs.existsSync(path.join(target, '.agents', 'pipelines'));
+      if (!hasAiAssets(target) && !hasContracts && !hasAudit && !hasPipelines) {
+        return {
+          status: 'skipped',
+          reason: t('gate.gatewayNoBaseline') || 'No AI artifacts or multi-agent topology found',
+          doctorChecks: [],
+        };
+      }
+
+      const audit = auditWorkspaceAgentGateway(target);
+      if (!audit.configured) {
+        const detail = t('gate.gatewayMissing') || 'Missing multi-agent boundary contracts (.agents/config/agent-contracts.json)';
+        const hint = t('gate.gatewayMissingHint') || 'Run `flow-kit govern fix --gap gap-agent-contracts` or `flow-kit govern gateway init`';
+        return {
+          status: 'failed',
+          reason: detail,
+          hint,
+          details: { audit },
+          doctorChecks: [{ ok: false, name: 'agent-gateway', detail, fix: hint, warn: false }],
+        };
+      }
+
+      if (!audit.valid) {
+        const detail = t('gate.gatewayInvalid', { issues: audit.issues.join('; ') })
+          || `Invalid agent contracts config: ${audit.issues.join('; ')}`;
+        const hint = t('gate.gatewayInvalidHint') || 'Repair .agents/config/agent-contracts.json or run `flow-kit govern gateway init --force`';
+        return {
+          status: 'failed',
+          reason: detail,
+          hint,
+          details: { audit },
+          doctorChecks: [{ ok: false, name: 'agent-gateway', detail, fix: hint, warn: false }],
+        };
+      }
+
+      if (audit.violations && audit.violations.length > 0) {
+        const latest = audit.violations[0];
+        const detail = t('gate.gatewayBreachDetected', { role: latest.role, path: latest.filePath })
+          || `Agent role overreach breach detected: role [${latest.role}] attempted to write [${latest.filePath}]`;
+        const hint = t('gate.gatewayBreachHint') || 'Audit violations via `flow-kit govern gateway audit` and adjust boundary permissions';
+        return {
+          status: 'failed',
+          reason: detail,
+          hint,
+          details: { audit },
+          doctorChecks: [{ ok: false, name: 'agent-gateway', detail, fix: hint, warn: false }],
+        };
+      }
+
+      const roleCount = Object.keys(audit.contracts?.roles || {}).length;
+      const detail = t('gate.gatewayVerified', { count: roleCount })
+        || `Multi-agent gateway active: ${roleCount} role contract(s) enforced`;
+      return {
+        status: 'passed',
+        reason: detail,
+        details: { audit, roleCount },
+        doctorChecks: [{ ok: true, name: 'agent-gateway', detail }],
+      };
+    },
+  },
 };
 
 /**
@@ -1355,6 +1437,30 @@ export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
         fixable: true,
         command: 'npx agentic-flow-kit govern fix --gap gap-sbom-drift',
         instruction: t('gate.remedySbomDrift') || 'Synchronize workspace A-SBOM specification (flow-kit govern sbom generate)',
+      };
+    }
+    case 'gateway': {
+      if (/breach|violation|越权|边界/i.test(reason)) {
+        return {
+          gapId: 'gap-agent-boundary-breach',
+          fixable: false,
+          command: null,
+          instruction: t('gate.remedyGatewayBreach') || 'Audit agent boundary breach incidents in agent-gateway-audit.jsonl and adjust role permissions',
+        };
+      }
+      if (/deadlock|oscillation|死锁|振荡/i.test(reason)) {
+        return {
+          gapId: 'gap-agent-oscillation',
+          fixable: false,
+          command: null,
+          instruction: t('gate.remedyGatewayOscillation') || 'Intervene in agent ping-pong oscillation and escalate for manual arbitration',
+        };
+      }
+      return {
+        gapId: 'gap-agent-contracts',
+        fixable: true,
+        command: 'npx agentic-flow-kit govern fix --gap gap-agent-contracts',
+        instruction: t('gate.remedyGatewayContracts') || 'Initialize multi-agent contract and boundary sandbox configuration (.agents/config/agent-contracts.json)',
       };
     }
     default:

@@ -28,6 +28,13 @@ import {
   addAllowedSigner,
   removeAllowedSigner,
 } from '../governance/supply-chain.mjs';
+import {
+  readAgentContracts,
+  initDefaultAgentContracts,
+  enforceAgentBoundary,
+  auditWorkspaceAgentGateway,
+  queryGatewayAudit,
+} from '../governance/agent-gateway.mjs';
 import { box, bold, cyan, dim, green, red, yellow } from '../tui/ansi.mjs';
 
 /**
@@ -288,12 +295,47 @@ function renderTerminalTrust(trustStore, t) {
   return box(cyan(bold(` flow-kit govern trust `)), lines).join('\n');
 }
 
+/**
+ * 终端打印多智能体防漂移网关视图
+ */
+function renderTerminalGateway(audit, t) {
+  const lines = [];
+  if (!audit.configured) {
+    lines.push(red(bold(t('govern.gatewayMissing') || '✗ 多智能体防漂移网关未配置 (.agents/config/agent-contracts.json)')));
+    lines.push(dim(t('govern.gatewayMissingHint') || '提示：运行 flow-kit govern gateway init 初始化默认智能体契约配置'));
+    return box(red(bold(` flow-kit govern gateway `)), lines).join('\n');
+  }
+
+  lines.push(`${green('✓')} ${bold(t('govern.gatewayActive') || '多智能体防漂移网关配置已就绪')}`);
+  lines.push(`${dim('Schema')}: ${audit.contracts?.$schema || 'v1'}`);
+  lines.push(`${dim(t('govern.gatewayRolesCount') || '受守护角色数')}: ${Object.keys(audit.contracts?.roles || {}).length}`);
+  lines.push(`${dim(t('govern.gatewayMaxOscillations') || '振荡熔断阈值')}: ${audit.contracts?.defaultMaxOscillations ?? 3} 次往返`);
+  lines.push(`${dim(t('govern.gatewayEnforceHetero') || '强制异构审查')}: ${audit.contracts?.enforceHeterogeneousReview ? green('true') : yellow('false')}`);
+  lines.push(dim('─'.repeat(68)));
+
+  for (const [role, def] of Object.entries(audit.contracts?.roles || {})) {
+    lines.push(`${cyan(bold(`[${role}]`))} ${dim(def.description || '')}`);
+    lines.push(`  ${dim('↳ 允许下游')}: ${def.allowedDownstream?.join(', ') || dim('(none)')}`);
+    lines.push(`  ${dim('↳ 可写边界')}: ${def.writablePaths?.join(', ') || dim('(none)')}`);
+  }
+
+  if (audit.violations?.length > 0) {
+    lines.push(dim('─'.repeat(68)));
+    lines.push(red(bold(`! 检测到 ${audit.violations.length} 条未解决的越权事件:`)));
+    for (const v of audit.violations.slice(0, 3)) {
+      lines.push(`  ${red('✗')} [${v.role}] ${v.filePath}: ${v.reason || v.code}`);
+    }
+  }
+
+  return box(cyan(bold(` flow-kit govern gateway `)), lines).join('\n');
+}
+
 function governHelp(lang) {
   return lang === 'en'
-    ? `Usage: flow-kit govern [status|posture|report|fix|circuit|taint|sbom|trust] [options]
+    ? `Usage: flow-kit govern [status|posture|report|fix|circuit|taint|sbom|trust|gateway] [options]
 
 Subcommands:
-  status    Run all 10 governance probes and print the status table
+  status    Run all 11 governance probes and print the status table
   posture   Maturity dashboard (default): tier, four-dimension radar, gap analysis
   report    Export the compliance audit report (--format markdown|html|json, --out <file>)
   fix       Self-heal governance gaps (--gap <id> | --tier <L1..L4>; --dry-run preview; --force overwrite)
@@ -301,16 +343,17 @@ Subcommands:
   taint     Inspect or clear prompt injection taint ledger (flow-kit govern taint [status|clear])
   sbom      Manage AI Software Bill of Materials (status|generate|verify|export)
   trust     Manage supply chain trusted signers store (list|add|remove)
+  gateway   Manage multi-agent drift & boundary gateway (status|audit|validate|init)
 
 Options:
   --target <dir>   Target project directory (default: cwd)
   --json           Output JSON
   --strict         Strict mode (status forbids warnings; posture requires L3+)
   -h, --help       Show this help message`
-    : `用法: flow-kit govern [status|posture|report|fix|circuit|taint|sbom|trust] [选项]
+    : `用法: flow-kit govern [status|posture|report|fix|circuit|taint|sbom|trust|gateway] [选项]
 
 子命令:
-  status    运行全要素 10 大治理探针并输出状态清单
+  status    运行全要素 11 大治理探针并输出状态清单
   posture   成熟度态势大盘（默认）：等级定级、四维雷达、差距分析
   report    导出治理合规审计报告（--format markdown|html|json，--out <file>）
   fix       治理差距自愈修复（--gap <id> 或 --tier <L1..L4>；--dry-run 预览；--force 覆盖）
@@ -318,6 +361,7 @@ Options:
   taint     查看或清理提示词注入污染台账（flow-kit govern taint [status|clear]）
   sbom      管理 AI 软件物料清单 A-SBOM（status|generate|verify|export）
   trust     管理软件供应链可信签名者仓库（list|add|remove）
+  gateway   管理多智能体防漂移网关与角色沙箱（status|audit|validate|init）
 
 选项:
   --target <dir>   目标项目目录（默认当前目录）
@@ -346,7 +390,8 @@ export async function governCommand({ args, t, lang = 'zh-CN' }) {
   const isTaint = sub === 'taint';
   const isSbom = sub === 'sbom';
   const isTrust = sub === 'trust';
-  const isPosture = sub === 'posture' || flag(args, 'posture') || (!isStatus && !isReport && !isFix && !isCircuit && !isTaint && !isSbom && !isTrust);
+  const isGateway = sub === 'gateway';
+  const isPosture = sub === 'posture' || flag(args, 'posture') || (!isStatus && !isReport && !isFix && !isCircuit && !isTaint && !isSbom && !isTrust && !isGateway);
 
   const isJson = flag(args, 'json');
   const isStrict = flag(args, 'strict');
@@ -510,6 +555,71 @@ export async function governCommand({ args, t, lang = 'zh-CN' }) {
       console.log(renderTerminalTrust(store, t));
     }
     return 0;
+  }
+
+  // 5. 多智能体防漂移网关子命令 (govern gateway [status|audit|validate|init])
+  if (isGateway) {
+    const action = (args._[2] || 'status').toLowerCase();
+    const isForce = flag(args, 'force');
+
+    if (action === 'init') {
+      const res = initDefaultAgentContracts(target, { force: isForce });
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern gateway init', ...res }, null, 2));
+      } else if (!res.applied) {
+        console.log(yellow(`! ${t('govern.gatewayInitSkipped') || '多智能体契约配置已存在，跳过初始化（可用 --force 强制覆盖）'}`));
+      } else {
+        console.log(green(`✓ ${t('govern.gatewayInitSuccess') || '已初始化多智能体防漂移契约配置 (.agents/config/agent-contracts.json)'}`));
+      }
+      return 0;
+    }
+
+    if (action === 'validate') {
+      const role = args.role || args._[3];
+      const filePath = args.path || args.file || args._[4];
+      const opAction = (args.action || 'write').toLowerCase();
+      if (!role || !filePath) {
+        console.error(red('Error: --role and --path are required for govern gateway validate'));
+        return 1;
+      }
+      const check = enforceAgentBoundary(target, { role, filePath, action: opAction });
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern gateway validate', ...check }, null, 2));
+      } else if (check.allowed) {
+        console.log(green(`✓ ${t('govern.gatewayValidateAllowed', { role, path: filePath }) || `角色 [${role}] 操作 [${filePath}] 合规允许`}`));
+      } else {
+        console.error(red(`✗ ${t('govern.gatewayValidateBlocked', { role, path: filePath, reason: check.reason }) || `角色 [${role}] 操作 [${filePath}] 被网关阻断: ${check.reason}`}`));
+      }
+      return check.allowed ? 0 : 1;
+    }
+
+    if (action === 'audit') {
+      const limit = Number(args.limit) || 20;
+      const violationsOnly = flag(args, 'violations');
+      const events = queryGatewayAudit(target, { limit, violationsOnly });
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern gateway audit', events }, null, 2));
+      } else if (events.length === 0) {
+        console.log(green(`✓ ${t('govern.gatewayAuditEmpty') || '多智能体网关审计日志中暂无越权或异常事件'}`));
+      } else {
+        console.log(cyan(bold(`─── 多智能体网关审计流水 (最近 ${events.length} 条) ───`)));
+        for (const ev of events) {
+          const mark = ev.allowed === false ? red('[BLOCK]') : green('[ALLOW]');
+          console.log(`${mark} ${dim(ev.timestamp)} [${ev.role || 'unknown'}] -> ${ev.filePath || ''} (${ev.action || ''})`);
+          if (ev.reason) console.log(`       ${dim('↳')} ${red(ev.reason)}`);
+        }
+      }
+      return 0;
+    }
+
+    // 默认 status
+    const audit = auditWorkspaceAgentGateway(target);
+    if (isJson) {
+      console.log(JSON.stringify({ command: 'govern gateway status', ...audit }, null, 2));
+    } else {
+      console.log(renderTerminalGateway(audit, t));
+    }
+    return audit.configured && audit.valid ? 0 : 1;
   }
 
   // 3. 自动修复子命令 (govern fix)

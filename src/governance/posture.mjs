@@ -8,6 +8,7 @@ import { findSkillDatasets } from '../skills/eval-harness.mjs';
 import { SANDBOX_CONFIG_REL } from '../install/sandbox.mjs';
 import { RUNTIME_CONFIG_REL } from './runtime-defense.mjs';
 import { ASBOM_REL } from './sbom.mjs';
+import { AGENT_CONTRACTS_REL } from './agent-gateway.mjs';
 
 /**
  * 治理成熟度等级定义
@@ -178,7 +179,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
   const dim2Score = Math.round(secEval.score * 0.4 + notaryEval.score * 0.3 + sbomEval.score * 0.3);
 
   // 维度 3: 网关与沙箱隔离 (Confinement & RBAC) - 25%
-  // 关联探针: mcp (35%), sandbox (35%), runtime (30%)
+  // 关联探针: mcp (25%), sandbox (25%), runtime (25%), gateway (25%)
   const mcpEval = probeScoreAndGap(byId.mcp, {
     skippedBaseline: 80,
     missingConfigHint: t('govern.gapMcpNoConfig') || 'MCP 工具网关未配置自定义规则',
@@ -237,7 +238,41 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       });
     }
   }
-  const dim3Score = Math.round(mcpEval.score * 0.35 + sandboxEval.score * 0.35 + runtimeEval.score * 0.3);
+
+  const hasGatewayConfig = fs.existsSync(path.join(absTarget, AGENT_CONTRACTS_REL));
+  const gatewayEval = probeScoreAndGap(byId.gateway, {
+    skippedBaseline: hasGatewayConfig ? 90 : 70,
+    missingConfigHint: hasGatewayConfig ? '' : (t('govern.gapGatewayNoConfig') || '未声明多智能体防漂移契约与沙箱边界（.agents/config/agent-contracts.json）'),
+  });
+  if (gatewayEval.gap) {
+    if (byId.gateway?.status === 'failed') {
+      const isBreach = /breach|violation|越权|边界/i.test(byId.gateway.reason || '');
+      gaps.push({
+        id: isBreach ? 'gap-agent-boundary-breach' : 'gap-agent-contracts',
+        dimension: 'confinement',
+        probe: 'gateway',
+        severity: isBreach ? 'critical' : 'high',
+        message: gatewayEval.gap,
+        fixable: !isBreach,
+      });
+    } else if (!hasGatewayConfig) {
+      gaps.push({
+        id: 'gap-agent-contracts',
+        dimension: 'confinement',
+        probe: 'gateway',
+        severity: 'medium',
+        message: gatewayEval.gap,
+        fixable: true,
+      });
+    }
+  }
+
+  const dim3Score = Math.round(
+    mcpEval.score * 0.25 +
+    sandboxEval.score * 0.25 +
+    runtimeEval.score * 0.25 +
+    gatewayEval.score * 0.25
+  );
 
   // 维度 4: 研发效能与策略基线 (Evolution & Compliance) - 25%
   // 关联探针: skills (35%), policy (35%), metrics (30%)

@@ -123,14 +123,14 @@ test('CLI: flow-kit govern status outputs probe table and respects --json', () =
   const r1 = run(['govern', 'status', '--target', tmp]);
   assert.equal(r1.status, 0);
   assert.match(r1.stdout, /flow-kit govern status/);
-  assert.match(r1.stdout, /探针总数: 10/);
+  assert.match(r1.stdout, /探针总数: 11/);
 
   const rJson = run(['govern', 'status', '--target', tmp, '--json']);
   assert.equal(rJson.status, 0);
   const parsed = JSON.parse(rJson.stdout);
-  assert.equal(parsed.summary.total, 10);
+  assert.equal(parsed.summary.total, 11);
   assert.ok(Array.isArray(parsed.probes));
-  assert.equal(parsed.probes.length, 10);
+  assert.equal(parsed.probes.length, 11);
 });
 
 test('CLI: flow-kit govern posture outputs maturity dashboard and respects --json', () => {
@@ -192,7 +192,7 @@ test('CLI: flow-kit govern respects --lang en localization', () => {
   const tmp = makeTmp('cli-gov-en-');
   const rStatus = run(['govern', 'status', '--target', tmp, '--lang', 'en']);
   assert.equal(rStatus.status, 0);
-  assert.match(rStatus.stdout, /Total Probes: 10/);
+  assert.match(rStatus.stdout, /Total Probes: 11/);
   assert.match(rStatus.stdout, /Passed:/);
 
   const rPosture = run(['govern', 'posture', '--target', tmp, '--lang', 'en']);
@@ -499,3 +499,67 @@ test('CLI: flow-kit govern trust lifecycle (list, add, remove)', () => {
   const parsedTrust3 = JSON.parse(rList3.stdout);
   assert.equal(parsedTrust3.allowedSigners.length, 0);
 });
+
+test('CLI: flow-kit govern gateway lifecycle (status, init, validate, audit)', () => {
+  const tmp = makeTmp('cli-gov-gateway-');
+
+  // 1. gateway status on empty project
+  const rStatusEmpty = run(['govern', 'gateway', 'status', '--target', tmp]);
+  assert.equal(rStatusEmpty.status, 1);
+  assert.match(rStatusEmpty.stdout, /未配置|未初始化/);
+
+  // 2. gateway init
+  const rInit = run(['govern', 'gateway', 'init', '--target', tmp]);
+  assert.equal(rInit.status, 0);
+  assert.match(rInit.stdout, /已初始化多智能体防漂移契约配置/);
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'agent-contracts.json')));
+
+  // 3. gateway status after init
+  const rStatusInit = run(['govern', 'gateway', 'status', '--target', tmp, '--json']);
+  assert.equal(rStatusInit.status, 0);
+  const parsedStatus = JSON.parse(rStatusInit.stdout);
+  assert.equal(parsedStatus.configured, true);
+  assert.equal(parsedStatus.valid, true);
+  assert.equal(parsedStatus.contracts.enforceHeterogeneousReview, true);
+  assert.equal(Object.keys(parsedStatus.contracts.roles).length, 6);
+  assert.ok(parsedStatus.contracts.roles.coder);
+  assert.ok(parsedStatus.contracts.roles.reviewer);
+
+  // 4. gateway validate allowed path
+  const rValOk = run([
+    'govern', 'gateway', 'validate',
+    '--target', tmp,
+    '--role', 'coder',
+    '--path', 'src/services/api.mjs',
+    '--action', 'write',
+  ]);
+  assert.equal(rValOk.status, 0);
+  assert.match(rValOk.stdout, /合规允许/);
+
+  // 5. gateway validate forbidden/protected path
+  const rValFail = run([
+    'govern', 'gateway', 'validate',
+    '--target', tmp,
+    '--role', 'coder',
+    '--path', '.agents/config/agent-contracts.json',
+    '--action', 'write',
+  ]);
+  assert.equal(rValFail.status, 1);
+  assert.match(rValFail.stderr, /被网关阻断|ROLE_FORBIDDEN_PATH/);
+
+  // 6. gateway audit
+  const rAudit = run(['govern', 'gateway', 'audit', '--target', tmp, '--json']);
+  assert.equal(rAudit.status, 0);
+  const parsedAudit = JSON.parse(rAudit.stdout);
+  assert.ok(Array.isArray(parsedAudit.events));
+  assert.equal(parsedAudit.events.length, 2); // 1 blocked (newest) + 1 passed (older)
+  assert.equal(parsedAudit.events[0].allowed, false);
+  assert.equal(parsedAudit.events[0].code, 'ROLE_FORBIDDEN_PATH');
+  assert.equal(parsedAudit.events[1].allowed, true);
+
+  // 7. gateway audit violations filter
+  const rAuditViolations = run(['govern', 'gateway', 'audit', '--target', tmp, '--violations']);
+  assert.equal(rAuditViolations.status, 0);
+  assert.match(rAuditViolations.stdout, /BLOCK.*coder.*agent-contracts\.json/);
+});
+
