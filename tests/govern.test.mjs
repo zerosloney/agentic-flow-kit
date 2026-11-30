@@ -64,6 +64,18 @@ test('evaluateGovernancePosture: leaked credential drops tier to L1 (Ad-Hoc)', (
   assert.equal(secGap.severity, 'critical');
 });
 
+test('evaluateGovernancePosture: explicitly disabled secrets scan is not a critical gap', () => {
+  const tmp = makeTmp('gov-posture-secrets-disabled-');
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, '.agents', 'config', 'secrets.json'), JSON.stringify({ enabled: false }), 'utf8');
+
+  const posture = evaluateGovernancePosture(tmp, { t });
+  const secGap = posture.gaps.find((g) => g.probe === 'secrets');
+  assert.ok(secGap, 'disabled scan stays visible as an informational gap');
+  assert.equal(secGap.severity, 'informational');
+  assert.notEqual(secGap.severity, 'critical');
+});
+
 test('renderMarkdownReport & renderHtmlReport: render valid compliance reports', () => {
   const tmp = makeTmp('gov-report-');
   const probeBatch = runGovernanceProbes({ target: tmp, t });
@@ -80,6 +92,30 @@ test('renderMarkdownReport & renderHtmlReport: render valid compliance reports',
   const html = renderHtmlReport({ posture, probeBatch, t });
   assert.match(html, /<!DOCTYPE html>/);
   assert.match(html, /<title>Governance Audit Report/);
+});
+
+test('CLI: flow-kit govern --help and govern help print govern usage', () => {
+  const tmp = makeTmp('cli-gov-help-');
+
+  // 1. govern --help：打印 govern 专属用法，而不是顶层帮助
+  const rFlag = run(['govern', '--help', '--target', tmp]);
+  assert.equal(rFlag.status, 0);
+  assert.match(rFlag.stdout, /(Usage|用法): flow-kit govern/);
+  assert.match(rFlag.stdout, /status/);
+  assert.match(rFlag.stdout, /posture/);
+  assert.match(rFlag.stdout, /report/);
+  assert.match(rFlag.stdout, /fix/);
+
+  // 2. govern help：同样打印 govern 用法，不得静默跑态势大盘
+  const rHelp = run(['govern', 'help', '--target', tmp]);
+  assert.equal(rHelp.status, 0);
+  assert.match(rHelp.stdout, /(Usage|用法): flow-kit govern/);
+  assert.doesNotMatch(rHelp.stdout, /成熟度等级|Maturity Tier/, 'govern help must not silently run the posture dashboard');
+
+  // 3. flow-kit help govern：顶层 help 短路路由到 govern 自述帮助
+  const rTop = run(['help', 'govern']);
+  assert.equal(rTop.status, 0);
+  assert.match(rTop.stdout, /(Usage|用法): flow-kit govern/);
 });
 
 test('CLI: flow-kit govern status outputs probe table and respects --json', () => {
@@ -204,6 +240,67 @@ test('fixGovernanceGaps: auto-fixes gaps and elevates composite score and tier',
   const skipRes = await GAP_FIXERS['gap-arch-config'].fix(tmp, { force: false, t });
   assert.equal(skipRes.applied, false);
   assert.equal(skipRes.reason, 'exists');
+});
+
+test('fixGovernanceGaps: explicit gapIds selection never expands scope', async () => {
+  const tmp = makeTmp('gov-fix-gapids-');
+  const res = await fixGovernanceGaps(tmp, { gapIds: ['gap-secrets-config'], t });
+
+  assert.deepEqual(res.applied.map((a) => a.gapId), ['gap-secrets-config']);
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'secrets.json')));
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')), false);
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'notary', 'private.pem')), false);
+  assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'mcp-gateway.json')), false);
+});
+
+test('fixGovernanceGaps: notary fixer never overwrites an orphan key file without force', async () => {
+  const tmp = makeTmp('gov-fix-notary-orphan-');
+  const notaryDir = path.join(tmp, '.agents', 'notary');
+  fs.mkdirSync(notaryDir, { recursive: true });
+  fs.writeFileSync(path.join(notaryDir, 'private.pem'), 'ORPHAN-PRIVATE-KEY', 'utf8');
+
+  // 只剩 private.pem：不得静默重新生成覆盖既有签名链
+  const res = await GAP_FIXERS['gap-notary-sign'].fix(tmp, { force: false, t });
+  assert.equal(res.applied, false);
+  assert.equal(res.reason, 'exists');
+  assert.match(String(res.file), /private\.pem$/);
+  assert.equal(fs.readFileSync(path.join(notaryDir, 'private.pem'), 'utf8'), 'ORPHAN-PRIVATE-KEY', 'orphan private key must survive');
+  assert.equal(fs.existsSync(path.join(notaryDir, 'public.pem')), false);
+
+  // 只剩 public.pem 同样受保护
+  const tmp2 = makeTmp('gov-fix-notary-orphan-pub-');
+  fs.mkdirSync(path.join(tmp2, '.agents', 'notary'), { recursive: true });
+  fs.writeFileSync(path.join(tmp2, '.agents', 'notary', 'public.pem'), 'PUBLIC-ONLY', 'utf8');
+  const res2 = await GAP_FIXERS['gap-notary-sign'].fix(tmp2, { force: false, t });
+  assert.equal(res2.applied, false);
+  assert.equal(fs.readFileSync(path.join(tmp2, '.agents', 'notary', 'public.pem'), 'utf8'), 'PUBLIC-ONLY');
+
+  // --force 才允许重新生成
+  const res3 = await GAP_FIXERS['gap-notary-sign'].fix(tmp, { force: true, t });
+  assert.equal(res3.applied, true);
+  assert.notEqual(fs.readFileSync(path.join(notaryDir, 'private.pem'), 'utf8'), 'ORPHAN-PRIVATE-KEY');
+  assert.equal(fs.existsSync(path.join(notaryDir, 'public.pem')), true);
+});
+
+test('fixGovernanceGaps: dry-run does not fake a posture transition', async () => {
+  const tmp = makeTmp('gov-fix-dry-honest-');
+  const res = await fixGovernanceGaps(tmp, { dryRun: true, t });
+  assert.equal(res.transition.estimated, false, 'dry-run transition must be flagged as not estimated');
+});
+
+test('CLI: flow-kit govern fix --dry-run does not render a fake transition block', () => {
+  const tmp = makeTmp('cli-gov-fix-dry-honest-');
+  const rDry = run(['govern', 'fix', '--target', tmp, '--dry-run']);
+  assert.equal(rDry.status, 0);
+  assert.match(rDry.stdout, /DRY-RUN/);
+  assert.match(rDry.stdout, /\[WOULD_CREATE\]/);
+  assert.doesNotMatch(rDry.stdout, /成熟度态势跃迁|Governance Posture Transition/, 'dry-run must not render a fake transition block');
+  assert.doesNotMatch(rDry.stdout, /➔/, 'dry-run must not claim a score transition');
+
+  // 实际修复仍然渲染真实跃迁
+  const rReal = run(['govern', 'fix', '--target', tmp]);
+  assert.match(rReal.stdout, /成熟度态势跃迁|Governance Posture Transition/);
+  assert.match(rReal.stdout, /➔/);
 });
 
 test('fixGovernanceGaps: targets specific gap via gapId', async () => {

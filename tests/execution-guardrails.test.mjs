@@ -28,12 +28,12 @@ test('sanitizeExecEnv strips sensitive credentials and preserves safe variables'
     SYSTEMROOT: 'C:\\Windows',
     TEMP: 'C:\\Temp',
     // 敏感凭据
-    AWS_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
-    GITHUB_TOKEN: 'ghp_fake12345678901234567890123456789012',
-    NPM_TOKEN: 'npm_fake123456789012345678901234567890',
-    DATABASE_PASSWORD: 'SuperSecretPassword123!',
+    AWS_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', // secrets-lite:allow
+    GITHUB_TOKEN: 'ghp_fake12345678901234567890123456789012', // secrets-lite:allow
+    NPM_TOKEN: 'npm_fake123456789012345678901234567890', // secrets-lite:allow
+    DATABASE_PASSWORD: 'SuperSecretPassword123!', // secrets-lite:allow
     DB_AUTH_TOKEN: 'token-abc-123',
-    OPENAI_API_KEY: 'sk-abcdef1234567890abcdef1234567890',
+    OPENAI_API_KEY: 'sk-abcdef1234567890abcdef1234567890', // secrets-lite:allow
     ANTHROPIC_AUTH_TOKEN: 'ant-secret-key-123456',
     GEMINI_PRIVATE_KEY: 'private-key-data',
     SSH_AUTH_SOCK: '/tmp/ssh.sock',
@@ -89,11 +89,7 @@ test('sanitizeExecEnv respects allowAll option', () => {
 });
 
 test('redactSensitiveText masks private key blocks', () => {
-  const input = `Error output:
------BEGIN RSA PRIVATE KEY-----
-MIIEowIBAAKCAQEA0Y1p...fake...key...content...
------END RSA PRIVATE KEY-----
-End of error`;
+  const input = 'Error output:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Y1p...fake...key...content...\n-----END RSA PRIVATE KEY-----\nEnd of error'; // secrets-lite:allow
 
   const redacted = redactSensitiveText(input);
   assert.ok(!redacted.includes('fake...key...content'));
@@ -101,17 +97,17 @@ End of error`;
 });
 
 test('redactSensitiveText masks GitHub and AWS tokens', () => {
-  const input = 'Token leaked: ghp_123456789012345678901234567890123456 and AWS AKIAIOSFODNN7EXAMPLE in log';
+  const input = 'Token leaked: ghp_123456789012345678901234567890123456 and AWS AKIAIOSFODNN7EXAMPLE in log'; // secrets-lite:allow
   const redacted = redactSensitiveText(input);
 
-  assert.ok(!redacted.includes('ghp_123456789012345678901234567890123456'));
-  assert.ok(!redacted.includes('AKIAIOSFODNN7EXAMPLE'));
+  assert.ok(!redacted.includes('ghp_123456789012345678901234567890123456')); // secrets-lite:allow
+  assert.ok(!redacted.includes('AKIAIOSFODNN7EXAMPLE')); // secrets-lite:allow
   assert.ok(redacted.includes('[REDACTED_GH_TOKEN]'));
   assert.ok(redacted.includes('[REDACTED_AWS_KEY]'));
 });
 
 test('redactSensitiveText masks Bearer auth and JWT tokens', () => {
-  const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNH1I4';
+  const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNH1I4'; // secrets-lite:allow
   const input = `Authorization: Bearer ${jwt}`;
   const redacted = redactSensitiveText(input);
 
@@ -120,7 +116,7 @@ test('redactSensitiveText masks Bearer auth and JWT tokens', () => {
 });
 
 test('redactSensitiveText masks generic key-value secrets and connection string passwords', () => {
-  const input = 'Config: api_key="abcdef1234567890" and Password=MySecretDbPass123;Server=localhost';
+  const input = 'Config: api_key="abcdef1234567890" and Password=MySecretDbPass123;Server=localhost'; // secrets-lite:allow
   const redacted = redactSensitiveText(input);
 
   assert.ok(!redacted.includes('abcdef1234567890'));
@@ -251,7 +247,7 @@ test('safeExecFileWithGuardrails blocks destructive command with ExecutionSafety
 
 test('safeExecFileWithGuardrails executes safe command with environment sanitization and output redaction', async () => {
   const testScript = `
-    const leakedSecret = 'ghp_123456789012345678901234567890123456';
+    const leakedSecret = 'ghp_123456789012345678901234567890123456'; // secrets-lite:allow
     console.log('Hello from safe runner, secret is ' + leakedSecret);
     console.error('Debug: DB_PASSWORD=' + (process.env.DATABASE_PASSWORD || 'UNDEFINED'));
   `;
@@ -259,7 +255,7 @@ test('safeExecFileWithGuardrails executes safe command with environment sanitiza
   const res = await safeExecFileWithGuardrails(process.execPath, ['-e', testScript], {
     env: {
       ...process.env,
-      DATABASE_PASSWORD: 'leaked_db_password_123',
+      DATABASE_PASSWORD: 'leaked_db_password_123', // secrets-lite:allow
     },
   });
 
@@ -271,7 +267,7 @@ test('safeExecFileWithGuardrails executes safe command with environment sanitiza
   assert.ok(res.stderr.includes('DB_PASSWORD=UNDEFINED'));
 
   // 验证标准输出中的敏感 Token 已被自动脱敏替换为掩码
-  assert.ok(!res.stdout.includes('ghp_123456789012345678901234567890123456'));
+  assert.ok(!res.stdout.includes('ghp_123456789012345678901234567890123456')); // secrets-lite:allow
   assert.ok(res.stdout.includes('[REDACTED_GH_TOKEN]'));
 });
 
@@ -292,7 +288,7 @@ test('src/install/sandbox.mjs re-exports execution guardrails primitives', () =>
   assert.equal(typeof sandboxSanitize, 'function');
   assert.equal(typeof sandboxValidate, 'function');
 
-  const redacted = sandboxRedact('AWS key AKIAIOSFODNN7EXAMPLE');
+  const redacted = sandboxRedact('AWS key AKIAIOSFODNN7EXAMPLE'); // secrets-lite:allow
   assert.ok(redacted.includes('[REDACTED_AWS_KEY]'));
 
   const sanitized = sandboxSanitize({ PATH: '/bin', AWS_SECRET: '123' });

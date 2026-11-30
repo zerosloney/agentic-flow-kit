@@ -27,7 +27,7 @@ test('calculateEntropy & redact: basic mathematics and masking', () => {
 
   // redact 脱敏
   assert.equal(redact('short'), '***');
-  assert.equal(redact('AKIAIOSFODNN7EXAMPLE'), 'AKIA***LE');
+  assert.equal(redact('AKIAIOSFODNN7EXAMPLE'), 'AKIA***LE'); // secrets-lite:allow
 });
 
 test('strong rules: detect known credential signatures', () => {
@@ -81,7 +81,7 @@ test('generic & connection rules: entropy and complex pattern filtering', () => 
 test('split literals reassembly: reconstruct fragmented keys', () => {
   // 相邻字面量拼接检出
   const splitLine = "const k = 'AKIA' + 'IOSFODNN7EXAMPLE';"; // secrets-lite:allow
-  assert.equal(concatView(splitLine), "const k = 'AKIAIOSFODNN7EXAMPLE';");
+  assert.equal(concatView(splitLine), "const k = 'AKIAIOSFODNN7EXAMPLE';"); // secrets-lite:allow
   const hit = matchSecretLine(splitLine, { generic: true });
   assert.ok(hit);
   assert.equal(hit.rule, 'aws-access-key-id');
@@ -175,6 +175,114 @@ test('evaluateSecrets: respects .agents/config/secrets.json exemptions and disab
   const resBroken = evaluateSecrets(tmp, { t });
   assert.equal(resBroken.status, 'failed');
   assert.match(resBroken.reason, /解析失败|格式错误|Invalid/i);
+});
+
+test('evaluateSecrets: bracket glob no longer crashes the probe', () => {
+  const tmp = makeTmp('sec-glob-bracket-');
+  fs.writeFileSync(path.join(tmp, 'leak.mjs'), 'const aws = "AKIAIOSFODNN7EXAMPLE";\n', 'utf8'); // secrets-lite:allow
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, SECRETS_CONFIG_REL), JSON.stringify({ exemptions: { files: ['['] } }), 'utf8');
+
+  const res = evaluateSecrets(tmp, { t });
+  assert.equal(res.status, 'failed', '含 [ 的豁免不应使探针崩溃，且不应误豁免真实泄漏');
+  assert.equal(res.details.violations, 1, '[ 转义为字面量后不得过度豁免');
+});
+
+test('evaluateSecrets: invalid exemption entries fail closed with clear reason', () => {
+  const cases = [
+    ['sec-glob-type-', { exemptions: { files: [42] } }],
+    ['sec-glob-empty-', { exemptions: { files: [''] } }],
+  ];
+  for (const [prefix, cfg] of cases) {
+    const tmp = makeTmp(prefix);
+    fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, SECRETS_CONFIG_REL), JSON.stringify(cfg), 'utf8');
+
+    const res = evaluateSecrets(tmp, { t });
+    assert.equal(res.status, 'failed', `异常豁免配置应 fail-closed: ${JSON.stringify(cfg)}`);
+    assert.match(res.reason, /exempt/i, `reason 应明确指出豁免配置错误: ${res.reason}`);
+  }
+});
+
+test('evaluateSecrets: single-star glob exemption does not cross directories', () => {
+  const tmp = makeTmp('sec-glob-single-');
+  fs.mkdirSync(path.join(tmp, 'src', 'a'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'src', 'top.js'), 'api_key = "Ab1!234567890123456"\n', 'utf8'); // secrets-lite:allow
+  fs.writeFileSync(path.join(tmp, 'src', 'a', 'b.js'), 'api_key = "Ab1!234567890123456"\n', 'utf8'); // secrets-lite:allow
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, SECRETS_CONFIG_REL),
+    JSON.stringify({ exemptions: { files: ['src/*.js'] } }),
+    'utf8',
+  );
+
+  const res = evaluateSecrets(tmp, { t });
+  assert.equal(res.status, 'failed', 'src/*.js 不应豁免子目录中的泄漏');
+  assert.equal(res.details.violations, 1);
+  assert.equal(res.details.leaks[0].file, 'src/a/b.js');
+});
+
+test('evaluateSecrets: double-star glob exemption matches nested paths', () => {
+  const tmp = makeTmp('sec-glob-double-');
+  fs.mkdirSync(path.join(tmp, 'mock', 'deep', 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'mock', 'auth.json'), '{"api_key": "Ab1!234567890123456"}\n', 'utf8'); // secrets-lite:allow
+  fs.writeFileSync(path.join(tmp, 'mock', 'deep', 'nested', 'auth.json'), '{"api_key": "Ab1!234567890123456"}\n', 'utf8'); // secrets-lite:allow
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, SECRETS_CONFIG_REL),
+    JSON.stringify({ exemptions: { files: ['mock/**'] } }),
+    'utf8',
+  );
+
+  const res = evaluateSecrets(tmp, { t });
+  assert.equal(res.status, 'passed');
+  assert.equal(res.details.violations, 0);
+});
+
+test('evaluateSecrets: unreadable directory fails closed', (tt) => {
+  const tmp = makeTmp('sec-locked-');
+  fs.mkdirSync(path.join(tmp, 'locked'));
+  fs.writeFileSync(path.join(tmp, 'locked', 'leak.mjs'), 'const k = "sk-proj-12345678901234567890123456789012";\n', 'utf8'); // secrets-lite:allow
+  fs.writeFileSync(path.join(tmp, 'clean.mjs'), 'export const a = 1;\n', 'utf8');
+
+  const real = fs.readdirSync;
+  tt.mock.method(fs, 'readdirSync', (p, opts) => {
+    if (String(p).endsWith('locked')) {
+      throw Object.assign(new Error('EACCES: permission denied, scandir'), { code: 'EACCES' });
+    }
+    return real(p, opts);
+  });
+
+  const res = evaluateSecrets(tmp, { t });
+  assert.equal(res.status, 'failed', '不可读目录应使探针 fail-closed');
+  assert.match(res.reason, /locked/);
+  assert.ok(
+    Array.isArray(res.details.unreadable) && res.details.unreadable.some((p) => p.includes('locked')),
+    `details 应暴露不可读路径: ${JSON.stringify(res.details)}`,
+  );
+});
+
+test('evaluateSecrets: non-file changedFiles entry fails closed', () => {
+  const tmp = makeTmp('sec-chgdir-');
+  fs.mkdirSync(path.join(tmp, 'subdir'));
+  fs.writeFileSync(path.join(tmp, 'clean.mjs'), 'export const a = 1;\n', 'utf8');
+
+  const res = evaluateSecrets(tmp, { changedFiles: ['clean.mjs', 'subdir'], t });
+  assert.equal(res.status, 'failed', 'changedFiles 指向目录（无法按文件扫描）应 fail-closed');
+  assert.match(res.reason, /subdir/);
+});
+
+test('evaluateSecrets: binary and oversize files are counted in details', () => {
+  const tmp = makeTmp('sec-skipcnt-');
+  fs.writeFileSync(path.join(tmp, 'blob.bin'), Buffer.from([0x4e, 0x45, 0x00, 0x57]));
+  fs.writeFileSync(path.join(tmp, 'big.log'), `note ${'a'.repeat(2 * 1024 * 1024)}\n`, 'utf8');
+  fs.writeFileSync(path.join(tmp, 'clean.mjs'), 'export const a = 1;\n', 'utf8');
+
+  const res = evaluateSecrets(tmp, { t });
+  assert.equal(res.status, 'passed');
+  assert.equal(res.details.skippedBinary, 1, '二进制文件应计入 skippedBinary');
+  assert.equal(res.details.skippedOversize, 1, '超大文件应计入 skippedOversize');
+  assert.equal(res.details.totalScanned, 1, '仅常规文本计入 scanned');
 });
 
 test('evaluateSecrets: diffScoping scans only specified changedFiles', () => {

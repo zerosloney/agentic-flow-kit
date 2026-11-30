@@ -24,7 +24,8 @@ export const BOOLEAN_FLAGS = new Set([
 // --version 仅在 metrics 子命令取值；
 // --summary 在 handoff 与 timeline 子命令取值；
 // --status 在 timeline 子命令取值（shadow-run 下为纯布尔）；
-// --run 在 workflow/pipeline test-impact 下为纯布尔执行开关，在 pipeline abort/step 下取 runId。
+// --run 在 workflow/pipeline test-impact 下为纯布尔执行开关，在 pipeline abort/step 下取 runId；
+// --step 在 workflow/pipeline 下为纯布尔暂停开关（step/next/start 帮助文本即布尔），其余上下文取值。
 // 命令 token 尚未出现时（开关前置），summary/status 按取值处理，恢复基线语义。
 function isBooleanFlag(key, args) {
   if (key === 'version') return args._[0] !== 'metrics';
@@ -46,6 +47,10 @@ function isBooleanFlag(key, args) {
       return true;
     }
     return false;
+  }
+  if (key === 'step') {
+    const top = args._[0];
+    return top === 'workflow' || top === 'pipeline';
   }
   if (BOOLEAN_FLAGS.has(key)) return true;
   return false;

@@ -14,7 +14,7 @@ const setup = (options) => {
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0, 'git init 失败');
   fs.writeFileSync(path.join(root, '.gitleaks-baseline.json'), '[]');
   fs.writeFileSync(path.join(root, 'appsettings.json'), JSON.stringify({
-    ConnectionStrings: { Default: 'Server=.;Password=Abcd1234efgh!;Trusted_Connection=yes;' },
+    ConnectionStrings: { Default: 'Server=.;Password=Abcd1234efgh!;Trusted_Connection=yes;' }, // secrets-lite:allow
   }, null, 2));
   fs.mkdirSync(path.join(root, '.agents', 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, '.agents', 'config', 'engine.json'), JSON.stringify({ options }));

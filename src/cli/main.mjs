@@ -103,7 +103,7 @@ async function main(argv) {
     console.log(readVersion());
     return 0;
   }
-  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline']);
+  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern']);
   if (command === 'help' && args._[1] && SELF_HELP_COMMANDS.has(args._[1])) {
     command = args._[1];
     args._ = [command, 'help', ...args._.slice(2)];

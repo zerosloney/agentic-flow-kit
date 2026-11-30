@@ -784,6 +784,33 @@ function renderIncident({ topic, level = 'L1', module = 'general', date }) {
   return fm + body;
 }
 
+// suggestedCommand 是 shell 风格展示串，但执行走 shell:false 数组参数：拼串时含空白路径加引号，
+// 执行前按引号还原为单个参数，避免路径断裂与 shell 元字符注入。
+function splitCommandString(cmd) {
+  const parts = [];
+  let cur = '';
+  let quote = null;
+  for (const ch of String(cmd)) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ' ' || ch === '\t') {
+      if (cur !== '') {
+        parts.push(cur);
+        cur = '';
+      }
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur !== '') parts.push(cur);
+  return parts;
+}
+
+const quoteCommandArg = (p) => (/\s/.test(p) ? `"${p}"` : p);
+
 function runScript({ scriptFile, target, args = [], isJson = false }) {
   const result = spawnSync(process.execPath, [scriptFile, ...args], {
     cwd: target,
@@ -1551,7 +1578,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
 
       if (baseSha) {
         source = `${baseSha}..HEAD`;
-        const r = spawnSync('git', ['diff', '--name-only', `${baseSha}..HEAD`], { cwd: target, encoding: 'utf8' });
+        const r = spawnSync('git', ['-c', 'core.quotepath=off', 'diff', '--name-only', `${baseSha}..HEAD`], { cwd: target, encoding: 'utf8' });
         if (r.status !== 0) {
           const err = new Error(r.stderr || 'git diff failed');
           err.code = 'IO';
@@ -1560,7 +1587,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
         changed = r.stdout.split(/\r?\n/).filter(Boolean);
       } else if (stagedOnly) {
         source = 'staged';
-        const r = spawnSync('git', ['diff', '--name-only', '--cached'], { cwd: target, encoding: 'utf8' });
+        const r = spawnSync('git', ['-c', 'core.quotepath=off', 'diff', '--name-only', '--cached'], { cwd: target, encoding: 'utf8' });
         if (r.status !== 0) {
           const err = new Error(r.stderr || 'git diff failed');
           err.code = 'IO';
@@ -1569,7 +1596,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
         changed = r.stdout.split(/\r?\n/).filter(Boolean);
       } else {
         source = 'worktree';
-        const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
+        const r = spawnSync('git', ['-c', 'core.quotepath=off', 'status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
         if (r.status !== 0) {
           const err = new Error(r.stderr || 'git status failed');
           err.code = 'IO';
@@ -1744,7 +1771,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
       } else {
         if (baseSha) {
           source = `${baseSha}..HEAD`;
-          const r = spawnSync('git', ['diff', '--name-only', `${baseSha}..HEAD`], { cwd: target, encoding: 'utf8' });
+          const r = spawnSync('git', ['-c', 'core.quotepath=off', 'diff', '--name-only', `${baseSha}..HEAD`], { cwd: target, encoding: 'utf8' });
           if (r.status !== 0) {
             const err = new Error(r.stderr || 'git diff failed');
             err.code = 'IO';
@@ -1753,7 +1780,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           changed = r.stdout.split(/\r?\n/).filter(Boolean);
         } else if (stagedOnly) {
           source = 'staged';
-          const r = spawnSync('git', ['diff', '--name-only', '--cached'], { cwd: target, encoding: 'utf8' });
+          const r = spawnSync('git', ['-c', 'core.quotepath=off', 'diff', '--name-only', '--cached'], { cwd: target, encoding: 'utf8' });
           if (r.status !== 0) {
             const err = new Error(r.stderr || 'git diff failed');
             err.code = 'IO';
@@ -1762,7 +1789,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           changed = r.stdout.split(/\r?\n/).filter(Boolean);
         } else {
           source = 'worktree';
-          const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
+          const r = spawnSync('git', ['-c', 'core.quotepath=off', 'status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
           if (r.status === 0) {
             changed = r.stdout.split(/\r?\n/).filter(Boolean).map((l) => {
               const body = l.slice(3);
@@ -1839,14 +1866,14 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
         else suggestedCommand = 'npm test';
       } else if (decision.impactedTests && decision.impactedTests.length > 0) {
         if (hasPkg) {
-          suggestedCommand = `node --test ${decision.impactedTests.join(' ')}`;
+          suggestedCommand = `node --test ${decision.impactedTests.map(quoteCommandArg).join(' ')}`;
         } else if (hasPy) {
-          suggestedCommand = `pytest ${decision.impactedTests.join(' ')}`;
+          suggestedCommand = `pytest ${decision.impactedTests.map(quoteCommandArg).join(' ')}`;
         } else if (hasGo) {
           const dirs = [...new Set(decision.impactedTests.map((f) => path.posix.dirname(f)))];
-          suggestedCommand = `go test ${dirs.join(' ')}`;
+          suggestedCommand = `go test ${dirs.map(quoteCommandArg).join(' ')}`;
         } else {
-          suggestedCommand = `node --test ${decision.impactedTests.join(' ')}`;
+          suggestedCommand = `node --test ${decision.impactedTests.map(quoteCommandArg).join(' ')}`;
         }
       }
 
@@ -1855,15 +1882,17 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
         if (decision.mode === 'none') {
           runResult = { executed: false, status: 0, reason: 'skipped (no tests impacted)' };
         } else if (suggestedCommand) {
-          const parts = suggestedCommand.split(' ');
-          const cmd = parts[0];
-          const cmdArgs = parts.slice(1);
-          const r = spawnSync(cmd, cmdArgs, {
-            cwd: target,
-            stdio: 'inherit',
-            shell: true,
-          });
-          runResult = { executed: true, status: r.status ?? 0, command: suggestedCommand };
+          // win32 下 npm/pytest 等解析到 .cmd，shell:false 必然 ENOENT；按 source.mjs run() 的既有姿态
+          // 在 win32 走带引号整串 + shell，POSIX 保持数组参数 + shell:false 的注入防护。
+          let r;
+          if (process.platform === 'win32') {
+            r = spawnSync(suggestedCommand, { cwd: target, stdio: 'inherit', shell: true });
+          } else {
+            const sp = splitCommandString(suggestedCommand);
+            r = spawnSync(sp[0], sp.slice(1), { cwd: target, stdio: 'inherit' });
+          }
+          const status = r.error ? 1 : (r.status ?? 0);
+          runResult = { executed: !r.error, status, command: suggestedCommand };
         }
       }
 
@@ -2125,7 +2154,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
       const modified = [];
       const addedAndUntracked = [];
       try {
-        const r = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
+        const r = spawnSync('git', ['-c', 'core.quotepath=off', 'status', '--porcelain', '-uall'], { cwd: target, encoding: 'utf8' });
         if (r.status === 0) {
           for (const l of r.stdout.split(/\r?\n/).filter(Boolean)) {
             const st = l.slice(0, 2);
@@ -2217,7 +2246,7 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
       const hasSecretLeak = allFindings.some((f) => f.type === 'SECRET_LEAK' || f.type === 'SECRET_FILE');
       const hasSuspiciousDirective = allFindings.some((f) => f.type === 'SUSPICIOUS_DIRECTIVE');
 
-      if (hasSecretLeak || (isStrict && (hasSecretLeak || hasSuspiciousDirective))) {
+      if (hasSecretLeak || (isStrict && hasSuspiciousDirective)) {
         const detail = allFindings.map((f) => `${f.type}: ${f.name}`).join('; ');
         const errMsg = t('error.workflowHandoffTainted', { detail });
         if (isJson) {

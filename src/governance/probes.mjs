@@ -9,7 +9,7 @@ import { buildAttestation } from '../install/attest.mjs';
 import { listHandoffFiles, verifyHandoffEnvelope } from '../install/handoff.mjs';
 import { computeAiDoraMetrics, checkMetricsThresholds } from '../install/metrics.mjs';
 import { checkPolicyDriftSync } from '../commands/policy.mjs';
-import { SECRETS_CONFIG_REL, evaluateSecrets, secretsTouches } from '../install/secrets-guard.mjs';
+import { evaluateSecrets, secretsTouches } from '../install/secrets-guard.mjs';
 
 /**
  * 校验指定文件列表是否触碰公证签名与交接信封
@@ -44,8 +44,6 @@ function archTouches(target, changedFiles) {
   }
   return changedFiles.some((f) => f.startsWith('src/') || f.includes('architecture.json'));
 }
-
-export { secretsTouches, SECRETS_CONFIG_REL };
 
 const PROBE_ORDER = ['arch', 'skills', 'mcp', 'sandbox', 'notary', 'policy', 'metrics', 'secrets'];
 
@@ -773,10 +771,11 @@ const PROBE_DEFS = {
     diffTouches: (_target, changedFiles) => secretsTouches(changedFiles),
     diffSkipReason: (count, t) => t('gate.diffSecretsNoChanges', { count })
       || `0 secret-bearing text files modified in diff scope (${count} files changed)`,
-    evaluate(target, { secrets: secretsOpt = {}, changedFiles, diffScoping, t }) {
+    evaluate(target, { secrets: secretsOpt, changedFiles, diffScoping, t }) {
       return evaluateSecrets(target, {
         changedFiles,
         diffScoping,
+        // 未显式传入内联配置时不 shadow 项目配置文件：管理员 enabled:false 必须真的停扫
         config: secretsOpt,
         t,
       });
@@ -796,7 +795,7 @@ export function runGovernanceProbes({
   thresholds = {},
   notary = {},
   policy = {},
-  secrets = {},
+  secrets,
   t = (k) => k,
 } = {}) {
   const absTarget = path.resolve(target);
@@ -921,7 +920,15 @@ export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
 
   switch (name) {
     case 'arch': {
-      if (/no\s+config|missing.*config|未声明.*配置/i.test(reason) || (!reason.includes('violation') && !reason.includes('违规') && !reason.includes('循环'))) {
+      if (/violation|违规|循环/.test(reason)) {
+        return {
+          gapId: 'gap-arch-violation',
+          fixable: false,
+          command: null,
+          instruction: t('gate.remedyArchViolation') || 'Resolve cross-boundary layer violations and circular imports in source code',
+        };
+      }
+      if (/no\s+config|missing.*config|未声明.*配置/i.test(reason)) {
         return {
           gapId: 'gap-arch-config',
           fixable: true,
@@ -929,11 +936,12 @@ export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
           instruction: t('gate.remedyArchConfig') || 'Initialize layered architecture configuration (.agents/config/architecture.json)',
         };
       }
+      // 既有配置损坏/解析失败/内部错误：fixer 对已存在文件只会 skip exists，如实标为人工修复
       return {
-        gapId: 'gap-arch-violation',
+        gapId: 'gap-arch-config',
         fixable: false,
         command: null,
-        instruction: t('gate.remedyArchViolation') || 'Resolve cross-boundary layer violations and circular imports in source code',
+        instruction: t('gate.remedyArchConfigInvalid') || `The existing architecture config failed to parse; repair or delete ${ARCH_CONFIG_REL} manually and rerun (or overwrite with --force)`,
       };
     }
     case 'secrets': {
@@ -964,28 +972,46 @@ export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
       };
     }
     case 'mcp': {
-      if (/no\s+config|missing|invalid|未配置|非法/i.test(reason) || (!/denied|anomal|越权/i.test(reason) && /config/i.test(reason))) {
+      if (/invalid|syntax error|parse|语法错误|非法|解析失败|损坏/i.test(reason)) {
+        // 既有配置损坏：自动“创建”只会被 fixer 以 exists 跳过，如实标为人工修复（--force 覆盖仍可用）
+        return {
+          gapId: 'gap-mcp-config',
+          fixable: false,
+          command: null,
+          instruction: t('gate.remedyMcpConfigInvalid') || `The existing MCP gateway config failed to parse; repair or delete ${MCP_GATEWAY_CONFIG_REL} manually and rerun (or overwrite with --force)`,
+        };
+      }
+      if (/no\s+config|missing|未配置/i.test(reason) || (!/denied|anomal|越权/i.test(reason) && /config/i.test(reason))) {
         return {
           gapId: 'gap-mcp-config',
           fixable: true,
           command: 'npx agentic-flow-kit govern fix --gap gap-mcp-config',
-          instruction: t('gate.remedyMcpConfig') || 'Create MCP tool gateway policy configuration (.agents/mcp-gateway.json)',
+          instruction: t('gate.remedyMcpConfig') || `Create MCP tool gateway policy configuration (${MCP_GATEWAY_CONFIG_REL})`,
         };
       }
       return {
         gapId: 'gap-mcp-audit',
         fixable: false,
         command: null,
-        instruction: t('gate.remedyMcpAudit') || 'Audit MCP gateway logs (.agents/logs/mcp-gateway.log) for unauthorized privilege escalation',
+        instruction: t('gate.remedyMcpAudit') || `Audit MCP gateway audit log (${MCP_AUDIT_LOG_REL}) for unauthorized privilege escalation`,
       };
     }
     case 'sandbox': {
+      if (/invalid|parse|解析失败|语法错误|损坏|integrity|完整性/i.test(reason)) {
+        // 既有配置损坏或完整性漂移：fixer 不会覆盖已存在文件，如实标为人工修复（--force 覆盖仍可用）
+        return {
+          gapId: 'gap-sandbox-config',
+          fixable: false,
+          command: null,
+          instruction: t('gate.remedySandboxConfigInvalid') || `The existing sandbox config is invalid or drifted; restore ${SANDBOX_CONFIG_REL} manually and rerun (or overwrite with --force)`,
+        };
+      }
       if (/no\s+sandbox|missing|未配置/i.test(reason) || (!/runtime|crash|fail/i.test(reason) && /config/i.test(reason))) {
         return {
           gapId: 'gap-sandbox-config',
           fixable: true,
           command: 'npx agentic-flow-kit govern fix --gap gap-sandbox-config',
-          instruction: t('gate.remedySandboxConfig') || 'Initialize container sandbox configuration (.agents/sandbox.json)',
+          instruction: t('gate.remedySandboxConfig') || `Initialize container sandbox configuration (${SANDBOX_CONFIG_REL})`,
         };
       }
       return {
@@ -1001,7 +1027,7 @@ export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
           gapId: 'gap-skills-eval',
           fixable: true,
           command: 'npx agentic-flow-kit govern fix --gap gap-skills-eval',
-          instruction: t('gate.remedySkillsDataset') || 'Initialize skills evaluation baseline datasets (.agents/skills-eval/)',
+          instruction: t('gate.remedySkillsDataset') || 'Initialize skills evaluation baseline datasets (.agents/evals/skills/)',
         };
       }
       return {
@@ -1012,11 +1038,21 @@ export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
       };
     }
     case 'policy': {
+      if (/invalid|格式错误|解析失败|损坏/i.test(reason)) {
+        // 既有策略文件损坏：自动“初始化基线”只会被 fixer 以 exists 跳过，如实标为人工修复
+        return {
+          gapId: 'gap-policy-config',
+          fixable: false,
+          command: null,
+          instruction: t('gate.remedyPolicyConfigInvalid') || 'The existing policy config is invalid; repair or delete .agents/config/policy.json manually and rerun (or overwrite with --force)',
+        };
+      }
+      // 漂移 / 未同步：策略文件已存在，初始化基线不是有效自愈动作
       return {
         gapId: 'gap-policy-config',
-        fixable: true,
-        command: 'npx agentic-flow-kit govern fix --gap gap-policy-config',
-        instruction: t('gate.remedyPolicyConfig') || 'Initialize governance policy baseline configuration (.agents/policy.json)',
+        fixable: false,
+        command: null,
+        instruction: t('gate.policySyncHint') || 'Run flow-kit policy pull to synchronize with central baseline',
       };
     }
     case 'metrics': {

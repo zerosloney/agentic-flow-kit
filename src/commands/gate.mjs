@@ -82,22 +82,7 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
   const { strict, rules, diff, since } = parseCommonGateOptions(args);
   const doFix = flag(args, 'fix');
 
-  let fixRes = null;
-  if (doFix) {
-    const { fixGovernanceGaps } = await import('../governance/fixer.mjs');
-    fixRes = await fixGovernanceGaps(target, {
-      dryRun: false,
-      force: flag(args, 'force'),
-      t,
-    });
-    if (!flag(args, 'json') && fixRes.applied.length > 0) {
-      console.log(`\n🛠️  ${t('gate.fixSummaryTitle') || 'Executed governance self-healing repairs:'}`);
-      for (const item of fixRes.applied) {
-        console.log(`   ✔ [Auto-Fix] ${item.gapId}: ${item.description || item.file}`);
-      }
-    }
-  }
-
+  // 数值参数校验先于任何自愈动作：无效阈值必须在写盘前失败
   const thresholds = {};
   const maxCfr = parseNumericThreshold(args, 'max-cfr');
   const minPassRate = parseNumericThreshold(args, 'min-pass-rate');
@@ -108,7 +93,8 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
   if (maxMttr !== undefined) thresholds.maxMttr = maxMttr;
   if (maxRework !== undefined) thresholds.maxRework = maxRework;
 
-  const result = runGateChecks({
+  // 先检：绿色项目零写入；失败项目只定向修复失败守卫声明的可自愈差距
+  let result = runGateChecks({
     target,
     strict,
     rules,
@@ -118,8 +104,43 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
     t,
   });
 
-  if (doFix && fixRes) {
-    result.appliedFixes = fixRes.applied;
+  let fixRes = null;
+  if (doFix) {
+    if (result.passed) {
+      fixRes = null; // 绿色项目不修复、零写入
+    } else {
+      const gapIds = [...new Set(
+        result.guards
+          .filter((g) => g.status === 'failed' && g.fixable && g.gapId)
+          .map((g) => g.gapId),
+      )];
+      if (gapIds.length > 0) {
+        const { fixGovernanceGaps } = await import('../governance/fixer.mjs');
+        fixRes = await fixGovernanceGaps(target, {
+          gapIds,
+          dryRun: flag(args, 'dry-run'),
+          force: flag(args, 'force'),
+          t,
+        });
+        if (!flag(args, 'json') && fixRes.applied.length > 0) {
+          console.log(`\n🛠️  ${t('gate.fixSummaryTitle') || 'Executed governance self-healing repairs:'}`);
+          for (const item of fixRes.applied) {
+            console.log(`   ✔ [Auto-Fix] ${item.gapId}: ${item.description || item.file}`);
+          }
+        }
+        // 修后重检，最终裁决以重跑为准
+        result = runGateChecks({
+          target,
+          strict,
+          rules,
+          thresholds,
+          diff,
+          since,
+          t,
+        });
+      }
+    }
+    result.appliedFixes = fixRes ? fixRes.applied : [];
   }
 
   // 处理输出报告

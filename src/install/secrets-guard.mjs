@@ -161,18 +161,27 @@ export function matchSecretLine(line, { generic = true, entropyThreshold } = {})
 }
 
 /**
- * 读取文本文件内容；非文本或超出大小限制返回 null
+ * 读取文件并判定可用性，区分跳过原因，不可静默吞错：
+ * text（含文本内容）/ oversize（超 2MB）/ binary（含 null byte）/ missing（不存在）/ unreadable（拒绝访问等）
  */
-export function readIfText(absPath) {
+function readTextState(absPath) {
+  let st;
   try {
-    const st = fs.statSync(absPath);
-    if (!st.isFile() || st.size > MAX_BYTES) return null;
-    const buf = fs.readFileSync(absPath);
-    if (buf.subarray(0, 8000).includes(0)) return null; // 存在 null byte 判定为二进制
-    return buf.toString('utf8');
-  } catch {
-    return null;
+    st = fs.statSync(absPath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return { kind: 'missing' };
+    return { kind: 'unreadable', error: err?.code || 'stat failed' };
   }
+  if (!st.isFile()) return { kind: 'unreadable', error: 'not a regular file' };
+  if (st.size > MAX_BYTES) return { kind: 'oversize' };
+  let buf;
+  try {
+    buf = fs.readFileSync(absPath);
+  } catch (err) {
+    return { kind: 'unreadable', error: err?.code || 'read failed' };
+  }
+  if (buf.subarray(0, 8000).includes(0)) return { kind: 'binary' }; // 存在 null byte 判定为二进制
+  return { kind: 'text', text: buf.toString('utf8') };
 }
 
 /**
@@ -228,32 +237,34 @@ export function secretsTouches(changedFiles) {
 }
 
 /**
- * 遍历目录（无 git 降级模式）
+ * 遍历目录（无 git 降级模式）；无法读取的目录路径记入 unreadable，交由上层 fail-closed
  */
-function walkDir(dir, baseDir, fileList = []) {
+function walkDir(dir, baseDir, fileList, unreadable) {
+  let entries;
   try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const ent of entries) {
-      const full = path.join(dir, ent.name);
-      const rel = path.relative(baseDir, full).replace(/\\/g, '/');
-      if (SKIP_PATH_PATTERNS.some((re) => re.test(rel))) continue;
-      if (ent.isDirectory()) {
-        walkDir(full, baseDir, fileList);
-      } else if (ent.isFile()) {
-        fileList.push(rel);
-      }
-    }
+    entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
-    // 忽略无法读取的受限目录
+    unreadable.push(`${path.relative(baseDir, dir).replace(/\\/g, '/')}/`);
+    return;
   }
-  return fileList;
+  for (const ent of entries) {
+    const full = path.join(dir, ent.name);
+    const rel = path.relative(baseDir, full).replace(/\\/g, '/');
+    if (SKIP_PATH_PATTERNS.some((re) => re.test(rel))) continue;
+    if (ent.isDirectory()) {
+      walkDir(full, baseDir, fileList, unreadable);
+    } else if (ent.isFile()) {
+      fileList.push(rel);
+    }
+  }
 }
 
 /**
  * 全量工作区扫描
  */
 export function scanWorkingTree(target, { baselineFiles = new Set(), exemptions = [], entropyThreshold } = {}) {
-  let files = [];
+  const files = [];
+  const unreadable = [];
   try {
     const r = spawnSync(
       'git',
@@ -261,22 +272,40 @@ export function scanWorkingTree(target, { baselineFiles = new Set(), exemptions 
       { cwd: target, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
     );
     if (r.status === 0 && r.stdout) {
-      files = r.stdout.split('\0').map((s) => s.replace(/\\/g, '/')).filter(Boolean);
+      for (const s of r.stdout.split('\0')) {
+        const norm = s.replace(/\\/g, '/');
+        if (norm) files.push(norm);
+      }
     } else {
-      files = walkDir(target, target);
+      walkDir(target, target, files, unreadable);
     }
   } catch {
-    files = walkDir(target, target);
+    walkDir(target, target, files, unreadable);
   }
 
   const hits = [];
   let scanned = 0;
+  let skippedBinary = 0;
+  let skippedOversize = 0;
 
   for (const f of files) {
     if (SKIP_PATH_PATTERNS.some((re) => re.test(f))) continue;
     const absPath = path.isAbsolute(f) ? f : path.join(target, f);
-    const text = readIfText(absPath);
-    if (text === null) continue;
+    const st = readTextState(absPath);
+    if (st.kind === 'missing') continue;
+    if (st.kind === 'unreadable') {
+      unreadable.push(f);
+      continue;
+    }
+    if (st.kind === 'oversize') {
+      skippedOversize += 1;
+      continue;
+    }
+    if (st.kind === 'binary') {
+      skippedBinary += 1;
+      continue;
+    }
+    const text = st.text;
 
     scanned += 1;
     const isExempt = baselineFiles.has(f) || exemptions.some((re) => re.test(f));
@@ -291,7 +320,7 @@ export function scanWorkingTree(target, { baselineFiles = new Set(), exemptions 
     }
   }
 
-  return { hits, scanned, unit: '文件' };
+  return { hits, scanned, skippedBinary, skippedOversize, unreadable, unit: '文件' };
 }
 
 /**
@@ -299,7 +328,10 @@ export function scanWorkingTree(target, { baselineFiles = new Set(), exemptions 
  */
 export function scanChangedFiles(target, changedFiles, { baselineFiles = new Set(), exemptions = [], entropyThreshold } = {}) {
   const hits = [];
+  const unreadable = [];
   let scanned = 0;
+  let skippedBinary = 0;
+  let skippedOversize = 0;
 
   for (const f of changedFiles) {
     const norm = f.replace(/\\/g, '/');
@@ -307,8 +339,21 @@ export function scanChangedFiles(target, changedFiles, { baselineFiles = new Set
     const absPath = path.isAbsolute(norm) ? norm : path.join(target, norm);
     if (!fs.existsSync(absPath)) continue;
 
-    const text = readIfText(absPath);
-    if (text === null) continue;
+    const st = readTextState(absPath);
+    if (st.kind === 'missing') continue;
+    if (st.kind === 'unreadable') {
+      unreadable.push(norm);
+      continue;
+    }
+    if (st.kind === 'oversize') {
+      skippedOversize += 1;
+      continue;
+    }
+    if (st.kind === 'binary') {
+      skippedBinary += 1;
+      continue;
+    }
+    const text = st.text;
 
     scanned += 1;
     const isExempt = baselineFiles.has(norm) || exemptions.some((re) => re.test(norm));
@@ -323,24 +368,39 @@ export function scanChangedFiles(target, changedFiles, { baselineFiles = new Set
     }
   }
 
-  return { hits, scanned, unit: '增量文件' };
+  return { hits, scanned, skippedBinary, skippedOversize, unreadable, unit: '增量文件' };
+}
+
+/**
+ * 豁免 glob → 正则：先转义全部正则元字符，再按 glob 语义翻译星号：
+ * 双星加斜杠 → 可选的任意目录前缀，双星 → 任意后缀，单星 → 不越过斜杠的任意段，其余字符按字面量匹配
+ */
+function globToRegex(glob) {
+  const escaped = glob.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  const source = escaped
+    .replace(/\\\*\\\*\//g, '(?:.*/)?')
+    .replace(/\\\*\\\*/g, '.*')
+    .replace(/\\\*/g, '[^/]*');
+  return new RegExp(source);
 }
 
 /**
  * 治理探针评估入口 (Probe Evaluator)
  */
 export function evaluateSecrets(target, { changedFiles, diffScoping, config: inlineConfig, t = (k) => k } = {}) {
+  const failProbe = (reason, details) => ({
+    ok: false,
+    status: 'failed',
+    reason,
+    details,
+    doctorChecks: [{ ok: false, name: 'secrets leak guard', detail: reason }],
+  });
+
   const configRes = loadSecretsConfig(target);
   if (!configRes.ok) {
     const detail = t('doctor.secretsConfigInvalid', { path: SECRETS_CONFIG_REL })
       || `Invalid secrets guard configuration file: ${SECRETS_CONFIG_REL} (${configRes.error})`;
-    return {
-      ok: false,
-      status: 'failed',
-      reason: detail,
-      details: { violations: 1, leaks: [] },
-      doctorChecks: [{ ok: false, name: 'secrets leak guard', detail }],
-    };
+    return failProbe(detail, { violations: 1, leaks: [] });
   }
 
   const cfg = inlineConfig || configRes.config || {};
@@ -358,8 +418,19 @@ export function evaluateSecrets(target, { changedFiles, diffScoping, config: inl
   const exemptions = [];
   if (Array.isArray(cfg.exemptions?.files)) {
     for (const item of cfg.exemptions.files) {
-      if (typeof item === 'string') {
-        exemptions.push(new RegExp(item.replace(/\*/g, '.*')));
+      if (typeof item !== 'string' || !item.trim()) {
+        return failProbe(
+          `Invalid secrets exemption entry in ${SECRETS_CONFIG_REL}: ${JSON.stringify(item)} (non-empty glob strings expected)`,
+          { violations: 1, leaks: [] },
+        );
+      }
+      try {
+        exemptions.push(globToRegex(item));
+      } catch (err) {
+        return failProbe(
+          `Invalid secrets exemption glob in ${SECRETS_CONFIG_REL}: ${JSON.stringify(item)} (${err.message})`,
+          { violations: 1, leaks: [] },
+        );
       }
     }
   }
@@ -373,7 +444,20 @@ export function evaluateSecrets(target, { changedFiles, diffScoping, config: inl
     scanResult = scanWorkingTree(target, { baselineFiles, exemptions, entropyThreshold });
   }
 
-  const { hits, scanned, unit } = scanResult;
+  const { hits, scanned, unit, skippedBinary = 0, skippedOversize = 0, unreadable = [] } = scanResult;
+  const skipStats = { skippedBinary, skippedOversize, unreadable };
+
+  if (unreadable.length > 0) {
+    const summary = unreadable.slice(0, 3).join(', ');
+    const detail = `Secrets scan could not read ${unreadable.length} path(s) (fail-closed): ${summary}`;
+    return failProbe(detail, {
+      totalScanned: scanned,
+      unit,
+      violations: 1,
+      leaks: [],
+      ...skipStats,
+    });
+  }
 
   if (hits.length > 0) {
     const summary = hits.slice(0, 3).map((h) => `${h.file}:${h.line} [${h.rule}]`).join(', ');
@@ -392,6 +476,7 @@ export function evaluateSecrets(target, { changedFiles, diffScoping, config: inl
         unit,
         violations: hits.length,
         leaks: hits,
+        ...skipStats,
       },
       doctorChecks: [{
         ok: false,
@@ -416,6 +501,7 @@ export function evaluateSecrets(target, { changedFiles, diffScoping, config: inl
       unit,
       violations: 0,
       leaks: [],
+      ...skipStats,
     },
     doctorChecks: [{
       ok: true,

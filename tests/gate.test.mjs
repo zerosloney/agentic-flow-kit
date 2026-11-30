@@ -629,7 +629,56 @@ test('CLI flow-kit gate --fix auto-repairs fixable gaps and re-evaluates gate', 
   assert.equal(fs.existsSync(path.join(dir, '.agents', 'notary', 'public.pem')), true);
 });
 
-test('CLI flow-kit gate --fix turns REJECTED into APPROVED for fixable configuration gap', () => {
+test('CLI gate --fix writes nothing on an already-green project', () => {
+  const dir = makeTmp('flow-kit-gate-fix-green-');
+  const r = run(['gate', '--target', dir, '--fix'], dir);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /APPROVED/);
+  assert.equal(fs.existsSync(path.join(dir, '.agents')), false, 'green project must get zero writes from gate --fix');
+  assert.doesNotMatch(r.stdout, /Auto-Fix/);
+});
+
+test('CLI gate --fix validates numeric thresholds before touching disk', () => {
+  const dir = makeTmp('flow-kit-gate-fix-threshold-');
+  const r = run(['gate', '--target', dir, '--fix', '--max-cfr', 'abc'], dir);
+  assert.notEqual(r.status, 0);
+  assert.equal(
+    fs.existsSync(path.join(dir, '.agents', 'notary', 'private.pem')),
+    false,
+    'invalid threshold must abort before any fix write'
+  );
+});
+
+test('CLI gate --fix targets only the failing guard gaps and re-checks', () => {
+  const dir = makeTmp('flow-kit-gate-fix-targeted-');
+  fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'attestation.sig'), JSON.stringify({ version: 1 }), 'utf8');
+
+  const r = run(['gate', '--target', dir, '--fix'], dir);
+  // 失败的 notary 守卫被定向修复
+  assert.equal(fs.existsSync(path.join(dir, '.agents', 'notary', 'public.pem')), true);
+  // 但不再全量补齐基线：只有失败守卫对应的差距被修复
+  assert.equal(fs.existsSync(path.join(dir, '.agents', 'config', 'architecture.json')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.agents', 'config', 'mcp-gateway.json')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.agents', 'config', 'sandbox.json')), false);
+  // 最终裁决以重检为准：陈旧签名仍如实拦截
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /REJECTED/);
+});
+
+test('CLI gate --fix --json attaches appliedFixes from the targeted fix round', () => {
+  const dir = makeTmp('flow-kit-gate-fix-json-');
+  fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'attestation.sig'), JSON.stringify({ version: 1 }), 'utf8');
+
+  const r = run(['gate', '--target', dir, '--fix', '--json'], dir);
+  const json = JSON.parse(r.stdout);
+  assert.equal(json.passed, false);
+  assert.ok(Array.isArray(json.appliedFixes));
+  assert.deepEqual(json.appliedFixes.map((f) => f.gapId), ['gap-notary-sign']);
+});
+
+test('CLI gate --fix refuses to auto-overwrite a corrupt config; --force stays available via govern fix', () => {
   const dir = makeTmp('flow-kit-gate-cli-fix-approve-');
   fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
   // 写入损坏的 mcp-gateway.json
@@ -640,9 +689,20 @@ test('CLI flow-kit gate --fix turns REJECTED into APPROVED for fixable configura
   assert.equal(r1.status, 1);
   assert.match(r1.stdout, /REJECTED/);
 
-  // 2. 带 --fix --force 自动修复配置并重新放行
+  // 2. 损坏的既有配置不再标为可自动修复：gate --fix 不做静默覆盖
   const r2 = run(['gate', '--target', dir, '--fix', '--force'], dir);
-  assert.equal(r2.status, 0);
-  assert.match(r2.stdout, /APPROVED/);
-  assert.match(r2.stdout, /Auto-Fix|已执行治理差距自动自愈/);
+  assert.equal(r2.status, 1);
+  assert.match(r2.stdout, /REJECTED/);
+  assert.equal(
+    fs.readFileSync(path.join(dir, '.agents', 'config', 'mcp-gateway.json'), 'utf8'),
+    'INVALID_JSON_CONTENT{{{',
+    'gate --fix must not silently overwrite the corrupt config'
+  );
+
+  // 3. --force 定向覆盖仍可用（govern fix --gap ... --force），修完后门禁放行
+  const r3 = run(['govern', 'fix', '--gap', 'gap-mcp-config', '--force', '--target', dir], dir);
+  assert.equal(r3.status, 0, r3.stderr);
+  const r4 = run(['gate', '--target', dir], dir);
+  assert.equal(r4.status, 0);
+  assert.match(r4.stdout, /APPROVED/);
 });

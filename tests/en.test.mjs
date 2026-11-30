@@ -490,6 +490,21 @@ test('en shadow-run --clean outputs localized English message', () => {
   assert.doesNotMatch(r.stdout, /已清理/, 'en output must not fall back to the zh sentence');
 });
 
+// ---- P1+P2 审查修复批：自愈指引文案必须指向 fixer 实际写入的路径 ----
+
+test('governance remediation strings point at the real config paths in en and zh', () => {
+  const en = makeT('en');
+  const zh = makeT('zh-CN');
+  for (const tr of [en, zh]) {
+    assert.match(tr('gate.remedyMcpConfig'), /\.agents\/config\/mcp-gateway\.json/);
+    assert.match(tr('gate.remedySandboxConfig'), /\.agents\/config\/sandbox\.json/);
+    assert.match(tr('gate.remedySkillsDataset'), /\.agents\/evals\/skills\//);
+    assert.match(tr('gate.remedyPolicyConfig'), /\.agents\/config\/policy\.json/);
+    assert.match(tr('gate.policyNoConfig'), /\.agents\/config\/policy\.json/);
+    assert.match(tr('govern.gapSkillsNoDataset'), /\.agents\/evals\/skills\//);
+  }
+});
+
 test('zh runtime help for headless-driver and timeline-trace stays the Chinese text', () => {
   const headless = spawnSync(process.execPath, [path.join(KIT, 'templates/engine/.agents/scripts/headless-driver.mjs'), '--help'], { encoding: 'utf8' });
   assert.equal(headless.status, 0);

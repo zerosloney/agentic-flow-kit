@@ -119,22 +119,57 @@ function renderTerminalFix(fixResult, t) {
   }
 
   lines.push(dim('─'.repeat(68)));
-  lines.push(bold(t('govern.fixTransitionTitle') || '成熟度态势跃迁 (Governance Posture Transition):'));
-  const beforeT = transition.before.tier;
-  const afterT = transition.after.tier;
-  const deltaStr = transition.scoreDelta >= 0 ? `+${transition.scoreDelta}` : `${transition.scoreDelta}`;
-  const deltaColor = transition.scoreDelta > 0 ? green : dim;
+  if (dryRun) {
+    // 预览模式不做虚假跃迁承诺：dry-run 未写盘，不渲染 before/after 块
+    lines.push(dim(t('govern.fixDryRunNoTransition') || 'Dry-run preview does not estimate posture transitions; rerun without --dry-run to apply.'));
+  } else {
+    lines.push(bold(t('govern.fixTransitionTitle') || '成熟度态势跃迁 (Governance Posture Transition):'));
+    const beforeT = transition.before.tier;
+    const afterT = transition.after.tier;
+    const deltaStr = transition.scoreDelta >= 0 ? `+${transition.scoreDelta}` : `${transition.scoreDelta}`;
+    const deltaColor = transition.scoreDelta > 0 ? green : dim;
 
-  lines.push(
-    `  ${t('govern.postureScore') || '治理得分'}:  ${transition.before.score} / 100 ➔ ` +
-    `${bold(`${transition.after.score} / 100`)} (${deltaColor(deltaStr)})`
-  );
-  lines.push(
-    `  ${t('govern.postureMaturityTier') || '成熟度等级'}: [${beforeT.id} - ${beforeT.name}] ➔ ` +
-    `${cyan(bold(`[${afterT.id} - ${afterT.name} (${afterT.label})]`))}`
-  );
+    lines.push(
+      `  ${t('govern.postureScore') || '治理得分'}:  ${transition.before.score} / 100 ➔ ` +
+      `${bold(`${transition.after.score} / 100`)} (${deltaColor(deltaStr)})`
+    );
+    lines.push(
+      `  ${t('govern.postureMaturityTier') || '成熟度等级'}: [${beforeT.id} - ${beforeT.name}] ➔ ` +
+      `${cyan(bold(`[${afterT.id} - ${afterT.name} (${afterT.label})]`))}`
+    );
+  }
 
   return box(cyan(bold(` flow-kit govern fix `)), lines).join('\n');
+}
+
+function governHelp(lang) {
+  return lang === 'en'
+    ? `Usage: flow-kit govern [status|posture|report|fix] [options]
+
+Subcommands:
+  status    Run the 8 governance probes and print the status table
+  posture   Maturity dashboard (default): tier, four-dimension radar, gap analysis
+  report    Export the compliance audit report (--format markdown|html|json, --out <file>)
+  fix       Self-heal governance gaps (--gap <id> | --tier <L1..L4>; --dry-run preview; --force overwrite)
+
+Options:
+  --target <dir>   Target project directory (default: cwd)
+  --json           Output JSON
+  --strict         Strict mode (status forbids warnings; posture requires L3+)
+  -h, --help       Show this help message`
+    : `用法: flow-kit govern [status|posture|report|fix] [选项]
+
+子命令:
+  status    运行 8 大治理探针并输出状态清单
+  posture   成熟度态势大盘（默认）：等级定级、四维雷达、差距分析
+  report    导出治理合规审计报告（--format markdown|html|json，--out <file>）
+  fix       治理差距自愈修复（--gap <id> 或 --tier <L1..L4>；--dry-run 预览；--force 覆盖）
+
+选项:
+  --target <dir>   目标项目目录（默认当前目录）
+  --json           输出 JSON 格式
+  --strict         严格模式（status 不允许预警；posture 要求 L3+）
+  -h, --help       显示本帮助`;
 }
 
 /**
@@ -143,6 +178,12 @@ function renderTerminalFix(fixResult, t) {
 export async function governCommand({ args, t, lang = 'zh-CN' }) {
   const target = path.resolve(args.target || process.cwd());
   const sub = (args._[1] || '').toLowerCase();
+
+  // 自述帮助：govern --help / govern help / flow-kit help govern（SELF_HELP_COMMANDS 路由）
+  if (sub === 'help' || sub === '-h' || flag(args, 'help') || flag(args, 'h')) {
+    console.log(governHelp(lang));
+    return 0;
+  }
 
   const isStatus = sub === 'status' || flag(args, 'status');
   const isReport = sub === 'report' || flag(args, 'report');

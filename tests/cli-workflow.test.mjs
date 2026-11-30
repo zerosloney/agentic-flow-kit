@@ -1299,7 +1299,7 @@ test('CLI workflow handoff --strict blocks on tainted content with exit code 1 (
   ].join('\n'), 'utf8');
 
   // 1. Secret leak under --strict triggers exit 1
-  const rSecret = run(['workflow', 'handoff', '--summary', 'export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE', '--strict', '--target', dir]);
+  const rSecret = run(['workflow', 'handoff', '--summary', 'export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE', '--strict', '--target', dir]); // secrets-lite:allow
   assert.equal(rSecret.status, 1);
   assert.match(rSecret.stderr || rSecret.stdout, /敏感凭证泄露|可疑指令注入|SECRET_LEAK|CONTEXT_TAINTED/);
 
@@ -1341,4 +1341,84 @@ test('CLI pipeline handoff and card/sheet aliases work symmetrically', () => {
   assert.equal(r3.status, 0);
   const j3 = JSON.parse(r3.stdout);
   assert.equal(j3.ok, true);
+});
+
+test('CLI pipeline treats bare --step as boolean pause switch, not a missing-value error', () => {
+  const dir = tmpRepo();
+
+  const rStart = run(['pipeline', 'start', 'test req', '--step', '--target', dir]);
+  assert.equal(rStart.status, 0);
+  assert.doesNotMatch(`${rStart.stdout}${rStart.stderr}`, /requires a value/);
+  assert.match(`${rStart.stdout}${rStart.stderr}`, /PIPELINE-STOP/);
+
+  const rStep = run(['pipeline', 'step', '--step', '--target', dir]);
+  assert.notEqual(rStep.status, 2);
+  assert.doesNotMatch(`${rStep.stdout}${rStep.stderr}`, /requires a value/);
+  assert.match(`${rStep.stdout}${rStep.stderr}`, /PIPELINE-STOP/);
+});
+
+test('CLI workflow scope reports CJK filenames raw instead of octal-escaped', () => {
+  const dir = tmpRepo();
+  // 本地固定 core.quotepath=true，避免运行环境全局配置关掉引号转义后回归失效
+  spawnSync('git', ['config', 'core.quotepath', 'true'], { cwd: dir });
+
+  const plansDir = path.join(dir, 'workflow', 'plans');
+  fs.mkdirSync(plansDir, { recursive: true });
+  fs.writeFileSync(path.join(plansDir, '2026-11-30-cjk-task.md'), [
+    '---',
+    'name: cjk-task',
+    'status: implementing',
+    '---',
+    '# CJK Task',
+    '## 改动方案',
+    '- src/app.mjs',
+  ].join('\n'), 'utf8');
+
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 1; }\n', 'utf8');
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--no-verify', '-m', 'init'], { cwd: dir });
+
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 2; }\n', 'utf8');
+  fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'docs', '说明.md'), '# 说明\n', 'utf8');
+
+  const rJson = run(['workflow', 'scope', '--target', dir, '--json']);
+  assert.equal(rJson.status, 0);
+  const j = JSON.parse(rJson.stdout);
+  assert.ok(j.changed.includes('docs/说明.md'), `changed should contain raw CJK path, got ${JSON.stringify(j.changed)}`);
+  assert.doesNotMatch(rJson.stdout, /\\\d{3}/);
+});
+
+test('CLI workflow test-impact --run executes suggested command with spaced test paths', () => {
+  const dir = tmpRepo();
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'tmp-space-path', type: 'module' }), 'utf8');
+
+  const srcDir = path.join(dir, 'src');
+  const testsDir = path.join(dir, 'tests');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.mkdirSync(testsDir, { recursive: true });
+
+  fs.writeFileSync(path.join(srcDir, 'math.mjs'), 'export function add(a, b) { return a + b; }\n', 'utf8');
+  fs.writeFileSync(path.join(testsDir, 'space path.test.mjs'), [
+    'import test from "node:test";',
+    'import assert from "node:assert/strict";',
+    'import { add } from "../src/math.mjs";',
+    'test("math.add works", () => { assert.equal(add(1, 2), 3); });',
+  ].join('\n'), 'utf8');
+  fs.writeFileSync(path.join(testsDir, 'unrelated.test.mjs'), '// Unrelated test\n', 'utf8');
+
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--no-verify', '-m', 'init'], { cwd: dir });
+
+  const rJson = run(['workflow', 'test-impact', '--files', 'src/math.mjs', '--target', dir, '--json']);
+  assert.equal(rJson.status, 0);
+  const j = JSON.parse(rJson.stdout);
+  assert.equal(j.mode, 'incremental');
+  assert.match(j.suggestedCommand, /tests[\/\\]space path\.test\.mjs/);
+
+  const rRun = run(['workflow', 'test-impact', '--files', 'src/math.mjs', '--target', dir, '--run']);
+  assert.equal(rRun.status, 0);
+  assert.match(rRun.stdout, /动态选测执行通过/);
 });

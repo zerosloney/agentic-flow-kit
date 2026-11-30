@@ -37,12 +37,12 @@ test('scanTaint detects API keys, tokens, private keys, and suspicious override 
   assert.equal(cleanRes.findings.length, 0);
 
   // Leaked AWS key
-  const awsRes = scanTaint('Config key: AKIAIOSFODNN7EXAMPLE');
+  const awsRes = scanTaint('Config key: AKIAIOSFODNN7EXAMPLE'); // secrets-lite:allow
   assert.equal(awsRes.clean, false);
   assert.equal(awsRes.findings[0].name, 'AWS Access Key');
 
   // Leaked Private Key
-  const privRes = scanTaint('-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----');
+  const privRes = scanTaint('-----BEGIN RSA PRIVATE KEY-----\nMIIE...\n-----END RSA PRIVATE KEY-----'); // secrets-lite:allow
   assert.equal(privRes.clean, false);
   assert.equal(privRes.findings[0].name, 'Private Key Block');
 
@@ -344,7 +344,7 @@ test('verifyHandoffEnvelope still hard-fails on secret leaks', () => {
     summary: 'Clean summary',
     artifacts: ['audit.txt'],
   });
-  envelope.summary = 'Config key: AKIAIOSFODNN7EXAMPLE';
+  envelope.summary = 'Config key: AKIAIOSFODNN7EXAMPLE'; // secrets-lite:allow
 
   const res = verifyHandoffEnvelope({ target: dir, envelope });
   assert.equal(res.ok, false);
@@ -379,7 +379,7 @@ test('verifyHandoffEnvelope scans object-shaped assumptions for secrets', () => 
     fromRole: 'code',
     toRole: 'review',
     summary: 'Clean summary',
-    assumptions: [{ text: 'aws_key=AKIAIOSFODNN7EXAMPLE' }],
+    assumptions: [{ text: 'aws_key=AKIAIOSFODNN7EXAMPLE' }], // secrets-lite:allow
     artifacts: [],
   };
 

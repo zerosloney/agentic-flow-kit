@@ -8,8 +8,8 @@ import {
   runGovernanceProbes,
   toGateVerdict,
   notaryTouches,
-  secretsTouches,
 } from '../src/governance/probes.mjs';
+import { secretsTouches } from '../src/install/secrets-guard.mjs';
 import { initArchConfig } from '../src/install/arch-guard.mjs';
 import { initSandboxConfig } from '../src/install/sandbox.mjs';
 import { recordMcpAudit, MCP_GATEWAY_CONFIG_REL } from '../src/install/mcp-gateway.mjs';
@@ -440,4 +440,51 @@ test('secretsTouches: filters binary and skips paths', () => {
   assert.equal(secretsTouches(['public/avatar.png', 'dist/bundle.js']), false);
   assert.equal(secretsTouches(['.git/config']), false);
   assert.equal(secretsTouches([]), false);
+});
+
+test('resolveGuardRemediation: existing-but-invalid config reasons are not auto-fixable', () => {
+  const tmp = makeTmp('gov-remediation-invalid-');
+  fs.mkdirSync(path.join(tmp, '.agents', 'config'), { recursive: true });
+
+  // arch: 既有 architecture.json 损坏 → 解析失败 reason 不得标为可自动修复（fixer 只会 skip exists）
+  fs.writeFileSync(path.join(tmp, '.agents', 'config', 'architecture.json'), '{ broken', 'utf8');
+  const rArch = toGateVerdict(runGovernanceProbes({ target: tmp, probes: ['arch'], t }), { t });
+  const archGuard = rArch.guards.find((g) => g.name === 'arch');
+  assert.equal(archGuard.gapId, 'gap-arch-config');
+  assert.equal(archGuard.fixable, false, 'parse-error reason must not be advertised as auto-fixable');
+  assert.match(String(archGuard.remedyInstruction), /architecture\.json/);
+  assert.equal(rArch.remediation.fixableCount, 0);
+
+  // mcp: 损坏的 mcp-gateway.json 同样如实
+  fs.writeFileSync(path.join(tmp, '.agents', 'config', 'mcp-gateway.json'), 'nope', 'utf8');
+  const rMcp = toGateVerdict(runGovernanceProbes({ target: tmp, probes: ['mcp'], t }), { t });
+  const mcpGuard = rMcp.guards.find((g) => g.name === 'mcp');
+  assert.equal(mcpGuard.fixable, false);
+  assert.match(String(mcpGuard.remedyInstruction), /mcp-gateway\.json/);
+
+  // sandbox: 损坏的 sandbox.json
+  fs.writeFileSync(path.join(tmp, '.agents', 'config', 'sandbox.json'), 'nope', 'utf8');
+  const rSb = toGateVerdict(runGovernanceProbes({ target: tmp, probes: ['sandbox'], t }), { t });
+  const sbGuard = rSb.guards.find((g) => g.name === 'sandbox');
+  assert.equal(sbGuard.fixable, false);
+  assert.match(String(sbGuard.remedyInstruction), /sandbox\.json/);
+
+  // policy: 损坏的 policy.json
+  fs.writeFileSync(path.join(tmp, '.agents', 'config', 'policy.json'), 'nope', 'utf8');
+  const rPol = toGateVerdict(runGovernanceProbes({ target: tmp, probes: ['policy'], t }), { t });
+  const polGuard = rPol.guards.find((g) => g.name === 'policy');
+  assert.equal(polGuard.fixable, false);
+  assert.match(String(polGuard.remedyInstruction), /policy/);
+
+  // secrets: 损坏的 secrets.json 本就不自动修复（保持 fixable:false）
+  fs.writeFileSync(path.join(tmp, '.agents', 'config', 'secrets.json'), 'nope', 'utf8');
+  const rSec = toGateVerdict(runGovernanceProbes({ target: tmp, probes: ['secrets'], t }), { t });
+  assert.equal(rSec.guards.find((g) => g.name === 'secrets').fixable, false);
+
+  // 缺失类 reason 保持可自动修复（notary 缺公钥）
+  fs.writeFileSync(path.join(tmp, '.agents', 'attestation.sig'), 'x', 'utf8');
+  const rNotary = toGateVerdict(runGovernanceProbes({ target: tmp, probes: ['notary'], t }), { t });
+  const notaryGuard = rNotary.guards.find((g) => g.name === 'notary');
+  assert.equal(notaryGuard.fixable, true, 'missing-key reason stays auto-fixable');
+  assert.equal(notaryGuard.gapId, 'gap-notary-sign');
 });

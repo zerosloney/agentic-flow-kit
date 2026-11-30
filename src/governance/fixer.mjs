@@ -41,10 +41,16 @@ export const GAP_FIXERS = {
       const notaryDir = path.join(target, '.agents', 'notary');
       const pubKeyFile = path.join(notaryDir, 'public.pem');
       const privKeyFile = path.join(notaryDir, 'private.pem');
-      const exists = fs.existsSync(pubKeyFile) && fs.existsSync(privKeyFile);
+      // 逐文件检查：任一钥文件已存在即不得静默重新生成（孤私钥覆盖会作废全部既有签名链）
+      const pubExists = fs.existsSync(pubKeyFile);
+      const privExists = fs.existsSync(privKeyFile);
 
-      if (exists && !force) {
-        return { applied: false, reason: 'exists', file: '.agents/notary/public.pem' };
+      if (!force && (pubExists || privExists)) {
+        return {
+          applied: false,
+          reason: 'exists',
+          file: pubExists ? '.agents/notary/public.pem' : '.agents/notary/private.pem',
+        };
       }
 
       if (!dryRun) {
@@ -56,7 +62,7 @@ export const GAP_FIXERS = {
 
       return {
         applied: true,
-        action: exists ? 'updated' : 'created',
+        action: (pubExists || privExists) ? 'updated' : 'created',
         file: '.agents/notary/public.pem',
         description: 'Generated Ed25519 notary keypair (.agents/notary/)',
       };
@@ -256,6 +262,7 @@ export const GAP_FIXERS = {
  */
 export async function fixGovernanceGaps(target, {
   gapId = null,
+  gapIds = null,
   dryRun = false,
   force = false,
   tier = null,
@@ -271,13 +278,17 @@ export async function fixGovernanceGaps(target, {
   // 2. 收集待修补的 Gap IDs
   let targetGapIds = new Set();
 
-  if (gapId) {
-    if (!GAP_FIXERS[gapId]) {
-      const err = new Error(`Unknown gap id: ${gapId}. Available: ${Object.keys(GAP_FIXERS).join(', ')}`);
-      err.code = 'BAD_ARGS';
-      throw err;
+  if (gapIds || gapId) {
+    // 显式指定（单个或列表）永不扩围：不补齐默认基线
+    const requested = Array.isArray(gapIds) ? gapIds : [gapId];
+    for (const id of requested) {
+      if (!GAP_FIXERS[id]) {
+        const err = new Error(`Unknown gap id: ${id}. Available: ${Object.keys(GAP_FIXERS).join(', ')}`);
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+      targetGapIds.add(id);
     }
-    targetGapIds.add(gapId);
   } else if (tier) {
     const tierNorm = String(tier).toUpperCase();
     const tierOrder = { L1: 1, L2: 2, L3: 3, L4: 4 };
@@ -296,7 +307,8 @@ export async function fixGovernanceGaps(target, {
         targetGapIds.add(g.id);
       }
     }
-    // 同时若为全新项目（L1/L2），默认补齐 L2 核心基线（arch, secrets, notary）
+    // 同时若为全新项目（L1/L2），默认补齐 L2 核心基线（arch, secrets, notary）——仅在默认模式生效，
+    // 显式 --gap/--gapIds/--tier 选择永不扩围
     if (beforeTier.id === 'L1' || beforeTier.id === 'L2') {
       targetGapIds.add('gap-arch-config');
       targetGapIds.add('gap-notary-sign');
@@ -346,6 +358,8 @@ export async function fixGovernanceGaps(target, {
     applied,
     skipped,
     transition: {
+      // dry-run 不写盘、不做跃迁承诺：estimated:false 标记 before/after 并非实测
+      estimated: !dryRun,
       before: {
         score: beforeScore,
         tier: beforeTier,

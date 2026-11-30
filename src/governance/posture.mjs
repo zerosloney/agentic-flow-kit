@@ -135,7 +135,8 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       id: 'gap-secrets-leak',
       dimension: 'trust',
       probe: 'secrets',
-      severity: 'critical',
+      // 管理员显式禁用的扫描（skipped）不是风险敞口：最多提示为 informational
+      severity: byId.secrets?.status === 'skipped' ? 'informational' : 'critical',
       message: secEval.gap,
       fixable: false,
     });
@@ -197,7 +198,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
   const hasSkillDatasets = findSkillDatasets(absTarget).length > 0;
   const skillsEval = probeScoreAndGap(byId.skills, {
     skippedBaseline: hasSkillDatasets ? 90 : 60,
-    missingConfigHint: hasSkillDatasets ? '' : (t('govern.gapSkillsNoDataset') || '未发现技能基线评测数据集（.agents/skills-eval/），缺少回归测试保障'),
+    missingConfigHint: hasSkillDatasets ? '' : (t('govern.gapSkillsNoDataset') || '未发现技能基线评测数据集（.agents/evals/skills/），缺少回归测试保障'),
   });
   if (skillsEval.gap && (!hasSkillDatasets || byId.skills?.status === 'failed')) {
     gaps.push({

@@ -121,6 +121,7 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope` 范围与沙箱护栏、`test-impact` 智能动态选测、`handoff` 上下文收敛与任务交接卡片 |
 | `wiki` | 知识库引擎：`check` 校验三方一致性、`build` 重新生成看板与索引、`search` 语义检索知识库 |
 | `mcp` | MCP 策略与门禁：`policy` 审计项目工具与模型角色策略，管控高危接口 |
+| `govern` | 治理态势与自愈：`status` 探针清单、`posture` 成熟度大盘、`report` 合规报告导出（markdown/html/json）、`fix` 差距自愈（`--gap`/`--tier` 定向修复，`--dry-run` 预览） |
 | `rules` | 规则引擎：查看、审计与验证项目声明式规则与体积预算 |
 | `timeline` | 时序追踪：分析 run 事件与 git 提交，生成时序回放与 Mermaid 序列图 |
 | `shadow-run` | 影子试跑：在隔离无头沙盒中试运行流水线或任务验证，防爆防污染 |
