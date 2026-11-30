@@ -12,6 +12,7 @@ import {
   DEFAULT_RUNTIME_DEFENSE_CONFIG,
   resetCircuit,
 } from './runtime-defense.mjs';
+import { ASBOM_REL, buildAsbom, writeAsbom } from './sbom.mjs';
 
 /**
  * 治理差距自愈处理器注册表 (Fixer Registry)
@@ -309,6 +310,32 @@ export const GAP_FIXERS = {
       };
     },
   },
+
+  'gap-sbom-drift': {
+    targetRel: ASBOM_REL,
+    description: 'AI Software Bill of Materials (A-SBOM) synchronization',
+    tier: 'L3',
+    fix(target, { dryRun, force }) {
+      const file = path.join(target, ASBOM_REL);
+      const exists = fs.existsSync(file);
+      if (exists && !force) {
+        const integrity = verifyAsbomIntegrity(target);
+        if (integrity.valid) {
+          return { applied: false, reason: 'exists', file: ASBOM_REL };
+        }
+      }
+      if (!dryRun) {
+        const asbom = buildAsbom(target);
+        writeAsbom(target, asbom);
+      }
+      return {
+        applied: true,
+        action: exists ? 'updated' : 'created',
+        file: ASBOM_REL,
+        description: 'Synchronized workspace A-SBOM specification',
+      };
+    },
+  },
 };
 
 /**
@@ -374,7 +401,14 @@ export async function fixGovernanceGaps(target, {
   const applied = [];
   const skipped = [];
 
-  for (const id of targetGapIds) {
+  // 排序：保证 gap-sbom-drift 位于所有配置与代码修复项之后执行，确保物料清单完整收录本轮所有新增工件
+  const sortedGapIds = Array.from(targetGapIds).sort((a, b) => {
+    if (a === 'gap-sbom-drift') return 1;
+    if (b === 'gap-sbom-drift') return -1;
+    return 0;
+  });
+
+  for (const id of sortedGapIds) {
     const fixer = GAP_FIXERS[id];
     if (!fixer) continue;
 

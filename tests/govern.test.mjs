@@ -123,14 +123,14 @@ test('CLI: flow-kit govern status outputs probe table and respects --json', () =
   const r1 = run(['govern', 'status', '--target', tmp]);
   assert.equal(r1.status, 0);
   assert.match(r1.stdout, /flow-kit govern status/);
-  assert.match(r1.stdout, /探针总数: 9/);
+  assert.match(r1.stdout, /探针总数: 10/);
 
   const rJson = run(['govern', 'status', '--target', tmp, '--json']);
   assert.equal(rJson.status, 0);
   const parsed = JSON.parse(rJson.stdout);
-  assert.equal(parsed.summary.total, 9);
+  assert.equal(parsed.summary.total, 10);
   assert.ok(Array.isArray(parsed.probes));
-  assert.equal(parsed.probes.length, 9);
+  assert.equal(parsed.probes.length, 10);
 });
 
 test('CLI: flow-kit govern posture outputs maturity dashboard and respects --json', () => {
@@ -192,7 +192,7 @@ test('CLI: flow-kit govern respects --lang en localization', () => {
   const tmp = makeTmp('cli-gov-en-');
   const rStatus = run(['govern', 'status', '--target', tmp, '--lang', 'en']);
   assert.equal(rStatus.status, 0);
-  assert.match(rStatus.stdout, /Total Probes: 9/);
+  assert.match(rStatus.stdout, /Total Probes: 10/);
   assert.match(rStatus.stdout, /Passed:/);
 
   const rPosture = run(['govern', 'posture', '--target', tmp, '--lang', 'en']);
@@ -423,4 +423,79 @@ test('CLI: flow-kit govern circuit and taint manage runtime defense states', () 
 
   const rTaintAfter = run(['govern', 'taint', '--target', tmp]);
   assert.equal(rTaintAfter.status, 0);
+});
+
+test('CLI: flow-kit govern sbom lifecycle (status, generate, verify, export)', () => {
+  const tmp = makeTmp('cli-gov-sbom-');
+  fs.writeFileSync(path.join(tmp, 'AGENTS.md'), '# Agent System Prompt\n', 'utf8');
+
+  // 1. sbom status initially missing
+  const rStatus1 = run(['govern', 'sbom', 'status', '--target', tmp]);
+  assert.equal(rStatus1.status, 1);
+  assert.match(rStatus1.stdout, /未生成/);
+
+  // 2. sbom generate
+  const rGen = run(['govern', 'sbom', 'generate', '--target', tmp]);
+  assert.equal(rGen.status, 0);
+  assert.match(rGen.stdout, /A-SBOM.*生成成功/);
+
+  // 3. sbom status valid
+  const rStatus2 = run(['govern', 'sbom', 'status', '--target', tmp, '--json']);
+  assert.equal(rStatus2.status, 0);
+  const parsedStatus = JSON.parse(rStatus2.stdout);
+  assert.equal(parsedStatus.integrity?.valid, true);
+
+  // 4. sbom verify
+  const rVerify = run(['govern', 'sbom', 'verify', '--target', tmp]);
+  assert.equal(rVerify.status, 0);
+  assert.match(rVerify.stdout, /A-SBOM.*核验通过/);
+
+  // 5. sbom export (cyclonedx, spdx)
+  const rExportCdx = run(['govern', 'sbom', 'export', '--target', tmp, '--format', 'cyclonedx']);
+  assert.equal(rExportCdx.status, 0);
+  assert.match(rExportCdx.stdout, /CycloneDX/);
+
+  const rExportSpdx = run(['govern', 'sbom', 'export', '--target', tmp, '--format', 'spdx']);
+  assert.equal(rExportSpdx.status, 0);
+  assert.match(rExportSpdx.stdout, /SPDX/);
+});
+
+test('CLI: flow-kit govern trust lifecycle (list, add, remove)', () => {
+  const tmp = makeTmp('cli-gov-trust-');
+
+  // 1. trust list default empty
+  const rList1 = run(['govern', 'trust', 'list', '--target', tmp]);
+  assert.equal(rList1.status, 0);
+  assert.match(rList1.stdout, /尚未登记|无受信任/);
+
+  // 2. trust add
+  const rAdd = run([
+    'govern', 'trust', 'add',
+    '--target', tmp,
+    '--fingerprint', 'sha256:abc123testfingerprint456',
+    '--name', 'DevSecOps Team',
+  ]);
+  assert.equal(rAdd.status, 0);
+  assert.match(rAdd.stdout, /已成功登记可信签名者/);
+
+  // 3. trust list contains new signer
+  const rList2 = run(['govern', 'trust', 'list', '--target', tmp, '--json']);
+  assert.equal(rList2.status, 0);
+  const parsedTrust = JSON.parse(rList2.stdout);
+  assert.equal(parsedTrust.allowedSigners.length, 1);
+  assert.equal(parsedTrust.allowedSigners[0].fingerprint, 'sha256:abc123testfingerprint456');
+
+  // 4. trust remove
+  const rRemove = run([
+    'govern', 'trust', 'remove',
+    '--target', tmp,
+    '--fingerprint', 'sha256:abc123testfingerprint456',
+  ]);
+  assert.equal(rRemove.status, 0);
+  assert.match(rRemove.stdout, /已成功移除/);
+
+  const rList3 = run(['govern', 'trust', 'list', '--target', tmp, '--json']);
+  assert.equal(rList3.status, 0);
+  const parsedTrust3 = JSON.parse(rList3.stdout);
+  assert.equal(parsedTrust3.allowedSigners.length, 0);
 });

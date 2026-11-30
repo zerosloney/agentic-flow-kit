@@ -7,6 +7,7 @@ import { resolvePublicKeyPath } from '../install/notary.mjs';
 import { findSkillDatasets } from '../skills/eval-harness.mjs';
 import { SANDBOX_CONFIG_REL } from '../install/sandbox.mjs';
 import { RUNTIME_CONFIG_REL } from './runtime-defense.mjs';
+import { ASBOM_REL } from './sbom.mjs';
 
 /**
  * 治理成熟度等级定义
@@ -125,8 +126,8 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
   }
   const dim1Score = archEval.score;
 
-  // 维度 2: 凭据与零信任防线 (Secrets & Identity Trust) - 25%
-  // 关联探针: secrets (60%), notary (40%)
+  // 维度 2: 凭据与溯源防线 (Secrets & Provenance Trust) - 25%
+  // 关联探针: secrets (40%), notary (30%), sbom (30%)
   const secEval = probeScoreAndGap(byId.secrets, {
     skippedBaseline: 100,
     missingConfigHint: '',
@@ -158,7 +159,23 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       fixable: true,
     });
   }
-  const dim2Score = Math.round(secEval.score * 0.6 + notaryEval.score * 0.4);
+
+  const hasAsbom = fs.existsSync(path.join(absTarget, ASBOM_REL));
+  const sbomEval = probeScoreAndGap(byId.sbom, {
+    skippedBaseline: hasAsbom ? 90 : 70,
+    missingConfigHint: hasAsbom ? '' : (t('govern.gapSbomMissing') || '未生成 AI 软件物料清单（.agents/sbom/a-sbom.json），物料防篡改与供应链追溯未就绪'),
+  });
+  if (sbomEval.gap && (!hasAsbom || byId.sbom?.status === 'failed')) {
+    gaps.push({
+      id: 'gap-sbom-drift',
+      dimension: 'trust',
+      probe: 'sbom',
+      severity: byId.sbom?.status === 'failed' ? 'high' : 'medium',
+      message: sbomEval.gap,
+      fixable: true,
+    });
+  }
+  const dim2Score = Math.round(secEval.score * 0.4 + notaryEval.score * 0.3 + sbomEval.score * 0.3);
 
   // 维度 3: 网关与沙箱隔离 (Confinement & RBAC) - 25%
   // 关联探针: mcp (35%), sandbox (35%), runtime (30%)
@@ -314,10 +331,10 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       },
       {
         id: 'trust',
-        title: t('govern.dimTrustTitle') || '凭据与零信任防线 (Secrets & Trust)',
+        title: t('govern.dimTrustTitle') || '凭据与溯源防线 (Secrets & Provenance Trust)',
         weight: 0.25,
         score: dim2Score,
-        probes: ['secrets', 'notary'],
+        probes: ['secrets', 'notary', 'sbom'],
       },
       {
         id: 'confinement',

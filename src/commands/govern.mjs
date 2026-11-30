@@ -15,6 +15,19 @@ import {
   readTaintLedger,
   clearTaintLedger,
 } from '../governance/runtime-defense.mjs';
+import {
+  ASBOM_REL,
+  buildAsbom,
+  readAsbom,
+  writeAsbom,
+  verifyAsbomIntegrity,
+  exportAsbom,
+} from '../governance/sbom.mjs';
+import {
+  readTrustStore,
+  addAllowedSigner,
+  removeAllowedSigner,
+} from '../governance/supply-chain.mjs';
 import { box, bold, cyan, dim, green, red, yellow } from '../tui/ansi.mjs';
 
 /**
@@ -204,32 +217,107 @@ function renderTerminalTaint(ledger, t) {
   return box(cyan(bold(` flow-kit govern taint `)), lines).join('\n');
 }
 
+/**
+ * 终端打印 A-SBOM 软件物料清单视图
+ */
+function renderTerminalSbom(asbom, integrity, t) {
+  const lines = [];
+  if (!asbom) {
+    lines.push(yellow(bold(`[NOT FOUND] ${t('govern.gapSbomMissing') || '未生成 A-SBOM 软件物料清单'}`)));
+    lines.push(dim('Run `flow-kit govern sbom generate` to build a baseline manifest.'));
+    return box(cyan(bold(` flow-kit govern sbom `)), lines).join('\n');
+  }
+
+  const validTag = integrity?.valid ? green('[VALID]') : red('[DRIFT]');
+  lines.push(
+    `${bold('A-SBOM Spec')}: ${asbom.schema}  |  ${bold('Status')}: ${validTag}`
+  );
+  lines.push(
+    `${bold('Root Hash')}: ${dim(asbom.rootDigest || asbom.rootHash || 'N/A')}  |  ${bold('Components')}: ${asbom.components?.length ?? asbom.componentsCount ?? 0}`
+  );
+  lines.push(dim('─'.repeat(68)));
+
+  const br = asbom.breakdown || {
+    prompts: (asbom.components || []).filter((c) => c.type === 'prompt-rule').length,
+    skills: (asbom.components || []).filter((c) => c.type === 'skill').length,
+    mcp: (asbom.components || []).filter((c) => c.type === 'mcp-service').length,
+    models: (asbom.components || []).filter((c) => c.type === 'model-role').length,
+  };
+  lines.push(
+    `Prompts: ${br.prompts || 0}  |  Skills: ${br.skills || 0}  |  MCP: ${br.mcp || 0}  |  Models: ${br.models || 0}`
+  );
+
+  if (integrity && !integrity.valid) {
+    lines.push(dim('─'.repeat(68)));
+    lines.push(red(bold('Drifts Detected:')));
+    for (const d of (integrity.drift || []).slice(0, 5)) {
+      lines.push(`  • ${red('[MODIFIED]')} ${d.name} (${d.type})`);
+    }
+    for (const a of (integrity.added || []).slice(0, 5)) {
+      lines.push(`  • ${yellow('[UNTRACKED]')} ${a.name} (${a.type})`);
+    }
+    for (const m of (integrity.missing || []).slice(0, 5)) {
+      lines.push(`  • ${red('[MISSING]')} ${m.name} (${m.type})`);
+    }
+  }
+
+  return box(cyan(bold(` flow-kit govern sbom `)), lines).join('\n');
+}
+
+/**
+ * 终端打印可信公钥签名者库视图
+ */
+function renderTerminalTrust(trustStore, t) {
+  const lines = [];
+  const signers = trustStore?.allowedSigners || [];
+  lines.push(
+    `${bold('Enforce Signed Skills')}: ${trustStore?.enforceSignedSkills ? red('[ENABLED]') : dim('[DISABLED]')}  |  ` +
+    `${bold('Trusted Signers')}: ${signers.length}`
+  );
+  lines.push(dim('─'.repeat(68)));
+
+  if (signers.length === 0) {
+    lines.push(dim(t('govern.trustStoreEmpty') || '可信签名库中尚未登记受信任的公钥签名者'));
+  } else {
+    for (const s of signers) {
+      lines.push(`• ${bold(s.id || 'unnamed')} - ${s.name || ''}`);
+      lines.push(`  ${dim('Key:')} ${dim(s.publicKey ? s.publicKey.slice(0, 32) + '...' : 'N/A')}  ${dim('Algorithm:')} ${s.algorithm || 'ed25519'}`);
+    }
+  }
+
+  return box(cyan(bold(` flow-kit govern trust `)), lines).join('\n');
+}
+
 function governHelp(lang) {
   return lang === 'en'
-    ? `Usage: flow-kit govern [status|posture|report|fix|circuit|taint] [options]
+    ? `Usage: flow-kit govern [status|posture|report|fix|circuit|taint|sbom|trust] [options]
 
 Subcommands:
-  status    Run all 9 governance probes and print the status table
+  status    Run all 10 governance probes and print the status table
   posture   Maturity dashboard (default): tier, four-dimension radar, gap analysis
   report    Export the compliance audit report (--format markdown|html|json, --out <file>)
   fix       Self-heal governance gaps (--gap <id> | --tier <L1..L4>; --dry-run preview; --force overwrite)
   circuit   Inspect or reset runtime circuit breaker (flow-kit govern circuit [status|reset])
   taint     Inspect or clear prompt injection taint ledger (flow-kit govern taint [status|clear])
+  sbom      Manage AI Software Bill of Materials (status|generate|verify|export)
+  trust     Manage supply chain trusted signers store (list|add|remove)
 
 Options:
   --target <dir>   Target project directory (default: cwd)
   --json           Output JSON
   --strict         Strict mode (status forbids warnings; posture requires L3+)
   -h, --help       Show this help message`
-    : `用法: flow-kit govern [status|posture|report|fix|circuit|taint] [选项]
+    : `用法: flow-kit govern [status|posture|report|fix|circuit|taint|sbom|trust] [选项]
 
 子命令:
-  status    运行全要素 9 大治理探针并输出状态清单
+  status    运行全要素 10 大治理探针并输出状态清单
   posture   成熟度态势大盘（默认）：等级定级、四维雷达、差距分析
   report    导出治理合规审计报告（--format markdown|html|json，--out <file>）
   fix       治理差距自愈修复（--gap <id> 或 --tier <L1..L4>；--dry-run 预览；--force 覆盖）
   circuit   查看或重置运行时熔断器状态（flow-kit govern circuit [status|reset]）
   taint     查看或清理提示词注入污染台账（flow-kit govern taint [status|clear]）
+  sbom      管理 AI 软件物料清单 A-SBOM（status|generate|verify|export）
+  trust     管理软件供应链可信签名者仓库（list|add|remove）
 
 选项:
   --target <dir>   目标项目目录（默认当前目录）
@@ -256,7 +344,9 @@ export async function governCommand({ args, t, lang = 'zh-CN' }) {
   const isFix = sub === 'fix' || flag(args, 'fix');
   const isCircuit = sub === 'circuit';
   const isTaint = sub === 'taint';
-  const isPosture = sub === 'posture' || flag(args, 'posture') || (!isStatus && !isReport && !isFix && !isCircuit && !isTaint);
+  const isSbom = sub === 'sbom';
+  const isTrust = sub === 'trust';
+  const isPosture = sub === 'posture' || flag(args, 'posture') || (!isStatus && !isReport && !isFix && !isCircuit && !isTaint && !isSbom && !isTrust);
 
   const isJson = flag(args, 'json');
   const isStrict = flag(args, 'strict');
@@ -304,6 +394,122 @@ export async function governCommand({ args, t, lang = 'zh-CN' }) {
     }
     const criticalUnresolved = ledger.events.filter((e) => !e.resolved && e.severity === 'critical').length;
     return criticalUnresolved > 0 ? 1 : 0;
+  }
+
+  // 3. A-SBOM 软件物料清单子命令 (govern sbom [status|generate|verify|export])
+  if (isSbom) {
+    const action = (args._[2] || 'status').toLowerCase();
+    if (action === 'generate') {
+      const asbom = buildAsbom(target);
+      writeAsbom(target, asbom);
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern sbom generate', ...asbom }, null, 2));
+      } else {
+        const msg = t('govern.sbomGeneratedSuccess', {
+          path: ASBOM_REL,
+          count: asbom.components?.length ?? asbom.componentsCount ?? 0,
+          hash: asbom.rootDigest || asbom.rootHash || '',
+        }) || `A-SBOM generated: ${ASBOM_REL} (${asbom.components?.length ?? 0} components, rootHash: ${asbom.rootDigest || ''})`;
+        console.log(green(`✓ ${msg}`));
+      }
+      return 0;
+    }
+
+    if (action === 'verify') {
+      const asbom = readAsbom(target);
+      const integrity = asbom ? verifyAsbomIntegrity(target, asbom) : { valid: false, reason: 'missing' };
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern sbom verify', ...integrity }, null, 2));
+      } else if (integrity.valid) {
+        console.log(green(`✓ ${t('govern.sbomVerifySuccess') || 'A-SBOM verification passed: 0 drifts detected.'}`));
+      } else {
+        const detail = integrity.asbomExists
+          ? (t('govern.sbomVerifyFailed') || 'A-SBOM verification failed: drifts or untracked assets detected.')
+          : (t('govern.gapSbomMissing') || 'A-SBOM not found.');
+        console.log(red(`✗ ${detail}`));
+        if (integrity.drift?.length) {
+          console.log(red(`  Modified: ${integrity.drift.map((d) => d.name).join(', ')}`));
+        }
+        if (integrity.added?.length) {
+          console.log(yellow(`  Untracked: ${integrity.added.map((a) => a.name).join(', ')}`));
+        }
+        if (integrity.missing?.length) {
+          console.log(red(`  Missing: ${integrity.missing.map((m) => m.name).join(', ')}`));
+        }
+      }
+      return integrity.valid ? 0 : 1;
+    }
+
+    if (action === 'export') {
+      const asbom = readAsbom(target) || buildAsbom(target);
+      const format = String(args.format || 'cyclonedx').toLowerCase();
+      const exported = exportAsbom(asbom, { format });
+      const outPath = args.out || args.output;
+      if (outPath) {
+        const resolvedOut = path.resolve(outPath);
+        fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
+        fs.writeFileSync(resolvedOut, exported, 'utf8');
+        console.log(green(`✓ Exported A-SBOM (${format}) to: ${resolvedOut}`));
+        return 0;
+      }
+      console.log(exported);
+      return 0;
+    }
+
+    // 默认 status
+    const asbom = readAsbom(target);
+    const integrity = asbom ? verifyAsbomIntegrity(target, asbom) : null;
+    if (isJson) {
+      console.log(JSON.stringify({ command: 'govern sbom status', asbom, integrity }, null, 2));
+    } else {
+      console.log(renderTerminalSbom(asbom, integrity, t));
+    }
+    return asbom && integrity?.valid ? 0 : 1;
+  }
+
+  // 4. 供应链可信签名库子命令 (govern trust [list|add|remove])
+  if (isTrust) {
+    const action = (args._[2] || 'list').toLowerCase();
+    if (action === 'add') {
+      const key = args.key || args.publicKey || args.fingerprint;
+      const id = args.id || args.fingerprint;
+      const name = args.name;
+      if (!key) {
+        console.error(red('Error: --key or --fingerprint is required to add trusted signer'));
+        return 1;
+      }
+      const updated = addAllowedSigner(target, { id, name, publicKey: key, fingerprint: args.fingerprint });
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern trust add', ...updated }, null, 2));
+      } else {
+        console.log(green(`✓ ${t('govern.trustSignerAdded', { id: id || 'key', name: name || '' }) || `Added trusted signer: ${id || key.slice(0, 16)}`}`));
+      }
+      return 0;
+    }
+
+    if (action === 'remove') {
+      const id = args.id || args.fingerprint || args._[3];
+      if (!id) {
+        console.error(red('Error: --id or --fingerprint is required to remove trusted signer'));
+        return 1;
+      }
+      const updated = removeAllowedSigner(target, id);
+      if (isJson) {
+        console.log(JSON.stringify({ command: 'govern trust remove', ...updated }, null, 2));
+      } else {
+        console.log(green(`✓ ${t('govern.trustSignerRemoved', { id }) || `Removed trusted signer: ${id}`}`));
+      }
+      return 0;
+    }
+
+    // 默认 list
+    const store = readTrustStore(target);
+    if (isJson) {
+      console.log(JSON.stringify({ command: 'govern trust list', ...store }, null, 2));
+    } else {
+      console.log(renderTerminalTrust(store, t));
+    }
+    return 0;
   }
 
   // 3. 自动修复子命令 (govern fix)
