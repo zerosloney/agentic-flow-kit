@@ -17,6 +17,13 @@ import {
   HealingPlanGenerator,
   readSelfHealingRecords,
 } from '../workflow/self-healing.mjs';
+import {
+  MERGE_STRATEGY,
+  CLEANUP_POLICY,
+  readWorktreeRecords,
+  listManagedWorktrees,
+  pruneManagedWorktrees,
+} from '../workflow/worktree-arbiter.mjs';
 
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
 
@@ -687,6 +694,10 @@ Options:
   --self-heal             Enable autonomous self-healing & dynamic replanning on node failure (used by run)
   --max-healing-depth <n> Max self-healing attempts per node (default: 1)
   --max-healing-budget <n> Max total self-healing attempts across pipeline (default: 3)
+  --isolate               Run concurrent nodes in isolated git worktrees with merge arbitration (alias: --worktree)
+  --merge-strategy <mode> Merge conflict strategy: fail-fast (default), ours, theirs
+  --keep-worktrees        Retain all node worktrees after run for inspection
+  --allow-dirty           Allow starting isolated run on a dirty workspace (branches from HEAD)
   --target <dir>    Target project root (default: current directory)
   --json            Output result as JSON
   -h, --help        Show help for dag subcommand
@@ -723,6 +734,10 @@ Examples:
   --self-heal             节点失败时启用自主自愈与动态重规划（run 使用）
   --max-healing-depth <n> 单节点最大自愈重试深度（缺省：1）
   --max-healing-budget <n> 整条流水线总自愈预算上限（缺省：3）
+  --isolate               启用节点级 Git worktree 并发沙箱隔离与合并仲裁（别名：--worktree）
+  --merge-strategy <策略> 并发文件合并冲突仲裁策略：fail-fast（缺省）、ours、theirs
+  --keep-worktrees        运行结束后保留全部节点 worktree 目录供事后排查
+  --allow-dirty           允许在存在未提交改动的主工作区上基于 HEAD 启动隔离运行
   --target <dir>    目标项目根目录（缺省为当前目录）
   --json            以 JSON 格式输出结果
   -h, --help        显示 dag 子命令帮助
@@ -737,6 +752,56 @@ Examples:
   flow-kit workflow dag inspect dag-1730-abc123
   flow-kit workflow dag inspect dag-1730-abc123 --node step-a
   flow-kit pipeline dag abort --run dag-1730-abc123 --reason "需求变更"`;
+  }
+
+  if (sub === 'worktree' || sub === 'worktrees' || sub === 'wt') {
+    return isEn
+      ? `Usage: flow-kit workflow worktree <list|inspect|prune> [options]
+  flow-kit pipeline worktree <list|inspect|prune> [options]
+
+Concurrent DAG git worktree sandbox manager & merge arbiter ledger: list active/retained sandboxes, inspect merge records, and prune orphaned worktrees.
+
+Sub-actions:
+  list [--run <id>]                      List managed DAG worktrees and their registration/retention status (default)
+  inspect [--run <id>]                   Inspect worktree isolation & merge arbitration ledger for a run (default: latest run)
+  prune [--run <id>] [--all] [--dry-run] Safely remove retained/orphaned DAG worktrees and prune git metadata
+
+Options:
+  --run <id>          Target DAG run ID
+  --all               Include all managed worktrees when pruning (including active/retained)
+  --dry-run           Preview worktrees to be pruned without deleting them
+  --target <dir>      Target project root (default: current directory)
+  --json              Output result as JSON
+  -h, --help          Show help for worktree subcommand
+
+Examples:
+  flow-kit workflow worktree list
+  flow-kit workflow worktree inspect --run dag-1730-abc123
+  flow-kit workflow worktree prune --dry-run
+  flow-kit workflow worktree prune --all`
+      : `用法：flow-kit workflow worktree <list|inspect|prune> [选项]
+  flow-kit pipeline worktree <list|inspect|prune> [选项]
+
+多智能体 DAG 并发 Git Worktree 沙箱托管与合并仲裁台账：查看托管沙箱状态、巡检三方合并与冲突账本、安全回收残留或孤儿工作树。
+
+子动作：
+  list [--run <id>]                      列出当前托管中的 DAG worktree 沙箱与状态（缺省）
+  inspect [--run <id>]                   巡检指定 Run 的 worktree 隔离与合并仲裁账本（缺省取最新 Run）
+  prune [--run <id>] [--all] [--dry-run] 安全回收遗留/孤儿 DAG worktree 并执行 git worktree prune
+
+选项：
+  --run <id>          目标 DAG Run ID
+  --all               清理全部托管 worktree（含保留/冲突现场）
+  --dry-run           仅预览待回收的 worktree 列表，不实际删除
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出结果
+  -h, --help          显示 worktree 子命令帮助
+
+示例：
+  flow-kit workflow worktree list
+  flow-kit workflow worktree inspect --run dag-1730-abc123
+  flow-kit workflow worktree prune --dry-run
+  flow-kit workflow worktree prune --all`;
   }
 
   if (sub === 'heal' || sub === 'healing') {
@@ -840,8 +905,8 @@ Examples:
 
   return isEn
     ? `Usage:
-  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal> [options]
-  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal> [options]
+  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
+  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
 
 Subcommands:
   check        Verify orchestration specs, state machine closure, and index consistency (default)
@@ -860,6 +925,7 @@ Subcommands:
   dag          Declarative multi-agent DAG pipeline engine (run/status/resume/graph/inspect/abort)
   ticket       Agent ticket protocol & dynamic context distillation (list/inspect/distill)
   heal         Autonomous self-healing & dynamic replanning (diagnose/inspect)
+  worktree     Concurrent DAG worktree sandbox & merge arbiter (list/inspect/prune)
   help         Show this help message or help for a specific subcommand
 
 Options:
@@ -893,8 +959,8 @@ Examples:
   flow-kit workflow handoff show
   flow-kit workflow help step`
     : `用法：
-  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket> [选项]
-  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket> [选项]
+  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
+  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
 
 子命令：
   check        校验编排脚本规范、状态机闭包契约与索引一致性（缺省）
@@ -913,6 +979,7 @@ Examples:
   dag          声明式多智能体 DAG 流水线引擎（run/status/resume/graph/inspect/abort）
   ticket       智能工单协同协议与上下文动态蒸馏系统（list/inspect/distill）
   heal         流水线自愈与自适应动态重规划引擎（diagnose/inspect）
+  worktree     DAG 并发 Worktree 沙箱隔离与合并仲裁管理（list/inspect/prune）
   help         显示帮助信息或指定子命令的帮助
 
 选项：
@@ -2740,6 +2807,16 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           const maxHealingDepth = args['max-healing-depth'] ? Number(args['max-healing-depth']) : 1;
           const maxHealingBudget = args['max-healing-budget'] ? Number(args['max-healing-budget']) : 3;
 
+          const isolateEnabled = Boolean(flag(args, 'isolate') || flag(args, 'worktree'));
+          const mergeStrategy = args['merge-strategy'] ? String(args['merge-strategy']).toLowerCase() : MERGE_STRATEGY.FAIL_FAST;
+          if (isolateEnabled && !Object.values(MERGE_STRATEGY).includes(mergeStrategy)) {
+            const err = new Error(t('workflow.worktreeBadStrategy', { strategy: mergeStrategy }));
+            err.code = 'BAD_ARGS';
+            throw err;
+          }
+          const keepWorktrees = Boolean(flag(args, 'keep-worktrees'));
+          const allowDirty = Boolean(flag(args, 'allow-dirty'));
+
           const engine = new DagEngine({
             target,
             dag,
@@ -2748,6 +2825,12 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
               enabled: true,
               maxDepth: maxHealingDepth,
               maxBudget: maxHealingBudget,
+            } : null,
+            isolation: isolateEnabled ? {
+              enabled: true,
+              strategy: mergeStrategy,
+              cleanup: keepWorktrees ? CLEANUP_POLICY.NEVER : CLEANUP_POLICY.ON_SUCCESS,
+              allowDirty,
             } : null,
           });
           if (!isJson) {
@@ -3269,6 +3352,130 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
 
         default: {
           console.log(getWorkflowHelp('heal', effectiveLang));
+          return 2;
+        }
+      }
+    }
+
+    case 'worktree':
+    case 'worktrees':
+    case 'wt': {
+      const action = String(positionalAfterSub[0] || 'list').toLowerCase();
+
+      const listDagRuns = () => {
+        const runsDir = path.join(target, DAG_RUNS_DIR_REL);
+        let files = [];
+        try {
+          files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json'));
+        } catch {
+          return [];
+        }
+        const runs = [];
+        for (const f of files) {
+          try {
+            const data = JSON.parse(fs.readFileSync(path.join(runsDir, f), 'utf8'));
+            if (data && typeof data === 'object') runs.push(data);
+          } catch {
+            // ignore corrupt snapshot
+          }
+        }
+        runs.sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')));
+        return runs;
+      };
+
+      switch (action) {
+        case 'list': {
+          const runId = args.run ? String(args.run) : null;
+          const worktrees = await listManagedWorktrees(target, { runId });
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, runId, count: worktrees.length, worktrees }, null, 2));
+            return 0;
+          }
+          if (worktrees.length === 0) {
+            console.log(t('workflow.worktreeListEmpty'));
+            return 0;
+          }
+          console.log(t('workflow.worktreeListTitle', { count: worktrees.length }));
+          for (const wt of worktrees) {
+            console.log(t('workflow.worktreeListRow', {
+              runId: wt.runId,
+              nodeId: wt.nodeId,
+              status: wt.status,
+              registered: wt.registeredInGit ? (isEn ? 'yes' : '是') : (isEn ? 'no' : '否'),
+              path: wt.relativePath,
+            }));
+          }
+          return 0;
+        }
+
+        case 'inspect': {
+          const runs = listDagRuns();
+          let runId = args.run ? String(args.run) : null;
+          if (!runId) {
+            if (runs.length === 0) {
+              if (isJson) {
+                console.log(JSON.stringify({ ok: true, runId: null, worktrees: [], merges: [] }, null, 2));
+                return 0;
+              }
+              console.log(t('workflow.worktreeNoRuns'));
+              return 0;
+            }
+            runId = String(runs[runs.length - 1].runId || '');
+          }
+
+          const ledger = readWorktreeRecords(target, runId);
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, ...ledger }, null, 2));
+            return 0;
+          }
+          if (ledger.worktrees.length === 0 && ledger.merges.length === 0) {
+            console.log(t('workflow.worktreeInspectEmpty', { runId }));
+            return 0;
+          }
+          console.log(t('workflow.worktreeInspectTitle', {
+            runId,
+            strategy: ledger.strategy || MERGE_STRATEGY.FAIL_FAST,
+            baseCommit: ledger.baseCommit ? ledger.baseCommit.slice(0, 8) : '-',
+          }));
+          for (const m of ledger.merges) {
+            console.log(t('workflow.worktreeInspectRow', {
+              nodeId: m.nodeId || '-',
+              role: m.role || '-',
+              outcome: m.outcome || '-',
+              filesCount: (m.touchedFiles || []).length,
+              autoMerged: (m.autoMergedFiles || []).length,
+              conflicts: (m.conflicts || []).length,
+            }));
+          }
+          return 0;
+        }
+
+        case 'prune': {
+          const runId = args.run ? String(args.run) : null;
+          const all = Boolean(flag(args, 'all'));
+          const dryRun = Boolean(flag(args, 'dry-run'));
+          const res = await pruneManagedWorktrees(target, { runId, all, dryRun });
+          if (isJson) {
+            console.log(JSON.stringify(res, null, 2));
+            return 0;
+          }
+          if (res.candidates.length === 0) {
+            console.log(t('workflow.worktreePruneEmpty'));
+            return 0;
+          }
+          if (dryRun) {
+            console.log(t('workflow.worktreePruneDryRun', { count: res.candidates.length }));
+            for (const c of res.candidates) {
+              console.log(`  • ${c.runId}/${c.nodeId} (${c.status}) -> ${c.relativePath}`);
+            }
+            return 0;
+          }
+          console.log(t('workflow.worktreePruneDone', { count: res.pruned.length }));
+          return 0;
+        }
+
+        default: {
+          console.log(getWorkflowHelp('worktree', effectiveLang));
           return 2;
         }
       }

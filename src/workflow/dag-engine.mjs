@@ -34,6 +34,18 @@ import {
   saveHealingRecord,
   readSelfHealingRecords,
 } from './self-healing.mjs';
+import {
+  WORKTREE_BASE_DIR_REL,
+  MERGE_STRATEGY,
+  MERGE_OUTCOME,
+  CLEANUP_POLICY,
+  normalizeIsolationConfig,
+  WorktreeSandboxManager,
+  MergeArbiter,
+  readWorktreeRecords,
+  listManagedWorktrees,
+  pruneManagedWorktrees,
+} from './worktree-arbiter.mjs';
 
 export {
   TicketRouter,
@@ -45,6 +57,15 @@ export {
   HealingPlanGenerator,
   HealingSubgraphInjector,
   readSelfHealingRecords,
+  WORKTREE_BASE_DIR_REL,
+  MERGE_STRATEGY,
+  MERGE_OUTCOME,
+  CLEANUP_POLICY,
+  WorktreeSandboxManager,
+  MergeArbiter,
+  readWorktreeRecords,
+  listManagedWorktrees,
+  pruneManagedWorktrees,
 };
 
 export const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
@@ -403,6 +424,7 @@ export function parseDag(definition) {
       action: String(raw.action || 'noop').trim(),
       command: raw.command ? String(raw.command).trim() : null,
       model: raw.model ? String(raw.model).trim() : null,
+      isolation: raw.isolation ? String(raw.isolation).toLowerCase().trim() : null,
       retry: {
         maxAttempts: Number.isFinite(parsedMaxAttempts) ? Math.max(0, Math.floor(parsedMaxAttempts)) : 0,
         backoffMs: Number.isFinite(parsedBackoffMs) ? Math.max(0, parsedBackoffMs) : 500,
@@ -610,6 +632,7 @@ export class DagEngine {
     tokenBudget = 8000,
     ticketRouter = null,
     selfHeal = null,
+    isolation = null,
   }) {
     this.target = target;
     this.dag = dag && typeof dag.nodeMap !== 'undefined' ? dag : parseDag(dag);
@@ -617,6 +640,7 @@ export class DagEngine {
     this.runFile = resolveRunFile(this.target, this.runId);
 
     this.maxConcurrency = maxConcurrency ? Math.max(1, Number(maxConcurrency)) : this.dag.maxConcurrency;
+    this._customExecutor = Boolean(executor);
     this.executor = executor || this._defaultExecutor.bind(this);
     this.contracts = contracts;
     const parsedTimeout = Number(commandTimeoutMs);
@@ -639,6 +663,12 @@ export class DagEngine {
       maxPipelineBudget: this.selfHeal.maxBudget,
     });
     this.healingRecords = [];
+
+    this.isolation = normalizeIsolationConfig(isolation);
+    this.worktreeManager = null;
+    this.mergeArbiter = null;
+    this.worktreeBaseCommit = null;
+    this.worktreeWarnings = [];
 
     this.status = RUN_STATUS.PENDING;
     this.startedAt = null;
@@ -671,6 +701,8 @@ export class DagEngine {
         blockReason: null,
         healed: false,
         healingPlanId: null,
+        worktreePath: null,
+        mergeOutcome: null,
         touchedFiles: [],
         outputs: {},
       });
@@ -722,6 +754,7 @@ export class DagEngine {
             action: n.action,
             command: n.command,
             model: n.model,
+            ...(n.isolation ? { isolation: n.isolation } : {}),
             retry: {
               maxAttempts: n.retry.maxAttempts,
               backoffMs: n.retry.backoffMs,
@@ -734,6 +767,7 @@ export class DagEngine {
           [...this.tickets.entries()].map(([nid, t]) => [nid, t?.ticketId || null])
         ),
         selfHealing: this.getSelfHealingSummary(),
+        isolation: this.getIsolationSummary(),
         history: this.history,
         roleHandoffHistory: this.roleHandoffHistory,
       };
@@ -771,7 +805,23 @@ export class DagEngine {
       }
     }
 
-    const { executor = null, contracts = null, commandTimeoutMs, tokenBudget, ticketRouter } = opts || {};
+    const {
+      executor = null,
+      contracts = null,
+      commandTimeoutMs,
+      tokenBudget,
+      ticketRouter,
+      selfHeal,
+      isolation,
+    } = opts || {};
+    const restoredIsolation = isolation !== undefined
+      ? isolation
+      : (data.isolation?.enabled ? {
+          enabled: true,
+          strategy: data.isolation.strategy,
+          cleanup: data.isolation.cleanup,
+          allowDirty: data.isolation.allowDirty,
+        } : null);
     const engine = new DagEngine({
       target,
       dag,
@@ -782,6 +832,8 @@ export class DagEngine {
       ...(commandTimeoutMs !== undefined ? { commandTimeoutMs } : {}),
       ...(tokenBudget !== undefined ? { tokenBudget } : {}),
       ...(ticketRouter !== undefined ? { ticketRouter } : {}),
+      ...(selfHeal !== undefined ? { selfHeal } : {}),
+      ...(restoredIsolation ? { isolation: restoredIsolation } : {}),
     });
     engine.status = data.status;
     engine.startedAt = data.startedAt;
@@ -834,9 +886,39 @@ export class DagEngine {
   }
 
   /**
+   * 获取 Worktree 隔离与合并仲裁摘要
+   */
+  getIsolationSummary() {
+    const records = this.mergeArbiter ? this.mergeArbiter.records : [];
+    const conflictsCount = records.filter((r) => r.outcome === MERGE_OUTCOME.CONFLICT).length;
+    const autoMergedCount = records.filter((r) => r.outcome === MERGE_OUTCOME.THREE_WAY_MERGED).length;
+    return {
+      enabled: this.isolation.enabled,
+      strategy: this.isolation.strategy,
+      cleanup: this.isolation.cleanup,
+      allowDirty: this.isolation.allowDirty,
+      baseCommit: this.worktreeBaseCommit,
+      warnings: this.worktreeWarnings,
+      mergesCount: records.length,
+      autoMergedCount,
+      conflictsCount,
+    };
+  }
+
+  _shouldIsolateNode(node) {
+    if (!this.isolation.enabled) return false;
+    if (node.isolation === 'none') return false;
+    if (node.isolation === 'worktree') return true;
+    if (!this._customExecutor && (node.action === 'noop' || node.action === 'work-order')) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * 默认节点执行器（支持 run-script / gate / work-order / noop，fail-closed）
    */
-  async _defaultExecutor(node) {
+  async _defaultExecutor(node, ctx = {}) {
     if (node.action === 'noop') {
       return { ok: true, exitCode: 0, touchedFiles: [] };
     }
@@ -856,6 +938,28 @@ export class DagEngine {
           fatal: true,
           exitCode: 1,
           stderr: `Node '${node.id}' with action '${node.action}' requires a non-empty command`,
+          touchedFiles: [],
+        };
+      }
+
+      // Worktree 隔离模式：在节点独立 worktree 目录内运行，变更由外部 worktreeManager 精确捕获
+      if (ctx?.worktree?.path) {
+        const res = await runCommandAsync(node.command, {
+          cwd: ctx.worktree.path,
+          timeoutMs: this.commandTimeoutMs,
+          env: {
+            ...process.env,
+            FLOW_KIT_DAG_RUN: this.runId,
+            FLOW_KIT_NODE_ID: node.id,
+            FLOW_KIT_NODE_ROLE: node.role,
+            FLOW_KIT_WORKTREE_PATH: ctx.worktree.path,
+          },
+        });
+        return {
+          ok: res.ok,
+          exitCode: res.exitCode,
+          stdout: res.stdout,
+          stderr: res.stderr,
           touchedFiles: [],
         };
       }
@@ -1098,6 +1202,10 @@ export class DagEngine {
     this._nodeStartClaims.set(nodeId, new Map(this._claimedFiles));
     this._recordTransition(nodeId, NODE_STATUS.READY, NODE_STATUS.RUNNING, { attempt: state.attempts });
 
+    let sandbox = null;
+    let mergedSuccessfully = false;
+    let mergeConflicted = false;
+
     try {
       // 1. 收集依赖上游已完成的工单并装配本节点专属工单
       const upstreamNodeIds = node.dependsOn || [];
@@ -1184,10 +1292,21 @@ export class DagEngine {
         }
       }
 
+      if (this._shouldIsolateNode(node) && this.worktreeManager && this.worktreeBaseCommit) {
+        sandbox = await this.worktreeManager.provision({
+          runId: this.runId,
+          nodeId,
+          baseCommit: this.worktreeBaseCommit,
+        });
+        state.worktreePath = sandbox.worktreePath;
+      }
+
       const execResult = await this.executor(node, {
         ticket,
         runId: this.runId,
         target: this.target,
+        cwd: sandbox ? sandbox.worktreePath : this.target,
+        worktree: sandbox ? { path: sandbox.worktreePath, baseCommit: this.worktreeBaseCommit } : null,
         attempts: state.attempts,
       });
 
@@ -1205,7 +1324,17 @@ export class DagEngine {
         return;
       }
 
-      const touched = execResult.touchedFiles || [];
+      let capturedChanges = null;
+      if (sandbox && this.worktreeManager) {
+        capturedChanges = await this.worktreeManager.captureChanges({
+          worktreePath: sandbox.worktreePath,
+          baseCommit: this.worktreeBaseCommit,
+        });
+      }
+
+      const touched = capturedChanges && capturedChanges.touchedFiles.length > 0
+        ? capturedChanges.touchedFiles
+        : (execResult.touchedFiles || []);
       state.touchedFiles = touched;
       if (touched.length > 0) {
         const boundaryCheck = this._enforcePostBoundary(node, touched);
@@ -1320,6 +1449,42 @@ export class DagEngine {
         return;
       }
 
+      let mergeOutcome = null;
+      if (sandbox && this.mergeArbiter) {
+        const mergeResult = await this.mergeArbiter.enqueueMerge({
+          nodeId,
+          role: node.role,
+          worktreePath: sandbox.worktreePath,
+          changes: capturedChanges || { added: [], modified: [], deleted: [], touchedFiles: [] },
+        });
+        mergeOutcome = mergeResult.outcome;
+        state.mergeOutcome = mergeOutcome;
+        if (!mergeResult.ok) {
+          mergeConflicted = true;
+          state.status = NODE_STATUS.BLOCKED;
+          state.blockReason = mergeResult.reason;
+          state.finishedAt = new Date().toISOString();
+          ticket.status = TICKET_STATUS.REJECTED;
+          ticket.rejection = {
+            rejectedByRole: 'arbiter',
+            rejectedByNode: nodeId,
+            reason: mergeResult.reason,
+            defectFingerprints: [mergeResult.code || 'WORKTREE_MERGE_CONFLICT'],
+            conflicts: mergeResult.conflicts || [],
+            timestamp: new Date().toISOString(),
+          };
+          ticket.updatedAt = new Date().toISOString();
+          this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+          this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
+            code: mergeResult.code || 'WORKTREE_MERGE_CONFLICT',
+            reason: mergeResult.reason,
+            conflicts: mergeResult.conflicts || [],
+          });
+          return;
+        }
+        mergedSuccessfully = true;
+      }
+
       state.status = NODE_STATUS.COMPLETED;
       state.finishedAt = new Date().toISOString();
       state.outputs = execResult.outputs || {};
@@ -1335,6 +1500,7 @@ export class DagEngine {
       this.ticketRouter.saveTicket(this.target, this.runId, ticket);
       this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.COMPLETED, {
         ticketId: ticket.ticketId,
+        ...(mergeOutcome ? { mergeOutcome } : {}),
       });
     } catch (err) {
       if (this.status === RUN_STATUS.ABORTED) {
@@ -1365,6 +1531,42 @@ export class DagEngine {
       state.finishedAt = new Date().toISOString();
       this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.FAILED, { error: err.message });
     } finally {
+      if (sandbox && this.worktreeManager) {
+        const policy = this.isolation.cleanup;
+        try {
+          if (policy === CLEANUP_POLICY.ALWAYS) {
+            await this.worktreeManager.teardown({
+              runId: this.runId,
+              nodeId,
+              worktreePath: sandbox.worktreePath,
+              status: mergedSuccessfully ? 'merged' : (mergeConflicted ? 'conflicted' : 'removed'),
+            });
+          } else if (policy === CLEANUP_POLICY.ON_SUCCESS) {
+            if (mergedSuccessfully) {
+              await this.worktreeManager.teardown({
+                runId: this.runId,
+                nodeId,
+                worktreePath: sandbox.worktreePath,
+                status: 'merged',
+              });
+            } else {
+              this.worktreeManager.markSandboxStatus({
+                runId: this.runId,
+                nodeId,
+                status: mergeConflicted ? 'conflicted' : 'retained',
+              });
+            }
+          } else {
+            this.worktreeManager.markSandboxStatus({
+              runId: this.runId,
+              nodeId,
+              status: mergeConflicted ? 'conflicted' : 'retained',
+            });
+          }
+        } catch {
+          // 清理失败不覆盖主流程状态
+        }
+      }
       this._nodeStartClaims.delete(nodeId);
       this.activeRunners.delete(nodeId);
     }
@@ -1552,6 +1754,32 @@ export class DagEngine {
     this.status = RUN_STATUS.RUNNING;
     this.startedAt = this.startedAt || new Date().toISOString();
     this.updatedAt = new Date().toISOString();
+
+    if (this.isolation.enabled) {
+      this.worktreeManager = new WorktreeSandboxManager({
+        target: this.target,
+        runId: this.runId,
+      });
+      try {
+        const pre = await this.worktreeManager.preflight({
+          allowDirty: this.isolation.allowDirty,
+        });
+        this.worktreeBaseCommit = pre.baseCommit;
+        this.worktreeWarnings = pre.warnings;
+        this.mergeArbiter = new MergeArbiter({
+          target: this.target,
+          runId: this.runId,
+          baseCommit: this.worktreeBaseCommit,
+          strategy: this.isolation.strategy,
+        });
+      } catch (err) {
+        this.status = RUN_STATUS.FAILED;
+        this.finishedAt = new Date().toISOString();
+        this._persist();
+        throw err;
+      }
+    }
+
     this._persist();
     this._gitBaseline = await getGitStatusPaths(this.target);
     this._claimedFiles = new Map();
@@ -1610,6 +1838,7 @@ export class DagEngine {
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
       nodes: Object.fromEntries(this.nodeStates.entries()),
+      isolation: this.getIsolationSummary(),
       history: this.history,
       persistError: this.persistError,
     };

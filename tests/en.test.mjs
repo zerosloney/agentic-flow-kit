@@ -572,3 +572,12 @@ test('en workflow heal help renders the English heal sub-action help', () => {
   assert.match(r.stdout, /Autonomous self-healing & dynamic replanning engine/);
   assert.doesNotMatch(r.stdout, /子动作/);
 });
+
+test('en workflow worktree help renders the English worktree sub-action help', () => {
+  const r = run(['workflow', 'worktree', '--help', '--lang', 'en'], KIT);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Usage: flow-kit workflow worktree/);
+  assert.match(r.stdout, /Sub-actions:/);
+  assert.match(r.stdout, /Concurrent DAG git worktree sandbox manager/);
+  assert.doesNotMatch(r.stdout, /子动作/);
+});
