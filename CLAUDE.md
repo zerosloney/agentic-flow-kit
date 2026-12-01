@@ -138,6 +138,32 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 | `sandbox <inspect\|init\|route\|exec>` | `src/commands/sandbox.mjs`、`src/install/sandbox.mjs` | 沙箱：检视引擎与策略现状、初始化策略、按指令高危等级路由、在沙箱内执行 |
 | `gate [check\|badge\|init-ci]` | `src/commands/gate.mjs`、`src/ci/gate.mjs` | 门禁卡口：按变更集跑检查、生成徽章、生成 CI 工作流；`ci` 是同一处理器的别名（`flow-kit ci init` 等价 `gate init-ci`） |
 | `hud` | `src/commands/hud.mjs`、`src/tui/hud.mjs` | 项目看板快照；`--watch` 实时刷新，`--json` 结构化输出 |
+| `workflow <check\|build\|status\|board\|archive\|new\|step\|start\|abort\|watchdog\|scope\|test-impact\|handoff\|dag\|ticket\|heal\|worktree>` | `src/commands/workflow.mjs`、`src/workflow/*` | 工作流文档与 pipeline 状态机的一等入口；`pipeline` 是同一处理器的别名，`dag` / `ticket` / `heal` / `worktree` 子命令驱动多智能体执行层 |
+| `govern [status\|posture\|report\|fix\|circuit\|taint\|sbom\|trust\|gateway]` | `src/commands/govern.mjs`、`src/governance/*` | 治理态势：11 探针聚合、成熟度定级、差距自愈、运行时熔断与污染台账、A-SBOM 与供应链信任库 |
+
+## 工作流引擎（src/workflow/）
+
+`flow-kit workflow` 与 `flow-kit pipeline` 由 `src/cli/main.mjs` 分派到同一个 `workflowCommand`（`src/commands/workflow.mjs`），两者子命令完全对称：文档面 `check` / `build` / `status` / `board` / `archive` / `new`，状态机面 `step` / `start` / `abort` / `watchdog`，护栏面 `scope` / `test-impact` / `handoff`；`dag` / `ticket` / `heal` / `worktree` 进一步驱动 `src/workflow/` 下的多智能体执行层。
+
+- `dag-engine.mjs`：声明式 DAG 的拓扑解析、环路检测与 Kahn 拓扑排序，节点 / Run 双层状态机，并发度受控的 Fork / Join 调度器。与 `src/governance/agent-gateway.mjs` 咬合做契约、交接、沙箱边界与异构双审校验；运行快照持久化到 `.agents/cache/dag-runs/<run-id>.json` 并支持断点续跑，拓扑可渲染为 ASCII / Mermaid。
+- `dag-presets.mjs`：内置 `feature-delivery`、`parallel-refactor`、`security-audit`、`bugfix-self-heal` 四套预置模板，`dag init` 默认落盘到 `.agents/pipelines/dag-<name>.json`，并可一并写入默认 agent 契约。
+- `dag-ci-bridge.mjs`：聚合指定或最新 DAG Run 的运行、工单、自愈与 Worktree 合并事实，产出面向 CI 门禁的裁决报告与 GitHub / GitLab Step Summary；`src/ci/gate.mjs` 仅在存在 DAG 运行记录时追加该摘要段。
+- `self-healing.mjs`：故障签名分类（语法 / 类型、断言 / 测试、Lint、网关越界等）、振荡死循环拦截（节点最大自愈深度、流水线总预算、哈希指纹）与诊断修复子图动态注入，验证后缝合回原流水线；自愈记录写 `.agents/cache/dag-runs/<run-id>/self-healing/`。
+- `prescription-flywheel.mjs`：跨运行处方飞轮。处方库固定为 `.agents/notes/prescriptions.json`（兼容读取旧的 `.agents/prescriptions.jsonl`），按时间衰减置信度匹配失败处方，`syncDagRunsToPrescriptions` 把历史 Run 沉淀为可复用处方。
+- `ticket-router.mjs`：工单协议与按角色视角（coder / tester / reviewer / governor）的上下文蒸馏路由；先做 ANSI 清理、凭证脱敏、日志压缩与字符预算截断，再定向投影上游工单，避免把全量上下文灌给执行节点。
+- `worktree-arbiter.mjs`：为并行节点在 `.agents/cache/dag-worktrees/` 创建隔离 Worktree 沙箱，按 `fail-fast` / `ours` / `theirs` 策略做三方合并仲裁，输出合并结果并按策略清理。
+
+## 治理与运行时防御（src/governance/）
+
+`flow-kit govern`（`src/commands/govern.mjs`）是这些模块的装配点：`status` / `posture` 走探针与态势，`report` 导出合规报告，`fix` 自愈差距，`circuit` / `taint` 管理运行时防线，`sbom` / `trust` 管理供应链，`gateway` 管理多智能体网关。
+
+- `probes.mjs`：按固定顺序聚合 11 个治理探针（arch、skills、mcp、sandbox、notary、policy、metrics、secrets、runtime、sbom、gateway），支持按 `changedFiles` 跳过未触达探针，统一输出 pass / warn / fail 结果；`govern`、`gate` 与 `doctor` 共用同一实现。
+- `posture.mjs`：把探针结果换算为 L1–L4 成熟度、四维雷达与差距分析，并渲染终端 / Markdown / HTML 合规报告。
+- `fixer.mjs`：按 gap id 或目标等级生成修复动作（`--dry-run` 预览，`--force` 覆盖），覆盖架构配置、密钥、MCP、沙箱与运行时防线等缺口。
+- `agent-gateway.mjs`：多智能体防漂移网关。契约固定为 `.agents/config/agent-contracts.json`，审计流写 `.agents/runtime/agent-gateway-audit.jsonl`；覆盖契约配置校验、交接验证、只读角色双门拦截、异构模型双审与工作区边界审计。
+- `runtime-defense.mjs`：运行时污染追踪与熔断防御。配置、污染台账与熔断状态分别落在 `.agents/config/runtime-defense.json`、`.agents/runtime/taint-ledger.json`、`.agents/runtime/circuit-state.json`；对注入模式、污染汇点与出站策略做阻断裁决。
+- `sbom.mjs`：A-SBOM（AI Software Bill of Materials），schema 为 `flow-kit-asbom/v1`，落盘 `.agents/sbom/a-sbom.json`，覆盖 prompt-rule、skill、mcp-service、model-role 等组件，并提供完整性校验与导出。
+- `supply-chain.mjs`：技能供应链防投毒。可信签名者库固定为 `.agents/config/trust-store.json`，内置指令覆盖、系统提示泄露、隐蔽外传、破坏性命令、凭证窃取等投毒模式检测，并结合验签与 A-SBOM 完整性做供应链审计。
 
 ## 宿主能力注册表
 

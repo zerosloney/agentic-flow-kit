@@ -25,6 +25,8 @@
   src/skills/*    : 技能包分发、校验与准入、评测线
   src/ci/*        : CI 门禁卡口流水线与工作流生成
   src/git/*       : 本地 git 状态、配置与钩子映射
+  src/workflow/*  : 声明式多智能体 DAG 流水线、预置模板、自愈重规划、处方飞轮、工单路由与 Worktree 仲裁
+  src/governance/*: 治理探针聚合、成熟度态势、差距自愈、多智能体防漂移网关、运行时熔断防御、A-SBOM 与供应链防投毒
          │
          ▼
 [Kernel / Foundation]
@@ -32,6 +34,8 @@
   src/install/version.mjs : 版本与引擎需求单源
   src/install/target.mjs : 目标路径与目录校验单源
   src/install/runtime-paths.mjs : 运行时模板与脚本路径单源
+  src/install/is-object.mjs : 对象类型判定单源（消除 5 处重复定义）
+  src/install/policy-diff.mjs : 升级策略面语义差分单源
   src/i18n.mjs : 国际化与翻译单源
 ```
 
@@ -46,7 +50,7 @@
 | E-03 | 工具重复 | `sha256` / `canonical` 重复出现在 5 个文件 | 归一至 `src/install/notary.mjs`，消除各处平行手写 | ✅ 已完成 (`e62ca67`) |
 | E-04 | 职责外溢 | 17 个命令从 `commands/install.mjs` 引入 `resolveTarget` | 提取 `src/install/target.mjs` 权威实现，迁移所有调用方 | ✅ 已完成 (`2acc10b`) |
 | E-05 | 逻辑重复 | `requireManifest` 在 `diff.mjs`、`skills.mjs`、`flows.mjs` 重复 | 归一至 `src/install/manifest.mjs` 单源，迁移所有命令 | ✅ 已完成 (`2acc10b`) |
-| E-06 | 逻辑重复 | `isObject` 校验在 5 个底层文件各自实现 | 建立通用 `isObject` 并在 `src/install/` 中统一复用 | ⏳ 待处理（未随本轮执行，顺延） |
+| E-06 | 逻辑重复 | `isObject` 校验在 5 个底层文件各自实现 | 新建 `src/install/is-object.mjs` 单源，迁移 5 处调用并由 `tests/kit-architecture.test.mjs` 锁定防回归 | ✅ 已完成 (`ec58350`) |
 | E-07 | 内部重复 | `getFileLayer` 在 `src/install/arch-guard.mjs` 内重复定义两次 | 提升至模块作用域单一函数 | ✅ 已完成 (`e62ca67`) |
 | E-08 | 模块内聚 | `rehashDerivedArtifacts` 滞留在 `install.mjs` | 迁移至 `src/install/derived.mjs` 领域模块 | ✅ 已完成 (`fad354c`) |
 | E-09 | 防回归 | 仓库自身缺乏机器可执行的架构守卫测试 | 建立 `tests/kit-architecture.test.mjs` 自动化架构回归测试 | ✅ 已完成 (`566ebad`) |
