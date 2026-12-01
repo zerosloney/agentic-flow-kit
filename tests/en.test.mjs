@@ -554,3 +554,12 @@ test('en workflow dag help renders the English dag sub-action help', () => {
   assert.match(r.stdout, /Declarative multi-agent DAG pipeline engine/);
   assert.doesNotMatch(r.stdout, /子动作/);
 });
+
+test('en workflow ticket help renders the English ticket sub-action help', () => {
+  const r = run(['workflow', 'ticket', '--help', '--lang', 'en'], KIT);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Usage: flow-kit workflow ticket/);
+  assert.match(r.stdout, /Sub-actions:/);
+  assert.match(r.stdout, /Agent ticket protocol & dynamic context distillation system/);
+  assert.doesNotMatch(r.stdout, /子动作/);
+});

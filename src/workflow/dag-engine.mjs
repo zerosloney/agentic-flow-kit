@@ -23,6 +23,9 @@ import {
   AGENT_AUDIT_LOG_REL,
   AGENT_CONTRACTS_REL,
 } from '../governance/agent-gateway.mjs';
+import { TicketRouter, TICKET_STATUS } from './ticket-router.mjs';
+
+export { TicketRouter, TICKET_STATUS };
 
 export const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
 
@@ -584,6 +587,8 @@ export class DagEngine {
     executor = null,
     contracts = null,
     commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
+    tokenBudget = 8000,
+    ticketRouter = null,
   }) {
     this.target = target;
     this.dag = dag && typeof dag.nodeMap !== 'undefined' ? dag : parseDag(dag);
@@ -597,6 +602,10 @@ export class DagEngine {
     this.commandTimeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0
       ? parsedTimeout
       : DEFAULT_COMMAND_TIMEOUT_MS;
+
+    this.tokenBudget = Number(tokenBudget) || 8000;
+    this.ticketRouter = ticketRouter || new TicketRouter({ tokenBudget: this.tokenBudget });
+    this.tickets = new Map();
 
     this.status = RUN_STATUS.PENDING;
     this.startedAt = null;
@@ -686,6 +695,9 @@ export class DagEngine {
           })),
         },
         nodes: Object.fromEntries(this.nodeStates.entries()),
+        ticketIds: Object.fromEntries(
+          [...this.tickets.entries()].map(([nid, t]) => [nid, t?.ticketId || null])
+        ),
         history: this.history,
         roleHandoffHistory: this.roleHandoffHistory,
       };
@@ -723,7 +735,7 @@ export class DagEngine {
       }
     }
 
-    const { executor = null, contracts = null, commandTimeoutMs } = opts || {};
+    const { executor = null, contracts = null, commandTimeoutMs, tokenBudget, ticketRouter } = opts || {};
     const engine = new DagEngine({
       target,
       dag,
@@ -732,6 +744,8 @@ export class DagEngine {
       executor,
       contracts,
       ...(commandTimeoutMs !== undefined ? { commandTimeoutMs } : {}),
+      ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+      ...(ticketRouter !== undefined ? { ticketRouter } : {}),
     });
     engine.status = data.status;
     engine.startedAt = data.startedAt;
@@ -743,6 +757,14 @@ export class DagEngine {
     for (const [id, state] of Object.entries(data.nodes || {})) {
       if (engine.nodeStates.has(id)) {
         engine.nodeStates.set(id, state);
+      }
+    }
+
+    engine.tickets = new Map();
+    const diskTickets = engine.ticketRouter.listTicketsForRun(target, data.runId);
+    for (const tkt of diskTickets) {
+      if (tkt?.nodeId) {
+        engine.tickets.set(tkt.nodeId, tkt);
       }
     }
 
@@ -887,6 +909,8 @@ export class DagEngine {
     for (const predId of preds) {
       const predNode = this.dag.nodeMap.get(predId);
       if (predNode && predNode.role !== node.role) {
+        const predTicket = this.tickets.get(predId);
+        const artifacts = predTicket?.deliverables?.artifacts || [];
         const handoffCheck = verifyAgentHandoff(
           this.target,
           {
@@ -896,6 +920,7 @@ export class DagEngine {
             toNodeId: node.id,
             fromModel: predNode.model,
             toModel: node.model,
+            artifacts,
           },
           this.contracts,
         );
@@ -1038,11 +1063,38 @@ export class DagEngine {
     this._recordTransition(nodeId, NODE_STATUS.READY, NODE_STATUS.RUNNING, { attempt: state.attempts });
 
     try {
+      // 1. 收集依赖上游已完成的工单并装配本节点专属工单
+      const upstreamNodeIds = node.dependsOn || [];
+      const upstreamTickets = upstreamNodeIds
+        .map((upId) => this.tickets.get(upId))
+        .filter(Boolean);
+
+      const ticket = this.ticketRouter.assembleTicket({
+        runId: this.runId,
+        node,
+        upstreamTickets,
+        contracts: this._resolveContracts(),
+        target: this.target,
+        options: { tokenBudget: this.tokenBudget },
+      });
+      this.tickets.set(nodeId, ticket);
+      this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+
       const contractCheck = this._verifyNodeContract(node);
       if (!contractCheck.allowed) {
         state.status = NODE_STATUS.BLOCKED;
         state.blockReason = contractCheck.reason;
         state.finishedAt = new Date().toISOString();
+        ticket.status = TICKET_STATUS.REJECTED;
+        ticket.rejection = {
+          rejectedByRole: 'system',
+          rejectedByNode: nodeId,
+          reason: contractCheck.reason,
+          defectFingerprints: [contractCheck.code || 'CONTRACT_INVALID'],
+          timestamp: new Date().toISOString(),
+        };
+        ticket.updatedAt = new Date().toISOString();
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
         this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
           code: contractCheck.code,
           reason: contractCheck.reason,
@@ -1055,6 +1107,16 @@ export class DagEngine {
         state.status = NODE_STATUS.BLOCKED;
         state.blockReason = handoffCheck.reason;
         state.finishedAt = new Date().toISOString();
+        ticket.status = TICKET_STATUS.REJECTED;
+        ticket.rejection = {
+          rejectedByRole: 'gateway',
+          rejectedByNode: nodeId,
+          reason: handoffCheck.reason,
+          defectFingerprints: [handoffCheck.code || 'HANDOFF_INVALID'],
+          timestamp: new Date().toISOString(),
+        };
+        ticket.updatedAt = new Date().toISOString();
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
         this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
           code: handoffCheck.code,
           reason: handoffCheck.reason,
@@ -1068,6 +1130,16 @@ export class DagEngine {
           state.status = NODE_STATUS.BLOCKED;
           state.blockReason = heteroCheck.reason;
           state.finishedAt = new Date().toISOString();
+          ticket.status = TICKET_STATUS.REJECTED;
+          ticket.rejection = {
+            rejectedByRole: 'gateway',
+            rejectedByNode: nodeId,
+            reason: heteroCheck.reason,
+            defectFingerprints: [heteroCheck.code || 'HOMOGENEOUS_REVIEW_PROHIBITED'],
+            timestamp: new Date().toISOString(),
+          };
+          ticket.updatedAt = new Date().toISOString();
+          this.ticketRouter.saveTicket(this.target, this.runId, ticket);
           this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
             code: heteroCheck.code,
             reason: heteroCheck.reason,
@@ -1077,6 +1149,7 @@ export class DagEngine {
       }
 
       const execResult = await this.executor(node, {
+        ticket,
         runId: this.runId,
         target: this.target,
         attempts: state.attempts,
@@ -1104,6 +1177,16 @@ export class DagEngine {
           state.status = NODE_STATUS.BLOCKED;
           state.blockReason = boundaryCheck.reason;
           state.finishedAt = new Date().toISOString();
+          ticket.status = TICKET_STATUS.REJECTED;
+          ticket.rejection = {
+            rejectedByRole: 'gateway',
+            rejectedByNode: nodeId,
+            reason: boundaryCheck.reason,
+            defectFingerprints: [boundaryCheck.code || 'PATH_BOUNDARY_VIOLATION'],
+            timestamp: new Date().toISOString(),
+          };
+          ticket.updatedAt = new Date().toISOString();
+          this.ticketRouter.saveTicket(this.target, this.runId, ticket);
           this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
             code: boundaryCheck.code,
             reason: boundaryCheck.reason,
@@ -1112,7 +1195,50 @@ export class DagEngine {
         }
       }
 
+      if (execResult.rejected) {
+        this.ticketRouter.rejectTicket(ticket, execResult.rejection || {});
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+
+        const maxAttempts = node.retry?.maxAttempts || 0;
+        if (!execResult.fatal && state.attempts < maxAttempts) {
+          const backoffMs = node.retry?.backoffMs ?? 500;
+          if (backoffMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          }
+          if (this.status === RUN_STATUS.ABORTED) {
+            return;
+          }
+          state.status = NODE_STATUS.READY;
+          this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.READY, {
+            rejected: true,
+            attempts: state.attempts,
+            rejection: ticket.rejection,
+          });
+          return;
+        }
+
+        state.status = NODE_STATUS.FAILED;
+        state.error = ticket.rejection?.reason || 'Ticket rejected by downstream';
+        state.finishedAt = new Date().toISOString();
+        this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.FAILED, {
+          rejected: true,
+          rejection: ticket.rejection,
+        });
+        return;
+      }
+
       if (!execResult.ok) {
+        ticket.status = TICKET_STATUS.REJECTED;
+        ticket.rejection = {
+          rejectedByRole: 'system',
+          rejectedByNode: nodeId,
+          reason: execResult.stderr || execResult.stdout || 'Execution failed',
+          defectFingerprints: ['EXECUTION_FAILURE'],
+          timestamp: new Date().toISOString(),
+        };
+        ticket.updatedAt = new Date().toISOString();
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+
         const maxAttempts = node.retry?.maxAttempts || 0;
         if (!execResult.fatal && state.attempts < maxAttempts) {
           const backoffMs = node.retry?.backoffMs ?? 500;
@@ -1141,10 +1267,35 @@ export class DagEngine {
       state.status = NODE_STATUS.COMPLETED;
       state.finishedAt = new Date().toISOString();
       state.outputs = execResult.outputs || {};
-      this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.COMPLETED);
+      ticket.status = TICKET_STATUS.COMPLETED;
+      ticket.deliverables = {
+        summary: execResult.summary || execResult.deliverables?.summary || `Executed ${node.id} successfully`,
+        artifacts: execResult.artifacts || execResult.deliverables?.artifacts || [],
+        evidence: execResult.evidence || execResult.deliverables?.evidence || { testsPassed: true },
+        touchedFiles: state.touchedFiles || [],
+        diff: execResult.diff || execResult.deliverables?.diff || null,
+      };
+      ticket.updatedAt = new Date().toISOString();
+      this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+      this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.COMPLETED, {
+        ticketId: ticket.ticketId,
+      });
     } catch (err) {
       if (this.status === RUN_STATUS.ABORTED) {
         return;
+      }
+      if (this.tickets.has(nodeId)) {
+        const ticket = this.tickets.get(nodeId);
+        ticket.status = TICKET_STATUS.REJECTED;
+        ticket.rejection = {
+          rejectedByRole: 'system',
+          rejectedByNode: nodeId,
+          reason: err.message,
+          defectFingerprints: ['UNEXPECTED_ERROR'],
+          timestamp: new Date().toISOString(),
+        };
+        ticket.updatedAt = new Date().toISOString();
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
       }
       state.status = NODE_STATUS.FAILED;
       state.error = err.message;
@@ -1267,5 +1418,26 @@ export class DagEngine {
     applyAbortToNodes(this.nodeStates.values(), finalReason);
     this._persist();
     return { runId: this.runId, status: this.status, reason: finalReason };
+  }
+
+  /**
+   * 获取指定节点的工单对象
+   */
+  getTicket(nodeId) {
+    return this.tickets.get(nodeId) || null;
+  }
+
+  /**
+   * 获取所有已执行/就绪的工单列表
+   */
+  getTickets() {
+    return Array.from(this.tickets.values());
+  }
+
+  /**
+   * 从持久化存储读取当前运行批次的所有工单
+   */
+  getRunTickets() {
+    return this.ticketRouter.listTicketsForRun(this.target, this.runId);
   }
 }
