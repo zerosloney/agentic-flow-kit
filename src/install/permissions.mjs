@@ -1,15 +1,12 @@
 import { STACK_SHELL } from '../render/tokens.mjs';
 import { HOOKS_SPEC_REL } from './hooks.mjs';
+import { isObject } from './is-object.mjs';
 
 // 权限编译器：把 gates.json 的 allow / deny / ask（以及 hardened 追加项）编译成
 // 各宿主 permissions 数组。与 Hook 编译器共用“中性规格 + registry 能力 + 幂等合并”骨架。
 // 宿主不支持的 tool 类别不静默丢弃：编译结果带 unsupported，供 doctor 告警。
 const TOOL_KINDS = new Set(['shell', 'read', 'web']);
 const BUCKETS = ['allow', 'deny', 'ask'];
-
-function isObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function normalizeEntries(raw) {
   if (raw == null) return [];

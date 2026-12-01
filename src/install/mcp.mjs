@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isObject } from './is-object.mjs';
+
+export { isObject };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const KIT_ROOT = path.resolve(HERE, '..', '..');
@@ -18,10 +21,6 @@ export function mcpPolicyFail(detail) {
   const err = new Error(`invalid MCP tool policy declaration: ${detail}`);
   err.code = 'MCP_CONFIG';
   throw err;
-}
-
-export function isObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 // 项目级 .flow-kit/mcp/servers.json 优先于模板；两者都是 {"servers": {...}}。

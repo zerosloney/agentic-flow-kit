@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -11,6 +12,8 @@ import { requireManifest } from '../src/install/manifest.mjs';
 import { readKitVersion } from '../src/install/version.mjs';
 import { sha256, canonical } from '../src/install/notary.mjs';
 import { generateDerivedArtifacts, rehashDerivedArtifacts } from '../src/install/derived.mjs';
+import { isObject } from '../src/install/is-object.mjs';
+import { checkPolicyDriftSync } from '../src/install/policy-diff.mjs';
 
 const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -56,8 +59,8 @@ test('repository architecture: strict layer boundaries and downward dependency f
     if (rel.startsWith('src/install/')) return 'install';
     // workflow 是 DAG 调度领域层，纳入 domain 约束以避免反向依赖 commands/tui/cli。
     if (rel.startsWith('src/workflow/')) return 'workflow';
-    // governance 是聚合层：汇总 install/skills 的治理检查并消费 commands/policy，
-    // 上游 ci/tui/commands 可依赖它；单独归层使其不落入 domain→commands 禁令。
+    // governance 是聚合领域层：汇总 install/skills 的治理检查并供上游 ci/tui/commands 依赖，
+    // 禁止反向依赖 commands/cli/tui。
     if (rel.startsWith('src/governance/')) return 'governance';
     if (rel.startsWith('src/commands/')) return 'commands';
     if (rel.startsWith('src/tui/')) return 'tui';
@@ -80,8 +83,8 @@ test('repository architecture: strict layer boundaries and downward dependency f
         violations.push(`${file} (${fromLayer}) -> ${dep} (${toLayer})`);
       }
 
-      // domain layers (install, workflow, rules, models, hosts, skills, ci, render) must never depend on upper layers (commands, tui, cli)
-      if (['install', 'workflow', 'rules', 'models', 'hosts', 'skills', 'ci', 'render'].includes(fromLayer)
+      // domain layers (install, workflow, governance, rules, models, hosts, skills, ci, render) must never depend on upper layers (commands, tui, cli)
+      if (['install', 'workflow', 'governance', 'rules', 'models', 'hosts', 'skills', 'ci', 'render'].includes(fromLayer)
           && ['commands', 'cli', 'tui'].includes(toLayer)) {
         violations.push(`${file} (${fromLayer}) -> ${dep} (${toLayer})`);
       }
@@ -103,4 +106,26 @@ test('repository architecture: canonical exports single source of truth invarian
   assert.equal(typeof canonical, 'function', 'canonical must be exported from notary.mjs');
   assert.equal(typeof generateDerivedArtifacts, 'function', 'generateDerivedArtifacts must be exported from derived.mjs');
   assert.equal(typeof rehashDerivedArtifacts, 'function', 'rehashDerivedArtifacts must be exported from derived.mjs');
+  assert.equal(typeof isObject, 'function', 'isObject must be exported from is-object.mjs');
+  assert.equal(typeof checkPolicyDriftSync, 'function', 'checkPolicyDriftSync must be exported from policy-diff.mjs');
+});
+
+test('repository architecture: src/ contains no duplicate function isObject definitions', () => {
+  const srcRoot = path.join(KIT_ROOT, 'src');
+  const offenders = [];
+  for (const entry of fs.readdirSync(srcRoot, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const abs = path.join(entry.parentPath, entry.name);
+    const rel = path.relative(KIT_ROOT, abs).replace(/\\/g, '/');
+    if (rel === 'src/install/is-object.mjs') continue;
+    const content = fs.readFileSync(abs, 'utf8');
+    if (/\bfunction\s+isObject\s*\(/.test(content)) {
+      offenders.push(rel);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `Duplicate function isObject( definitions found outside src/install/is-object.mjs:\n${offenders.join('\n')}`,
+  );
 });

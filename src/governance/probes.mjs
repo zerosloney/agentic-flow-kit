@@ -8,7 +8,7 @@ import { resolvePublicKeyPath, readSignatureFile, verifySignature } from '../ins
 import { buildAttestation } from '../install/attest.mjs';
 import { listHandoffFiles, verifyHandoffEnvelope } from '../install/handoff.mjs';
 import { computeAiDoraMetrics, checkMetricsThresholds } from '../install/metrics.mjs';
-import { checkPolicyDriftSync } from '../commands/policy.mjs';
+import { checkPolicyDriftSync } from '../install/policy-diff.mjs';
 import { evaluateSecrets, secretsTouches } from '../install/secrets-guard.mjs';
 import {
   RUNTIME_CONFIG_REL,

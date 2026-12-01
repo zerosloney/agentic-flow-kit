@@ -4,6 +4,7 @@ import path from 'node:path';
 import { HOSTS } from '../hosts/registry.mjs';
 import { writeAtomicSync } from './atomic.mjs';
 import { acquireLock, userHooksLockFile } from './lock.mjs';
+import { isObject } from './is-object.mjs';
 
 // 用户级 hook 接线（issue #45 A 档）：部分宿主的 hooks 不在项目仓内，而在用户目录
 // （如 Codex 的 ~/.codex/hooks.json，Claude 风格 schema）。适配脚本随包分发、经
@@ -11,10 +12,6 @@ import { acquireLock, userHooksLockFile } from './lock.mjs';
 // 条目信任按条目哈希（Codex config.toml hooks.state.trusted_hash）判定：编辑即失效，
 // 接线变更后须在交互式宿主会话重新信任一次（提示由调用方输出）。
 // 纪律：只动本工具接线的条目，其余条目原样保留；配置读解析失败一律 fail-loud，不覆盖用户文件。
-
-function isObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 // registry 的 userHooks 规格（宿主行为数据驱动；无该能力的宿主返回 null）。
 export function userHookSpec(host) {

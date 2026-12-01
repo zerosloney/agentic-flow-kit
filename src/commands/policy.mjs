@@ -1,197 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { writeAtomicSync } from '../install/atomic.mjs';
-import { readManifest, writeManifest, sha256File, sha256Text } from '../install/manifest.mjs';
-import { diffPolicyTexts, renderPolicyDiff, POLICY_REL } from '../install/policy-diff.mjs';
+import { readManifest, writeManifest, sha256Text } from '../install/manifest.mjs';
+import {
+  readLocalPolicy,
+  writeLocalPolicy,
+  resolveRemotePolicy,
+  checkPolicyDriftSync,
+  renderPolicyDiff,
+  POLICY_REL,
+} from '../install/policy-diff.mjs';
 import { resolveInside } from '../install/path-guard.mjs';
 import { resolveTarget } from '../install/target.mjs';
+
+export { readLocalPolicy, writeLocalPolicy, resolveRemotePolicy, checkPolicyDriftSync };
 
 function fail(code, message) {
   const err = new Error(message);
   err.code = code;
   throw err;
-}
-
-export function readLocalPolicy(target) {
-  const file = path.join(target, POLICY_REL);
-  if (!fs.existsSync(file)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (err) {
-    fail('BAD_POLICY', `invalid policy.json: ${err.message}`);
-  }
-}
-
-export function writeLocalPolicy(target, policy) {
-  const file = path.join(target, POLICY_REL);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeAtomicSync(file, `${JSON.stringify(policy, null, 2)}\n`);
-}
-
-function normalizeRemoteSource(url, target) {
-  if (url.startsWith('file://')) {
-    return { type: 'local', path: fileURLToPath(url) };
-  }
-  if (url.startsWith('git@') || url.endsWith('.git') || url.startsWith('ssh://') || url.includes('github.com/') || url.includes('gitlab.com/')) {
-    return { type: 'git', url };
-  }
-  const resolved = path.resolve(target || process.cwd(), url);
-  if (fs.existsSync(resolved)) {
-    return { type: 'local', path: resolved };
-  }
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return { type: 'git', url };
-  }
-  return { type: 'local', path: resolved };
-}
-
-export function resolveRemotePolicy({ url, ref, target, t }) {
-  // url/ref 以 - 开头会被 git 当作选项解析（如 --upload-pack 可执行本地命令），必须在 spawn 前拒绝。
-  for (const value of [url, ref]) {
-    if (typeof value === 'string' && value.startsWith('-')) {
-      fail('BAD_ARGS', t ? t('error.policyRemoteArg', { value }) : `remote policy url/ref must not start with '-': ${value}`);
-    }
-  }
-  const source = normalizeRemoteSource(url, target);
-  let cleanup = () => {};
-  let rootDir = null;
-
-  if (source.type === 'git') {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-policy-'));
-    cleanup = () => {
-      try {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      } catch {}
-    };
-    const cloneArgs = ['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', source.url, tmp];
-    const res = spawnSync('git', cloneArgs, { encoding: 'utf8', windowsHide: true });
-    if (res.status !== 0) {
-      cleanup();
-      const detail = String(res.stderr || res.stdout || '').trim();
-      fail('POLICY_FETCH_FAILED', t ? t('error.policyRemoteFetch', { error: detail }) : `git clone failed: ${detail}`);
-    }
-    rootDir = tmp;
-  } else if (source.type === 'local') {
-    if (!fs.existsSync(source.path)) {
-      fail('POLICY_REMOTE_MISSING', t ? t('error.policyRemoteNotFound', { path: url }) : `remote policy not found: ${url}`);
-    }
-    rootDir = source.path;
-  } else {
-    fail('UNSUPPORTED_PROTOCOL', `remote policy protocol not supported: ${url}`);
-  }
-
-  // 发现 policy.json（优先 .agents/config/policy.json，其次根目录 policy.json）
-  let policyFile = path.join(rootDir, POLICY_REL);
-  let baseDir = rootDir;
-  if (!fs.existsSync(policyFile)) {
-    const alt = path.join(rootDir, 'policy.json');
-    if (fs.existsSync(alt)) {
-      policyFile = alt;
-      baseDir = rootDir;
-    } else {
-      cleanup();
-      fail('POLICY_REMOTE_MISSING', t ? t('error.policyNotFound', { path: url }) : `no policy.json found in remote: ${url}`);
-    }
-  }
-
-  let remotePolicy;
-  try {
-    remotePolicy = JSON.parse(fs.readFileSync(policyFile, 'utf8'));
-  } catch (err) {
-    cleanup();
-    fail('BAD_POLICY', `invalid remote policy.json: ${err.message}`);
-  }
-
-  const digest = sha256File(policyFile);
-
-  const readText = (rel) => {
-    // 候选路径尝试：baseDir/rel，baseDir/.agents/config/basename，baseDir/.agents/hooks/basename，baseDir/basename
-    const candidates = [
-      path.join(baseDir, rel),
-      path.join(baseDir, '.agents', 'config', path.basename(rel)),
-      path.join(baseDir, '.agents', 'hooks', path.basename(rel)),
-      path.join(baseDir, path.basename(rel)),
-    ];
-    for (const cand of candidates) {
-      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
-        return fs.readFileSync(cand, 'utf8');
-      }
-    }
-    return null;
-  };
-
-  return {
-    policy: remotePolicy,
-    digest,
-    readText,
-    cleanup,
-  };
-}
-
-export function checkPolicyDriftSync(target, localPolicy, remoteOverride = null, t = null) {
-  const url = remoteOverride?.url || localPolicy?.remote?.url;
-  const ref = remoteOverride?.ref || localPolicy?.remote?.ref || 'main';
-  const enforce = localPolicy?.remote?.enforce || null;
-
-  if (!url) {
-    return { ok: false, error: 'NO_REMOTE' };
-  }
-
-  let remoteHandle;
-  try {
-    remoteHandle = resolveRemotePolicy({ url, ref, target, t });
-  } catch (err) {
-    return { ok: false, error: err.message, url, ref, code: err.code };
-  }
-
-  try {
-    const surfaces = remoteHandle.policy.surfaces || localPolicy?.surfaces || {};
-    let keys = Object.keys(surfaces);
-    if (Array.isArray(enforce) && enforce.length > 0) {
-      keys = keys.filter((k) => enforce.includes(k));
-    }
-
-    const changes = [];
-    for (const key of keys) {
-      const rel = surfaces[key];
-      if (!rel) continue;
-      const localPath = resolveInside(target, rel);
-      if (!localPath) {
-        return {
-          ok: false,
-          error: t ? t('error.policySurfaceOutside', { path: rel }) : `policy surface path escapes target: ${rel}`,
-          url,
-          ref,
-          code: 'BAD_POLICY',
-        };
-      }
-      const localText = fs.existsSync(localPath) ? fs.readFileSync(localPath, 'utf8') : '';
-      const remoteText = remoteHandle.readText(rel) ?? '';
-      const surfaceDiffs = diffPolicyTexts(rel, localText, remoteText);
-      changes.push(...surfaceDiffs);
-    }
-
-    const localFile = path.join(target, POLICY_REL);
-    const localDigest = fs.existsSync(localFile) ? sha256File(localFile) : null;
-
-    return {
-      ok: true,
-      synced: changes.length === 0,
-      changes,
-      url,
-      ref,
-      remoteDigest: remoteHandle.digest,
-      localDigest,
-      surfaces: keys,
-      remotePolicy: remoteHandle.policy,
-      readRemoteText: remoteHandle.readText,
-    };
-  } finally {
-    remoteHandle.cleanup();
-  }
 }
 
 function linkCommand({ args, t, target, asJson }) {

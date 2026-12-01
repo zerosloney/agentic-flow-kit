@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HOSTS, registerHost } from './registry.mjs';
+import { isObject } from '../install/is-object.mjs';
 
 // 外部宿主定义：JSON 描述能力面，可选同目录模板树提供 command / agent 等静态文件。
 // 校验手写（零依赖）；错误信息带字段名，便于直接修 JSON。
@@ -17,10 +18,6 @@ export const HOST_DEFINITION_KEYS = [
   'commands', 'agents', 'skills', 'hooks', 'permissions', 'hardening', 'mcp', 'modelProbe',
 ];
 const ALLOWED_KEYS = new Set(HOST_DEFINITION_KEYS);
-
-function isObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isString(value) {
   return typeof value === 'string' && value.length > 0;
