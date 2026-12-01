@@ -110,7 +110,8 @@ test('rich fixture: three sections carry the expected entries', () => {
   assert.equal(d.done.empty, false);
   // 等我拍板
   assert.deepEqual(d.decisions.judgments, [{ rule: 'r1', count: 2 }]);
-  assert.equal(d.decisions.judgmentLatestMonth, '2026-11');
+  // 夹具台账写死 2026-11 的月份事实；最近记录月由台账末行派生（脚本口径），断言随夹具数据不随墙钟
+  assert.equal(d.decisions.judgmentLatestMonth, JSON.parse(fs.readFileSync(path.join(root, '.agents', 'judgments.jsonl'), 'utf8')).ts.slice(0, 7));
   assert.equal(d.decisions.judgmentWarn, 1);
   assert.equal(d.decisions.delegations.length, 1);
   assert.equal(d.decisions.delegations[0].task, '交付报表导出');
