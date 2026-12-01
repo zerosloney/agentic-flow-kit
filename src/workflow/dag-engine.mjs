@@ -24,8 +24,28 @@ import {
   AGENT_CONTRACTS_REL,
 } from '../governance/agent-gateway.mjs';
 import { TicketRouter, TICKET_STATUS } from './ticket-router.mjs';
+import {
+  FAILURE_CATEGORIES,
+  HEALING_STATUS,
+  FailureClassifier,
+  HealingOscillationGuard,
+  HealingPlanGenerator,
+  HealingSubgraphInjector,
+  saveHealingRecord,
+  readSelfHealingRecords,
+} from './self-healing.mjs';
 
-export { TicketRouter, TICKET_STATUS };
+export {
+  TicketRouter,
+  TICKET_STATUS,
+  FAILURE_CATEGORIES,
+  HEALING_STATUS,
+  FailureClassifier,
+  HealingOscillationGuard,
+  HealingPlanGenerator,
+  HealingSubgraphInjector,
+  readSelfHealingRecords,
+};
 
 export const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
 
@@ -589,6 +609,7 @@ export class DagEngine {
     commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
     tokenBudget = 8000,
     ticketRouter = null,
+    selfHeal = null,
   }) {
     this.target = target;
     this.dag = dag && typeof dag.nodeMap !== 'undefined' ? dag : parseDag(dag);
@@ -606,6 +627,18 @@ export class DagEngine {
     this.tokenBudget = Number(tokenBudget) || 8000;
     this.ticketRouter = ticketRouter || new TicketRouter({ tokenBudget: this.tokenBudget });
     this.tickets = new Map();
+
+    const healOpt = selfHeal === true ? { enabled: true } : (selfHeal || {});
+    this.selfHeal = {
+      enabled: Boolean(healOpt.enabled || selfHeal === true),
+      maxDepth: Number.isInteger(healOpt.maxDepth) && healOpt.maxDepth >= 1 ? healOpt.maxDepth : 1,
+      maxBudget: Number.isInteger(healOpt.maxBudget) && healOpt.maxBudget >= 1 ? healOpt.maxBudget : 3,
+    };
+    this.healingGuard = new HealingOscillationGuard({
+      maxDepth: this.selfHeal.maxDepth,
+      maxPipelineBudget: this.selfHeal.maxBudget,
+    });
+    this.healingRecords = [];
 
     this.status = RUN_STATUS.PENDING;
     this.startedAt = null;
@@ -636,6 +669,8 @@ export class DagEngine {
         finishedAt: null,
         error: null,
         blockReason: null,
+        healed: false,
+        healingPlanId: null,
         touchedFiles: [],
         outputs: {},
       });
@@ -698,6 +733,7 @@ export class DagEngine {
         ticketIds: Object.fromEntries(
           [...this.tickets.entries()].map(([nid, t]) => [nid, t?.ticketId || null])
         ),
+        selfHealing: this.getSelfHealingSummary(),
         history: this.history,
         roleHandoffHistory: this.roleHandoffHistory,
       };
@@ -1217,6 +1253,16 @@ export class DagEngine {
           return;
         }
 
+        if (this.selfHeal.enabled) {
+          const healed = await this._attemptSelfHealing(node, state, ticket, {
+            stdout: execResult.stdout,
+            stderr: execResult.stderr,
+            rejectReasons: ticket.rejection?.reason ? [ticket.rejection.reason] : [],
+            diff: execResult.diff,
+          });
+          if (healed) return;
+        }
+
         state.status = NODE_STATUS.FAILED;
         state.error = ticket.rejection?.reason || 'Ticket rejected by downstream';
         state.finishedAt = new Date().toISOString();
@@ -1255,6 +1301,16 @@ export class DagEngine {
             maxAttempts,
           });
           return;
+        }
+
+        if (this.selfHeal.enabled) {
+          const healed = await this._attemptSelfHealing(node, state, ticket, {
+            stdout: execResult.stdout,
+            stderr: execResult.stderr,
+            rejectReasons: ticket.rejection?.reason ? [ticket.rejection.reason] : [],
+            diff: execResult.diff,
+          });
+          if (healed) return;
         }
 
         state.status = NODE_STATUS.FAILED;
@@ -1297,6 +1353,13 @@ export class DagEngine {
         ticket.updatedAt = new Date().toISOString();
         this.ticketRouter.saveTicket(this.target, this.runId, ticket);
       }
+      if (this.selfHeal.enabled) {
+        const ticket = this.tickets.get(nodeId);
+        const healed = await this._attemptSelfHealing(node, state, ticket, {
+          error: err,
+        });
+        if (healed) return;
+      }
       state.status = NODE_STATUS.FAILED;
       state.error = err.message;
       state.finishedAt = new Date().toISOString();
@@ -1305,6 +1368,181 @@ export class DagEngine {
       this._nodeStartClaims.delete(nodeId);
       this.activeRunners.delete(nodeId);
     }
+  }
+
+  /**
+   * 尝试对失败的节点执行自动化诊断与动态重规划自愈
+   */
+  async _attemptSelfHealing(node, state, ticket, errorContext = {}) {
+    if (!this.selfHeal?.enabled) return false;
+
+    // 1. 故障模式识别与分类
+    const classification = FailureClassifier.classify({
+      error: errorContext.error || (errorContext.stderr ? new Error(errorContext.stderr) : null),
+      stdout: errorContext.stdout || '',
+      stderr: errorContext.stderr || '',
+      rejectReasons: errorContext.rejectReasons || (ticket?.rejection?.reason ? [ticket.rejection.reason] : []),
+      node,
+    });
+
+    if (!classification.isHealable) {
+      return false;
+    }
+
+    // 2. 检查深度与预算
+    const budgetCheck = this.healingGuard.canHeal({ nodeId: node.id });
+    if (!budgetCheck.allowed) {
+      state.healingBudgetExceeded = true;
+      state.healingBudgetReason = budgetCheck.reason;
+      return false;
+    }
+
+    // 3. 检查振荡与死循环
+    const oscCheck = this.healingGuard.isOscillating({
+      nodeId: node.id,
+      signatures: classification.signatures,
+      diffText: errorContext.diff || '',
+    });
+    if (oscCheck.oscillating) {
+      state.healingOscillating = true;
+      state.healingOscillationReason = oscCheck.reason;
+      return false;
+    }
+
+    const currentAttempt = (budgetCheck.currentDepth || 0) + 1;
+
+    // 4. 生成自愈方案
+    const plan = HealingPlanGenerator.generatePlan({
+      runId: this.runId,
+      node,
+      classification,
+      ticket,
+      attempt: currentAttempt,
+    });
+
+    this.healingGuard.recordAttempt({
+      nodeId: node.id,
+      category: classification.category,
+      signatures: classification.signatures,
+      diffText: errorContext.diff || '',
+      plan,
+    });
+
+    // 5. 动态构建诊断和修复子节点
+    const { diagNode, fixNode } = HealingSubgraphInjector.buildHealingSubnodes({
+      targetNode: node,
+      plan,
+    });
+
+    this._recordTransition(node.id, NODE_STATUS.RUNNING, NODE_STATUS.RUNNING, {
+      selfHealingInjected: true,
+      planId: plan.planId,
+      attempt: currentAttempt,
+      category: classification.category,
+    });
+
+    try {
+      // 执行诊断子节点
+      const diagResult = await this.executor(diagNode, {
+        ticket,
+        runId: this.runId,
+        target: this.target,
+        attempts: 1,
+        healingPlan: plan,
+      });
+
+      if (!diagResult?.ok) {
+        return false;
+      }
+
+      // 执行修复子节点
+      const fixResult = await this.executor(fixNode, {
+        ticket,
+        runId: this.runId,
+        target: this.target,
+        attempts: 1,
+        healingPlan: plan,
+        diagResult,
+      });
+
+      if (!fixResult?.ok) {
+        return false;
+      }
+
+      // 6. 执行修复后重新验证（Re-verification）
+      const verifyResult = await this.executor(node, {
+        ticket,
+        runId: this.runId,
+        target: this.target,
+        attempts: state.attempts + 1,
+        isHealingVerification: true,
+      });
+
+      if (verifyResult?.ok) {
+        const spliced = HealingSubgraphInjector.spliceResults({
+          originalNode: node,
+          healingResult: {
+            planId: plan.planId,
+            attempt: currentAttempt,
+            artifacts: verifyResult.artifacts || fixResult.artifacts || [],
+            output: verifyResult.stdout || fixResult.output || 'Self-healing succeeded and verified',
+          },
+          dagContext: { nodeResults: this.nodeStates },
+        });
+
+        state.status = NODE_STATUS.COMPLETED;
+        state.healed = true;
+        state.healingPlanId = plan.planId;
+        state.finishedAt = new Date().toISOString();
+        if (ticket) {
+          ticket.status = TICKET_STATUS.COMPLETED;
+          ticket.deliverables = {
+            summary: `Node ${node.id} healed successfully via plan ${plan.planId}`,
+            artifacts: spliced.artifacts,
+            evidence: { healed: true, testPassed: true },
+            touchedFiles: fixResult.touchedFiles || [],
+          };
+          this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+        }
+
+        const healingRecord = {
+          targetNodeId: node.id,
+          attempt: currentAttempt,
+          planId: plan.planId,
+          category: classification.category,
+          status: HEALING_STATUS.HEALED,
+          signatures: classification.signatures,
+          createdAt: new Date().toISOString(),
+        };
+        this.healingRecords.push(healingRecord);
+        saveHealingRecord(this.target, this.runId, healingRecord);
+
+        this._recordTransition(node.id, NODE_STATUS.RUNNING, NODE_STATUS.COMPLETED, {
+          healed: true,
+          planId: plan.planId,
+          attempt: currentAttempt,
+        });
+
+        return true;
+      }
+
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  getSelfHealingRecords() {
+    if (this.healingRecords && this.healingRecords.length > 0) return this.healingRecords;
+    return readSelfHealingRecords(this.target, this.runId);
+  }
+
+  getSelfHealingSummary() {
+    return {
+      enabled: Boolean(this.selfHeal?.enabled),
+      guard: this.healingGuard.getSummary(),
+      records: this.getSelfHealingRecords(),
+    };
   }
 
   /**

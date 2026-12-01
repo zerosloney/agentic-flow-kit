@@ -563,3 +563,12 @@ test('en workflow ticket help renders the English ticket sub-action help', () =>
   assert.match(r.stdout, /Agent ticket protocol & dynamic context distillation system/);
   assert.doesNotMatch(r.stdout, /子动作/);
 });
+
+test('en workflow heal help renders the English heal sub-action help', () => {
+  const r = run(['workflow', 'heal', '--help', '--lang', 'en'], KIT);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Usage: flow-kit workflow heal/);
+  assert.match(r.stdout, /Sub-actions:/);
+  assert.match(r.stdout, /Autonomous self-healing & dynamic replanning engine/);
+  assert.doesNotMatch(r.stdout, /子动作/);
+});

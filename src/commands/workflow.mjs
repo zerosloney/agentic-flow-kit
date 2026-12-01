@@ -12,6 +12,11 @@ import {
   readDagRun, abortDagRun,
 } from '../workflow/dag-engine.mjs';
 import { TicketRouter, PERSPECTIVES } from '../workflow/ticket-router.mjs';
+import {
+  FailureClassifier,
+  HealingPlanGenerator,
+  readSelfHealingRecords,
+} from '../workflow/self-healing.mjs';
 
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
 
@@ -678,7 +683,10 @@ Options:
   --node <nid>      Inspect a single node (used by inspect)
   --format <fmt>    Graph render format: ascii or mermaid (used by graph, default: ascii)
   --reason <r>      Abort reason (used by abort)
-  --dry-run         Validate topology and render the execution order without running (used by run)
+  --dry-run               Validate topology and render the execution order without running (used by run)
+  --self-heal             Enable autonomous self-healing & dynamic replanning on node failure (used by run)
+  --max-healing-depth <n> Max self-healing attempts per node (default: 1)
+  --max-healing-budget <n> Max total self-healing attempts across pipeline (default: 3)
   --target <dir>    Target project root (default: current directory)
   --json            Output result as JSON
   -h, --help        Show help for dag subcommand
@@ -711,7 +719,10 @@ Examples:
   --node <nid>      查看单节点详情（inspect 使用）
   --format <fmt>    图渲染格式：ascii 或 mermaid（graph 使用，缺省 ascii）
   --reason <r>      终止原因（abort 使用）
-  --dry-run         仅校验拓扑并渲染执行序，不实际执行（run 使用）
+  --dry-run               仅校验拓扑并渲染执行序，不实际执行（run 使用）
+  --self-heal             节点失败时启用自主自愈与动态重规划（run 使用）
+  --max-healing-depth <n> 单节点最大自愈重试深度（缺省：1）
+  --max-healing-budget <n> 整条流水线总自愈预算上限（缺省：3）
   --target <dir>    目标项目根目录（缺省为当前目录）
   --json            以 JSON 格式输出结果
   -h, --help        显示 dag 子命令帮助
@@ -726,6 +737,50 @@ Examples:
   flow-kit workflow dag inspect dag-1730-abc123
   flow-kit workflow dag inspect dag-1730-abc123 --node step-a
   flow-kit pipeline dag abort --run dag-1730-abc123 --reason "需求变更"`;
+  }
+
+  if (sub === 'heal' || sub === 'healing') {
+    return isEn
+      ? `Usage: flow-kit workflow heal <diagnose|inspect> [options]
+  flow-kit pipeline heal <diagnose|inspect> [options]
+
+Autonomous self-healing & dynamic replanning engine: failure pattern classification, repair subgraphs, and healing history inspection.
+
+Sub-actions:
+  diagnose --node <id> [--run <id>]      Diagnose node failure, classify root pattern, and prescribe healing plan
+  inspect [--run <id>]                   Inspect self-healing event history and injected subgraphs (default: latest run)
+
+Options:
+  --run <id>          Target DAG run ID (default: latest run)
+  --node <id>         Target node ID to diagnose (used by diagnose)
+  --target <dir>      Target project root (default: current directory)
+  --json              Output result as JSON
+  -h, --help          Show help for heal subcommand
+
+Examples:
+  flow-kit workflow heal inspect
+  flow-kit workflow heal inspect --run dag-1730-abc123
+  flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123`
+      : `用法：flow-kit workflow heal <diagnose|inspect> [选项]
+  flow-kit pipeline heal <diagnose|inspect> [选项]
+
+多智能体流水线自主自愈与动态重规划引擎：故障特征模式分类、自愈子图注入与自愈历史事件回溯巡检。
+
+子动作：
+  diagnose --node <id> [--run <id>]      诊断失败节点，分析故障模式特征并生成推荐自愈方案
+  inspect [--run <id>]                   巡检指定 Run 发生的自愈事件记录与子图注入明细（缺省取最新 Run）
+
+选项：
+  --run <id>          目标 DAG Run ID（缺省取最新 Run）
+  --node <id>         待诊断的目标节点 ID（diagnose 使用）
+  --target <dir>      目标项目根目录（缺省为当前目录）
+  --json              以 JSON 格式输出结果
+  -h, --help          显示 heal 子命令帮助
+
+示例：
+  flow-kit workflow heal inspect
+  flow-kit workflow heal inspect --run dag-1730-abc123
+  flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123`;
   }
 
   if (sub === 'ticket' || sub === 'tickets' || sub === 'tkt') {
@@ -785,8 +840,8 @@ Examples:
 
   return isEn
     ? `Usage:
-  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket> [options]
-  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket> [options]
+  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal> [options]
+  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal> [options]
 
 Subcommands:
   check        Verify orchestration specs, state machine closure, and index consistency (default)
@@ -804,6 +859,7 @@ Subcommands:
   handoff      Extract context, touch-set, and todos into task handoff card (alias: card)
   dag          Declarative multi-agent DAG pipeline engine (run/status/resume/graph/inspect/abort)
   ticket       Agent ticket protocol & dynamic context distillation (list/inspect/distill)
+  heal         Autonomous self-healing & dynamic replanning (diagnose/inspect)
   help         Show this help message or help for a specific subcommand
 
 Options:
@@ -856,6 +912,7 @@ Examples:
   handoff      萃取上下文、改动面与待办至任务交接卡片（别名：card）
   dag          声明式多智能体 DAG 流水线引擎（run/status/resume/graph/inspect/abort）
   ticket       智能工单协同协议与上下文动态蒸馏系统（list/inspect/distill）
+  heal         流水线自愈与自适应动态重规划引擎（diagnose/inspect）
   help         显示帮助信息或指定子命令的帮助
 
 选项：
@@ -2679,7 +2736,20 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
             return 0;
           }
 
-          const engine = new DagEngine({ target, dag, runId: args.run ? String(args.run) : null });
+          const selfHealEnabled = Boolean(flag(args, 'self-heal') || flag(args, 'heal'));
+          const maxHealingDepth = args['max-healing-depth'] ? Number(args['max-healing-depth']) : 1;
+          const maxHealingBudget = args['max-healing-budget'] ? Number(args['max-healing-budget']) : 3;
+
+          const engine = new DagEngine({
+            target,
+            dag,
+            runId: args.run ? String(args.run) : null,
+            selfHeal: selfHealEnabled ? {
+              enabled: true,
+              maxDepth: maxHealingDepth,
+              maxBudget: maxHealingBudget,
+            } : null,
+          });
           if (!isJson) {
             console.log(t('workflow.dagRunStarting', { name: dag.name }));
           }
@@ -3059,6 +3129,150 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
       }
     }
 
+
+    case 'heal':
+    case 'healing': {
+      const action = String(positionalAfterSub[0] || 'inspect').toLowerCase();
+      const healActionArgs = positionalAfterSub.slice(1);
+
+      const listDagRuns = () => {
+        const runsDir = path.join(target, DAG_RUNS_DIR_REL);
+        let files = [];
+        try {
+          files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json'));
+        } catch {
+          return [];
+        }
+        const runs = [];
+        for (const f of files) {
+          try {
+            const data = JSON.parse(fs.readFileSync(path.join(runsDir, f), 'utf8'));
+            if (data && typeof data === 'object') runs.push(data);
+          } catch {
+            // ignore
+          }
+        }
+        runs.sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')));
+        return runs;
+      };
+
+      switch (action) {
+        case 'inspect': {
+          const runs = listDagRuns();
+          let runId = args.run ? String(args.run) : null;
+          if (!runId) {
+            if (runs.length === 0) {
+              if (isJson) {
+                console.log(JSON.stringify({ ok: true, records: [], runId: null }, null, 2));
+                return 0;
+              }
+              console.log(t('workflow.healNoRuns'));
+              return 0;
+            }
+            runId = String(runs[runs.length - 1].runId || '');
+          }
+
+          const records = readSelfHealingRecords(target, runId);
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, runId, count: records.length, records }, null, 2));
+            return 0;
+          }
+          if (records.length === 0) {
+            console.log(t('workflow.healInspectEmpty', { runId }));
+            return 0;
+          }
+
+          console.log(t('workflow.healInspectTitle', { runId, count: records.length }));
+          for (const rec of records) {
+            console.log(t('workflow.healInspectRow', {
+              nodeId: rec.targetNodeId || rec.failedNodeId || '-',
+              attempt: rec.attempt ?? rec.attemptNumber ?? 1,
+              status: rec.status || '-',
+              category: rec.category || rec.classification?.category || '-',
+              planId: rec.planId || rec.plan?.planId || '-',
+              time: rec.createdAt || rec.timestamp || '-',
+            }));
+          }
+          return 0;
+        }
+
+        case 'diagnose': {
+          const nodeId = args.node ? String(args.node) : (healActionArgs[0] ? String(healActionArgs[0]) : null);
+          if (!nodeId) {
+            const err = new Error(t('workflow.healMissingNode'));
+            err.code = 'BAD_ARGS';
+            throw err;
+          }
+
+          const runs = listDagRuns();
+          let runId = args.run ? String(args.run) : null;
+          if (!runId) {
+            if (runs.length === 0) {
+              const err = new Error(t('workflow.healNoRuns'));
+              err.code = 'RUN_NOT_FOUND';
+              throw err;
+            }
+            runId = String(runs[runs.length - 1].runId || '');
+          }
+
+          const run = readDagRun(target, runId);
+          const node = run.nodes && run.nodes[nodeId];
+          if (!node) {
+            const err = new Error(t('workflow.healNodeNotFound', { nodeId, runId }));
+            err.code = 'BAD_ARGS';
+            throw err;
+          }
+
+          const errorInfo = {
+            error: node.error ? new Error(node.error) : null,
+            stdout: node.result?.stdout || '',
+            stderr: node.result?.stderr || node.error || '',
+            node,
+          };
+
+          const classification = FailureClassifier.classify(errorInfo);
+          const plan = classification.isHealable
+            ? HealingPlanGenerator.generatePlan({
+                runId,
+                node: { id: nodeId, ...node },
+                classification,
+              })
+            : null;
+
+          if (isJson) {
+            console.log(JSON.stringify({
+              ok: true,
+              runId,
+              nodeId,
+              classification,
+              plan,
+            }, null, 2));
+            return 0;
+          }
+
+          console.log(t('workflow.healDiagnoseTitle', { nodeId, runId }));
+          console.log(t('workflow.healDiagnoseCategory', { category: classification.category }));
+          console.log(t('workflow.healDiagnoseHealable', { healable: classification.isHealable ? (isEn ? 'Yes' : '是') : (isEn ? 'No' : '否') }));
+          console.log(t('workflow.healDiagnoseConfidence', { confidence: Math.round(classification.confidence * 100) }));
+          if (classification.signatures?.length) {
+            console.log(t('workflow.healDiagnoseSignatures'));
+            for (const sig of classification.signatures) {
+              console.log(`  • ${typeof sig === 'string' ? sig : (sig.pattern || sig.message || JSON.stringify(sig))}`);
+            }
+          }
+          if (plan) {
+            console.log(t('workflow.healPlanRole', { role: plan.prescribedRole || '-' }));
+            console.log(t('workflow.healPlanIntent', { intent: plan.remediationIntent || plan.intent || '-' }));
+          }
+          return 0;
+        }
+
+        default: {
+          console.log(getWorkflowHelp('heal', effectiveLang));
+          return 2;
+        }
+      }
+    }
 
     default: {
       const err = new Error(t('error.workflowUsage', { subcommand }));

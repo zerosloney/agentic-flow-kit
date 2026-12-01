@@ -1,0 +1,582 @@
+// 多智能体流水线自愈与自适应动态重规划引擎 (Self-Healing DAG & Dynamic Re-planning Engine)
+// 核心职责：
+//   1. 故障模式智能分类器 (FailureClassifier)：精准提取失败签名、AST/断言根因与受影响文件
+//   2. 振荡死循环拦截器 (HealingOscillationGuard)：节点最大自愈深度、流水线总预算与哈希指纹防死循环保护
+//   3. 动态自愈方案生成器 (HealingPlanGenerator)：针对不同故障类别生成自愈诊断工单与修复指令
+//   4. 拓扑动态注入与缝合器 (HealingSubgraphInjector)：动态编排诊断与修复子图，验证成功后缝合回流水线上下文
+//   5. 自愈历史原子持久化与离线诊断复盘 (readSelfHealingRecords / saveHealingRecord)
+// 零外部依赖，使用 Node.js >= 22 原生 node:fs, node:path, node:crypto。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { stripAnsi, scrubSecrets } from './ticket-router.mjs';
+
+/**
+ * 故障模式类别枚举
+ */
+export const FAILURE_CATEGORIES = Object.freeze({
+  SYNTAX_OR_TYPE_ERROR: 'SYNTAX_OR_TYPE_ERROR',
+  ASSERTION_OR_TEST_FAILURE: 'ASSERTION_OR_TEST_FAILURE',
+  LINT_OR_STYLE_VIOLATION: 'LINT_OR_STYLE_VIOLATION',
+  GATEWAY_OR_BOUNDARY_VIOLATION: 'GATEWAY_OR_BOUNDARY_VIOLATION',
+  TRANSIENT_OR_ENVIRONMENT: 'TRANSIENT_OR_ENVIRONMENT',
+  UNCLASSIFIABLE_FATAL: 'UNCLASSIFIABLE_FATAL',
+});
+
+/**
+ * 自愈执行状态
+ */
+export const HEALING_STATUS = Object.freeze({
+  ANALYZING: 'ANALYZING',
+  PLAN_READY: 'PLAN_READY',
+  INJECTED: 'INJECTED',
+  HEALED: 'HEALED',
+  FAILED: 'FAILED',
+  OSCILLATING: 'OSCILLATING',
+  BUDGET_EXCEEDED: 'BUDGET_EXCEEDED',
+});
+
+/**
+ * 自愈持久化目录相对路径
+ */
+export const SELF_HEALING_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
+
+/**
+ * 计算哈希指纹辅助函数
+ */
+function sha256(content) {
+  return crypto.createHash('sha256').update(String(content || '')).digest('hex');
+}
+
+/**
+ * 路径清洗与规范化
+ */
+function normalizeRelPath(filePath) {
+  return String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+/**
+ * 故障模式智能分类器 (FailureClassifier)
+ */
+export class FailureClassifier {
+  /**
+   * 对错误输出、测试日志和打回原因进行语义特征提取并判定故障类别
+   * @param {object} params
+   * @param {Error|null} params.error 原始抛出的 Error 对象
+   * @param {string} [params.stdout] 执行 stdout 输出
+   * @param {string} [params.stderr] 执行 stderr 输出
+   * @param {string[]} [params.rejectReasons] 工单或网关打回原因列表
+   * @param {object} [params.node] 当前失败节点元数据
+   * @returns {object} 分类诊断结果
+   */
+  static classify({ error = null, stdout = '', stderr = '', rejectReasons = [], node = null } = {}) {
+    const rawErrorText = [
+      error?.message || '',
+      error?.stack || '',
+      stdout || '',
+      stderr || '',
+      Array.isArray(rejectReasons) ? rejectReasons.join('\n') : '',
+    ].join('\n');
+
+    const cleanText = stripAnsi(rawErrorText);
+    const signatures = this.extractSignatures({ stdout, stderr, error, rejectReasons });
+    const failingFiles = this.extractFailingFiles(cleanText);
+
+    // 1. 网关漂移或边界违规判断 (Gateway / Boundary Violation)
+    const hasGatewayDrift = /GATEWAY_DRIFT_EXCEEDED|REJECTED_BY_REVIEWER|MISSING_ARTIFACT|DRIFT_DETECTED|boundary violation/i.test(cleanText) ||
+      (Array.isArray(rejectReasons) && rejectReasons.some(r => /gateway|drift|boundary|artifact/i.test(r)));
+    if (hasGatewayDrift) {
+      return {
+        category: FAILURE_CATEGORIES.GATEWAY_OR_BOUNDARY_VIOLATION,
+        confidence: 0.95,
+        isHealable: true,
+        signatures,
+        failingFiles,
+        rootCauses: this._extractRootCauses(cleanText, 'GATEWAY'),
+        summary: 'Detected agent drift, boundary violation, or missing required artifacts.',
+      };
+    }
+
+    // 2. 语法错误或模块类型导入导出漂移 (Syntax or Type/Module Error)
+    const syntaxOrTypePattern = /\b(SyntaxError|ReferenceError|TypeError|Cannot find module|is not exported from|ERR_MODULE_NOT_FOUND|TS\d{4}|Unexpected token|exports is not defined)\b/i;
+    if (syntaxOrTypePattern.test(cleanText)) {
+      return {
+        category: FAILURE_CATEGORIES.SYNTAX_OR_TYPE_ERROR,
+        confidence: 0.92,
+        isHealable: true,
+        signatures,
+        failingFiles,
+        rootCauses: this._extractRootCauses(cleanText, 'SYNTAX_TYPE'),
+        summary: 'Detected syntax error, type mismatch, or missing module export/import.',
+      };
+    }
+
+    // 3. 单元测试或集成测试断言失败 (Assertion or Test Failure)
+    const testFailurePattern = /\b(ERR_TEST_FAILURE|AssertionError|ERR_ASSERTION|Expected.*to strictly equal|test failed|FAIL\s|AssertionError \[ERR_ASSERTION\])\b/i;
+    if (testFailurePattern.test(cleanText)) {
+      return {
+        category: FAILURE_CATEGORIES.ASSERTION_OR_TEST_FAILURE,
+        confidence: 0.94,
+        isHealable: true,
+        signatures,
+        failingFiles,
+        rootCauses: this._extractRootCauses(cleanText, 'TEST_FAILURE'),
+        summary: 'Detected test suite assertion failure or expected vs actual mismatch.',
+      };
+    }
+
+    // 4. 代码规范或 Lint 拦截违规 (Lint or Style Violation)
+    const lintPattern = /\b(ESLint|prettier|unused-vars|naming convention|convention guard|LINT_ERROR|STYLE_VIOLATION)\b/i;
+    if (lintPattern.test(cleanText)) {
+      return {
+        category: FAILURE_CATEGORIES.LINT_OR_STYLE_VIOLATION,
+        confidence: 0.88,
+        isHealable: true,
+        signatures,
+        failingFiles,
+        rootCauses: this._extractRootCauses(cleanText, 'LINT_STYLE'),
+        summary: 'Detected linting, formatting, or project code convention violation.',
+      };
+    }
+
+    // 5. 瞬时环境抖动或资源超时 (Transient or Environment Error)
+    const transientPattern = /\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|SIGKILL|ENOMEM|timed out after|spawn.*ENOENT|EPIPE)\b/i;
+    if (transientPattern.test(cleanText)) {
+      return {
+        category: FAILURE_CATEGORIES.TRANSIENT_OR_ENVIRONMENT,
+        confidence: 0.90,
+        isHealable: false, // 走原样重试，而非代码自愈
+        signatures,
+        failingFiles: [],
+        rootCauses: this._extractRootCauses(cleanText, 'TRANSIENT'),
+        summary: 'Detected transient environment issue or network timeout (recommended for retry, not code healing).',
+      };
+    }
+
+    // 6. 无法分类的致命错误 (Unclassifiable Fatal)
+    return {
+      category: FAILURE_CATEGORIES.UNCLASSIFIABLE_FATAL,
+      confidence: 0.50,
+      isHealable: false,
+      signatures: signatures.length > 0 ? signatures : ['UNKNOWN_FATAL_ERROR'],
+      failingFiles,
+      rootCauses: [cleanText.slice(0, 300) || 'Unidentifiable error occurred'],
+      summary: 'Fatal or unclassifiable execution failure, unsafe for automated code healing.',
+    };
+  }
+
+  /**
+   * 提取结构化规范化错误签名（去除时间戳、绝对路径、随机十六进制，保留稳定特征）
+   */
+  static extractSignatures({ stdout = '', stderr = '', error = null, rejectReasons = [] } = {}) {
+    const combined = [
+      error?.message || '',
+      stdout || '',
+      stderr || '',
+      Array.isArray(rejectReasons) ? rejectReasons.join('\n') : '',
+    ].join('\n');
+
+    const clean = stripAnsi(combined);
+    const lines = clean.split('\n').map(l => l.trim()).filter(Boolean);
+    const signatures = new Set();
+
+    for (const line of lines) {
+      // 提取核心报错行特征
+      if (/^(?:AssertionError|Error|TypeError|SyntaxError|ReferenceError|ERR_[A-Z0-9_]+):/i.test(line) ||
+          /(?:Expected.*to strictly equal|Cannot find module|is not exported from|GATEWAY_DRIFT)/i.test(line) ||
+          /^✖\s+/.test(line)) {
+        // 抹去绝对路径与行号抖动（将形如 C:/.../foo.mjs:12:34 替换为 <path>/foo.mjs）
+        const normalized = line
+          .replace(/([a-zA-Z]:)?[\\/][\w.\-–—\\/]+[\\/]([\w.\-]+\.[a-zA-Z0-9]+)(?::\d+:\d+)?/g, '<file>/$2')
+          .replace(/0x[a-fA-F0-9]+/g, '0x<addr>')
+          .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\b/g, '<timestamp>')
+          .trim();
+
+        if (normalized.length >= 8 && normalized.length <= 240) {
+          signatures.add(normalized);
+        }
+      }
+    }
+
+    if (signatures.size === 0 && error?.message) {
+      signatures.add(String(error.message).slice(0, 200));
+    }
+
+    return Array.from(signatures).slice(0, 8);
+  }
+
+  /**
+   * 从错误日志中提取涉及的文件相对路径
+   */
+  static extractFailingFiles(text) {
+    if (!text || typeof text !== 'string') return [];
+    const files = new Set();
+    const pattern = /(?:^|\s|["'`(])((?:src|tests|lib|templates|locales)[\\/][a-zA-Z0-9._\-\\/]+\.(?:mjs|js|json|md|ts|jsx|tsx))(?::\d+)?/gm;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      const rel = normalizeRelPath(match[1]);
+      if (rel && !rel.includes('node_modules')) {
+        files.add(rel);
+      }
+    }
+    return Array.from(files).slice(0, 10);
+  }
+
+  static _extractRootCauses(text, type) {
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    const causes = [];
+    for (const line of lines) {
+      if (/^(?:✖|AssertionError|Error|TypeError|SyntaxError|Cannot find module|Expected)/i.test(line)) {
+        causes.push(line.slice(0, 220));
+      }
+    }
+    return causes.length > 0 ? causes.slice(0, 5) : [text.slice(0, 220)];
+  }
+}
+
+/**
+ * 振荡死循环拦截器 (HealingOscillationGuard)
+ * 守卫最大深度、全流水线预算与哈希指纹循环
+ */
+export class HealingOscillationGuard {
+  constructor({ maxDepth = 1, maxPipelineBudget = 3 } = {}) {
+    this.maxDepth = Number.isInteger(maxDepth) && maxDepth >= 1 ? maxDepth : 1;
+    this.maxPipelineBudget = Number.isInteger(maxPipelineBudget) && maxPipelineBudget >= 1 ? maxPipelineBudget : 3;
+
+    // nodeId -> Array<{ attempt, signatures, signatureHash, diffHash, timestamp }>
+    this.nodeAttempts = new Map();
+    // 全流水线尝试记录
+    this.pipelineAttempts = [];
+    // 历史所有已出现的错误签名哈希库
+    this.seenSignatureHashes = new Set();
+  }
+
+  /**
+   * 判断指定节点是否允许执行自愈
+   * @param {object} params
+   * @param {string} params.nodeId
+   * @returns {{ allowed: boolean, reason?: string, currentDepth: number }}
+   */
+  canHeal({ nodeId }) {
+    if (!nodeId) {
+      return { allowed: false, reason: 'MISSING_NODE_ID', currentDepth: 0 };
+    }
+
+    const currentAttempts = this.nodeAttempts.get(nodeId) || [];
+    const currentDepth = currentAttempts.length;
+
+    if (currentDepth >= this.maxDepth) {
+      return {
+        allowed: false,
+        reason: `NODE_MAX_DEPTH_EXCEEDED (depth=${currentDepth}, max=${this.maxDepth})`,
+        currentDepth,
+      };
+    }
+
+    if (this.pipelineAttempts.length >= this.maxPipelineBudget) {
+      return {
+        allowed: false,
+        reason: `PIPELINE_BUDGET_EXCEEDED (total=${this.pipelineAttempts.length}, max=${this.maxPipelineBudget})`,
+        currentDepth,
+      };
+    }
+
+    return { allowed: true, currentDepth };
+  }
+
+  /**
+   * 检测是否陷入自愈死循环或振荡
+   * @param {object} params
+   * @param {string} params.nodeId 目标节点 ID
+   * @param {string[]} params.signatures 规范化错误签名列表
+   * @param {string} [params.diffText] 本次自愈修复后产生的 git diff 文本
+   * @returns {{ oscillating: boolean, type?: string, reason?: string }}
+   */
+  isOscillating({ nodeId, signatures = [], diffText = '' } = {}) {
+    if (!nodeId) return { oscillating: false };
+
+    const sigSorted = [...signatures].sort().join('|');
+    const signatureHash = sha256(sigSorted);
+    const diffHash = sha256(diffText);
+
+    const attempts = this.nodeAttempts.get(nodeId) || [];
+
+    // 1. 同一节点原地未改善振荡检测（修复后依然报出完全相同的错误签名）
+    const previousSameAttempt = attempts.find(a => a.signatureHash === signatureHash);
+    if (previousSameAttempt) {
+      return {
+        oscillating: true,
+        type: 'SAME_SIGNATURE_STALL',
+        reason: `Node '${nodeId}' produced identical failure signature after remediation (attempt ${previousSameAttempt.attempt})`,
+      };
+    }
+
+    // 2. 修复代码回滚振荡检测（产生的补丁与之前某次一致）
+    if (diffText && diffText.trim().length > 0) {
+      const duplicateDiff = attempts.find(a => a.diffHash === diffHash);
+      if (duplicateDiff) {
+        return {
+          oscillating: true,
+          type: 'DUPLICATE_DIFF_CYCLE',
+          reason: `Node '${nodeId}' produced duplicate diff patch already attempted in attempt ${duplicateDiff.attempt}`,
+        };
+      }
+    }
+
+    // 3. 跨节点回归循环检测 (Regression Loop across nodes)
+    // 如果这个签名在其他节点上曾经出现并被修复过，现在又在当前节点重新爆发
+    if (this.seenSignatureHashes.has(signatureHash) && attempts.length > 0) {
+      return {
+        oscillating: true,
+        type: 'CROSS_NODE_REGRESSION_CYCLE',
+        reason: `Remediation in '${nodeId}' re-triggered an extinct failure signature seen in pipeline history`,
+      };
+    }
+
+    return { oscillating: false };
+  }
+
+  /**
+   * 记录一次自愈尝试
+   */
+  recordAttempt({ nodeId, category, signatures = [], diffText = '', plan = null } = {}) {
+    const sigSorted = [...signatures].sort().join('|');
+    const signatureHash = sha256(sigSorted);
+    const diffHash = sha256(diffText);
+
+    const attempts = this.nodeAttempts.get(nodeId) || [];
+    const attemptNumber = attempts.length + 1;
+
+    const record = {
+      attempt: attemptNumber,
+      category,
+      signatures,
+      signatureHash,
+      diffHash,
+      planId: plan?.planId || null,
+      timestamp: new Date().toISOString(),
+    };
+
+    attempts.push(record);
+    this.nodeAttempts.set(nodeId, attempts);
+    this.pipelineAttempts.push({ nodeId, ...record });
+    this.seenSignatureHashes.add(signatureHash);
+
+    return record;
+  }
+
+  /**
+   * 获取当前守卫状态快照
+   */
+  getSummary() {
+    return {
+      maxDepth: this.maxDepth,
+      maxPipelineBudget: this.maxPipelineBudget,
+      totalAttempts: this.pipelineAttempts.length,
+      nodeBreakdown: Object.fromEntries(
+        Array.from(this.nodeAttempts.entries()).map(([k, v]) => [k, v.length])
+      ),
+    };
+  }
+}
+
+/**
+ * 动态自愈方案生成器 (HealingPlanGenerator)
+ */
+export class HealingPlanGenerator {
+  /**
+   * 为失败节点构造自愈方案
+   * @param {object} params
+   * @param {string} params.runId
+   * @param {object} params.node 失败的 DAG 节点
+   * @param {object} params.classification FailureClassifier 返回的分类结果
+   * @param {object} [params.ticket] 原节点的工单对象
+   * @param {number} [params.attempt] 当前自愈尝试轮数
+   * @returns {object} 自愈方案对象
+   */
+  static generatePlan({ runId, node, classification, ticket = null, attempt = 1 } = {}) {
+    if (!node || !classification) {
+      throw new Error('Invalid arguments to generatePlan: node and classification are required');
+    }
+
+    const planId = `heal-${node.id}-a${attempt}-${crypto.randomBytes(4).toString('hex')}`;
+    const category = classification.category;
+    const signatures = classification.signatures || [];
+    const failingFiles = classification.failingFiles || [];
+
+    // 根据故障类别制定定向意图与修复指令
+    let remediationIntent = '';
+    let prescribedRole = 'coder';
+
+    switch (category) {
+      case FAILURE_CATEGORIES.SYNTAX_OR_TYPE_ERROR:
+        prescribedRole = 'coder';
+        remediationIntent = `修复节点 '${node.id}' 的语法错误或模块导入导出不匹配：检查缺失模块、补充未导出变量或更正语法`;
+        break;
+      case FAILURE_CATEGORIES.ASSERTION_OR_TEST_FAILURE:
+        prescribedRole = 'coder';
+        remediationIntent = `针对节点 '${node.id}' 出现的单测断言失败进行修复：对齐函数真实实现与用例预期，保持最小安全改动`;
+        break;
+      case FAILURE_CATEGORIES.LINT_OR_STYLE_VIOLATION:
+        prescribedRole = 'coder';
+        remediationIntent = `清理节点 '${node.id}' 触发的代码规范、未使用变量或格式违背，移除死代码并规范化导出`;
+        break;
+      case FAILURE_CATEGORIES.GATEWAY_OR_BOUNDARY_VIOLATION:
+        prescribedRole = 'governor';
+        remediationIntent = `收缩节点 '${node.id}' 的越界修改范围，补充遗漏的必需交接工件，使代码与治理契约对齐`;
+        break;
+      default:
+        prescribedRole = 'coder';
+        remediationIntent = `针对节点 '${node.id}' 的执行失败进行定向修复分析`;
+        break;
+    }
+
+    return {
+      planId,
+      runId,
+      targetNodeId: node.id,
+      attempt,
+      category,
+      prescribedRole,
+      signatures,
+      failingFiles,
+      remediationIntent,
+      remediationPrompt: this._buildPrompt({ node, classification, remediationIntent }),
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  static _buildPrompt({ node, classification, remediationIntent }) {
+    const lines = [
+      `=== 自愈指令: 针对节点 [${node.id}] 的自动化故障修复 ===`,
+      `目标: ${remediationIntent}`,
+      `故障类别: ${classification.category}`,
+      `错误特征签名:`,
+      ...(classification.signatures || []).map(s => `  - ${s}`),
+      `涉及关键文件:`,
+      ...(classification.failingFiles || []).map(f => `  - ${f}`),
+      `修复约束: 遵循最小 diff 手术式变更原则，切忌顺手重构无关代码，严禁改动无关公共契约。`,
+    ];
+    return lines.join('\n');
+  }
+}
+
+/**
+ * 拓扑动态注入与缝合器 (HealingSubgraphInjector)
+ */
+export class HealingSubgraphInjector {
+  /**
+   * 根据自愈方案构造动态诊断与修复节点
+   * @param {object} params
+   * @param {object} params.targetNode 原始失败节点
+   * @param {object} params.plan 自愈方案
+   * @returns {{ diagNode: object, fixNode: object }}
+   */
+  static buildHealingSubnodes({ targetNode, plan }) {
+    const diagNodeId = `heal-diag-${targetNode.id}-a${plan.attempt}`;
+    const fixNodeId = `heal-fix-${targetNode.id}-a${plan.attempt}`;
+
+    const diagNode = {
+      id: diagNodeId,
+      role: 'architect',
+      action: 'diagnose',
+      title: `自愈诊断: ${targetNode.id}`,
+      dependsOn: [...(targetNode.dependsOn || [])],
+      isDynamicHealing: true,
+      parentTargetNodeId: targetNode.id,
+      planId: plan.planId,
+      meta: {
+        healingPlan: plan,
+        healingPhase: 'DIAGNOSE',
+      },
+    };
+
+    const fixNode = {
+      id: fixNodeId,
+      role: plan.prescribedRole || 'coder',
+      action: 'patch',
+      title: `自愈修复: ${targetNode.id}`,
+      dependsOn: [diagNodeId],
+      isDynamicHealing: true,
+      parentTargetNodeId: targetNode.id,
+      planId: plan.planId,
+      meta: {
+        healingPlan: plan,
+        healingPhase: 'FIX',
+      },
+    };
+
+    return { diagNode, fixNode };
+  }
+
+  /**
+   * 将自愈执行产物缝合回主流程上下文中
+   * @param {object} params
+   * @param {object} params.originalNode 原始失败节点
+   * @param {object} params.healingResult 自愈执行结果（含修复产生的 artifacts、diff、ticket）
+   * @param {object} params.dagContext DAG 执行上下文环境
+   * @returns {object} 缝合后的统一节点结果
+   */
+  static spliceResults({ originalNode, healingResult = {}, dagContext = {} }) {
+    const patchedArtifacts = Array.from(new Set([
+      ...(originalNode.artifacts || []),
+      ...(healingResult.artifacts || []),
+    ]));
+
+    const splicedResult = {
+      status: 'COMPLETED',
+      healed: true,
+      healingPlanId: healingResult.planId || null,
+      healingAttempts: healingResult.attempt || 1,
+      artifacts: patchedArtifacts,
+      output: healingResult.output || 'Node automatically healed and verified successfully.',
+      healedAt: new Date().toISOString(),
+    };
+
+    // 缝合注入 DAG 节点状态与结果池
+    if (dagContext && dagContext.nodeResults) {
+      dagContext.nodeResults[originalNode.id] = splicedResult;
+    }
+
+    return splicedResult;
+  }
+}
+
+/**
+ * 保存自愈记录至持久化缓存目录
+ */
+export function saveHealingRecord(target, runId, record) {
+  if (!target || !runId || !record || !record.targetNodeId) return;
+  const healingDir = path.resolve(target, SELF_HEALING_DIR_REL, runId, 'self-healing');
+  fs.mkdirSync(healingDir, { recursive: true });
+
+  const fileName = `${record.targetNodeId}-a${record.attempt || 1}.json`;
+  const filePath = path.resolve(healingDir, fileName);
+  fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8');
+  return filePath;
+}
+
+/**
+ * 读取指定运行的所有自愈记录
+ */
+export function readSelfHealingRecords(target, runId) {
+  if (!target || !runId) return [];
+  const healingDir = path.resolve(target, SELF_HEALING_DIR_REL, runId, 'self-healing');
+  if (!fs.existsSync(healingDir)) return [];
+
+  const files = fs.readdirSync(healingDir).filter(f => f.endsWith('.json'));
+  const records = [];
+  for (const f of files) {
+    try {
+      const raw = fs.readFileSync(path.resolve(healingDir, f), 'utf-8');
+      records.push(JSON.parse(raw));
+    } catch {
+      // 容错单文件异常
+    }
+  }
+
+  // 按时间排序
+  records.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+  return records;
+}
