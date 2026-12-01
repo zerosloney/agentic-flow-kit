@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runGovernanceProbes, toGateVerdict, resolveGuardRemediation, notaryTouches } from '../governance/probes.mjs';
 import { readKitVersion } from '../install/version.mjs';
+import { buildDagCiSummarySection } from '../workflow/dag-ci-bridge.mjs';
 
 export { notaryTouches, resolveGuardRemediation };
 
@@ -337,6 +338,11 @@ export function renderGateMarkdown(result, t) {
   } else {
     lines.push(`> [!NOTE]`);
     lines.push(`> **All Checks Passed**: The AI-Native workflow integrity and quality baselines are verified.`);
+  }
+
+  const dagSection = buildDagCiSummarySection(result.target, { strict: result.strict, lang: 'en' });
+  if (dagSection) {
+    lines.push(dagSection);
   }
 
   return lines.join('\n');

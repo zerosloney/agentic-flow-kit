@@ -24,6 +24,14 @@ import {
   listManagedWorktrees,
   pruneManagedWorktrees,
 } from '../workflow/worktree-arbiter.mjs';
+import {
+  listDagPresets,
+  scaffoldDagPipeline,
+} from '../workflow/dag-presets.mjs';
+import {
+  evaluateDagRunForCi,
+  formatDagCiMarkdown,
+} from '../workflow/dag-ci-bridge.mjs';
 
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
 
@@ -672,10 +680,10 @@ Aliases:
 
   if (sub === 'dag') {
     return isEn
-      ? `Usage: flow-kit workflow dag <run|status|resume|graph|inspect|abort> [options]
-  flow-kit pipeline dag <run|status|resume|graph|inspect|abort> [options]
+      ? `Usage: flow-kit workflow dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [options]
+  flow-kit pipeline dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [options]
 
-Declarative multi-agent DAG pipeline engine: parse pipeline definitions, execute nodes with bounded concurrency, resume interrupted runs, and inspect run state.
+Declarative multi-agent DAG pipeline engine: parse pipeline definitions, execute nodes with bounded concurrency, resume interrupted runs, scaffold presets, and generate CI gate reports.
 
 Sub-actions:
   run <pipeline.json>       Parse and execute a DAG pipeline (--dry-run validates topology only)
@@ -684,10 +692,19 @@ Sub-actions:
   graph <pipeline.json>     Render the pipeline topology graph (--format ascii|mermaid)
   inspect <id>              Show snapshot details for a run (--node <nid> for a single node)
   abort --run <id>          Terminate a DAG run (--reason <r> records why)
+  presets                   List built-in declarative DAG pipeline preset templates
+  init [--preset <name>]    Scaffold a standard DAG pipeline definition (--with-contracts, --out, --force)
+  ci-report [--run <id>]    Evaluate a DAG run for CI gate verdict (--strict, --markdown, --out)
 
 Options:
-  --run <id>        Target run ID (used by status/resume/abort/run)
+  --run <id>        Target run ID (used by status/resume/abort/run/ci-report)
   --node <nid>      Inspect a single node (used by inspect)
+  --preset <name>   Preset template name (used by init, default: feature-delivery)
+  --out <path>      Output file path (used by init/ci-report)
+  --with-contracts  Also initialize default agent-contracts.json if missing (used by init)
+  --force           Overwrite existing pipeline definition (used by init)
+  --strict          Fail with exit code 1 if no DAG runs exist or tickets truncated (used by ci-report)
+  --markdown        Render CI summary as GitHub/GitLab Markdown (used by ci-report)
   --format <fmt>    Graph render format: ascii or mermaid (used by graph, default: ascii)
   --reason <r>      Abort reason (used by abort)
   --dry-run               Validate topology and render the execution order without running (used by run)
@@ -703,19 +720,20 @@ Options:
   -h, --help        Show help for dag subcommand
 
 Examples:
-  flow-kit workflow dag run pipeline.json
+  flow-kit workflow dag presets
+  flow-kit workflow dag init --preset parallel-refactor --with-contracts
+  flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json
   flow-kit workflow dag run pipeline.json --dry-run
   flow-kit workflow dag status
-  flow-kit workflow dag status --run dag-1730-abc123
+  flow-kit workflow dag ci-report --strict --markdown --out dag-summary.md
   flow-kit workflow dag resume --run dag-1730-abc123
   flow-kit workflow dag graph pipeline.json --format mermaid
   flow-kit workflow dag inspect dag-1730-abc123
-  flow-kit workflow dag inspect dag-1730-abc123 --node step-a
   flow-kit pipeline dag abort --run dag-1730-abc123 --reason "requirement changed"`
-      : `用法：flow-kit workflow dag <run|status|resume|graph|inspect|abort> [选项]
-  flow-kit pipeline dag <run|status|resume|graph|inspect|abort> [选项]
+      : `用法：flow-kit workflow dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [选项]
+  flow-kit pipeline dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [选项]
 
-声明式多智能体 DAG 流水线引擎：解析流水线定义、按并发上限调度节点执行、断点续跑与运行状态巡检。
+声明式多智能体 DAG 流水线引擎：解析流水线定义、按并发上限调度节点执行、断点续跑、预置模板脚手架与 CI 门禁桥接报告。
 
 子动作：
   run <pipeline.json>       解析并执行 DAG 流水线（--dry-run 仅校验拓扑不执行）
@@ -724,10 +742,19 @@ Examples:
   graph <pipeline.json>     渲染流水线拓扑图（--format ascii|mermaid）
   inspect <id>              查看指定 Run 快照详情（--node <nid> 查看单节点）
   abort --run <id>          终止指定 DAG 运行（--reason <r> 记录原因）
+  presets                   列出内置多智能体 DAG 流水线预置模板
+  init [--preset <name>]    脚手架生成标准 DAG 流水线定义（--with-contracts、--out、--force）
+  ci-report [--run <id>]    评估 DAG 运行产出 CI 门禁裁决（--strict、--markdown、--out）
 
 选项：
-  --run <id>        目标 Run ID（status/resume/abort/run 使用）
+  --run <id>        目标 Run ID（status/resume/abort/run/ci-report 使用）
   --node <nid>      查看单节点详情（inspect 使用）
+  --preset <name>   预置模板名称（init 使用，缺省 feature-delivery）
+  --out <path>      输出文件路径（init/ci-report 使用）
+  --with-contracts  缺失时同步生成默认 agent-contracts.json（init 使用）
+  --force           覆盖已存在的流水线定义文件（init 使用）
+  --strict          严格模式：无运行记录或工单截断时返回非零退出码（ci-report 使用）
+  --markdown        以 GitHub/GitLab Markdown 格式输出报告（ci-report 使用）
   --format <fmt>    图渲染格式：ascii 或 mermaid（graph 使用，缺省 ascii）
   --reason <r>      终止原因（abort 使用）
   --dry-run               仅校验拓扑并渲染执行序，不实际执行（run 使用）
@@ -743,14 +770,15 @@ Examples:
   -h, --help        显示 dag 子命令帮助
 
 示例：
-  flow-kit workflow dag run pipeline.json
+  flow-kit workflow dag presets
+  flow-kit workflow dag init --preset parallel-refactor --with-contracts
+  flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json
   flow-kit workflow dag run pipeline.json --dry-run
   flow-kit workflow dag status
-  flow-kit workflow dag status --run dag-1730-abc123
+  flow-kit workflow dag ci-report --strict --markdown --out dag-summary.md
   flow-kit workflow dag resume --run dag-1730-abc123
   flow-kit workflow dag graph pipeline.json --format mermaid
   flow-kit workflow dag inspect dag-1730-abc123
-  flow-kit workflow dag inspect dag-1730-abc123 --node step-a
   flow-kit pipeline dag abort --run dag-1730-abc123 --reason "需求变更"`;
   }
 
@@ -2991,6 +3019,90 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           }
           console.log(t('workflow.dagAbortDone', { runId: abort.runId, status: abort.status }));
           return 0;
+        }
+
+        case 'presets': {
+          const presets = listDagPresets();
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, count: presets.length, presets }, null, 2));
+            return 0;
+          }
+          console.log(t('workflow.dagPresetsTitle', { count: presets.length }));
+          for (const p of presets) {
+            console.log(t('workflow.dagPresetRow', {
+              name: p.name,
+              nodes: p.nodesCount,
+              concurrency: p.maxConcurrency,
+              flags: p.recommendedFlags.join(' ') || '-',
+            }));
+            console.log(`  ${isEn ? p.descriptionEn : p.descriptionZh}`);
+          }
+          return 0;
+        }
+
+        case 'init': {
+          const preset = args.preset ? String(args.preset) : (dagActionArgs[0] ? String(dagActionArgs[0]) : 'feature-delivery');
+          const out = args.out ? String(args.out) : null;
+          const withContracts = Boolean(flag(args, 'with-contracts'));
+          const force = Boolean(flag(args, 'force'));
+          const res = scaffoldDagPipeline({
+            target,
+            preset,
+            out,
+            withContracts,
+            force,
+          });
+          if (isJson) {
+            console.log(JSON.stringify(res, null, 2));
+            return 0;
+          }
+          console.log(t('workflow.dagInitOk', { preset: res.preset, file: res.relativePath }));
+          if (res.contractsWritten) {
+            console.log(t('workflow.dagInitContractsOk', { file: res.contractsPath }));
+          }
+          return 0;
+        }
+
+        case 'ci-report':
+        case 'ci': {
+          const runId = args.run ? String(args.run) : (dagActionArgs[0] ? String(dagActionArgs[0]) : null);
+          const strict = Boolean(flag(args, 'strict'));
+          const markdownMode = Boolean(flag(args, 'markdown'));
+          const out = args.out ? String(args.out) : null;
+
+          const report = evaluateDagRunForCi(target, { runId, strict });
+          const markdown = (markdownMode || out) ? formatDagCiMarkdown(report, { lang: effectiveLang }) : null;
+
+          if (out) {
+            const outAbs = path.resolve(target, out);
+            const relOut = path.relative(target, outAbs);
+            if (relOut.startsWith('..') || path.isAbsolute(relOut)) {
+              const err = new Error(`Output path '${out}' escapes target workspace`);
+              err.code = 'INVALID_PATH';
+              throw err;
+            }
+            fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+            fs.writeFileSync(outAbs, markdown + '\n', 'utf8');
+            if (!isJson) {
+              console.log(t('workflow.dagCiReportSaved', { file: relOut.replace(/\\/g, '/'), verdict: report.verdict }));
+            }
+          }
+
+          if (isJson) {
+            console.log(JSON.stringify({ ...report, ...(markdown ? { markdown } : {}) }, null, 2));
+            return report.exitCode;
+          }
+          if (markdownMode && !out) {
+            console.log(markdown);
+            return report.exitCode;
+          }
+          if (!out) {
+            console.log(t('workflow.dagCiVerdictLine', {
+              verdict: report.verdict,
+              runId: report.runId || '-',
+            }));
+          }
+          return report.exitCode;
         }
 
         default: {

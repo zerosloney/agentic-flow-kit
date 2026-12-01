@@ -552,6 +552,8 @@ test('en workflow dag help renders the English dag sub-action help', () => {
   assert.match(r.stdout, /Usage: flow-kit workflow dag/);
   assert.match(r.stdout, /Sub-actions:/);
   assert.match(r.stdout, /Declarative multi-agent DAG pipeline engine/);
+  assert.match(r.stdout, /presets/);
+  assert.match(r.stdout, /ci-report/);
   assert.doesNotMatch(r.stdout, /子动作/);
 });
 
