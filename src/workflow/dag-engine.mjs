@@ -106,6 +106,13 @@ export const RUN_STATUS = {
   ABORTED: 'ABORTED',
 };
 
+// 仅活跃 Run 可跨进程中止；终态快照是历史记录，禁止改写（与驾驶舱模板 ABORTABLE_RUN_STATUSES 口径一致）
+const ABORTABLE_RUN_STATUSES = new Set([
+  RUN_STATUS.PENDING,
+  RUN_STATUS.RUNNING,
+  RUN_STATUS.SUSPENDED,
+]);
+
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const DEFAULT_COMMAND_TIMEOUT_MS = 300000;
 
@@ -224,6 +231,8 @@ function runCommandAsync(command, { cwd, env, timeoutMs }) {
       shell: true,
       windowsHide: true,
       env,
+      // POSIX 下独立进程组：超时可用负 pid 信号击杀整棵进程树；win32 仍走 taskkill /T /F
+      detached: process.platform !== 'win32',
     });
 
     let stdout = '';
@@ -261,14 +270,17 @@ function runCommandAsync(command, { cwd, env, timeoutMs }) {
         if (process.platform === 'win32' && child.pid) {
           const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
           killer.on('error', () => {});
-        }
-        try {
-          child.kill('SIGTERM');
-        } catch {}
-        if (process.platform !== 'win32') {
+          try {
+            child.kill('SIGTERM');
+          } catch {}
+        } else if (child.pid) {
+          // 负 pid 信号覆盖 detached 进程组，孙进程不再孤儿化
+          try {
+            process.kill(-child.pid, 'SIGTERM');
+          } catch {}
           forceKillTimer = setTimeout(() => {
             try {
-              child.kill('SIGKILL');
+              process.kill(-child.pid, 'SIGKILL');
             } catch {}
           }, 1000);
           forceKillTimer.unref?.();
@@ -602,6 +614,12 @@ export function readDagRun(target, runId) {
  */
 export function abortDagRun(target, runId, reason = 'Aborted by user') {
   const data = readDagRun(target, runId);
+  if (!ABORTABLE_RUN_STATUSES.has(data.status)) {
+    const err = new Error(`DAG run '${runId}' is already in terminal status '${data.status}' and cannot be aborted (only PENDING/RUNNING/SUSPENDED runs are abortable)`);
+    // BAD_ARGS 已在 exit.mjs 注册（BAD_STATE 未注册且 exit.mjs 不在本修复的授权范围）
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
   const finalReason = reason || 'Aborted by user';
   const now = new Date().toISOString();
   data.status = RUN_STATUS.ABORTED;
@@ -675,6 +693,7 @@ export class DagEngine {
     this.updatedAt = null;
     this.finishedAt = null;
     this.persistError = null;
+    this._lastPersistMtimeMs = null;
 
     this.nodeStates = new Map();
     this.history = [];
@@ -774,6 +793,10 @@ export class DagEngine {
 
       writeAtomicSync(this.runFile, JSON.stringify(snapshot, null, 2));
       this.persistError = null;
+      // 记录本次写盘后的 mtime 基线：跨进程中止检测只 re-read 比该基线新的快照
+      try {
+        this._lastPersistMtimeMs = fs.statSync(this.runFile).mtimeMs;
+      } catch {}
     } catch (err) {
       this.persistError = err;
     }
@@ -1578,6 +1601,25 @@ export class DagEngine {
   async _attemptSelfHealing(node, state, ticket, errorContext = {}) {
     if (!this.selfHeal?.enabled) return false;
 
+    // 默认执行器只认 noop/work-order/run-script/gate，语义上无法执行 agent 驱动的 diagnose/patch 提示词子节点：
+    // 注入必然 fatal 且留下误导记录，改为记录 SKIPPED、不消耗自愈预算，节点按正常失败路径走 FAILED
+    if (!this._customExecutor) {
+      const healingRecord = {
+        targetNodeId: node.id,
+        attempt: 1,
+        status: HEALING_STATUS.SKIPPED,
+        reason: 'Self-healing requires an agent-driven custom executor; the default shell executor cannot run diagnose/patch healing subnodes',
+        createdAt: new Date().toISOString(),
+      };
+      this.healingRecords.push(healingRecord);
+      saveHealingRecord(this.target, this.runId, healingRecord);
+      this._recordTransition(node.id, NODE_STATUS.RUNNING, NODE_STATUS.RUNNING, {
+        selfHealingSkipped: true,
+        reason: healingRecord.reason,
+      });
+      return false;
+    }
+
     // 1. 故障模式识别与分类
     const classification = FailureClassifier.classify({
       error: errorContext.error || (errorContext.stderr ? new Error(errorContext.stderr) : null),
@@ -1748,6 +1790,46 @@ export class DagEngine {
   }
 
   /**
+   * 轮询磁盘快照，采纳其他进程通过 abortDagRun 写入的跨进程中止
+   * （mtime 快查过滤自身写盘；读失败静默跳过本轮，不打扰主循环）
+   */
+  _pollExternalAbort() {
+    if (this.status !== RUN_STATUS.RUNNING) return false;
+    try {
+      const stat = fs.statSync(this.runFile);
+      if (this._lastPersistMtimeMs != null && !(stat.mtimeMs > this._lastPersistMtimeMs)) {
+        return false;
+      }
+      const disk = JSON.parse(fs.readFileSync(this.runFile, 'utf8'));
+      if (!disk || disk.status !== RUN_STATUS.ABORTED) return false;
+
+      const now = new Date().toISOString();
+      const diskNodes = disk.nodes && typeof disk.nodes === 'object' ? Object.values(disk.nodes) : [];
+      const reason = diskNodes.find((n) => n && n.error)?.error || 'Aborted externally via run snapshot';
+      // 文件 history 若比内存长（其他进程追加过），先采纳再补自己的一条，保证不重不漏
+      if (Array.isArray(disk.history) && disk.history.length > this.history.length) {
+        this.history = disk.history;
+      }
+      this.status = RUN_STATUS.ABORTED;
+      this.finishedAt = now;
+      this.updatedAt = now;
+      applyAbortToNodes(this.nodeStates.values(), reason);
+      this.history.push({
+        timestamp: now,
+        nodeId: null,
+        from: RUN_STATUS.RUNNING,
+        to: RUN_STATUS.ABORTED,
+        externalAbort: true,
+        reason,
+      });
+      this._persist();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * 运行整个 DAG 流水线直至达到终态或挂起
    */
   async run() {
@@ -1785,6 +1867,7 @@ export class DagEngine {
     this._claimedFiles = new Map();
     this._nodeStartClaims = new Map();
 
+    let abortPollTicks = 0;
     while (this.status === RUN_STATUS.RUNNING) {
       this._step();
 
@@ -1830,6 +1913,13 @@ export class DagEngine {
       }
 
       await new Promise((resolve) => setTimeout(resolve, 20));
+
+      abortPollTicks += 1;
+      // 每 25 个 20ms 轮询（约 500ms）做一次外部中止快查
+      if (abortPollTicks >= 25) {
+        abortPollTicks = 0;
+        if (this._pollExternalAbort()) break;
+      }
     }
 
     return {
@@ -1858,7 +1948,11 @@ export class DagEngine {
     }
 
     for (const state of this.nodeStates.values()) {
-      if (state.status === NODE_STATUS.RUNNING || state.status === NODE_STATUS.FAILED) {
+      if (
+        state.status === NODE_STATUS.RUNNING
+        || state.status === NODE_STATUS.FAILED
+        || state.status === NODE_STATUS.BLOCKED
+      ) {
         state.status = NODE_STATUS.PENDING;
         state.error = null;
         state.blockReason = null;

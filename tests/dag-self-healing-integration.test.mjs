@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { DagEngine, NODE_STATUS, RUN_STATUS } from '../src/workflow/dag-engine.mjs';
-import { FAILURE_CATEGORIES, HEALING_STATUS } from '../src/workflow/self-healing.mjs';
+import { FAILURE_CATEGORIES, HEALING_STATUS, readSelfHealingRecords } from '../src/workflow/self-healing.mjs';
 
 function createTempWorkspace() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afk-dag-heal-'));
@@ -21,6 +22,62 @@ function createTempWorkspace() {
 
   return tmp;
 }
+
+test('DagEngine + SelfHealing: default executor records SKIPPED instead of injecting doomed diag/fix subnodes', async () => {
+  const target = createTempWorkspace();
+  try {
+    // 默认执行器的 run-script 语义需要真实 git 仓库做文件沙箱校验
+    spawnSync('git', ['init', '-q'], { cwd: target });
+
+    const engine = new DagEngine({
+      target,
+      dag: {
+        name: 'default-executor-self-heal',
+        version: '1.0.0',
+        nodes: [
+          {
+            id: 'script-node',
+            role: 'coder',
+            action: 'run-script',
+            command: `"${process.execPath}" -e "console.error('AssertionError [ERR_ASSERTION]: Expected 1 to strictly equal 2'); process.exit(1);"`,
+          },
+        ],
+      },
+      selfHeal: { enabled: true, maxDepth: 1, maxBudget: 3 },
+    });
+
+    const result = await engine.run();
+
+    assert.equal(result.status, RUN_STATUS.FAILED);
+    const scriptState = engine.nodeStates.get('script-node');
+    assert.equal(scriptState.status, NODE_STATUS.FAILED);
+    assert.ok(
+      !JSON.stringify(result).includes('Unknown DAG node action'),
+      'no misleading unknown-action fatal may remain anywhere in the run result',
+    );
+
+    // 自愈记录：SKIPPED、说明需要 agent 驱动执行器、history 有 selfHealingSkipped
+    const memoryRecords = engine.getSelfHealingRecords();
+    assert.equal(memoryRecords.length, 1);
+    assert.equal(memoryRecords[0].status, HEALING_STATUS.SKIPPED);
+    assert.match(memoryRecords[0].reason, /agent-driven custom executor/);
+
+    const diskRecords = readSelfHealingRecords(target, engine.runId);
+    assert.equal(diskRecords.length, 1);
+    assert.equal(diskRecords[0].status, HEALING_STATUS.SKIPPED);
+
+    assert.ok(
+      result.history.some((h) => h && h.selfHealingSkipped === true),
+      'history must carry a selfHealingSkipped record',
+    );
+
+    // 不注入子节点、不消耗自愈预算
+    assert.equal(engine.getSelfHealingSummary().guard.totalAttempts, 0);
+    assert.ok(!JSON.stringify(result.history).includes('heal-diag-'), 'no diag subnode may be injected');
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
 
 test('DagEngine + SelfHealing: automatically heals assertion failure and resumes downstream nodes', async () => {
   const target = createTempWorkspace();

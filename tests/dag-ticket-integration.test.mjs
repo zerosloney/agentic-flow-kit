@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DagEngine, RUN_STATUS, NODE_STATUS } from '../src/workflow/dag-engine.mjs';
-import { TICKET_STATUS, PERSPECTIVES } from '../src/workflow/ticket-router.mjs';
+import { TICKET_STATUS, PERSPECTIVES, TicketRouter } from '../src/workflow/ticket-router.mjs';
 
 function makeTmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dag-ticket-integ-'));
@@ -232,6 +232,54 @@ test('DagEngine + Ticket: terminal ticket rejection fails node and pipeline when
     const tkt = engine.getTicket('coder-node');
     assert.equal(tkt.status, TICKET_STATUS.REJECTED);
     assert.equal(tkt.rejection.reason, 'Unacceptable architecture violation');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('DagEngine + Ticket: secrets in upstream evidence are scrubbed before tickets are persisted', async () => {
+  const tmp = makeTmpDir();
+  try {
+    const dagDef = {
+      name: 'ticket-scrub-flow-test',
+      nodes: [
+        { id: 'coder-broken', role: 'coder', title: 'Broken Deploy' },
+        { id: 'coder-fix', role: 'coder', title: 'Fix Deploy', dependsOn: ['coder-broken'] },
+      ],
+    };
+    const secretKey = 'sk-abc123456789012345678901234567890';
+
+    const customExecutor = async (node) => {
+      if (node.id === 'coder-broken') {
+        return {
+          ok: true,
+          summary: `Deploy failed using ${secretKey}`,
+          evidence: { testsPassed: false, failedCases: [`deploy crashed using ${secretKey}`] },
+        };
+      }
+      return { ok: true, summary: 'Recovered and redeployed' };
+    };
+
+    const engine = new DagEngine({
+      target: tmp,
+      dag: dagDef,
+      executor: customExecutor,
+    });
+
+    const res = await engine.run();
+    assert.equal(res.status, RUN_STATUS.COMPLETED);
+
+    const fixTicket = engine.getTicket('coder-fix');
+    assert.ok(fixTicket);
+    assert.equal(fixTicket.distilledContext.perspective, PERSPECTIVES.CODER_FOCUS);
+
+    // 从磁盘读回落盘工单：密钥必须已被掩码（engine 产出的 runId/ticketId 也应能过 loadTicket 白名单）
+    const persisted = new TicketRouter().loadTicket(tmp, res.runId, fixTicket.ticketId);
+    assert.ok(persisted, 'engine-generated runId/ticketId must pass loadTicket whitelist');
+    const serialized = JSON.stringify(persisted.distilledContext);
+    assert.doesNotMatch(serialized, /sk-abc123456789012345678901234567890/);
+    assert.match(serialized, /\*\*\*\*\[REDACTED\]/);
+    assert.doesNotMatch(serialized, /deploy crashed using sk-abc/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

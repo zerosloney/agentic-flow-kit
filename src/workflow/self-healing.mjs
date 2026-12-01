@@ -35,6 +35,7 @@ export const HEALING_STATUS = Object.freeze({
   FAILED: 'FAILED',
   OSCILLATING: 'OSCILLATING',
   BUDGET_EXCEEDED: 'BUDGET_EXCEEDED',
+  SKIPPED: 'SKIPPED',
 });
 
 /**
@@ -534,9 +535,14 @@ export class HealingSubgraphInjector {
       healedAt: new Date().toISOString(),
     };
 
-    // 缝合注入 DAG 节点状态与结果池
+    // 缝合注入 DAG 节点状态与结果池（调用方传的 nodeStates 可能是 Map，也可能是普通对象）
     if (dagContext && dagContext.nodeResults) {
-      dagContext.nodeResults[originalNode.id] = splicedResult;
+      const pool = dagContext.nodeResults;
+      if (typeof pool.set === 'function') {
+        pool.set(originalNode.id, splicedResult);
+      } else {
+        pool[originalNode.id] = splicedResult;
+      }
     }
 
     return splicedResult;
@@ -553,7 +559,10 @@ export function saveHealingRecord(target, runId, record) {
 
   const fileName = `${record.targetNodeId}-a${record.attempt || 1}.json`;
   const filePath = path.resolve(healingDir, fileName);
-  fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8');
+  // 原子写：同目录 tmp + rename，rename 前失败不损坏旧记录（与全仓 writeAtomicSync 口径一致）
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(record, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, filePath);
   return filePath;
 }
 

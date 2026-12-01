@@ -175,7 +175,7 @@ test('scanDagRuns and getDagRunDetail aggregate snapshots, tickets, self-healing
   assert.equal(detail.nodes['code-b'].mergeRecord.outcome, 'conflict');
 });
 
-test('abortDagRunSafe and pruneDagWorktreesSafe manage lifecycle and real git worktrees cleanly', async () => {
+test('abortDagRunSafe skips active worktrees for RUNNING snapshots and cleans SUSPENDED ones', async () => {
   const repo = makeGitRepo();
   const baseCommit = git(['rev-parse', 'HEAD'], repo);
   const runsDir = path.join(repo, DAG_RUNS_REL);
@@ -206,12 +206,16 @@ test('abortDagRunSafe and pruneDagWorktreesSafe manage lifecycle and real git wo
     },
   });
 
-  // 1. 中止 RUNNING Run：应将快照标为 ABORTED，并清理 active worktree（保留 conflicted 待人工决定）
+  // 1. 中止 RUNNING Run：快照标为 ABORTED，但引擎可能仍在 active worktree 内执行节点，跳过删除
   const aborted = await abortDagRunSafe(repo, runId, { reason: 'operator stop' });
   assert.equal(aborted.ok, true);
   assert.equal(aborted.status, 'ABORTED');
-  assert.equal(aborted.cleanedWorktrees, 1);
-  assert.equal(fs.existsSync(wtActive), false);
+  assert.equal(aborted.cleanedWorktrees, 0);
+  assert.equal(aborted.skippedWorktrees.length, 1);
+  assert.equal(aborted.skippedWorktrees[0].nodeId, 'coder-active');
+  assert.equal(aborted.skippedWorktrees[0].worktreePath, wtActive);
+  assert.ok(aborted.worktreeSkipReason);
+  assert.equal(fs.existsSync(wtActive), true);
   assert.equal(fs.existsSync(wtConflicted), true);
 
   // 2. 对已终态 ABORTED 的 Run 再次中止应返回 409
@@ -219,17 +223,86 @@ test('abortDagRunSafe and pruneDagWorktreesSafe manage lifecycle and real git wo
   assert.equal(again.ok, false);
   assert.equal(again.statusCode, 409);
 
-  // 3. prune dryRun 应识别剩余的 conflicted worktree
+  // 3. 中止 SUSPENDED Run：无活引擎持有，active worktree 照常清理
+  const suspRunId = 'dag-20261201-susp01';
+  const wtSusp = path.join(repo, DAG_WORKTREES_REL, suspRunId, 'coder-susp');
+  fs.mkdirSync(path.dirname(wtSusp), { recursive: true });
+  git(['worktree', 'add', '--detach', wtSusp, baseCommit], repo);
+  writeJson(path.join(runsDir, `${suspRunId}.json`), {
+    runId: suspRunId,
+    pipeline: 'abort-suspended',
+    status: 'SUSPENDED',
+    nodes: { 'coder-susp': { id: 'coder-susp', role: 'coder', status: 'RUNNING' } },
+    history: [],
+  });
+  writeJson(path.join(runsDir, suspRunId, 'worktrees', 'manifest.json'), {
+    runId: suspRunId,
+    baseCommit,
+    worktrees: {
+      'coder-susp': { runId: suspRunId, nodeId: 'coder-susp', baseCommit, worktreePath: wtSusp, status: 'active' },
+    },
+  });
+
+  const suspended = await abortDagRunSafe(repo, suspRunId);
+  assert.equal(suspended.ok, true);
+  assert.equal(suspended.cleanedWorktrees, 1);
+  assert.deepEqual(suspended.skippedWorktrees, []);
+  assert.equal(fs.existsSync(wtSusp), false);
+
+  // 4. prune 指定 runId：RUNNING 快照的 active worktree 进 skippedActive，不删
+  const liveRunId = 'dag-20261201-live01';
+  const wtLive = path.join(repo, DAG_WORKTREES_REL, liveRunId, 'coder-live');
+  fs.mkdirSync(path.dirname(wtLive), { recursive: true });
+  git(['worktree', 'add', '--detach', wtLive, baseCommit], repo);
+  writeJson(path.join(runsDir, `${liveRunId}.json`), {
+    runId: liveRunId,
+    pipeline: 'prune-live',
+    status: 'RUNNING',
+    nodes: { 'coder-live': { id: 'coder-live', role: 'coder', status: 'RUNNING' } },
+    history: [],
+  });
+  writeJson(path.join(runsDir, liveRunId, 'worktrees', 'manifest.json'), {
+    runId: liveRunId,
+    baseCommit,
+    worktrees: {
+      'coder-live': { runId: liveRunId, nodeId: 'coder-live', baseCommit, worktreePath: wtLive, status: 'active' },
+    },
+  });
+
+  const pruneLive = await pruneDagWorktreesSafe(repo, { runId: liveRunId, all: true });
+  assert.equal(pruneLive.ok, true);
+  assert.equal(pruneLive.pruned.length, 0);
+  assert.equal(pruneLive.skippedActive.length, 1);
+  assert.equal(pruneLive.skippedActive[0].nodeId, 'coder-live');
+  assert.equal(fs.existsSync(wtLive), true);
+
+  // 5. 同一 run 快照转为 ABORTED 后，残留 active worktree 可被 prune 回收
+  writeJson(path.join(runsDir, `${liveRunId}.json`), {
+    runId: liveRunId,
+    pipeline: 'prune-live',
+    status: 'ABORTED',
+    nodes: { 'coder-live': { id: 'coder-live', role: 'coder', status: 'SKIPPED' } },
+    history: [],
+  });
+  const pruneAfterAbort = await pruneDagWorktreesSafe(repo, { runId: liveRunId, all: true });
+  assert.equal(pruneAfterAbort.ok, true);
+  assert.equal(pruneAfterAbort.pruned.length, 1);
+  assert.equal(pruneAfterAbort.skippedActive.length, 0);
+  assert.equal(fs.existsSync(wtLive), false);
+
+  // 6. dryRun 结果同样携带 skippedActive
   const dry = await pruneDagWorktreesSafe(repo, { dryRun: true });
   assert.equal(dry.ok, true);
   assert.equal(dry.candidates.length, 1);
   assert.equal(dry.candidates[0].nodeId, 'coder-conflicted');
+  assert.equal(dry.skippedActive.length, 0);
   assert.equal(fs.existsSync(wtConflicted), true);
 
-  // 4. 实际 prune 彻底清空
+  // 7. 实际 prune 彻底清空剩余残留（第 1 步跳过的 coder-active 随快照转 ABORTED 一并回收）
   const pruned = await pruneDagWorktreesSafe(repo, { all: true });
   assert.equal(pruned.ok, true);
-  assert.equal(pruned.pruned.length, 1);
+  assert.equal(pruned.pruned.length, 2);
+  assert.equal(fs.existsSync(wtActive), false);
   assert.equal(fs.existsSync(wtConflicted), false);
 
   const after = await listDagWorktrees(repo);

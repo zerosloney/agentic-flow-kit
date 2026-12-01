@@ -293,3 +293,66 @@ test('listManagedWorktrees and pruneManagedWorktrees discover and clean up retai
   const after = await listManagedWorktrees(repo);
   assert.equal(after.length, 0);
 });
+
+test('preflight exempts kit-owned runtime/cache paths but still rejects real dirty files', async () => {
+  const repo = makeGitRepo({ 'src/app.mjs': 'export const v = 1;\n' });
+  fs.mkdirSync(path.join(repo, '.agents', 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.agents', 'runtime', 'agent-gateway-audit.jsonl'), '{"event":"handoff"}\n', 'utf8');
+  fs.mkdirSync(path.join(repo, '.agents', 'cache', 'dag-runs'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.agents', 'cache', 'dag-runs', 'run-x.json'), '{"runId":"run-x"}\n', 'utf8');
+
+  const mgr = new WorktreeSandboxManager({ target: repo, runId: 'run-clean-1' });
+  const pre = await mgr.preflight();
+  assert.equal(pre.dirty, false);
+  assert.deepEqual(pre.dirtyFiles, []);
+  assert.deepEqual(pre.warnings, []);
+
+  fs.writeFileSync(path.join(repo, 'src/app.mjs'), 'export const v = 2;\n', 'utf8');
+  await assert.rejects(
+    () => mgr.preflight(),
+    (err) => err.code === 'WORKTREE_DIRTY_WORKSPACE'
+      && err.dirtyFiles.length === 1
+      && err.dirtyFiles[0] === 'src/app.mjs',
+  );
+});
+
+test('pruneManagedWorktrees skips active worktrees of RUNNING runs and reports skippedActive', async () => {
+  const repo = makeGitRepo({ 'README.md': '# test\n' });
+  const runsDir = path.join(repo, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  const snapshotPath = path.join(runsDir, 'run-live-1.json');
+
+  const mgr = new WorktreeSandboxManager({ target: repo, runId: 'run-live-1' });
+  const { baseCommit } = await mgr.preflight();
+  const sbLive = await mgr.provision({ nodeId: 'coder-live', baseCommit });
+  fs.writeFileSync(snapshotPath, JSON.stringify({ runId: 'run-live-1', status: 'RUNNING' }), 'utf8');
+
+  const dry = await pruneManagedWorktrees(repo, { runId: 'run-live-1', dryRun: true });
+  assert.equal(dry.candidates.length, 0);
+  assert.equal(dry.skippedActive.length, 1);
+  assert.equal(dry.skippedActive[0].nodeId, 'coder-live');
+  assert.equal(fs.existsSync(sbLive.worktreePath), true);
+
+  const runPrune = await pruneManagedWorktrees(repo, { runId: 'run-live-1' });
+  assert.equal(runPrune.pruned.length, 0);
+  assert.equal(runPrune.skippedActive.length, 1);
+  assert.equal(fs.existsSync(sbLive.worktreePath), true);
+
+  const allPrune = await pruneManagedWorktrees(repo, { all: true });
+  assert.equal(allPrune.pruned.length, 0);
+  assert.equal(allPrune.skippedActive.length, 1);
+  assert.equal(fs.existsSync(sbLive.worktreePath), true);
+
+  fs.writeFileSync(snapshotPath, JSON.stringify({ runId: 'run-live-1', status: 'FAILED' }), 'utf8');
+  const afterFail = await pruneManagedWorktrees(repo, { runId: 'run-live-1' });
+  assert.equal(afterFail.pruned.length, 1);
+  assert.equal(afterFail.skippedActive.length, 0);
+  assert.equal(fs.existsSync(sbLive.worktreePath), false);
+
+  const mgrOrphan = new WorktreeSandboxManager({ target: repo, runId: 'run-orphan-2' });
+  const sbOrphan = await mgrOrphan.provision({ nodeId: 'coder-x', baseCommit });
+  const orphanPrune = await pruneManagedWorktrees(repo, { runId: 'run-orphan-2' });
+  assert.equal(orphanPrune.pruned.length, 1);
+  assert.equal(orphanPrune.skippedActive.length, 0);
+  assert.equal(fs.existsSync(sbOrphan.worktreePath), false);
+});

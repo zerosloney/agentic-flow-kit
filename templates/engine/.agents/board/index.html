@@ -2611,8 +2611,9 @@ function renderDagDetailTabContent() {
     if (!selfHealing.length) return '<div class="dag-empty">该 DAG Run 未触发任何自愈记录。</div>';
     return selfHealing.map((rec) => {
       const sigs = Array.isArray(rec.signatures) ? rec.signatures.map((s) => (typeof s === 'string' ? s : JSON.stringify(s))).join('\n') : '';
+      const hs = String(rec.status || '').toUpperCase();
       return `<div class="dag-node-inspector">`
-        + `<div class="dag-run-head"><b>🩺 ${esc(rec.targetNodeId || '-')} (第 ${rec.attempt ?? 1} 次)</b><span class="dag-status ${rec.status === 'healed' ? 'COMPLETED' : 'FAILED'}">${esc(rec.status || '-')}</span></div>`
+        + `<div class="dag-run-head"><b>🩺 ${esc(rec.targetNodeId || '-')} (第 ${rec.attempt ?? 1} 次)</b><span class="dag-status ${hs === 'HEALED' ? 'COMPLETED' : hs === 'SKIPPED' ? 'SKIPPED' : 'FAILED'}">${esc(rec.status || '-')}</span></div>`
         + `<div>故障类别: ${esc(rec.category || '-')} · 方案: ${esc(rec.planId || '-')} · 时间: ${esc(rec.createdAt || '-')}</div>`
         + (sigs ? `<pre class="dag-code">${esc(sigs)}</pre>` : '')
         + `</div>`;

@@ -581,3 +581,58 @@ test('en workflow worktree help renders the English worktree sub-action help', (
   assert.match(r.stdout, /Concurrent DAG git worktree sandbox manager/);
   assert.doesNotMatch(r.stdout, /子动作/);
 });
+
+test('en workflow dag run guards and worktree prune skip notice render in English', () => {
+  const dir = tmpRepo();
+  const dagFile = path.join(dir, 'en-guard-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'en-guard-dag',
+      nodes: [{ id: 'n1', role: 'architect', action: 'noop', dependsOn: [] }],
+    }),
+    'utf8',
+  );
+  const git = (args) => {
+    const res = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true });
+    if (res.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
+  };
+  git(['config', 'user.email', 'test@example.com']);
+  git(['config', 'user.name', 'FlowKit Test']);
+  git(['add', '-A']);
+  git(['commit', '-q', '-m', 'init']);
+
+  const rFirst = run(['workflow', 'dag', 'run', dagFile, '--run', 'en-run-exists', '--lang', 'en', '--json'], dir);
+  assert.equal(rFirst.status, 0, rFirst.stderr);
+  const rDup = run(['workflow', 'dag', 'run', dagFile, '--run', 'en-run-exists', '--lang', 'en'], dir);
+  assert.equal(rDup.status, 2);
+  assert.match(rDup.stderr, /DAG run 'en-run-exists' already exists/);
+  assert.match(rDup.stderr, /dag resume/);
+  assert.doesNotMatch(rDup.stderr, /已存在/);
+
+  const rHeal = run(['workflow', 'dag', 'run', dagFile, '--max-healing-depth', 'abc', '--lang', 'en'], dir);
+  assert.equal(rHeal.status, 2);
+  assert.match(rHeal.stderr, /--max-healing-depth='abc'/);
+  assert.match(rHeal.stderr, /must be positive integers/);
+  assert.doesNotMatch(rHeal.stderr, /正整数/);
+
+  const wtPath = path.join(dir, '.agents', 'cache', 'dag-worktrees', 'en-run-live', 'coder-live');
+  fs.mkdirSync(path.dirname(wtPath), { recursive: true });
+  git(['worktree', 'add', '--detach', wtPath, 'HEAD']);
+  const runsDir = path.join(dir, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(path.join(runsDir, 'en-run-live', 'worktrees'), { recursive: true });
+  fs.writeFileSync(
+    path.join(runsDir, 'en-run-live', 'worktrees', 'manifest.json'),
+    JSON.stringify({
+      runId: 'en-run-live',
+      worktrees: { 'coder-live': { runId: 'en-run-live', nodeId: 'coder-live', status: 'active' } },
+    }),
+    'utf8',
+  );
+  fs.writeFileSync(path.join(runsDir, 'en-run-live.json'), JSON.stringify({ runId: 'en-run-live', status: 'RUNNING' }), 'utf8');
+
+  const rPrune = run(['workflow', 'worktree', 'prune', '--run', 'en-run-live', '--target', dir, '--lang', 'en'], dir);
+  assert.equal(rPrune.status, 0, rPrune.stderr || rPrune.stdout);
+  assert.match(rPrune.stdout, /Skipped 1 active worktree sandbox\(es\) still owned by a RUNNING run:/);
+  assert.doesNotMatch(rPrune.stdout, /已跳过/);
+});

@@ -265,3 +265,103 @@ test('TicketRouter: saveTicket, loadTicket, and listTicketsForRun persist atomic
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('TicketRouter: path-building methods reject unsafe runId/ticketId segments', () => {
+  const tmp = makeTmpDir();
+  try {
+    const router = new TicketRouter();
+    const runId = 'run-path-guard-test';
+    const tkt = router.assembleTicket({
+      runId,
+      node: { id: 'node-a', role: 'architect' },
+    });
+    assert.equal(router.saveTicket(tmp, runId, tkt), true);
+
+    assert.throws(() => router.getTicketStorageDir(tmp, '../escape'));
+    assert.throws(() => router.getTicketStorageDir(tmp, 'a/b'));
+
+    for (const bad of ['../escape', 'a/b', 'a\\b', '..', '.', 'a..b/traversal', '']) {
+      assert.equal(router.loadTicket(tmp, bad, tkt.ticketId), null, `loadTicket must reject runId '${bad}'`);
+      assert.equal(router.loadTicket(tmp, runId, bad), null, `loadTicket must reject ticketId '${bad}'`);
+      assert.equal(router.saveTicket(tmp, bad, tkt), false, `saveTicket must reject runId '${bad}'`);
+      assert.equal(router.saveTicket(tmp, runId, { ticketId: bad }), false, `saveTicket must reject ticketId '${bad}'`);
+      assert.deepEqual(router.listTicketsForRun(tmp, bad), [], `listTicketsForRun must reject runId '${bad}'`);
+    }
+
+    // 非法输入不得逃逸出存储根目录
+    assert.equal(fs.existsSync(path.join(tmp, 'escape')), false);
+    const loaded = router.loadTicket(tmp, runId, tkt.ticketId);
+    assert.ok(loaded);
+    assert.equal(loaded.ticketId, tkt.ticketId);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('assembleTicket: scrubs secrets across artifacts, failedCases, and evidence fields', () => {
+  const router = new TicketRouter({ tokenBudget: 8000 });
+  const secretKey = 'sk-abc123456789012345678901234567890';
+  const githubToken = 'ghp_123456789012345678901234567890123456';
+
+  const ticket = router.assembleTicket({
+    runId: 'run-scrub-test',
+    node: { id: 'coder-fix', role: 'coder' },
+    upstreamTickets: [
+      {
+        nodeId: 'coder-broken',
+        role: 'coder',
+        status: 'REJECTED',
+        deliverables: {
+          summary: `Attempt used ${secretKey}`,
+          artifacts: [
+            { path: 'src/broken.mjs', note: `deploy key ${githubToken}` },
+          ],
+          evidence: {
+            testsPassed: false,
+            failedCases: [`AssertionError at deploy with ${secretKey}`],
+          },
+        },
+      },
+    ],
+  });
+
+  const ctx = ticket.distilledContext;
+  assert.equal(ctx.perspective, PERSPECTIVES.CODER_FOCUS);
+  assert.doesNotMatch(ctx.upstreamSummary, /sk-abc123456789012345678901234567890/);
+  assert.match(ctx.upstreamSummary, /\*\*\*\*\[REDACTED\]/);
+  assert.doesNotMatch(JSON.stringify(ctx.artifacts), /ghp_123456789012345678901234567890123456/);
+  assert.match(JSON.stringify(ctx.artifacts), /\*\*\*\*\[REDACTED\]/);
+  assert.doesNotMatch(JSON.stringify(ctx.evidenceSummary.failedCases), /sk-abc123456789012345678901234567890/);
+  assert.match(JSON.stringify(ctx.evidenceSummary.failedCases), /\*\*\*\*\[REDACTED\]/);
+});
+
+test('allocateBudgetAndTruncate: converges oversized artifacts within budget and reports truncated honestly', () => {
+  const oversized = {
+    perspective: PERSPECTIVES.CODER_FOCUS,
+    upstreamSummary: 'Upstream delivered the feature.',
+    artifacts: Array.from({ length: 200 }, (_, i) => ({
+      path: `src/generated_${i}.mjs`,
+      note: 'x'.repeat(800),
+    })),
+    evidenceSummary: {
+      status: 'FAIL',
+      failedCases: Array.from({ length: 100 }, (_, i) => `case_${i}: ${'y'.repeat(400)}`),
+      notes: 'Fix the failing cases.',
+    },
+  };
+
+  const result = allocateBudgetAndTruncate(oversized, 8000);
+  assert.equal(result.budgetMetrics.truncated, true);
+  assert.ok(result.budgetMetrics.currentChars <= result.budgetMetrics.budgetLimit,
+    `expected currentChars (${result.budgetMetrics.currentChars}) <= budgetLimit (${result.budgetMetrics.budgetLimit})`);
+  assert.equal(result.budgetMetrics.estimatedTokens, Math.ceil(result.budgetMetrics.currentChars / 4));
+
+  // 保底内容不裁到空
+  assert.ok(Array.isArray(result.artifacts) && result.artifacts.length >= 1);
+  assert.ok(Array.isArray(result.evidenceSummary.failedCases) && result.evidenceSummary.failedCases.length >= 1);
+
+  // 预算内不触发截断
+  const small = allocateBudgetAndTruncate({ upstreamSummary: 'tiny', artifacts: [] }, 8000);
+  assert.equal(small.budgetMetrics.truncated, false);
+  assert.ok(small.budgetMetrics.currentChars <= small.budgetMetrics.budgetLimit);
+});

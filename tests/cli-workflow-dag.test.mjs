@@ -224,3 +224,73 @@ test('CLI workflow dag abort terminates run safely', () => {
   const updated = JSON.parse(fs.readFileSync(path.join(runsDir, `${fakeRunId}.json`), 'utf8'));
   assert.equal(updated.status, 'ABORTED');
 });
+
+test('CLI workflow dag run --run refuses to overwrite an existing run snapshot', () => {
+  const tmp = tmpRepo();
+  const dagFile = path.join(tmp, 'dup-run-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'dup-run-dag',
+      nodes: [
+        { id: 'n1', role: 'architect', action: 'noop', dependsOn: [] },
+      ],
+    }),
+    'utf8',
+  );
+
+  const rFirst = run(['workflow', 'dag', 'run', dagFile, '--run', 'dag-run-exists-1', '--json'], tmp);
+  assert.equal(rFirst.status, 0, rFirst.stderr || rFirst.stdout);
+  const snapshotPath = path.join(tmp, '.agents', 'cache', 'dag-runs', 'dag-run-exists-1.json');
+  assert.equal(fs.existsSync(snapshotPath), true);
+  const before = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+  assert.equal(before.status, 'COMPLETED');
+
+  const rDup = run(['workflow', 'dag', 'run', dagFile, '--run', 'dag-run-exists-1'], tmp);
+  assert.equal(rDup.status, 2);
+  assert.match(rDup.stderr, /dag-run-exists-1/);
+  assert.match(rDup.stderr, /已存在/);
+  assert.match(rDup.stderr, /dag resume/);
+
+  const after = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+  assert.equal(after.status, 'COMPLETED');
+  assert.equal(after.startedAt, before.startedAt);
+
+  // resume/inspect/status 分支不受影响
+  const rStatus = run(['workflow', 'dag', 'status', '--run', 'dag-run-exists-1', '--json'], tmp);
+  assert.equal(rStatus.status, 0);
+  assert.equal(JSON.parse(rStatus.stdout).run.status, 'COMPLETED');
+
+  const rInspect = run(['workflow', 'dag', 'inspect', 'dag-run-exists-1', '--json'], tmp);
+  assert.equal(rInspect.status, 0);
+  assert.equal(JSON.parse(rInspect.stdout).run.runId, 'dag-run-exists-1');
+});
+
+test('CLI workflow dag run rejects non-positive-integer healing options', () => {
+  const tmp = tmpRepo();
+  const dagFile = path.join(tmp, 'heal-args-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'heal-args-dag',
+      nodes: [
+        { id: 'n1', role: 'architect', action: 'noop', dependsOn: [] },
+      ],
+    }),
+    'utf8',
+  );
+
+  const rDepth = run(['workflow', 'dag', 'run', dagFile, '--max-healing-depth', 'abc'], tmp);
+  assert.equal(rDepth.status, 2);
+  assert.match(rDepth.stderr, /--max-healing-depth='abc'/);
+  assert.match(rDepth.stderr, /正整数/);
+
+  const rBudget = run(['workflow', 'dag', 'run', dagFile, '--max-healing-budget', '1.5'], tmp);
+  assert.equal(rBudget.status, 2);
+  assert.match(rBudget.stderr, /--max-healing-budget='1\.5'/);
+  assert.match(rBudget.stderr, /正整数/);
+
+  // 校验失败时不得落盘任何 Run 快照
+  const runsDir = path.join(tmp, '.agents', 'cache', 'dag-runs');
+  assert.equal(fs.existsSync(runsDir), false);
+});

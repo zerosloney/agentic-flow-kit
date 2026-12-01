@@ -1019,4 +1019,9 @@ test('Web 看板 index.html DAG 一体化驾驶舱视图与交互结构检查', 
   assert.ok(html.includes("fetch('/api/dag/runs')"), '前端应调用 /api/dag/runs');
   assert.ok(html.includes("fetch('/api/dag/abort'"), '前端应调用 /api/dag/abort');
   assert.ok(html.includes("fetch('/api/dag/worktrees/prune'"), '前端应调用 /api/dag/worktrees/prune');
+  assert.ok(
+    html.includes("hs === 'HEALED' ? 'COMPLETED' : hs === 'SKIPPED' ? 'SKIPPED' : 'FAILED'"),
+    '自愈徽标应对落盘的 HEALED 给 COMPLETED、SKIPPED 给 SKIPPED（跳过非失败），其余给 FAILED',
+  );
+  assert.ok(!html.includes("rec.status === 'healed'"), '不应再用小写 healed 严格相等判定自愈徽标');
 });

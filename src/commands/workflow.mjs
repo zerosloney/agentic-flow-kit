@@ -2806,6 +2806,31 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           const selfHealEnabled = Boolean(flag(args, 'self-heal') || flag(args, 'heal'));
           const maxHealingDepth = args['max-healing-depth'] ? Number(args['max-healing-depth']) : 1;
           const maxHealingBudget = args['max-healing-budget'] ? Number(args['max-healing-budget']) : 3;
+          const isPositiveInt = (v) => Number.isInteger(v) && v >= 1;
+          if ((args['max-healing-depth'] && !isPositiveInt(maxHealingDepth))
+            || (args['max-healing-budget'] && !isPositiveInt(maxHealingBudget))) {
+            const err = new Error(t('workflow.dagBadHealingOption', {
+              depth: args['max-healing-depth'] ?? '-',
+              budget: args['max-healing-budget'] ?? '-',
+            }));
+            err.code = 'BAD_ARGS';
+            throw err;
+          }
+          if (args.run) {
+            const requestedRunId = String(args.run);
+            let snapshotExists = false;
+            try {
+              readDagRun(target, requestedRunId);
+              snapshotExists = true;
+            } catch (err) {
+              if (err?.code !== 'RUN_NOT_FOUND') throw err;
+            }
+            if (snapshotExists) {
+              const err = new Error(t('workflow.dagRunAlreadyExists', { runId: requestedRunId }));
+              err.code = 'BAD_ARGS';
+              throw err;
+            }
+          }
 
           const isolateEnabled = Boolean(flag(args, 'isolate') || flag(args, 'worktree'));
           const mergeStrategy = args['merge-strategy'] ? String(args['merge-strategy']).toLowerCase() : MERGE_STRATEGY.FAIL_FAST;
@@ -3458,6 +3483,12 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           if (isJson) {
             console.log(JSON.stringify(res, null, 2));
             return 0;
+          }
+          if (res.skippedActive.length > 0) {
+            console.log(t('workflow.worktreePruneSkippedActive', { count: res.skippedActive.length }));
+            for (const c of res.skippedActive) {
+              console.log(`  • ${c.runId}/${c.nodeId} (${c.status}) -> ${c.relativePath}`);
+            }
           }
           if (res.candidates.length === 0) {
             console.log(t('workflow.worktreePruneEmpty'));

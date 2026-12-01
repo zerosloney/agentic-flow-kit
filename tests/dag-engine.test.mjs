@@ -669,3 +669,129 @@ test('DagEngine: surfaces persistError on run result when persistence fails', as
   assert.equal(res.status, RUN_STATUS.COMPLETED);
   assert.ok(res.persistError instanceof Error, 'persistError must be surfaced when snapshot cannot be written');
 });
+
+test('abortDagRun rejects terminal snapshots with BAD_STATE and only aborts live runs', () => {
+  const tmp = makeTmp('flow-kit-dag-abort-state-');
+  const runsDir = path.join(tmp, DAG_RUNS_DIR_REL);
+  fs.mkdirSync(runsDir, { recursive: true });
+
+  for (const terminalStatus of [RUN_STATUS.COMPLETED, RUN_STATUS.FAILED, RUN_STATUS.ABORTED]) {
+    const id = `terminal-${terminalStatus.toLowerCase()}`;
+    fs.writeFileSync(
+      path.join(runsDir, `${id}.json`),
+      JSON.stringify({ runId: id, status: terminalStatus, nodes: {} }),
+      'utf8',
+    );
+    assert.throws(
+      () => abortDagRun(tmp, id, 'late abort'),
+      { code: 'BAD_ARGS' },
+      `aborting a '${terminalStatus}' snapshot must throw a coded state error`,
+    );
+    assert.equal(readDagRun(tmp, id).status, terminalStatus, 'terminal snapshot must stay untouched');
+  }
+
+  for (const liveStatus of [RUN_STATUS.PENDING, RUN_STATUS.RUNNING, RUN_STATUS.SUSPENDED]) {
+    const id = `live-${liveStatus.toLowerCase()}`;
+    fs.writeFileSync(
+      path.join(runsDir, `${id}.json`),
+      JSON.stringify({ runId: id, status: liveStatus, nodes: {} }),
+      'utf8',
+    );
+    const res = abortDagRun(tmp, id, 'operator stop');
+    assert.equal(res.status, RUN_STATUS.ABORTED);
+  }
+});
+
+test('DagEngine: run loop adopts external cross-process abort written by abortDagRun', async () => {
+  const tmp = makeTmp('flow-kit-dag-xabort-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'external-abort',
+      nodes: [{
+        id: 'hang',
+        role: 'coder',
+        action: 'run-script',
+        command: `"${process.execPath}" -e "setTimeout(() => {}, 2000)"`,
+      }],
+    }),
+  });
+
+  const runPromise = engine.run();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const abortRes = abortDagRun(tmp, engine.runId, 'external operator stop');
+  assert.equal(abortRes.status, RUN_STATUS.ABORTED);
+
+  const result = await runPromise;
+  assert.equal(result.status, RUN_STATUS.ABORTED, 'engine must exit ABORTED after adopting the external abort');
+  assert.equal(engine.nodeStates.get('hang').status, NODE_STATUS.SKIPPED);
+  assert.match(engine.nodeStates.get('hang').error, /external operator stop/);
+
+  const persisted = readDagRun(tmp, engine.runId);
+  assert.equal(persisted.status, RUN_STATUS.ABORTED);
+  assert.equal(persisted.nodes.hang.status, NODE_STATUS.SKIPPED);
+  const externalEntries = persisted.history.filter((h) => h && h.externalAbort === true);
+  assert.equal(externalEntries.length, 1, 'exactly one external-abort history entry, no duplicates');
+});
+
+test('DagEngine: resume retries BLOCKED nodes after contract repair', async () => {
+  const tmp = makeTmp('flow-kit-dag-resume-blocked-');
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'blocked-resume',
+      nodes: [{ id: 'ghost-step', role: 'ghost', dependsOn: [] }],
+    }),
+    executor: async () => ({ ok: true, exitCode: 0, touchedFiles: [] }),
+  });
+
+  const res1 = await engine.run();
+  assert.equal(res1.status, RUN_STATUS.FAILED);
+  assert.equal(engine.nodeStates.get('ghost-step').status, NODE_STATUS.BLOCKED);
+  assert.match(engine.nodeStates.get('ghost-step').blockReason, /UNKNOWN_AGENT_ROLE/);
+
+  engine.contracts = { roles: { ghost: { description: 'ghost role registered after contract repair' } } };
+  const res2 = await engine.resume();
+  assert.equal(res2.status, RUN_STATUS.COMPLETED);
+  assert.equal(engine.nodeStates.get('ghost-step').status, NODE_STATUS.COMPLETED);
+  assert.equal(engine.nodeStates.get('ghost-step').blockReason, null);
+});
+
+test('DagEngine: POSIX timeout kills the whole process tree (no orphaned grandchildren)', { skip: process.platform === 'win32' ? 'process-group kill is POSIX-only; verified on Linux CI' : false }, async () => {
+  const tmp = makeTmp('flow-kit-dag-treekill-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+  const engine = new DagEngine({
+    target: tmp,
+    commandTimeoutMs: 300,
+    dag: parseDag({
+      name: 'tree-kill',
+      nodes: [{
+        id: 'spawn-tree',
+        role: 'coder',
+        action: 'run-script',
+        command: 'sleep 30 & echo $! > gc.pid; wait',
+      }],
+    }),
+  });
+
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.FAILED);
+  assert.match(res.nodes['spawn-tree'].error, /timed out/i);
+
+  const grandchildPid = Number(fs.readFileSync(path.join(tmp, 'gc.pid'), 'utf8').trim());
+  assert.ok(grandchildPid > 0, 'grandchild sleep must have written its pid');
+  const deadline = Date.now() + 3000;
+  let alive = true;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(grandchildPid, 0);
+      alive = true;
+    } catch {
+      alive = false;
+    }
+    if (!alive) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(alive, false, 'grandchild must die with the detached process group on timeout');
+});

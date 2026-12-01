@@ -177,3 +177,50 @@ test('CLI workflow dag run --isolate --keep-worktrees works end-to-end with list
   const rListAfter = run(['workflow', 'worktree', 'list', '--target', repo, '--json'], repo);
   assert.equal(JSON.parse(rListAfter.stdout).count, 0);
 });
+
+test('CLI workflow worktree prune --run keeps active worktrees of RUNNING runs and prints skip notice', () => {
+  const repo = makeGitRepo({ 'README.md': '# test\n' });
+  const runsDir = path.join(repo, '.agents', 'cache', 'dag-runs');
+  const wtPath = path.join(repo, '.agents', 'cache', 'dag-worktrees', 'run-cli-live', 'coder-live');
+  fs.mkdirSync(runsDir, { recursive: true });
+  git(['worktree', 'add', '--detach', wtPath, 'HEAD'], repo);
+  fs.mkdirSync(path.join(runsDir, 'run-cli-live', 'worktrees'), { recursive: true });
+  fs.writeFileSync(
+    path.join(runsDir, 'run-cli-live', 'worktrees', 'manifest.json'),
+    JSON.stringify({
+      runId: 'run-cli-live',
+      worktrees: {
+        'coder-live': { runId: 'run-cli-live', nodeId: 'coder-live', status: 'active' },
+      },
+    }),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(runsDir, 'run-cli-live.json'),
+    JSON.stringify({ runId: 'run-cli-live', status: 'RUNNING' }),
+    'utf8',
+  );
+
+  const rPrune = run(['workflow', 'worktree', 'prune', '--run', 'run-cli-live', '--target', repo], repo);
+  assert.equal(rPrune.status, 0, rPrune.stderr || rPrune.stdout);
+  assert.match(rPrune.stdout, /已跳过 1 个仍属于 RUNNING 运行的活跃 Worktree 沙箱/);
+  assert.match(rPrune.stdout, /run-cli-live\/coder-live \(active\)/);
+  assert.equal(fs.existsSync(wtPath), true);
+
+  const rPruneJson = run(['workflow', 'worktree', 'prune', '--run', 'run-cli-live', '--target', repo, '--json'], repo);
+  assert.equal(rPruneJson.status, 0);
+  const pruneData = JSON.parse(rPruneJson.stdout);
+  assert.equal(pruneData.pruned.length, 0);
+  assert.equal(pruneData.skippedActive.length, 1);
+  assert.equal(pruneData.skippedActive[0].nodeId, 'coder-live');
+
+  fs.writeFileSync(
+    path.join(runsDir, 'run-cli-live.json'),
+    JSON.stringify({ runId: 'run-cli-live', status: 'ABORTED' }),
+    'utf8',
+  );
+  const rPrune2 = run(['workflow', 'worktree', 'prune', '--run', 'run-cli-live', '--target', repo], repo);
+  assert.equal(rPrune2.status, 0, rPrune2.stderr || rPrune2.stdout);
+  assert.match(rPrune2.stdout, /已安全回收 1 个/);
+  assert.equal(fs.existsSync(wtPath), false);
+});

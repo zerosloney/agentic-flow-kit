@@ -41,6 +41,19 @@ const SECRET_PATTERNS = [
 const ANSI_REGEX = /\x1B\[[0-?]*[ -/]*[@-~]/g;
 
 /**
+ * 路径单段白名单（与 worktree-arbiter 的 SAFE_SEGMENT_RE 同口径），阻断 runId/ticketId 拼路径时的遍历
+ */
+const SAFE_ID_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
+
+function isSafeIdSegment(value) {
+  if (typeof value !== 'string') return false;
+  if (!value || value === '.' || value === '..' || value.includes('/') || value.includes('\\') || value.includes('..')) {
+    return false;
+  }
+  return SAFE_ID_SEGMENT_RE.test(value);
+}
+
+/**
  * 敏感调用高危特征
  */
 const SENSITIVE_CALLS_REGEX = /\b(child_process|exec|execSync|spawn|spawnSync|eval|Function|fs\.unlink|fs\.rmdir|token|secret|password|api_key|apiKey)\b/i;
@@ -69,6 +82,23 @@ export function scrubSecrets(text) {
     });
   }
   return scrubbed;
+}
+
+/**
+ * 递归脱敏：对嵌套对象/数组中的所有字符串做凭证掩码，
+ * 保证 artifacts / failedCases / apiSignatures / evidenceSummary 等字段不漏
+ */
+function deepScrubSecrets(value) {
+  if (typeof value === 'string') return scrubSecrets(value);
+  if (Array.isArray(value)) return value.map(deepScrubSecrets);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      out[key] = deepScrubSecrets(val);
+    }
+    return out;
+  }
+  return value;
 }
 
 /**
@@ -326,6 +356,37 @@ export function allocateBudgetAndTruncate(distilledContext, maxChars = 8000) {
     cloned.touchedFiles = cloned.touchedFiles.slice(0, 50).concat([`... +${cloned.touchedFiles.length - 50} more files`]);
   }
 
+  // 4. 单轮截断后仍超预算：按 artifacts → failedCases → 其余可裁字段顺序迭代收敛到 budgetLimit。
+  //    列表保底留 1 条（'... ' 开头的省略标记项视作标记，不裁空），字符串保底下限并保留截断标记。
+  const measureChars = () => JSON.stringify(cloned, null, 2).length;
+  const isNoteEntry = (x) => typeof x === 'string' && x.startsWith('... ');
+  const popOne = (arr) => {
+    const idx = isNoteEntry(arr[arr.length - 1]) ? arr.length - 2 : arr.length - 1;
+    arr.splice(idx, 1);
+  };
+  const popToFloor = (arr) => {
+    if (!Array.isArray(arr)) return;
+    while (measureChars() > budgetLimit && arr.length > 1) popOne(arr);
+  };
+  const clampToFloor = (parent, key, floor, marker) => {
+    const s = parent?.[key];
+    if (typeof s !== 'string') return;
+    const overflow = measureChars() - budgetLimit;
+    if (overflow <= 0 || s.length <= floor) return;
+    const target = Math.max(floor, s.length - overflow);
+    parent[key] = marker && s.endsWith(marker)
+      ? s.slice(0, target - marker.length) + marker
+      : s.slice(0, target);
+  };
+
+  popToFloor(cloned.artifacts);
+  popToFloor(cloned.evidenceSummary?.failedCases);
+  popToFloor(cloned.touchedFiles);
+  popToFloor(cloned.targetFilesToVerify);
+  popToFloor(cloned.apiSignatures);
+  clampToFloor(cloned.focusedDiff, 'patchSummary', 200, '\n... [Patch diff truncated for Token Budget]');
+  clampToFloor(cloned, 'upstreamSummary', 100, '... [Truncated for Token Budget]');
+
   const finalSerialized = JSON.stringify(cloned, null, 2);
   const finalChars = finalSerialized.length;
 
@@ -380,15 +441,8 @@ export class TicketRouter {
     // 1. 动态视差投影
     const rawPerspective = projectRolePerspective(role, upstreamTickets, options);
 
-    // 2. 敏感凭证与防污脱敏过滤
-    const scrubbedSummary = scrubSecrets(rawPerspective.upstreamSummary || '');
-    const scrubbedPerspective = {
-      ...rawPerspective,
-      upstreamSummary: scrubbedSummary,
-    };
-    if (scrubbedPerspective.focusedDiff?.patchSummary) {
-      scrubbedPerspective.focusedDiff.patchSummary = scrubSecrets(scrubbedPerspective.focusedDiff.patchSummary);
-    }
+    // 2. 敏感凭证与防污脱敏过滤（覆盖全部落盘字段）
+    const scrubbedPerspective = deepScrubSecrets(rawPerspective);
 
     // 3. Token 预算分配与保序截断
     const budgetLimit = options.tokenBudget || this.tokenBudget;
@@ -462,6 +516,9 @@ export class TicketRouter {
    * 获取工单缓存存储根目录
    */
   getTicketStorageDir(target, runId) {
+    if (!isSafeIdSegment(runId)) {
+      throw new Error(`Invalid runId for ticket storage: '${runId}'`);
+    }
     return path.join(target, '.agents', 'cache', 'dag-runs', runId, 'tickets');
   }
 
@@ -469,7 +526,7 @@ export class TicketRouter {
    * 持久化保存工单到磁盘 (原子写)
    */
   saveTicket(target, runId, ticket) {
-    if (!ticket?.ticketId || !runId) return false;
+    if (!ticket?.ticketId || !isSafeIdSegment(runId) || !isSafeIdSegment(ticket.ticketId)) return false;
     const dir = this.getTicketStorageDir(target, runId);
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -487,7 +544,7 @@ export class TicketRouter {
    * 从磁盘读取指定工单
    */
   loadTicket(target, runId, ticketId) {
-    if (!runId || !ticketId) return null;
+    if (!runId || !ticketId || !isSafeIdSegment(runId) || !isSafeIdSegment(ticketId)) return null;
     const filePath = path.join(this.getTicketStorageDir(target, runId), `${ticketId}.json`);
     if (!fs.existsSync(filePath)) return null;
     try {
@@ -502,6 +559,7 @@ export class TicketRouter {
    * 列出指定 runId 下的所有工单
    */
   listTicketsForRun(target, runId) {
+    if (!isSafeIdSegment(runId)) return [];
     const dir = this.getTicketStorageDir(target, runId);
     if (!fs.existsSync(dir)) return [];
     try {

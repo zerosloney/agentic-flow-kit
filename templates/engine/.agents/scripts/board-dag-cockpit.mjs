@@ -494,16 +494,34 @@ export async function pruneDagWorktreesSafe(root, { runId = null, all = false, d
   }
 
   const managed = await listDagWorktrees(rootAbs, { runId });
-  const candidates = managed.filter((item) => {
-    if (runId || all) return true;
-    return item.status !== 'active';
-  });
+
+  // active 且所属 Run 快照仍为 RUNNING 的 worktree 可能正被活引擎使用，跳过以免拆掉运行中沙箱
+  const runStatusCache = new Map();
+  const runStatusOf = (rid) => {
+    if (!runStatusCache.has(rid)) {
+      const snapFile = resolveContained(path.join(rootAbs, DAG_RUNS_REL), `${rid}.json`);
+      const snap = snapFile ? readJsonSafe(snapFile, null) : null;
+      runStatusCache.set(rid, String(snap?.status || '').toUpperCase());
+    }
+    return runStatusCache.get(rid);
+  };
+
+  const candidates = [];
+  const skippedActive = [];
+  for (const item of managed) {
+    if (item.status === 'active' && runStatusOf(item.runId) === 'RUNNING') {
+      skippedActive.push(item);
+    } else if (runId || all || item.status !== 'active') {
+      candidates.push(item);
+    }
+  }
 
   if (dryRun) {
     return {
       ok: true,
       dryRun: true,
       candidates,
+      skippedActive,
       pruned: [],
     };
   }
@@ -521,6 +539,7 @@ export async function pruneDagWorktreesSafe(root, { runId = null, all = false, d
     ok: true,
     dryRun: false,
     candidates,
+    skippedActive,
     pruned,
   };
 }
@@ -584,9 +603,27 @@ export async function abortDagRunSafe(root, runId, { reason = 'Aborted via workf
 
   writeJsonAtomic(snapFile, snap);
 
-  // 若存在该 Run 的活跃 worktree，同步安全清理
+  // 若存在该 Run 的活跃 worktree，同步安全清理。
+  // 中止前快照为 RUNNING 时引擎可能仍在这些 worktree 内执行节点（引擎侧检测到 ABORTED 后自行退出），
+  // 此时跳过删除以免拆掉活沙箱，残留 worktree 留给 prune 按钮清理。
   const activeWts = (await listDagWorktrees(rootAbs, { runId }))
     .filter((w) => w.status === 'active');
+  if (currentStatus === 'RUNNING') {
+    return {
+      ok: true,
+      runId,
+      status: 'ABORTED',
+      reason: cleanReason,
+      cleanedWorktrees: 0,
+      skippedWorktrees: activeWts.map((w) => ({
+        runId: w.runId,
+        nodeId: w.nodeId,
+        worktreePath: w.worktreePath,
+      })),
+      worktreeSkipReason: '中止前快照为 RUNNING，引擎可能仍持有活跃 Worktree，已跳过删除；可待引擎退出后用「清理 Worktree」回收',
+    };
+  }
+
   for (const wt of activeWts) {
     await removeSingleWorktree(rootAbs, wt.worktreePath);
     updateManifestStatus(rootAbs, wt.runId, wt.nodeId, 'aborted');
@@ -601,5 +638,6 @@ export async function abortDagRunSafe(root, runId, { reason = 'Aborted via workf
     status: 'ABORTED',
     reason: cleanReason,
     cleanedWorktrees: activeWts.length,
+    skippedWorktrees: [],
   };
 }

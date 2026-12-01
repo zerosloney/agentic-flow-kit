@@ -156,7 +156,10 @@ function parsePorcelainStatusLines(stdout) {
       }
     }
     const rel = normalizePosixPath(filePart);
-    if (!isIgnoredCachePath(rel)) {
+    // preflight 专用豁免：.agents/runtime/** 是引擎自己写的运行时产物，不算用户脏文件；
+    // 不扩进 isIgnoredCachePath，避免改变 captureChanges 对 worktree 内 runtime 路径变更的合并语义
+    const isRuntimePath = rel === '.agents/runtime' || rel.startsWith('.agents/runtime/');
+    if (!isIgnoredCachePath(rel) && !isRuntimePath) {
       paths.push(rel);
     }
   }
@@ -980,17 +983,33 @@ export async function pruneManagedWorktrees(target, { runId = null, all = false,
   const targetAbs = path.resolve(target || process.cwd());
   const managed = await listManagedWorktrees(targetAbs, { runId });
 
-  // 默认清理非 active 或全部（当指定 --run 或 --all 时连同 retained/conflicted 一并回收）
-  const candidates = managed.filter((item) => {
-    if (runId || all) return true;
-    return item.status !== 'active';
-  });
+  // 默认清理非 active 或全部（当指定 --run 或 --all 时连同 retained/conflicted 一并回收）；
+  // RUNNING Run 的 active worktree 可能正被另一终端的 dag run --isolate 使用，跳过不回收。
+  // 'RUNNING' 与 dag-engine 的 RUN_STATUS.RUNNING 对齐，用字面量避免反向导入 dag-engine 成环。
+  const runningRuns = new Map();
+  const isRunRunning = (rid) => {
+    if (!runningRuns.has(rid)) {
+      const snapshot = readJsonSafe(path.join(targetAbs, DAG_RUNS_DIR_REL, `${rid}.json`), null);
+      runningRuns.set(rid, snapshot?.status === 'RUNNING');
+    }
+    return runningRuns.get(rid);
+  };
+  const candidates = [];
+  const skippedActive = [];
+  for (const item of managed) {
+    if (item.status === 'active' && isRunRunning(item.runId)) {
+      skippedActive.push(item);
+    } else if (runId || all || item.status !== 'active') {
+      candidates.push(item);
+    }
+  }
 
   if (dryRun) {
     return {
       ok: true,
       dryRun: true,
       candidates,
+      skippedActive,
       pruned: [],
     };
   }
@@ -1013,6 +1032,7 @@ export async function pruneManagedWorktrees(target, { runId = null, all = false,
     ok: true,
     dryRun: false,
     candidates,
+    skippedActive,
     pruned,
   };
 }

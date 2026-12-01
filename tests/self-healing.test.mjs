@@ -203,6 +203,23 @@ test('HealingPlanGenerator and HealingSubgraphInjector: generate plans and build
   assert.equal(spliced.healed, true);
   assert.equal(spliced.status, 'COMPLETED');
   assert.deepEqual(dagContext.nodeResults['test-node'], spliced);
+
+  // Map 载体同样生效（引擎传入的 this.nodeStates 就是 Map）
+  const mapContext = { nodeResults: new Map() };
+  const splicedIntoMap = HealingSubgraphInjector.spliceResults({
+    originalNode: node,
+    healingResult: {
+      planId: plan.planId,
+      attempt: 1,
+      artifacts: ['src/foo.mjs'],
+    },
+    dagContext: mapContext,
+  });
+  const fromMap = mapContext.nodeResults.get('test-node');
+  assert.ok(fromMap, 'Map-backed nodeResults must receive the spliced result via set()');
+  assert.equal(fromMap, splicedIntoMap);
+  assert.equal(fromMap.healed, true);
+  assert.equal(fromMap.healingPlanId, plan.planId);
 });
 
 test('saveHealingRecord and readSelfHealingRecords: persists records atomically and loads them back', () => {
@@ -228,6 +245,14 @@ test('saveHealingRecord and readSelfHealingRecords: persists records atomically 
     assert.equal(loaded.length, 2);
     assert.equal(loaded[0].targetNodeId, 'node-a');
     assert.equal(loaded[1].targetNodeId, 'node-b');
+
+    // 原子写：落盘后不得残留 .tmp 中间文件
+    const healingDir = path.join(tmpDir, '.agents', 'cache', 'dag-runs', 'run-abc', 'self-healing');
+    assert.deepEqual(
+      fs.readdirSync(healingDir).filter((f) => f.endsWith('.tmp')),
+      [],
+      'atomic write must not leave .tmp leftovers',
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
