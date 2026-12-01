@@ -15,6 +15,18 @@ import { globToRegExp } from '../rules/glob.mjs';
 export const AGENT_CONTRACTS_REL = path.join('.agents', 'config', 'agent-contracts.json');
 export const AGENT_AUDIT_LOG_REL = path.join('.agents', 'runtime', 'agent-gateway-audit.jsonl');
 
+export const STRICT_READONLY_ROLES = Object.freeze([
+  'independent-reviewer',
+  'pr-adjudicator',
+  'ui-verifier',
+]);
+
+export const READONLY_AGENT_ROLES = Object.freeze([
+  ...STRICT_READONLY_ROLES,
+  'pr-finder',
+  'pr-verifier',
+]);
+
 /**
  * 默认多智能体角色契约配置
  */
@@ -32,13 +44,13 @@ export const DEFAULT_AGENT_CONTRACTS = {
     },
     architect: {
       description: '方案架构与规范设计智能体',
-      allowedDownstream: ['coder', 'reviewer'],
+      allowedDownstream: ['coder', 'reviewer', 'independent-reviewer'],
       writablePaths: ['docs/**', 'architecture/**', '.agents/pipelines/**'],
       forbiddenPaths: ['src/**', '.agents/config/**'],
     },
     coder: {
       description: '业务逻辑实现与单元测试编写智能体',
-      allowedDownstream: ['tester', 'reviewer'],
+      allowedDownstream: ['tester', 'reviewer', 'independent-reviewer'],
       writablePaths: ['src/**', 'tests/**', 'lib/**'],
       forbiddenPaths: [
         '.agents/config/**',
@@ -49,7 +61,7 @@ export const DEFAULT_AGENT_CONTRACTS = {
     },
     tester: {
       description: '质量保障与回归验证智能体',
-      allowedDownstream: ['reviewer', 'coder'],
+      allowedDownstream: ['reviewer', 'coder', 'independent-reviewer'],
       writablePaths: ['tests/**', '.agents/evals/**'],
       forbiddenPaths: ['src/**', '.agents/config/**'],
     },
@@ -58,6 +70,36 @@ export const DEFAULT_AGENT_CONTRACTS = {
       allowedDownstream: ['governor', 'coder'],
       writablePaths: ['.agents/reviews/**', '.agents/attestations/**'],
       forbiddenPaths: ['src/**', 'tests/**', '.agents/config/**'],
+    },
+    'independent-reviewer': {
+      description: '独立只读异构审查智能体',
+      allowedDownstream: ['governor', 'coder'],
+      writablePaths: [],
+      forbiddenPaths: ['**'],
+    },
+    'pr-adjudicator': {
+      description: 'PR 发现项只读裁决智能体',
+      allowedDownstream: ['coder'],
+      writablePaths: [],
+      forbiddenPaths: ['**'],
+    },
+    'ui-verifier': {
+      description: 'UI 行为只读核验智能体',
+      allowedDownstream: ['coder'],
+      writablePaths: [],
+      forbiddenPaths: ['**'],
+    },
+    'pr-finder': {
+      description: 'PR 缺陷发现与结构化取证智能体',
+      allowedDownstream: ['pr-verifier', 'pr-adjudicator'],
+      writablePaths: ['findings/*.json', '**/findings/*.json'],
+      forbiddenPaths: ['src/**', 'tests/**', '.agents/config/**', 'workflow/**'],
+    },
+    'pr-verifier': {
+      description: 'PR 候选缺陷独立投票验证智能体',
+      allowedDownstream: ['pr-adjudicator', 'coder'],
+      writablePaths: ['votes/*.json', '**/votes/*.json'],
+      forbiddenPaths: ['src/**', 'tests/**', '.agents/config/**', 'workflow/**'],
     },
     governor: {
       description: '安全策略、公证发布与合规归档智能体',
@@ -398,7 +440,7 @@ export function verifyAgentHandoff(target, handoffData, contracts = null) {
 
   // 2. 校验异构审查约束
   const enforceHetero = cfg.enforceHeterogeneousReview ?? true;
-  if (enforceHetero && toRole === 'reviewer') {
+  if (enforceHetero && (toRole === 'reviewer' || toRole === 'independent-reviewer')) {
     const fromModel = handoffData.fromModel || handoffData.coderModel;
     const toModel = handoffData.toModel || handoffData.reviewerModel;
     if (fromModel && toModel && !isHeterogeneousModel(fromModel, toModel)) {

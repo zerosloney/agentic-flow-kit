@@ -237,3 +237,89 @@ test('restore failure is loud and exits non-zero even when the verdict passes', 
   assert.match(r.stderr, /可能仍为提议内容/);
   assert.match(r.stderr, /git diff src\/a\/ro\.txt/);
 });
+
+function runHookWith(root, rel, content, { extraPayload = {}, envExtra = {} } = {}) {
+  const payload = JSON.stringify({
+    tool_name: 'Write',
+    cwd: root,
+    tool_input: { file_path: rel, content },
+    ...extraPayload,
+  });
+  const env = { ...process.env, ...envExtra };
+  if (!('FLOW_KIT_AGENT_ROLE' in envExtra)) delete env.FLOW_KIT_AGENT_ROLE;
+  return spawnSync(process.execPath, [HOOK], { cwd: root, input: payload, encoding: 'utf8', env });
+}
+
+test('readonly role denies writes via agent_type, subagent_type path, env, and active cache marker', () => {
+  const dir = fixture();
+  write(dir, 'src/a.js', 'export const a = 1;\n');
+  write(dir, 'README.md', '# Original\n');
+
+  const rAgent = runHookWith(dir, 'src/a.js', 'export const a = 2;\n', {
+    extraPayload: { agent_type: 'independent-reviewer' },
+  });
+  assert.equal(denied(rAgent), true, rAgent.stdout + rAgent.stderr);
+  assert.match(rAgent.stdout, /只读角色禁改红线/);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/a.js'), 'utf8'), 'export const a = 1;\n');
+
+  const rSubagent = runHookWith(dir, 'README.md', '# Mutated\n', {
+    extraPayload: { subagent_type: '.claude/agents/independent-reviewer.md' },
+  });
+  assert.equal(denied(rSubagent), true, rSubagent.stdout + rSubagent.stderr);
+  assert.match(rSubagent.stdout, /只读角色禁改红线/);
+  assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), '# Original\n');
+
+  const rEnv = runHookWith(dir, 'src/a.js', 'export const a = 3;\n', {
+    envExtra: { FLOW_KIT_AGENT_ROLE: 'pr-adjudicator' },
+  });
+  assert.equal(denied(rEnv), true, rEnv.stdout + rEnv.stderr);
+  assert.match(rEnv.stdout, /只读角色禁改红线/);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/a.js'), 'utf8'), 'export const a = 1;\n');
+
+  write(dir, '.agents/cache/readonly-role.json', json({
+    role: 'ui-verifier',
+    active: true,
+    until: new Date(Date.now() + 60_000).toISOString(),
+  }));
+  const rMarkerValid = runHookWith(dir, 'README.md', '# Mutated by marker\n');
+  assert.equal(denied(rMarkerValid), true, rMarkerValid.stdout + rMarkerValid.stderr);
+  assert.match(rMarkerValid.stdout, /只读角色禁改红线/);
+  assert.equal(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), '# Original\n');
+
+  write(dir, '.agents/cache/readonly-role.json', json({
+    role: 'ui-verifier',
+    active: true,
+    until: new Date(Date.now() - 60_000).toISOString(),
+  }));
+  const rMarkerExpired = runHookWith(dir, 'src/a.js', 'export const a = 4;\n');
+  assert.equal(denied(rMarkerExpired), false, rMarkerExpired.stdout + rMarkerExpired.stderr);
+});
+
+test('pr-finder allows only findings/*.json and pr-verifier allows only votes/*.json', () => {
+  const dir = fixture();
+  write(dir, 'src/a.js', 'export const a = 1;\n');
+
+  const finderOk = runHookWith(dir, 'findings/correctness.json', '{"findings":[]}\n', {
+    extraPayload: { agent_type: 'pr-finder' },
+  });
+  assert.equal(denied(finderOk), false, finderOk.stdout + finderOk.stderr);
+
+  const finderBad = runHookWith(dir, 'src/a.js', 'export const a = 2;\n', {
+    extraPayload: { agent_type: 'pr-finder' },
+  });
+  assert.equal(denied(finderBad), true, finderBad.stdout + finderBad.stderr);
+  assert.match(finderBad.stdout, /只读角色禁改红线/);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/a.js'), 'utf8'), 'export const a = 1;\n');
+
+  const verifierOk = runHookWith(dir, 'votes/C-001-v1.json', '{"vote":"approve"}\n', {
+    extraPayload: { agent_type: 'pr-verifier' },
+  });
+  assert.equal(denied(verifierOk), false, verifierOk.stdout + verifierOk.stderr);
+
+  const verifierBad = runHookWith(dir, 'src/a.js', 'export const a = 3;\n', {
+    extraPayload: { agent_type: 'pr-verifier' },
+  });
+  assert.equal(denied(verifierBad), true, verifierBad.stdout + verifierBad.stderr);
+  assert.match(verifierBad.stdout, /只读角色禁改红线/);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/a.js'), 'utf8'), 'export const a = 1;\n');
+});

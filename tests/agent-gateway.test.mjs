@@ -7,6 +7,8 @@ import {
   AGENT_CONTRACTS_REL,
   AGENT_AUDIT_LOG_REL,
   DEFAULT_AGENT_CONTRACTS,
+  STRICT_READONLY_ROLES,
+  READONLY_AGENT_ROLES,
   normalizeModelFamily,
   isHeterogeneousModel,
   matchPathGlob,
@@ -217,4 +219,82 @@ test('agent-gateway: corrupt contracts fail closed', () => {
   assert.equal(audit.configured, true);
   assert.equal(audit.valid, false);
   assert.ok(audit.issues.some((issue) => issue.includes('not valid JSON')));
+});
+
+test('agent-gateway: readonly roles enforce write restrictions and heterogeneous independent-reviewer handoff', () => {
+  assert.deepEqual(STRICT_READONLY_ROLES, [
+    'independent-reviewer',
+    'pr-adjudicator',
+    'ui-verifier',
+  ]);
+  assert.deepEqual(READONLY_AGENT_ROLES, [
+    'independent-reviewer',
+    'pr-adjudicator',
+    'ui-verifier',
+    'pr-finder',
+    'pr-verifier',
+  ]);
+  assert.equal(Object.isFrozen(STRICT_READONLY_ROLES), true);
+  assert.equal(Object.isFrozen(READONLY_AGENT_ROLES), true);
+
+  const tmp = makeTmp();
+  initDefaultAgentContracts(tmp);
+
+  for (const role of ['independent-reviewer', 'pr-adjudicator', 'ui-verifier']) {
+    for (const filePath of ['README.md', 'src/app.mjs', 'workflow/reviews.d/2026-12.md']) {
+      const writeRes = enforceAgentBoundary(tmp, { role, action: 'write', filePath });
+      assert.equal(writeRes.allowed, false, `${role} write to ${filePath} must be denied`);
+      assert.equal(writeRes.code, 'ROLE_FORBIDDEN_PATH');
+
+      const readRes = enforceAgentBoundary(tmp, { role, action: 'read', filePath });
+      assert.equal(readRes.allowed, true, `${role} read to ${filePath} must be allowed`);
+    }
+  }
+
+  const finderAllow = enforceAgentBoundary(tmp, {
+    role: 'pr-finder',
+    action: 'write',
+    filePath: 'findings/lens.json',
+  });
+  assert.equal(finderAllow.allowed, true);
+
+  const finderDeny = enforceAgentBoundary(tmp, {
+    role: 'pr-finder',
+    action: 'write',
+    filePath: 'src/app.mjs',
+  });
+  assert.equal(finderDeny.allowed, false);
+  assert.equal(finderDeny.code, 'ROLE_FORBIDDEN_PATH');
+
+  const verifierAllow = enforceAgentBoundary(tmp, {
+    role: 'pr-verifier',
+    action: 'write',
+    filePath: 'votes/v1.json',
+  });
+  assert.equal(verifierAllow.allowed, true);
+
+  const verifierDeny = enforceAgentBoundary(tmp, {
+    role: 'pr-verifier',
+    action: 'write',
+    filePath: 'tests/a.test.mjs',
+  });
+  assert.equal(verifierDeny.allowed, false);
+  assert.equal(verifierDeny.code, 'ROLE_FORBIDDEN_PATH');
+
+  const homoIndependent = verifyAgentHandoff(tmp, {
+    fromRole: 'coder',
+    toRole: 'independent-reviewer',
+    fromModel: 'claude-3-5-sonnet',
+    toModel: 'claude-3-7-sonnet',
+  });
+  assert.equal(homoIndependent.valid, false);
+  assert.equal(homoIndependent.code, 'HOMOGENEOUS_REVIEW_REJECTED');
+
+  const heteroIndependent = verifyAgentHandoff(tmp, {
+    fromRole: 'coder',
+    toRole: 'independent-reviewer',
+    fromModel: 'claude-3-7-sonnet',
+    toModel: 'gpt-4o',
+  });
+  assert.equal(heteroIndependent.valid, true);
 });

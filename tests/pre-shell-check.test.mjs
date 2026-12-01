@@ -213,3 +213,63 @@ test('pre-shell-check: 提交消息 heredoc 的红线字样不被引号视图误
   assert.ok(out && out.permissionDecision === 'deny', '探针应对该提交给出判定');
   assert.doesNotMatch(out.permissionDecisionReason, /项目红线/);
 });
+
+function invokeWithRole(command, { extraPayload = {}, envExtra = {}, toolName = 'Bash' } = {}) {
+  const payload = {
+    session_id: 'pre-shell-check-test',
+    hook_event_name: 'PreToolUse',
+    cwd: PROJECT,
+    tool_name: toolName,
+    tool_input: { command },
+    ...extraPayload,
+  };
+  const env = { ...process.env, FLOW_KIT_PROJECT_ROOT: PROJECT, ...envExtra };
+  if (!('FLOW_KIT_AGENT_ROLE' in envExtra)) delete env.FLOW_KIT_AGENT_ROLE;
+  const run = spawnSync(process.execPath, [HOOK], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    env,
+    timeout: 60_000,
+  });
+  assert.equal(run.status, 0, `hook exited ${run.status}: ${run.stderr}`);
+  assert.equal(run.stderr, '', `hook stderr: ${run.stderr}`);
+  const out = (run.stdout || '').trim();
+  return out ? JSON.parse(out).hookSpecificOutput : null;
+}
+
+const READONLY_MUTATING_GIT = [
+  'git commit -m "fix"',
+  'git add .',
+  'git checkout main',
+  'git apply patch.diff',
+  'bash -c "git commit -m x"',
+];
+
+const READONLY_SAFE_GIT = [
+  'git show HEAD:README.md',
+  'git diff HEAD~1',
+  'git log -n 5',
+  'git status',
+  'git rev-parse HEAD',
+];
+
+for (const [label, opts] of [
+  ['agent_type=independent-reviewer', { extraPayload: { agent_type: 'independent-reviewer' } }],
+  ['FLOW_KIT_AGENT_ROLE=independent-reviewer', { envExtra: { FLOW_KIT_AGENT_ROLE: 'independent-reviewer' } }],
+]) {
+  for (const command of READONLY_MUTATING_GIT) {
+    test(`pre-shell-check: 只读角色 (${label}) 禁改 Git 命令 — ${command}`, () => {
+      const out = invokeWithRole(command, opts);
+      assert.ok(out, `${command} should not be allowed`);
+      assert.equal(out.permissionDecision, 'deny');
+      assert.match(out.permissionDecisionReason, /只读角色禁改红线/);
+    });
+  }
+
+  for (const command of READONLY_SAFE_GIT) {
+    test(`pre-shell-check: 只读角色 (${label}) 放行只读 Git 命令 — ${command}`, () => {
+      const out = invokeWithRole(command, opts);
+      assert.equal(out, null, `${command} should be allowed`);
+    });
+  }
+}

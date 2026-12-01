@@ -345,6 +345,103 @@ for (const d of denyList) {
     deny(`禁止执行: ${d.pat}（项目红线：${d.reason}）`);
   }
 }
+
+function gitSubcommand(seg) {
+  const tokens = seg.match(/"[^"]*"|'[^']*'|\S+/g) || []; // 引号感知：带空格的引号段=单 token（-C "a b"）
+  // 2026-11-08 三轮整改：裸/大写 git(.exe) 与路径前缀形态一并认（此前精确 'git' 漏 git.exe / GIT；
+  // 探针的 commit/push 判定与 no-verify 拦截共用本函数，同步受益）。
+  // 十轮整改：token 剥引号后再比（git "commit" / git "-C" 形态不再失明——引号仅 shell 语义）
+  const bare = (t) => t.replace(/^["']|["']$/g, '');
+  const i = tokens.findIndex((t) => bare(t) === 'git'
+    || /(?:^|[\\/])git(?:\.exe)?$/i.test(t.replace(/["']/g, '')));
+  if (i === -1) return '';
+  for (let j = i + 1; j < tokens.length; j++) {
+    const tok = bare(tokens[j]);
+    if (tok === '\u0000') continue; // 占位符（被惰化的引号值）不可能是子命令
+    if (GIT_GLOBAL_OPTS_WITH_ARG.has(tok)) { j++; continue; } // 带参全局选项：连同其值一起跳过（剥引号口径）
+    if (tok.startsWith('-')) continue; // 无参全局旗标（--no-pager / -p / --paginate …）
+    return tok;
+  }
+  return '';
+}
+// 2026-11-08 终二轮整改：分段改在**原始命令**上（含 \r\n）；2026-11-09 十四轮整改：先做
+// **物化预处理**——无空格引号段按 shell 词内拼接语义原地替换（'comm''it'→commit、-'n'→-n），
+// 分隔符序列中和为 \u0001（引号内是数据）；含空格引号段占位为 \u0000（消息值/带空格路径惰化）。
+// 子命令判定与短旗标腿同源消费本物化文本；探针腿同步受益（引号子命令不再失明）。
+const materializeShQuotes = (cmd) => cmd.replace(/(\$'[^']*'|\$"[^"]*"|"[^"]*"|'[^']*')/g, (m) => {
+  const ansi = m.startsWith('$');
+  let inner = ansi ? m.slice(2, -1) : m.slice(1, -1);
+  // 十五轮修正：$'…' ANSI-C 转义（\x6e 等）先解码（shell 会展开成真实字符）再物化
+  if (ansi) {
+    inner = inner
+      .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\U([0-9a-fA-F]{8})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\([0-7]{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)))
+      .replace(/\\n/g, String.fromCharCode(10))
+      .replace(/\\t/g, String.fromCharCode(9))
+      .replace(/\\(.)/g, '$1');
+  }
+  if (/\s/.test(inner)) return ' \u0000 ';
+  return inner.replace(/&&|\|\||[;|\r\n|]/g, '\u0001');
+});
+const commandMat = materializeShQuotes(command);
+const gitSubcommands = commandMat.split(/&&|\|\||[;|\r\n]/).map(gitSubcommand);
+const isCommit = gitSubcommands.includes('commit');
+const isPush = gitSubcommands.includes('push');
+const payloads = interpreterPayloads(command);
+
+// ── 1f) 只读角色机器侧硬拦截（先于常规 ask 与 commit/push 门卫探针）──
+function normalizeRoleName(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const parts = trimmed.replace(/\\/g, '/').split('/').filter(Boolean);
+  const base = parts.length ? parts[parts.length - 1] : '';
+  return base.replace(/\.(md|yml|yaml|json)$/i, '').trim().toLowerCase();
+}
+
+function resolveActiveRole(data, rootDir) {
+  const d = data && typeof data === 'object' ? data : {};
+  for (const candidate of [d.agent_type, d.agentType, d.subagent_type, d.subagentType, d.role]) {
+    const norm = normalizeRoleName(candidate);
+    if (norm) return norm;
+  }
+  const envRole = normalizeRoleName(process.env.FLOW_KIT_AGENT_ROLE);
+  if (envRole) return envRole;
+  if (rootDir) {
+    try {
+      const markerPath = path.join(rootDir, '.agents', 'cache', 'readonly-role.json');
+      const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+      if (marker && typeof marker === 'object' && marker.active !== false) {
+        if (marker.until !== undefined && marker.until !== null && marker.until !== '') {
+          if (!(Date.now() < Date.parse(marker.until))) return '';
+        }
+        return normalizeRoleName(marker.role);
+      }
+    } catch { /* 运行态标记不可读或损坏时静默回退，不输出 stderr 噪音 */ }
+  }
+  return '';
+}
+
+const READONLY_ROLES = new Set(['independent-reviewer', 'pr-adjudicator', 'ui-verifier', 'pr-finder', 'pr-verifier']);
+const MUTATING_GIT_SUBCOMMANDS = new Set([
+  'commit', 'add', 'apply', 'am', 'checkout', 'switch', 'restore', 'reset',
+  'rm', 'mv', 'clean', 'stash', 'merge', 'rebase', 'cherry-pick', 'revert',
+  'tag', 'push'
+]);
+const activeRole = resolveActiveRole(data, projectRoot);
+if (READONLY_ROLES.has(activeRole)) {
+  const allGitSubs = [
+    ...gitSubcommands,
+    ...payloads.flatMap((p) => materializeShQuotes(p).split(/&&|\|\||[;|\r\n]/).map(gitSubcommand)),
+  ];
+  const mutating = allGitSubs.find((sub) => sub && MUTATING_GIT_SUBCOMMANDS.has(sub.toLowerCase()));
+  if (mutating) {
+    deny(`只读角色禁改红线：当前角色为 ${activeRole}，禁止执行写状态 Git 命令（git ${mutating.toLowerCase()}）。只读复核仅允许 git show / diff / log / status 等只读核查命令——请立即 HALT 并将修改与提交交回实现侧。`);
+  }
+}
+
 for (const a of askList) {
   if (listMatch(command, a.pat)) {
     ask(`需确认: ${a.pat}（项目 ask 策略：${a.reason}）`);
@@ -399,49 +496,7 @@ if (hpWhy) {
 //          （`echo "git push"` 的 `"git push"` 是单个 token，天然不命中）。
 // 已知局限：`pwsh -c "git push"` 这类**嵌套 shell** 不命中——与 `echo "git push"` 文本同形，
 //   取「不误伤」一侧；core.hooksPath 正常时 git 自身仍会触发 pre-push。
-function gitSubcommand(seg) {
-  const tokens = seg.match(/"[^"]*"|'[^']*'|\S+/g) || []; // 引号感知：带空格的引号段=单 token（-C "a b"）
-  // 2026-11-08 三轮整改：裸/大写 git(.exe) 与路径前缀形态一并认（此前精确 'git' 漏 git.exe / GIT；
-  // 探针的 commit/push 判定与 no-verify 拦截共用本函数，同步受益）。
-  // 十轮整改：token 剥引号后再比（git "commit" / git "-C" 形态不再失明——引号仅 shell 语义）
-  const bare = (t) => t.replace(/^["']|["']$/g, '');
-  const i = tokens.findIndex((t) => bare(t) === 'git'
-    || /(?:^|[\\/])git(?:\.exe)?$/i.test(t.replace(/["']/g, '')));
-  if (i === -1) return '';
-  for (let j = i + 1; j < tokens.length; j++) {
-    const tok = bare(tokens[j]);
-    if (tok === '\u0000') continue; // 占位符（被惰化的引号值）不可能是子命令
-    if (GIT_GLOBAL_OPTS_WITH_ARG.has(tok)) { j++; continue; } // 带参全局选项：连同其值一起跳过（剥引号口径）
-    if (tok.startsWith('-')) continue; // 无参全局旗标（--no-pager / -p / --paginate …）
-    return tok;
-  }
-  return '';
-}
-// 2026-11-08 终二轮整改：分段改在**原始命令**上（含 \r\n）；2026-11-09 十四轮整改：先做
-// **物化预处理**——无空格引号段按 shell 词内拼接语义原地替换（'comm''it'→commit、-'n'→-n），
-// 分隔符序列中和为 \u0001（引号内是数据）；含空格引号段占位为 \u0000（消息值/带空格路径惰化）。
-// 子命令判定与短旗标腿同源消费本物化文本；探针腿同步受益（引号子命令不再失明）。
-const materializeShQuotes = (cmd) => cmd.replace(/(\$'[^']*'|\$"[^"]*"|"[^"]*"|'[^']*')/g, (m) => {
-  const ansi = m.startsWith('$');
-  let inner = ansi ? m.slice(2, -1) : m.slice(1, -1);
-  // 十五轮修正：$'…' ANSI-C 转义（\x6e 等）先解码（shell 会展开成真实字符）再物化
-  if (ansi) {
-    inner = inner
-      .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-      .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-      .replace(/\\U([0-9a-fA-F]{8})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
-      .replace(/\\([0-7]{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)))
-      .replace(/\\n/g, String.fromCharCode(10))
-      .replace(/\\t/g, String.fromCharCode(9))
-      .replace(/\\(.)/g, '$1');
-  }
-  if (/\s/.test(inner)) return ' \u0000 ';
-  return inner.replace(/&&|\|\||[;|\r\n|]/g, '\u0001');
-});
-const commandMat = materializeShQuotes(command);
-const gitSubcommands = commandMat.split(/&&|\|\||[;|\r\n]/).map(gitSubcommand);
-const isCommit = gitSubcommands.includes('commit');
-const isPush = gitSubcommands.includes('push');
+// （gitSubcommand / materializeShQuotes / gitSubcommands 已前置到只读角色硬拦截处复用）
 
 // 1c) 展开携带红线（E9-H1 / D7 复核）：字面门只吃文本——`git reset --$(echo hard)` /
 // `git$IFS reset --hard` / PowerShell 反引号转义 `git re`set --hard` 均不含红线字样。
@@ -473,7 +528,6 @@ if (need) {
 // 仍逐条按 deny→ask 判定；payload 内的展开走同一逐段骨架门。
 // 2026-11-27：payload 是独立命令文本，代码层守卫（isNoVerify / hooksPath 覆盖）必须逐 payload 过——
 // 外层命令的物化/扁平视图未必能代表 payload 的 argv（如 `sh -c "git commit -n"` 的短旗标只按段判定）。
-const payloads = interpreterPayloads(command);
 if (payloads.length) {
   let pNeed = null;
   for (const payload of payloads) {

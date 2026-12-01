@@ -659,3 +659,30 @@ test('en workflow dag run guards and worktree prune skip notice render in Englis
   assert.match(rPrune.stdout, /Skipped 1 active worktree sandbox\(es\) still owned by a RUNNING run:/);
   assert.doesNotMatch(rPrune.stdout, /已跳过/);
 });
+
+test('en fresh install passes full verify.mjs before and after initial commit', () => {
+  const dir = tmpRepo();
+  const installed = run(['install', '--agent', 'claude', '--stack', 'node', '--lang', 'en', '--target', '.'], dir);
+  assert.equal(installed.status, 0, installed.stderr);
+
+  const beforeCommit = run(['run', 'verify.mjs', '--full'], dir);
+  assert.equal(beforeCommit.status, 0, `${beforeCommit.stdout}\n${beforeCommit.stderr}`);
+  const beforeOut = `${beforeCommit.stdout}\n${beforeCommit.stderr}`;
+  assert.match(beforeOut, /Wiki three-way consistency passed/);
+  assert.match(beforeOut, /all green/);
+
+  const git = (args) => {
+    const res = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr}`);
+  };
+  git(['config', 'user.email', 'test@example.com']);
+  git(['config', 'user.name', 'FlowKit Test']);
+  git(['add', '-A']);
+  git(['commit', '-q', '--no-verify', '-m', 'chore: initial install']);
+
+  const afterCommit = run(['run', 'verify.mjs', '--full'], dir);
+  assert.equal(afterCommit.status, 0, `${afterCommit.stdout}\n${afterCommit.stderr}`);
+  const afterOut = `${afterCommit.stdout}\n${afterCommit.stderr}`;
+  assert.match(afterOut, /Wiki three-way consistency passed/);
+  assert.match(afterOut, /all green/);
+});

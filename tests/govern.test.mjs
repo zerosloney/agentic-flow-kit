@@ -521,9 +521,10 @@ test('CLI: flow-kit govern gateway lifecycle (status, init, validate, audit)', (
   assert.equal(parsedStatus.configured, true);
   assert.equal(parsedStatus.valid, true);
   assert.equal(parsedStatus.contracts.enforceHeterogeneousReview, true);
-  assert.equal(Object.keys(parsedStatus.contracts.roles).length, 6);
+  assert.equal(Object.keys(parsedStatus.contracts.roles).length, 11);
   assert.ok(parsedStatus.contracts.roles.coder);
   assert.ok(parsedStatus.contracts.roles.reviewer);
+  assert.ok(parsedStatus.contracts.roles['independent-reviewer']);
 
   // 4. gateway validate allowed path
   const rValOk = run([
