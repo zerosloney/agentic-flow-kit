@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isObject } from './is-object.mjs';
+import { isObject } from '../kernel/is-object.mjs';
 
 export { isObject };
 

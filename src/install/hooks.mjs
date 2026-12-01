@@ -1,4 +1,4 @@
-import { isObject } from './is-object.mjs';
+import { isObject } from '../kernel/is-object.mjs';
 
 // Hook 编译器：把 .agents/hooks/gates.json 里的中性 hook 规格编译成各宿主 schema，
 // 并幂等合并进宿主 settings / hooks 文件。宿主 schema 差异由 registry 的

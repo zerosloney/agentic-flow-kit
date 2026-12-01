@@ -4,7 +4,7 @@ import path from 'node:path';
 import { HOSTS } from '../hosts/registry.mjs';
 import { writeAtomicSync } from './atomic.mjs';
 import { acquireLock, userHooksLockFile } from './lock.mjs';
-import { isObject } from './is-object.mjs';
+import { isObject } from '../kernel/is-object.mjs';
 
 // 用户级 hook 接线（issue #45 A 档）：部分宿主的 hooks 不在项目仓内，而在用户目录
 // （如 Codex 的 ~/.codex/hooks.json，Claude 风格 schema）。适配脚本随包分发、经

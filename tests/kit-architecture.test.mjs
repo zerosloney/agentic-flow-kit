@@ -12,7 +12,7 @@ import { requireManifest } from '../src/install/manifest.mjs';
 import { readKitVersion } from '../src/install/version.mjs';
 import { sha256, canonical } from '../src/install/notary.mjs';
 import { generateDerivedArtifacts, rehashDerivedArtifacts } from '../src/install/derived.mjs';
-import { isObject } from '../src/install/is-object.mjs';
+import { isObject } from '../src/kernel/is-object.mjs';
 import { checkPolicyDriftSync } from '../src/install/policy-diff.mjs';
 import { forgeFromRemote, originUrl, FORGE_PROVIDERS, getForgeProvider } from '../src/install/forge.mjs';
 import { BASE_BOARD_PORT, shiftPort, resolveBoardPort } from '../src/install/board-port.mjs';
@@ -106,6 +106,11 @@ test('repository architecture: strict layer boundaries and downward dependency f
           && ['commands', 'cli', 'tui'].includes(toLayer)) {
         violations.push(`${file} (${fromLayer}) -> ${dep} (${toLayer})`);
       }
+
+      // hosts 是比 install 更底层的领域层：基础原语应取自 kernel，禁止 hosts 反向依赖 install（层倒灌）。
+      if (fromLayer === 'hosts' && toLayer === 'install') {
+        violations.push(`${file} (${fromLayer}) -> ${dep} (${toLayer})`);
+      }
     }
   }
 
@@ -124,7 +129,7 @@ test('repository architecture: canonical exports single source of truth invarian
   assert.equal(typeof canonical, 'function', 'canonical must be exported from notary.mjs');
   assert.equal(typeof generateDerivedArtifacts, 'function', 'generateDerivedArtifacts must be exported from derived.mjs');
   assert.equal(typeof rehashDerivedArtifacts, 'function', 'rehashDerivedArtifacts must be exported from derived.mjs');
-  assert.equal(typeof isObject, 'function', 'isObject must be exported from is-object.mjs');
+  assert.equal(typeof isObject, 'function', 'isObject must be exported from kernel/is-object.mjs');
   assert.equal(typeof checkPolicyDriftSync, 'function', 'checkPolicyDriftSync must be exported from policy-diff.mjs');
   assert.equal(typeof forgeFromRemote, 'function', 'forgeFromRemote must be exported from install/forge.mjs');
   assert.equal(typeof originUrl, 'function', 'originUrl must be exported from install/forge.mjs');
@@ -182,7 +187,7 @@ test('repository architecture: src/ contains no duplicate function isObject defi
     if (!entry.isFile()) continue;
     const abs = path.join(entry.parentPath, entry.name);
     const rel = path.relative(KIT_ROOT, abs).replace(/\\/g, '/');
-    if (rel === 'src/install/is-object.mjs') continue;
+    if (rel === 'src/kernel/is-object.mjs') continue;
     const content = fs.readFileSync(abs, 'utf8');
     if (/\bfunction\s+isObject\s*\(/.test(content)) {
       offenders.push(rel);
@@ -191,6 +196,6 @@ test('repository architecture: src/ contains no duplicate function isObject defi
   assert.deepEqual(
     offenders,
     [],
-    `Duplicate function isObject( definitions found outside src/install/is-object.mjs:\n${offenders.join('\n')}`,
+    `Duplicate function isObject( definitions found outside src/kernel/is-object.mjs:\n${offenders.join('\n')}`,
   );
 });

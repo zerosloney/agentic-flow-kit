@@ -3,35 +3,10 @@ import path from 'node:path';
 import { parseArgs, flag, BOOLEAN_FLAGS, VALUE_FLAGS } from './args.mjs';
 import { makeT, LANGUAGES } from '../i18n.mjs';
 import { loadExternalHosts } from '../hosts/external.mjs';
-import { installCommand, STACKS } from '../commands/install.mjs';
-import { doctorCommand } from '../commands/doctor.mjs';
-import { addHostCommand } from '../commands/add-host.mjs';
-import { upgradeCommand } from '../commands/upgrade.mjs';
-import { adoptCommand } from '../commands/adopt.mjs';
-import { diffCommand, statusCommand } from '../commands/diff.mjs';
-import { pruneCommand } from '../commands/prune.mjs';
-import { removeHostCommand, uninstallCommand } from '../commands/remove-host.mjs';
-import { explainCommand } from '../commands/explain.mjs';
-import { listHostsCommand } from '../commands/list-hosts.mjs';
-import { workspaceCommand } from '../commands/workspace.mjs';
-import { devcontainerCommand } from '../commands/devcontainer.mjs';
-import { addSkillCommand, removeSkillCommand, skillsCommand } from '../commands/skills.mjs';
-import { newHostCommand } from '../commands/new-host.mjs';
-import { policyCommand } from '../commands/policy.mjs';
-import { bundleCommand } from '../commands/bundle.mjs';
-import { sbomCommand } from '../commands/sbom.mjs';
-import { keygenCommand, signCommand, verifySigCommand } from '../commands/notary.mjs';
-import { handoffCommand } from '../commands/handoff.mjs';
-import { mcpCommand } from '../commands/mcp.mjs';
-import { metricsCommand } from '../commands/metrics.mjs';
-import { archCommand } from '../commands/arch.mjs';
-import { sandboxCommand } from '../commands/sandbox.mjs';
-import { gateCommand, ciCommand } from '../commands/gate.mjs';
-import { hudCommand } from '../commands/hud.mjs';
-import { governCommand } from '../commands/govern.mjs';
-import { wikiCommand } from '../commands/wiki.mjs';
-import { workflowCommand } from '../commands/workflow.mjs';
-import { KIT_ROOT } from '../install/plan.mjs';
+import { STACKS } from '../install/profiles.mjs';
+// KIT_ROOT 取自零依赖的 runtime-paths.mjs（与 doctor/evolution 同源），避免为读 package.json 版本号
+// 而把 plan.mjs 的整条静态依赖链（apply/permissions/render/skills…）拉进 --version 路径。
+import { KIT_ROOT } from '../install/runtime-paths.mjs';
 
 const SUPPORTED_LANGS = new Set(LANGUAGES);
 
@@ -43,6 +18,100 @@ const COMMANDS = [
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
   'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
 ];
+
+// 命令表：每个命令的处理器按需 import()，短命令（--version / help / hook）不再解析 DAG 引擎、
+// 治理探针等重模块。evolution 四命令共用一个模块，按名取导出。
+// 第三项 `withLang` 精确复现原 switch 各分支传入的参数集：true 传 { args, t, lang }，
+// false 只传 { args, t }（多传 lang 对只解构 { args, t } 的命令无害，但保持逐分支等价）。
+const COMMAND_TABLE = {
+  install: ['install', 'installCommand', true],
+  'add-host': ['add-host', 'addHostCommand', true],
+  upgrade: ['upgrade', 'upgradeCommand', true],
+  adopt: ['adopt', 'adoptCommand', false],
+  prune: ['prune', 'pruneCommand', false],
+  'remove-host': ['remove-host', 'removeHostCommand', false],
+  uninstall: ['remove-host', 'uninstallCommand', false],
+  doctor: ['doctor', 'doctorCommand', true],
+  diff: ['diff', 'diffCommand', false],
+  status: ['diff', 'statusCommand', false],
+  workspace: ['workspace', 'workspaceCommand', false],
+  devcontainer: ['devcontainer', 'devcontainerCommand', false],
+  'add-skill': ['skills', 'addSkillCommand', true],
+  'remove-skill': ['skills', 'removeSkillCommand', false],
+  skills: ['skills', 'skillsCommand', true],
+  'new-host': ['new-host', 'newHostCommand', false],
+  explain: ['explain', 'explainCommand', false],
+  'list-hosts': ['list-hosts', 'listHostsCommand', true],
+  policy: ['policy', 'policyCommand', false],
+  bundle: ['bundle', 'bundleCommand', false],
+  sbom: ['sbom', 'sbomCommand', false],
+  keygen: ['notary', 'keygenCommand', false],
+  sign: ['notary', 'signCommand', false],
+  'verify-sig': ['notary', 'verifySigCommand', false],
+  handoff: ['handoff', 'handoffCommand', false],
+  mcp: ['mcp', 'mcpCommand', true],
+  metrics: ['metrics', 'metricsCommand', false],
+  arch: ['arch', 'archCommand', false],
+  sandbox: ['sandbox', 'sandboxCommand', false],
+  gate: ['gate', 'gateCommand', true],
+  ci: ['gate', 'ciCommand', true],
+  hud: ['hud', 'hudCommand', true],
+  govern: ['govern', 'governCommand', true],
+  rules: ['rules', 'rulesCommand', true],
+  timeline: ['evolution', 'timelineCommand', true],
+  'shadow-run': ['evolution', 'shadowRunCommand', true],
+  eval: ['evolution', 'evalCommand', true],
+  'optimize-skill': ['evolution', 'optimizeSkillCommand', true],
+  wiki: ['wiki', 'wikiCommand', true],
+  workflow: ['workflow', 'workflowCommand', true],
+  pipeline: ['workflow', 'workflowCommand', true],
+};
+
+// 各命令模块的加载器。用无插值的静态字符串 import()，使 arch-guard（kit-architecture 守卫的
+// 依赖图来源）能解析出每条 cli → commands 边并做分层/循环检测；带插值的模板字面量会被归入
+// unresolved 而脱离守卫视野。
+const MODULE_LOADERS = {
+  'install': () => import('../commands/install.mjs'),
+  'add-host': () => import('../commands/add-host.mjs'),
+  'upgrade': () => import('../commands/upgrade.mjs'),
+  'adopt': () => import('../commands/adopt.mjs'),
+  'prune': () => import('../commands/prune.mjs'),
+  'remove-host': () => import('../commands/remove-host.mjs'),
+  'doctor': () => import('../commands/doctor.mjs'),
+  'diff': () => import('../commands/diff.mjs'),
+  'workspace': () => import('../commands/workspace.mjs'),
+  'devcontainer': () => import('../commands/devcontainer.mjs'),
+  'skills': () => import('../commands/skills.mjs'),
+  'new-host': () => import('../commands/new-host.mjs'),
+  'explain': () => import('../commands/explain.mjs'),
+  'list-hosts': () => import('../commands/list-hosts.mjs'),
+  'policy': () => import('../commands/policy.mjs'),
+  'bundle': () => import('../commands/bundle.mjs'),
+  'sbom': () => import('../commands/sbom.mjs'),
+  'notary': () => import('../commands/notary.mjs'),
+  'handoff': () => import('../commands/handoff.mjs'),
+  'mcp': () => import('../commands/mcp.mjs'),
+  'metrics': () => import('../commands/metrics.mjs'),
+  'arch': () => import('../commands/arch.mjs'),
+  'sandbox': () => import('../commands/sandbox.mjs'),
+  'gate': () => import('../commands/gate.mjs'),
+  'hud': () => import('../commands/hud.mjs'),
+  'govern': () => import('../commands/govern.mjs'),
+  'rules': () => import('../commands/rules.mjs'),
+  'evolution': () => import('../commands/evolution.mjs'),
+  'wiki': () => import('../commands/wiki.mjs'),
+  'workflow': () => import('../commands/workflow.mjs'),
+};
+
+async function loadModule(name) {
+  return MODULE_LOADERS[name]();
+}
+
+async function loadHandler(command) {
+  const [mod, name] = COMMAND_TABLE[command];
+  const exports = await loadModule(mod);
+  return exports[name];
+}
 
 function normalizeLang(input) {
   const lang = String(input || 'zh-CN');
@@ -124,112 +193,33 @@ async function main(argv) {
     return wizardCommand({ t, lang });
   }
 
-  switch (command) {
-    case 'install':
-      return installCommand({ args, t, lang });
-    case 'add-host':
-      return addHostCommand({ args, t, lang });
-    case 'upgrade':
-      return upgradeCommand({ args, t, lang });
-    case 'adopt':
-      return adoptCommand({ args, t });
-    case 'prune':
-      return pruneCommand({ args, t });
-    case 'remove-host':
-      return removeHostCommand({ args, t });
-    case 'uninstall':
-      return uninstallCommand({ args, t });
-    case 'doctor':
-      return doctorCommand({ args, t, lang });
-    case 'diff':
-      return diffCommand({ args, t });
-    case 'status':
-      return statusCommand({ args, t });
-    case 'workspace':
-      return workspaceCommand({ args, t });
-    case 'devcontainer':
-      return devcontainerCommand({ args, t });
-    case 'add-skill':
-      return addSkillCommand({ args, t, lang });
-    case 'remove-skill':
-      return removeSkillCommand({ args, t });
-    case 'skills':
-      return skillsCommand({ args, t, lang });
-    case 'new-host': {
-      const result = newHostCommand({ args, t });
-      if (flag(args, 'json')) console.log(JSON.stringify(result, null, 2));
-      else {
-        console.log(result.summary);
-        console.log(result.next);
-      }
-      return 0;
+  // new-host 的输出形态在此层内联（result 对象而非退出码），与原 switch 分支一致。
+  if (command === 'new-host') {
+    const { newHostCommand } = await loadModule('new-host');
+    const result = newHostCommand({ args, t });
+    if (flag(args, 'json')) console.log(JSON.stringify(result, null, 2));
+    else {
+      console.log(result.summary);
+      console.log(result.next);
     }
-    case 'explain':
-      return explainCommand({ args, t });
-    case 'list-hosts':
-      return listHostsCommand({ args, t, lang });
-    case 'policy':
-      return policyCommand({ args, t });
-    case 'bundle':
-      return bundleCommand({ args, t });
-    case 'sbom':
-      return sbomCommand({ args, t });
-    case 'keygen':
-      return keygenCommand({ args, t });
-    case 'sign':
-      return signCommand({ args, t });
-    case 'verify-sig':
-      return verifySigCommand({ args, t });
-    case 'handoff':
-      return handoffCommand({ args, t });
-    case 'mcp':
-      return mcpCommand({ args, t, lang });
-    case 'metrics':
-      return metricsCommand({ args, t });
-    case 'arch':
-      return archCommand({ args, t });
-    case 'sandbox':
-      return sandboxCommand({ args, t });
-    case 'gate':
-      return gateCommand({ args, t, lang });
-    case 'ci':
-      return ciCommand({ args, t, lang });
-    case 'hud':
-      return hudCommand({ args, t, lang });
-    case 'govern':
-      return governCommand({ args, t, lang });
-    case 'rules': {
-      const { rulesCommand } = await import('../commands/rules.mjs');
-      return rulesCommand({ args, t, lang });
-    }
-    case 'timeline': {
-      const { timelineCommand } = await import('../commands/evolution.mjs');
-      return timelineCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
-    }
-    case 'shadow-run': {
-      const { shadowRunCommand } = await import('../commands/evolution.mjs');
-      return shadowRunCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
-    }
-    case 'eval': {
-      const { evalCommand } = await import('../commands/evolution.mjs');
-      return evalCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
-    }
-    case 'optimize-skill': {
-      const { optimizeSkillCommand } = await import('../commands/evolution.mjs');
-      return optimizeSkillCommand({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
-    }
-    case 'wiki':
-      return wikiCommand({ args, t, lang });
-    case 'workflow':
-    case 'pipeline':
-      return workflowCommand({ args, t, lang });
-    default:
-      {
-        const err = new Error(`unknown command: ${command} (available: ${COMMANDS.join(', ')})`);
-        err.code = 'BAD_COMMAND';
-        throw err;
-      }
+    return 0;
   }
+  // evolution 四命令把原始 argv 透传给各自的子命令解析器。
+  if (['timeline', 'shadow-run', 'eval', 'optimize-skill'].includes(command)) {
+    const mod = await loadModule('evolution');
+    const handler = mod[COMMAND_TABLE[command][1]];
+    return handler({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });
+  }
+
+  const entry = COMMAND_TABLE[command];
+  if (!entry) {
+    const err = new Error(`unknown command: ${command} (available: ${COMMANDS.join(', ')})`);
+    err.code = 'BAD_COMMAND';
+    throw err;
+  }
+  const handler = await loadHandler(command);
+  const [, , withLang] = COMMAND_TABLE[command];
+  return withLang ? handler({ args, t, lang }) : handler({ args, t });
 }
 
 function readVersion() {

@@ -1,6 +1,6 @@
 import { STACK_SHELL } from '../render/tokens.mjs';
 import { HOOKS_SPEC_REL } from './hooks.mjs';
-import { isObject } from './is-object.mjs';
+import { isObject } from '../kernel/is-object.mjs';
 
 // 权限编译器：把 gates.json 的 allow / deny / ask（以及 hardened 追加项）编译成
 // 各宿主 permissions 数组。与 Hook 编译器共用“中性规格 + registry 能力 + 幂等合并”骨架。
