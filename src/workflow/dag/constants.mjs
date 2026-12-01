@@ -1,0 +1,65 @@
+// DAG 引擎共享常量与路径判定（纯函数层）
+
+import path from 'node:path';
+import { AGENT_AUDIT_LOG_REL, AGENT_CONTRACTS_REL } from '../../governance/agent-gateway.mjs';
+
+export const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
+function normalizeRelPath(filePath) {
+  return String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+const DAG_RUNS_PREFIX = normalizeRelPath(DAG_RUNS_DIR_REL);
+const AGENT_AUDIT_LOG_NORM = normalizeRelPath(AGENT_AUDIT_LOG_REL);
+const AGENT_CONTRACTS_NORM = normalizeRelPath(AGENT_CONTRACTS_REL);
+
+export function isEngineInternalPath(filePath) {
+  const norm = normalizeRelPath(filePath);
+  if (!norm) return false;
+  if (norm === DAG_RUNS_PREFIX || norm.startsWith(`${DAG_RUNS_PREFIX}/`)) return true;
+  if (norm === AGENT_AUDIT_LOG_NORM) return true;
+  if (norm === AGENT_CONTRACTS_NORM) return true;
+  return false;
+}
+
+export const NODE_STATUS = {
+  PENDING: 'PENDING',
+  READY: 'READY',
+  RUNNING: 'RUNNING',
+  COMPLETED: 'COMPLETED',
+  FAILED: 'FAILED',
+  BLOCKED: 'BLOCKED',
+  SKIPPED: 'SKIPPED',
+};
+
+export const RUN_STATUS = {
+  PENDING: 'PENDING',
+  RUNNING: 'RUNNING',
+  SUSPENDED: 'SUSPENDED',
+  COMPLETED: 'COMPLETED',
+  FAILED: 'FAILED',
+  ABORTED: 'ABORTED',
+};
+
+// 仅活跃 Run 可跨进程中止；终态快照是历史记录，禁止改写（与驾驶舱模板 ABORTABLE_RUN_STATUSES 口径一致）
+export const ABORTABLE_RUN_STATUSES = new Set([
+  RUN_STATUS.PENDING,
+  RUN_STATUS.RUNNING,
+  RUN_STATUS.SUSPENDED,
+]);
+
+export const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const DEFAULT_COMMAND_TIMEOUT_MS = 300000;
+
+export const DEFAULT_GRAPH_LABELS = {
+  concurrency: '并发度',
+  topoOrder: '拓扑执行序',
+  topoGraph: '节点依赖拓扑图',
+  role: '角色',
+  model: '模型',
+  action: '动作',
+  deps: '依赖',
+  triggers: '触发',
+  root: '根节点 (Root)',
+  end: '终端汇聚 (End)',
+  verified: '拓扑检验完毕 (无环，有向无环图结构合规)',
+};
