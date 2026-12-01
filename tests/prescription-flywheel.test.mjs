@@ -9,15 +9,21 @@ import { FAILURE_CATEGORIES, saveHealingRecord } from '../src/workflow/self-heal
 import { DEFAULT_AGENT_CONTRACTS } from '../src/governance/agent-gateway.mjs';
 import {
   PRESCRIPTION_STORE_REL,
+  PRESCRIPTION_CATEGORIES,
   mapFailureCategoryToPrescription,
+  generatePrescriptionId,
   createPrescription,
+  normalizePrescription,
+  normalizePrescriptionsList,
   calculateDecayedConfidence,
+  prunePrescriptions,
   loadPrescriptionStore,
   savePrescriptionStore,
   matchPrescriptionsForFailure,
   recordDagHealingOutcome,
   syncDagRunsToPrescriptions,
 } from '../src/workflow/prescription-flywheel.mjs';
+import * as engineRx from '../templates/engine/.agents/scripts/self-healing-prescriptions.mjs';
 import { extractDefectPatterns } from '../templates/engine/.agents/scripts/skill-optimizer.mjs';
 
 function tmpRepo() {
@@ -374,4 +380,127 @@ test('createPrescription preserves template-compatible extended fields', () => {
   const [back] = loadPrescriptionStore(repo);
   assert.deepEqual(back.categories, ['test-failure', 'touch-set']);
   assert.deepEqual(back.syncedFrom, ['dag-1/a.json']);
+});
+
+test('engine script re-exports the flywheel prescription primitives as the single source', () => {
+  // 除 createPrescription（两侧默认 module 不同，参数化保留）外，其余原语必须是同一函数引用。
+  assert.equal(engineRx.PRESCRIPTION_CATEGORIES, PRESCRIPTION_CATEGORIES);
+  assert.equal(engineRx.generatePrescriptionId, generatePrescriptionId);
+  assert.equal(engineRx.normalizePrescription, normalizePrescription);
+  assert.equal(engineRx.normalizePrescriptionsList, normalizePrescriptionsList);
+  assert.equal(engineRx.calculateDecayedConfidence, calculateDecayedConfidence);
+  assert.equal(engineRx.prunePrescriptions, prunePrescriptions);
+  assert.equal(engineRx.loadPrescriptionStore, loadPrescriptionStore);
+
+  // createPrescription 同源但按侧保留既有默认 module：flywheel='workflow'，引擎='general'。
+  const args = { category: 'syntax', failurePattern: 'Unexpected token' };
+  const fromFlywheel = createPrescription(args);
+  const fromEngine = engineRx.createPrescription(args);
+  assert.equal(fromFlywheel.module, 'workflow');
+  assert.equal(fromEngine.module, 'general');
+  assert.equal(fromEngine.id, fromFlywheel.id);
+  assert.equal(fromEngine.failurePattern, fromFlywheel.failurePattern);
+  assert.equal(fromEngine.confidence, fromFlywheel.confidence);
+  assert.equal(
+    engineRx.createPrescription({ ...args, module: 'api' }).module,
+    createPrescription({ ...args, module: 'api' }).module,
+  );
+});
+
+test('normalizePrescription classifies legacy strings and honors fallbackRunId', () => {
+  const touch = normalizePrescription('变动涉及计划外文件触点，规划阶段必须预先纳入 plan.md 白名单');
+  assert.equal(touch.category, 'touch-set');
+  assert.equal(touch.confidence, 0.8);
+  assert.equal(touch.actionableFix, '变动涉及计划外文件触点，规划阶段必须预先纳入 plan.md 白名单');
+  assert.equal(touch.module, 'general');
+
+  assert.equal(normalizePrescription('修改了冻结导出符号与 AST 契约').category, 'semantic-sandbox');
+  assert.equal(normalizePrescription('架构分层出现反向依赖').category, 'arch');
+  assert.equal(normalizePrescription('单测 assert 失败').category, 'test-failure');
+  assert.equal(normalizePrescription('预算超限 budget').category, 'budget-exceeded');
+
+  const withRun = normalizePrescription('lint 格式问题', 'run-legacy');
+  assert.equal(withRun.runId, 'run-legacy');
+  assert.equal(withRun.id, generatePrescriptionId('syntax', 'lint 格式问题'));
+
+  const fromObj = normalizePrescription({ category: 'arch', failurePattern: '分层违规' }, 'run-fallback');
+  assert.equal(fromObj.runId, 'run-fallback');
+  const keepRun = normalizePrescription({ category: 'arch', failurePattern: '分层违规', runId: 'run-own' }, 'run-fallback');
+  assert.equal(keepRun.runId, 'run-own');
+
+  assert.equal(normalizePrescription(null), null);
+  assert.equal(normalizePrescription(42), null);
+});
+
+test('normalizePrescriptionsList dedupes strings and objects identically across modules', () => {
+  const legacy = '白名单外的文件修改';
+  const list = [
+    legacy,
+    legacy,
+    { category: 'arch', failurePattern: '分层违规', targetFiles: ['src\\a.mjs'] },
+    { category: 'arch', failurePattern: '分层违规', targetFiles: ['src/a.mjs'] },
+    null,
+  ];
+
+  const fromFlywheel = normalizePrescriptionsList(list);
+  const fromEngine = engineRx.normalizePrescriptionsList(list);
+  assert.deepEqual(fromFlywheel, fromEngine);
+  assert.equal(fromFlywheel.length, 2);
+  assert.equal(fromFlywheel[0].category, 'touch-set');
+  assert.equal(fromFlywheel[1].category, 'arch');
+  assert.deepEqual(fromFlywheel[1].targetFiles, ['src/a.mjs']);
+  assert.deepEqual(normalizePrescriptionsList('not-an-array'), []);
+});
+
+test('decay and prune semantics are identical across the flywheel and engine entrypoints', () => {
+  const now = Date.parse('2026-12-01T00:00:00.000Z');
+  const rx = {
+    id: 'rx-syntax-decay',
+    category: 'syntax',
+    failurePattern: 'Unexpected token',
+    confidence: 0.9,
+    createdAt: '2026-10-01T00:00:00.000Z',
+    decayHalfLifeDays: 14,
+    hitCount: 1,
+  };
+  assert.equal(
+    engineRx.calculateDecayedConfidence(rx, { now }),
+    calculateDecayedConfidence(rx, { now }),
+  );
+  assert.ok(calculateDecayedConfidence(rx, { now }) < 0.3);
+
+  const fresh = createPrescription({ category: 'arch', failurePattern: 'fresh', confidence: 0.9 });
+  const stale = createPrescription({
+    category: 'syntax',
+    failurePattern: 'stale',
+    confidence: 0.3,
+    createdAt: '2026-10-01T00:00:00.000Z',
+  });
+  const pruneArgs = [[fresh, stale], { now, minConfidence: 0.2 }];
+  assert.deepEqual(
+    engineRx.prunePrescriptions(...pruneArgs).map((r) => r.id),
+    prunePrescriptions(...pruneArgs).map((r) => r.id),
+  );
+  assert.deepEqual(prunePrescriptions(...pruneArgs).map((r) => r.id), [fresh.id]);
+});
+
+test('loadPrescriptionStore reads legacy jsonl only when the canonical store is absent', () => {
+  const repo = tmpRepo();
+  fs.mkdirSync(path.join(repo, '.agents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, '.agents', 'prescriptions.jsonl'),
+    `${JSON.stringify({ category: 'touch-set', failurePattern: 'legacy touch-set', actionableFix: '登记白名单' })}\n`
+    + '{ broken line\n',
+    'utf8',
+  );
+
+  const legacyLoaded = loadPrescriptionStore(repo);
+  assert.equal(legacyLoaded.length, 1);
+  assert.equal(legacyLoaded[0].category, 'touch-set');
+  assert.equal(fs.existsSync(path.join(repo, '.agents', 'prescriptions.jsonl')), true, 'legacy file must stay read-only');
+
+  savePrescriptionStore(repo, [{ category: 'arch', failurePattern: 'canonical wins' }]);
+  const canonicalLoaded = loadPrescriptionStore(repo);
+  assert.equal(canonicalLoaded.length, 1);
+  assert.equal(canonicalLoaded[0].category, 'arch');
 });

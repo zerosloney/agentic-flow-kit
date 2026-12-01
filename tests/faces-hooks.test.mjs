@@ -189,23 +189,19 @@ test('commit-msg: faces 配置错误 → fail-closed exit 1', () => {
   assert.equal(orderCalled(ctx.stub), false, '配置坏不得放行');
 });
 
-// 顺序门本体（非桩）：复制真实现 + faces 单源，验证 isProductPath 改走 faces 后的三态。
+// 顺序门本体（非桩）：直接运行包内真实现（钩子随包运行，不复制到临时目录——
+// faces 等共享实现在 src/ 单源，复制会切断相对导入）；FLOW_KIT_PROJECT_ROOT 指向临时仓库。
 function makeOrderRepo() {
   const repo = makeTmp('fk-faces-order-');
   git(repo, ['init', '-q']);
   git(repo, ['config', 'user.email', 'kit@example.com']);
   git(repo, ['config', 'user.name', 'kit']);
-  write(repo, path.join('.agents', 'hooks', 'check-confirm-order.mjs'),
-    fs.readFileSync(path.join(KIT, 'templates', 'engine', '.agents', 'hooks', 'check-confirm-order.mjs')));
-  for (const name of ['faces.mjs', 'judgment-ledger.mjs', 'rules-loader.mjs']) {
-    write(repo, path.join('.agents', 'scripts', name),
-      fs.readFileSync(path.join(KIT, 'templates', 'engine', '.agents', 'scripts', name)));
-  }
   return repo;
 }
 
 function runOrder(repo, args = []) {
-  return spawnSync(process.execPath, [path.join(repo, '.agents', 'hooks', 'check-confirm-order.mjs'), ...args], {
+  const hook = path.join(KIT, 'templates', 'engine', '.agents', 'hooks', 'check-confirm-order.mjs');
+  return spawnSync(process.execPath, [hook, ...args], {
     cwd: repo,
     encoding: 'utf8',
     env: { ...process.env, FLOW_KIT_PROJECT_ROOT: repo, CHECK_LOOP_NO_LEDGER: '1' },

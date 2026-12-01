@@ -11,21 +11,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { globToRegExp } from '../rules/glob.mjs';
+// 只读角色契约单源（CJS）：ESM 默认导入同时兼容 Node 22.0–22.11 与 26，避免 require(esm)。
+import readonlyRoles from './readonly-roles.cjs';
 
 export const AGENT_CONTRACTS_REL = path.join('.agents', 'config', 'agent-contracts.json');
 export const AGENT_AUDIT_LOG_REL = path.join('.agents', 'runtime', 'agent-gateway-audit.jsonl');
 
-export const STRICT_READONLY_ROLES = Object.freeze([
-  'independent-reviewer',
-  'pr-adjudicator',
-  'ui-verifier',
-]);
-
-export const READONLY_AGENT_ROLES = Object.freeze([
-  ...STRICT_READONLY_ROLES,
-  'pr-finder',
-  'pr-verifier',
-]);
+// 原样转出单源冻结数组（导出名、类型、值与引用均不变）。
+export const STRICT_READONLY_ROLES = readonlyRoles.STRICT_READONLY_ROLES;
+export const READONLY_AGENT_ROLES = readonlyRoles.READONLY_AGENT_ROLES;
 
 /**
  * 默认多智能体角色契约配置

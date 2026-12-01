@@ -19,13 +19,16 @@ const SCRIPTS = [
 ];
 
 function project() {
-  const root = makeTmp('fk-fill-docs-');
-  fs.cpSync(ENGINE, path.join(root, '.agents'), { recursive: true });
-  return root;
+  // 脚本随包分发（R5-1b）：项目根只承载输入 / 输出，不拷贝 ENGINE。
+  return makeTmp('fk-fill-docs-');
 }
 
 function run(root, script, args) {
-  return spawnSync(process.execPath, [path.join(root, '.agents', 'scripts', script), ...args], { cwd: root, encoding: 'utf8' });
+  return spawnSync(process.execPath, [path.join(ENGINE, 'scripts', script), ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: root },
+  });
 }
 
 function writeOut(root, text) {

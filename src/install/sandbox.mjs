@@ -11,7 +11,7 @@ import {
   safeExec,
   ExecutionSafetyError,
   killProcessTree,
-} from '../../templates/engine/.agents/scripts/execution-guardrails.mjs';
+} from './execution-guardrails.mjs';
 
 export {
   redactSensitiveText,

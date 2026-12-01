@@ -1,7 +1,7 @@
 import { HOSTS } from '../hosts/registry.mjs';
 import { stackDefaults, stackShell } from '../install/stack-registry.mjs';
 import { wikiProtocolNames, wikiTokens } from '../install/wiki-names.mjs';
-import { BASE_BOARD_PORT } from '../../templates/engine/.agents/scripts/board-port.mjs';
+import { BASE_BOARD_PORT } from '../install/board-port.mjs';
 import { readNodeMinimum } from '../install/version.mjs';
 
 const STACK_DEFAULTS = stackDefaults();

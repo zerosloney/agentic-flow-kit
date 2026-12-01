@@ -22,6 +22,8 @@ import {
   auditWorkspaceAgentGateway,
   queryGatewayAudit,
 } from '../src/governance/agent-gateway.mjs';
+// 只读角色契约单源（CJS）：ESM 默认导入同时覆盖 Node 22.0–22.11 与 26。
+import readonlyRoles from '../src/governance/readonly-roles.cjs';
 
 test('agent-gateway: model family normalization & heterogeneous comparison', () => {
   assert.equal(normalizeModelFamily('claude-3-7-sonnet'), 'claude');
@@ -297,4 +299,125 @@ test('agent-gateway: readonly roles enforce write restrictions and heterogeneous
     toModel: 'gpt-4o',
   });
   assert.equal(heteroIndependent.valid, true);
+});
+
+test('readonly-roles: role normalization, active-role resolution and write allowlist', () => {
+  const { normalizeRoleName, resolveActiveRole, isAllowedReadonlyWritePath } = readonlyRoles;
+
+  // normalizeRoleName：路径分隔符/扩展名/大小写/空白归一
+  assert.equal(normalizeRoleName('.claude/agents/independent-reviewer.md'), 'independent-reviewer');
+  assert.equal(normalizeRoleName('agents\\pr-finder.yml'), 'pr-finder');
+  assert.equal(normalizeRoleName('  UI-Verifier.JSON  '), 'ui-verifier');
+  assert.equal(normalizeRoleName('docs/roles/pr-adjudicator'), 'pr-adjudicator');
+  assert.equal(normalizeRoleName('pr-verifier'), 'pr-verifier');
+  for (const bad of [undefined, null, 42, '', '   ', '///', '\\']) {
+    assert.equal(normalizeRoleName(bad), '');
+  }
+
+  // resolveActiveRole：payload 字段优先级、env、缓存标记、TTL 与损坏回退
+  const markerDir = makeTmp();
+  assert.equal(resolveActiveRole({ agent_type: '.claude/agents/pr-finder.md', role: 'ui-verifier' }, markerDir), 'pr-finder');
+  assert.equal(resolveActiveRole({ agentType: 'agents\\PR-ADJUDICATOR.md' }, markerDir), 'pr-adjudicator');
+  assert.equal(resolveActiveRole({ subagent_type: 'ui-verifier' }, markerDir), 'ui-verifier');
+  assert.equal(resolveActiveRole({ subagentType: 'pr-verifier' }, markerDir), 'pr-verifier');
+  assert.equal(resolveActiveRole({ role: 'independent-reviewer' }, markerDir), 'independent-reviewer');
+
+  const prev = process.env.FLOW_KIT_AGENT_ROLE;
+  try {
+    process.env.FLOW_KIT_AGENT_ROLE = '.claude/agents/UI-Verifier.md';
+    assert.equal(resolveActiveRole({}, markerDir), 'ui-verifier');
+    delete process.env.FLOW_KIT_AGENT_ROLE;
+    assert.equal(resolveActiveRole({}, markerDir), '');
+
+    const markerPath = path.join(markerDir, '.agents', 'cache', 'readonly-role.json');
+    fs.mkdirSync(path.dirname(markerPath), { recursive: true });
+    fs.writeFileSync(markerPath, JSON.stringify({
+      role: 'pr-adjudicator',
+      active: true,
+      until: new Date(Date.now() + 60_000).toISOString(),
+    }));
+    assert.equal(resolveActiveRole({}, markerDir), 'pr-adjudicator');
+
+    fs.writeFileSync(markerPath, JSON.stringify({
+      role: 'pr-adjudicator',
+      until: new Date(Date.now() - 60_000).toISOString(),
+    }));
+    assert.equal(resolveActiveRole({}, markerDir), '');
+
+    fs.writeFileSync(markerPath, JSON.stringify({ role: 'ui-verifier', active: false }));
+    assert.equal(resolveActiveRole({}, markerDir), '');
+
+    fs.writeFileSync(markerPath, '{ not json');
+    assert.equal(resolveActiveRole({}, markerDir), '');
+  } finally {
+    if (prev === undefined) delete process.env.FLOW_KIT_AGENT_ROLE;
+    else process.env.FLOW_KIT_AGENT_ROLE = prev;
+  }
+  assert.equal(resolveActiveRole(null, null), '');
+
+  // 写路径白名单：rel（请求拼写）与 realRel（realpath 实体）须同时命中
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'findings/a.json', 'findings/a.json'), true);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'review/findings/correctness.JSON', 'review/findings/correctness.JSON'), true);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'findings/a.json', 'src/a.json'), false);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'findings/a.json', 'src/a.js'), false);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'src/a.js', 'src/a.js'), false);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'findings/a.txt', 'findings/a.txt'), false);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'findings/sub/a.json', 'findings/sub/a.json'), false);
+  assert.equal(isAllowedReadonlyWritePath('pr-verifier', 'votes/v1.json', 'votes/v1.json'), true);
+  assert.equal(isAllowedReadonlyWritePath('pr-verifier', 'findings/a.json', 'findings/a.json'), false);
+  assert.equal(isAllowedReadonlyWritePath('independent-reviewer', 'findings/a.json', 'findings/a.json'), false);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', undefined, 'findings/a.json'), false);
+  assert.equal(isAllowedReadonlyWritePath('', 'findings/a.json', 'findings/a.json'), false);
+});
+
+test('readonly-roles: mutating git subcommands set is frozen and complete', () => {
+  const expected = [
+    'commit', 'add', 'apply', 'am', 'checkout', 'switch', 'restore', 'reset',
+    'rm', 'mv', 'clean', 'stash', 'merge', 'rebase', 'cherry-pick', 'revert',
+    'tag', 'push',
+  ];
+  assert.equal(readonlyRoles.MUTATING_GIT_SUBCOMMANDS instanceof Set, true);
+  assert.equal(Object.isFrozen(readonlyRoles.MUTATING_GIT_SUBCOMMANDS), true);
+  assert.deepEqual([...readonlyRoles.MUTATING_GIT_SUBCOMMANDS].sort(), [...expected].sort());
+  for (const sub of expected) {
+    assert.equal(readonlyRoles.MUTATING_GIT_SUBCOMMANDS.has(sub), true, `${sub} must be denied`);
+  }
+  for (const readOnly of ['status', 'diff', 'log', 'show', 'rev-parse', 'fetch']) {
+    assert.equal(readonlyRoles.MUTATING_GIT_SUBCOMMANDS.has(readOnly), false, `${readOnly} must be allowed`);
+  }
+});
+
+test('readonly-roles: gateway exports and DEFAULT_AGENT_CONTRACTS stay in sync with the single source', () => {
+  // 导出契约：agent-gateway 原样转出单源冻结数组（同一引用、同一值）
+  assert.equal(STRICT_READONLY_ROLES, readonlyRoles.STRICT_READONLY_ROLES);
+  assert.equal(READONLY_AGENT_ROLES, readonlyRoles.READONLY_AGENT_ROLES);
+  assert.equal(Object.isFrozen(STRICT_READONLY_ROLES), true);
+  assert.equal(Object.isFrozen(READONLY_AGENT_ROLES), true);
+  assert.deepEqual([...STRICT_READONLY_ROLES], ['independent-reviewer', 'pr-adjudicator', 'ui-verifier']);
+  assert.deepEqual([...READONLY_AGENT_ROLES], ['independent-reviewer', 'pr-adjudicator', 'ui-verifier', 'pr-finder', 'pr-verifier']);
+  assert.deepEqual([...readonlyRoles.STRICT_READONLY_ROLE_SET], [...STRICT_READONLY_ROLES]);
+  assert.deepEqual([...readonlyRoles.READONLY_ROLE_SET], [...READONLY_AGENT_ROLES]);
+
+  // 契约层：严格只读角色集合 = writablePaths 为空的角色集合，与单源完全一致（不多不少）
+  const contractRoles = Object.entries(DEFAULT_AGENT_CONTRACTS.roles);
+  const noWriteRoles = contractRoles
+    .filter(([, c]) => c.writablePaths.length === 0)
+    .map(([name]) => name);
+  assert.deepEqual(noWriteRoles.sort(), [...STRICT_READONLY_ROLES].sort());
+  for (const role of STRICT_READONLY_ROLES) {
+    assert.ok(DEFAULT_AGENT_CONTRACTS.roles[role], `missing contract role ${role}`);
+    assert.deepEqual(DEFAULT_AGENT_CONTRACTS.roles[role].forbiddenPaths, ['**']);
+  }
+
+  // 白名单角色（findings/votes）与单源 READONLY_AGENT_ROLES 完全同步
+  const whitelistRoles = contractRoles
+    .filter(([, c]) => c.writablePaths.length > 0
+      && c.writablePaths.every((p) => /(^|\/)(findings|votes)\/\*\.json$/.test(p)))
+    .map(([name]) => name);
+  assert.deepEqual(whitelistRoles.sort(), ['pr-finder', 'pr-verifier']);
+  for (const role of ['pr-finder', 'pr-verifier']) {
+    assert.ok(READONLY_AGENT_ROLES.includes(role));
+    assert.ok(DEFAULT_AGENT_CONTRACTS.roles[role], `missing contract role ${role}`);
+  }
+  assert.deepEqual([...READONLY_AGENT_ROLES].sort(), [...noWriteRoles, ...whitelistRoles].sort());
 });

@@ -1,169 +1,39 @@
 // self-healing-prescriptions.mjs
-// 知识处方自愈飞轮核心实现。
-// 负责结构化处方生命周期建模、退火淘汰、失败归因提炼、多维加权匹配与闭环反馈。
+// 知识处方自愈飞轮引擎侧实现。
+// 共享处方原语（分类、ID、实体建模、归一化、退火衰减、淘汰）的唯一权威实现在
+// src/workflow/prescription-flywheel.mjs，本文件只保留引擎独有的失败归因提炼、
+// 多维加权匹配、闭环反馈、文件级读写与 CLI 面。
+// 依赖方向单向：templates/ → src/，禁止反向导入。
 
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { classifyFailure } from './failure-attribution.mjs';
+import {
+  PRESCRIPTION_CATEGORIES,
+  generatePrescriptionId,
+  createPrescription as createPrescriptionFromSource,
+  normalizePrescription,
+  normalizePrescriptionsList,
+  calculateDecayedConfidence,
+  prunePrescriptions,
+  loadPrescriptionFile as loadPrescriptions,
+  loadPrescriptionStore,
+} from '../../../../src/workflow/prescription-flywheel.mjs';
 
-export const PRESCRIPTION_CATEGORIES = [
-  'touch-set',
-  'semantic-sandbox',
-  'arch',
-  'test-failure',
-  'syntax',
-  'template-lint',
-  'artifact-missing',
-  'policy-drift',
-  'budget-exceeded',
-  'general',
-];
+export {
+  PRESCRIPTION_CATEGORIES,
+  generatePrescriptionId,
+  normalizePrescription,
+  normalizePrescriptionsList,
+  calculateDecayedConfidence,
+  prunePrescriptions,
+  loadPrescriptions,
+  loadPrescriptionStore,
+};
 
-export function generatePrescriptionId(category, signature = '') {
-  const normCat = String(category || 'general').trim().toLowerCase();
-  const raw = `${normCat}:${String(signature || '').trim()}`;
-  const hash = crypto.createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 8);
-  return `rx-${normCat}-${hash}`;
-}
-
+// 引擎侧历史默认 module 为 'general'；共享实现默认 'workflow'，这里固定引擎侧默认值。
 export function createPrescription(opts = {}) {
-  const now = new Date().toISOString();
-  const rawCat = opts.category || (Array.isArray(opts.categories) && opts.categories[0]) || 'general';
-  const category = PRESCRIPTION_CATEGORIES.includes(rawCat) ? rawCat : 'general';
-  const signature = String(opts.failurePattern || opts.signature || opts.rootCause || '').trim();
-  const id = opts.id || generatePrescriptionId(category, signature);
-
-  const confidence = typeof opts.confidence === 'number'
-    ? Math.max(0.0, Math.min(1.0, opts.confidence))
-    : 0.8;
-
-  const rawFiles = opts.targetFiles || opts.affectedFiles || [];
-  const targetFiles = Array.isArray(rawFiles)
-    ? [...new Set(rawFiles.map((f) => String(f || '').replace(/\\/g, '/')).filter(Boolean))]
-    : [];
-
-  const actionableFix = String(
-    opts.actionableFix || (Array.isArray(opts.prescriptions) && opts.prescriptions[0]) || ''
-  ).trim();
-
-  const item = {
-    id,
-    category,
-    failurePattern: signature,
-    rootCause: String(opts.rootCause || opts.summary || '').trim(),
-    actionableFix,
-    targetFiles,
-    affectedFiles: targetFiles,
-    module: String(opts.module || 'general').trim(),
-    confidence: Number(confidence.toFixed(2)),
-    hitCount: Number(opts.hitCount || opts.retriesCount) || 0,
-    successCount: Number(opts.successCount) || 0,
-    failureCount: Number(opts.failureCount) || 0,
-    createdAt: opts.createdAt || now,
-    lastAppliedAt: opts.lastAppliedAt || null,
-    decayHalfLifeDays: Number(opts.decayHalfLifeDays) || 14,
-  };
-
-  if (opts.runId) item.runId = opts.runId;
-  if (Array.isArray(opts.prescriptions) && opts.prescriptions.length > 0) {
-    item.prescriptions = opts.prescriptions;
-  } else if (actionableFix) {
-    item.prescriptions = [actionableFix];
-  } else {
-    item.prescriptions = [];
-  }
-
-  if (Array.isArray(opts.occurredGates)) item.occurredGates = opts.occurredGates;
-  if (Array.isArray(opts.categories)) item.categories = opts.categories;
-  if (Array.isArray(opts.problems)) item.problems = opts.problems;
-  if (opts.summary) item.summary = opts.summary;
-
-  return item;
-}
-
-export function normalizePrescription(raw, fallbackRunId = '') {
-  if (!raw) return null;
-  if (typeof raw === 'string') {
-    const s = raw.trim();
-    let cat = 'general';
-    if (/touch-set|未授权|白名单/i.test(s)) cat = 'touch-set';
-    else if (/符号|AST|semantic/i.test(s)) cat = 'semantic-sandbox';
-    else if (/架构|分层|依赖/i.test(s)) cat = 'arch';
-    else if (/单测|测试|assert|FAIL/i.test(s)) cat = 'test-failure';
-    else if (/语法|格式|lint/i.test(s)) cat = 'syntax';
-    else if (/产物|契约|落盘/i.test(s)) cat = 'artifact-missing';
-    else if (/策略|机制/i.test(s)) cat = 'policy-drift';
-    else if (/体积|超限|budget/i.test(s)) cat = 'budget-exceeded';
-
-    return createPrescription({
-      id: generatePrescriptionId(cat, s),
-      category: cat,
-      failurePattern: s,
-      rootCause: s,
-      actionableFix: s,
-      confidence: 0.8,
-    });
-  }
-
-  if (typeof raw !== 'object') return null;
-
-  return createPrescription(raw);
-}
-
-export function normalizePrescriptionsList(list) {
-  if (!Array.isArray(list)) return [];
-  const result = [];
-  const seenIds = new Set();
-  for (const item of list) {
-    const rx = normalizePrescription(item);
-    if (rx && !seenIds.has(rx.id)) {
-      seenIds.add(rx.id);
-      result.push(rx);
-    }
-  }
-  return result;
-}
-
-export function calculateDecayedConfidence(rx, opts = {}) {
-  if (!rx) return 0.0;
-  const now = opts.now || Date.now();
-  const halfLifeDays = rx.decayHalfLifeDays || opts.halfLifeDays || 14;
-  const referenceTime = rx.lastAppliedAt ? new Date(rx.lastAppliedAt).getTime() : new Date(rx.createdAt).getTime();
-  // 时间非法时不衰减（否则 NaN 会让 prunePrescriptions 静默丢弃记录）——返回原始可信度
-  if (Number.isNaN(referenceTime)) return rx.confidence;
-  const elapsedDays = Math.max(0, (now - referenceTime) / (1000 * 60 * 60 * 24));
-
-  if (elapsedDays <= halfLifeDays) {
-    return rx.confidence;
-  }
-
-  const overtime = elapsedDays - halfLifeDays;
-  const factor = Math.pow(0.5, overtime / halfLifeDays);
-  const decayed = rx.confidence * factor;
-  return Number(Math.max(0.0, decayed).toFixed(3));
-}
-
-export function prunePrescriptions(list, opts = {}) {
-  const normList = normalizePrescriptionsList(list);
-  const minConfidence = typeof opts.minConfidence === 'number' ? opts.minConfidence : 0.2;
-  const maxItems = typeof opts.maxItems === 'number' ? opts.maxItems : 50;
-  const now = opts.now || Date.now();
-
-  const scored = [];
-  for (const rx of normList) {
-    const decayed = calculateDecayedConfidence(rx, { now });
-    if (decayed >= minConfidence) {
-      scored.push({ rx, decayed });
-    }
-  }
-
-  scored.sort((a, b) => {
-    if (b.decayed !== a.decayed) return b.decayed - a.decayed;
-    return (b.rx.hitCount || 0) - (a.rx.hitCount || 0);
-  });
-
-  return scored.slice(0, maxItems).map((item) => item.rx);
+  return createPrescriptionFromSource(opts, 'general');
 }
 
 export function distillPrescriptionsFromRun(run, opts = {}) {
@@ -467,46 +337,6 @@ export function recordFeedback(list, feedback = {}) {
   }
 
   return normList;
-}
-
-export function loadPrescriptions(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return [];
-  try {
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return normalizePrescriptionsList(raw);
-  } catch (err) {
-    try {
-      const corruptBackup = `${filePath}.corrupt-${Date.now()}`;
-      fs.renameSync(filePath, corruptBackup);
-      console.warn(`[pipeline-run] 处方文件损坏，已自动备份至 ${corruptBackup}：${err.message}`);
-    } catch {}
-    return [];
-  }
-}
-
-/**
- * 读处方库：单源是 `.agents/notes/prescriptions.json`；该文件不存在时只读回退旧版
- * `.agents/prescriptions.jsonl`（老装户遗留），回退路径不写任何文件。
- */
-export function loadPrescriptionStore(root) {
-  const canonical = path.join(root, '.agents', 'notes', 'prescriptions.json');
-  if (fs.existsSync(canonical)) return loadPrescriptions(canonical);
-
-  const legacy = path.join(root, '.agents', 'prescriptions.jsonl');
-  if (!fs.existsSync(legacy)) return [];
-  const list = [];
-  try {
-    for (const line of fs.readFileSync(legacy, 'utf8').split('\n').filter(Boolean)) {
-      try {
-        list.push(JSON.parse(line));
-      } catch {
-        /* 坏行跳过 */
-      }
-    }
-  } catch {
-    /* 读不到就当没有 */
-  }
-  return list;
 }
 
 export function savePrescriptions(filePath, list) {

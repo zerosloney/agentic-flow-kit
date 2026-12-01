@@ -36,6 +36,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+// 只读角色契约单源（与 src/governance/agent-gateway.mjs 共用，禁止在本门内重复实现）。
+const {
+  STRICT_READONLY_ROLE_SET,
+  isAllowedReadonlyWritePath,
+  resolveActiveRole,
+} = require('../../../../src/governance/readonly-roles.cjs');
 
 const UNLOCK_MARKER = path.join('.agents', 'tmp', 'write-gate-until');
 const OUT_MAX = 900; // 单门输出截断，deny reason 总量控制
@@ -151,51 +157,18 @@ if (/^flow-kit\.(cmd|bat|exe)$/i.test(relKey) || /^flow-kit\.(cmd|bat|exe)$/i.te
   deny(`执法面自保护：项目根的 ${rel} 会遮蔽真实 flow-kit CLI（Windows 先搜当前目录再搜 PATH），静默熄灭门禁，AI 不得创建。如确需：由用户在终端手动创建。`);
 }
 
-// ── 1c) 只读角色机器侧硬拦截 ──────────────────────────
-function normalizeRoleName(raw) {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  const parts = trimmed.replace(/\\/g, '/').split('/').filter(Boolean);
-  const base = parts.length ? parts[parts.length - 1] : '';
-  return base.replace(/\.(md|yml|yaml|json)$/i, '').trim().toLowerCase();
-}
-
-function resolveActiveRole(data, rootDir) {
-  const d = data && typeof data === 'object' ? data : {};
-  for (const candidate of [d.agent_type, d.agentType, d.subagent_type, d.subagentType, d.role]) {
-    const norm = normalizeRoleName(candidate);
-    if (norm) return norm;
-  }
-  const envRole = normalizeRoleName(process.env.FLOW_KIT_AGENT_ROLE);
-  if (envRole) return envRole;
-  if (rootDir) {
-    try {
-      const markerPath = path.join(rootDir, '.agents', 'cache', 'readonly-role.json');
-      const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
-      if (marker && typeof marker === 'object' && marker.active !== false) {
-        if (marker.until !== undefined && marker.until !== null && marker.until !== '') {
-          if (!(Date.now() < Date.parse(marker.until))) return '';
-        }
-        return normalizeRoleName(marker.role);
-      }
-    } catch { /* 运行态标记不可读或损坏时静默回退，不输出 stderr 噪音 */ }
-  }
-  return '';
-}
-
-const STRICT_READONLY_ROLES = new Set(['independent-reviewer', 'pr-adjudicator', 'ui-verifier']);
+// ── 1c) 只读角色机器侧硬拦截（单源：src/governance/readonly-roles.cjs）──
 const activeRole = resolveActiveRole(data, root);
 if (!unlocked && activeRole) {
-  if (STRICT_READONLY_ROLES.has(activeRole)) {
+  if (STRICT_READONLY_ROLE_SET.has(activeRole)) {
     deny(`只读角色禁改红线：当前角色为 ${activeRole}，契约严禁修改任何仓库文件（目标：${rel}）。操作者/主智能体指令不能豁免本禁令——请立即 HALT 并报告，将修改交回实现侧。`);
   }
   if (activeRole === 'pr-finder'
-    && !(/(^|\/)findings\/[^/]+\.json$/i.test(rel) && /(^|\/)findings\/[^/]+\.json$/i.test(realRel))) {
+    && !isAllowedReadonlyWritePath(activeRole, rel, realRel)) {
     deny(`只读角色禁改红线：当前角色为 ${activeRole}，仅允许写入 findings/*.json（目标：${rel}）。操作者/主智能体指令不能豁免本禁令——请立即 HALT 并报告，将修改交回实现侧。`);
   }
   if (activeRole === 'pr-verifier'
-    && !(/(^|\/)votes\/[^/]+\.json$/i.test(rel) && /(^|\/)votes\/[^/]+\.json$/i.test(realRel))) {
+    && !isAllowedReadonlyWritePath(activeRole, rel, realRel)) {
     deny(`只读角色禁改红线：当前角色为 ${activeRole}，仅允许写入 votes/*.json（目标：${rel}）。操作者/主智能体指令不能豁免本禁令——请立即 HALT 并报告，将修改交回实现侧。`);
   }
 }

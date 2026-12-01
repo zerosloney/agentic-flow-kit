@@ -14,6 +14,24 @@ import { sha256, canonical } from '../src/install/notary.mjs';
 import { generateDerivedArtifacts, rehashDerivedArtifacts } from '../src/install/derived.mjs';
 import { isObject } from '../src/install/is-object.mjs';
 import { checkPolicyDriftSync } from '../src/install/policy-diff.mjs';
+import { forgeFromRemote, originUrl, FORGE_PROVIDERS, getForgeProvider } from '../src/install/forge.mjs';
+import { BASE_BOARD_PORT, shiftPort, resolveBoardPort } from '../src/install/board-port.mjs';
+import {
+  sanitizeExecEnv,
+  redactSensitiveText,
+  validateExecutionSafety,
+  safeExecFileWithGuardrails,
+  safeExec,
+  ExecutionSafetyError,
+  killProcessTree,
+} from '../src/install/execution-guardrails.mjs';
+import {
+  FACES_REL,
+  PRODUCT_KEYS,
+  loadFaces,
+  faceOf,
+  isProductPath,
+} from '../src/install/faces.mjs';
 
 const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -108,6 +126,53 @@ test('repository architecture: canonical exports single source of truth invarian
   assert.equal(typeof rehashDerivedArtifacts, 'function', 'rehashDerivedArtifacts must be exported from derived.mjs');
   assert.equal(typeof isObject, 'function', 'isObject must be exported from is-object.mjs');
   assert.equal(typeof checkPolicyDriftSync, 'function', 'checkPolicyDriftSync must be exported from policy-diff.mjs');
+  assert.equal(typeof forgeFromRemote, 'function', 'forgeFromRemote must be exported from install/forge.mjs');
+  assert.equal(typeof originUrl, 'function', 'originUrl must be exported from install/forge.mjs');
+  assert.equal(typeof FORGE_PROVIDERS, 'object', 'FORGE_PROVIDERS must be exported from install/forge.mjs');
+  assert.equal(typeof getForgeProvider, 'function', 'getForgeProvider must be exported from install/forge.mjs');
+  assert.equal(typeof BASE_BOARD_PORT, 'number', 'BASE_BOARD_PORT must be exported from install/board-port.mjs');
+  assert.equal(typeof shiftPort, 'function', 'shiftPort must be exported from install/board-port.mjs');
+  assert.equal(typeof resolveBoardPort, 'function', 'resolveBoardPort must be exported from install/board-port.mjs');
+  assert.equal(typeof sanitizeExecEnv, 'function', 'sanitizeExecEnv must be exported from install/execution-guardrails.mjs');
+  assert.equal(typeof redactSensitiveText, 'function', 'redactSensitiveText must be exported from install/execution-guardrails.mjs');
+  assert.equal(typeof validateExecutionSafety, 'function', 'validateExecutionSafety must be exported from install/execution-guardrails.mjs');
+  assert.equal(typeof safeExecFileWithGuardrails, 'function', 'safeExecFileWithGuardrails must be exported from install/execution-guardrails.mjs');
+  assert.equal(typeof safeExec, 'function', 'safeExec must be exported from install/execution-guardrails.mjs');
+  assert.equal(typeof ExecutionSafetyError, 'function', 'ExecutionSafetyError must be exported from install/execution-guardrails.mjs');
+  assert.equal(typeof killProcessTree, 'function', 'killProcessTree must be exported from install/execution-guardrails.mjs');
+  assert.equal(typeof FACES_REL, 'string', 'FACES_REL must be exported from install/faces.mjs');
+  assert.deepEqual(PRODUCT_KEYS, ['ui', 'code', 'tests', 'data'], 'PRODUCT_KEYS must be exported from install/faces.mjs');
+  assert.equal(typeof loadFaces, 'function', 'loadFaces must be exported from install/faces.mjs');
+  assert.equal(typeof faceOf, 'function', 'faceOf must be exported from install/faces.mjs');
+  assert.equal(typeof isProductPath, 'function', 'isProductPath must be exported from install/faces.mjs');
+});
+
+test('repository architecture: src/ never imports from templates/ (reverse dependency forbidden)', () => {
+  const srcRoot = path.join(KIT_ROOT, 'src');
+  const templatesRoot = path.join(KIT_ROOT, 'templates');
+  // 覆盖：静态 import / export ... from、动态 import(...)、require(...)。
+  const specifierRe = /(?:\b(?:import|export)\s+(?:[^'"]*?\sfrom\s*)?|\b(?:import|require)\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)?)['"]([^'"]+)['"]/g;
+  const offenders = [];
+  for (const entry of fs.readdirSync(srcRoot, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(mjs|cjs)$/i.test(entry.name)) continue;
+    const abs = path.join(entry.parentPath, entry.name);
+    const content = fs.readFileSync(abs, 'utf8');
+    for (const match of content.matchAll(specifierRe)) {
+      const spec = match[1];
+      if (!spec.startsWith('.')) continue;
+      const resolved = path.resolve(path.dirname(abs), spec);
+      const relToTemplates = path.relative(templatesRoot, resolved);
+      const insideTemplates = relToTemplates && !relToTemplates.startsWith('..') && !path.isAbsolute(relToTemplates);
+      if (insideTemplates) {
+        offenders.push(`${path.relative(KIT_ROOT, abs).replace(/\\/g, '/')} -> ${spec}`);
+      }
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `src/ must not import templates/ (reverse dependency):\n${offenders.join('\n')}`,
+  );
 });
 
 test('repository architecture: src/ contains no duplicate function isObject definitions', () => {

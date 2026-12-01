@@ -60,7 +60,9 @@ export function generatePrescriptionId(category, signature = '') {
   return `rx-${normCat}-${hash}`;
 }
 
-export function createPrescription(opts = {}) {
+// defaultModule：共享实现同时服务 src/（默认 workflow）与引擎模板（默认 general），
+// 两侧既有默认值通过参数化保留，避免任一侧语义漂移。
+export function createPrescription(opts = {}, defaultModule = 'workflow') {
   const now = new Date().toISOString();
   const rawCat = opts.category || (Array.isArray(opts.categories) && opts.categories[0]) || 'general';
   const category = VALID_CATEGORIES.has(rawCat) ? rawCat : 'general';
@@ -88,7 +90,7 @@ export function createPrescription(opts = {}) {
     actionableFix,
     targetFiles,
     affectedFiles: targetFiles,
-    module: String(opts.module || 'workflow').trim(),
+    module: String(opts.module || defaultModule).trim(),
     confidence: Number(confidence.toFixed(2)),
     hitCount: Number(opts.hitCount || opts.retriesCount) || 0,
     successCount: Number(opts.successCount) || 0,
@@ -116,14 +118,50 @@ export function createPrescription(opts = {}) {
   return item;
 }
 
+/**
+ * 归一化单条处方：兼容旧版字符串处方（按关键词归类）与历史对象结构。
+ * 字符串与对象均沿用引擎侧默认 module='general'，与历史 self-healing-prescriptions.mjs 一致。
+ */
+export function normalizePrescription(raw, fallbackRunId = '') {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    let cat = 'general';
+    if (/touch-set|未授权|白名单/i.test(s)) cat = 'touch-set';
+    else if (/符号|AST|semantic/i.test(s)) cat = 'semantic-sandbox';
+    else if (/架构|分层|依赖/i.test(s)) cat = 'arch';
+    else if (/单测|测试|assert|FAIL/i.test(s)) cat = 'test-failure';
+    else if (/语法|格式|lint/i.test(s)) cat = 'syntax';
+    else if (/产物|契约|落盘/i.test(s)) cat = 'artifact-missing';
+    else if (/策略|机制/i.test(s)) cat = 'policy-drift';
+    else if (/体积|超限|budget/i.test(s)) cat = 'budget-exceeded';
+
+    return createPrescription({
+      id: generatePrescriptionId(cat, s),
+      category: cat,
+      failurePattern: s,
+      rootCause: s,
+      actionableFix: s,
+      confidence: 0.8,
+      ...(fallbackRunId ? { runId: fallbackRunId } : {}),
+    }, 'general');
+  }
+
+  if (typeof raw !== 'object') return null;
+
+  return createPrescription(
+    fallbackRunId && !raw.runId ? { ...raw, runId: fallbackRunId } : raw,
+    'general',
+  );
+}
+
 export function normalizePrescriptionsList(list) {
   if (!Array.isArray(list)) return [];
   const result = [];
   const seen = new Set();
   for (const raw of list) {
-    if (!raw || typeof raw !== 'object') continue;
-    const rx = createPrescription(raw);
-    if (!seen.has(rx.id)) {
+    const rx = normalizePrescription(raw);
+    if (rx && !seen.has(rx.id)) {
       seen.add(rx.id);
       result.push(rx);
     }
@@ -138,18 +176,20 @@ export function calculateDecayedConfidence(rx, opts = {}) {
   if (!rx) return 0.0;
   const now = opts.now || Date.now();
   const halfLifeDays = rx.decayHalfLifeDays || opts.halfLifeDays || 14;
-  const refStr = rx.lastAppliedAt || rx.createdAt;
-  const referenceTime = new Date(refStr).getTime();
-  if (Number.isNaN(referenceTime)) return Number(rx.confidence || 0);
+  const confidenceRaw = Number(rx.confidence);
+  const confidence = Number.isFinite(confidenceRaw) ? confidenceRaw : 0;
+  const referenceTime = new Date(rx.lastAppliedAt || rx.createdAt).getTime();
+  // 时间非法时不衰减（否则 NaN 会让 prunePrescriptions 静默丢弃记录）——返回原始可信度
+  if (Number.isNaN(referenceTime)) return confidence;
 
   const elapsedDays = Math.max(0, (now - referenceTime) / (1000 * 60 * 60 * 24));
   if (elapsedDays <= halfLifeDays) {
-    return Number(rx.confidence || 0);
+    return confidence;
   }
 
   const overtime = elapsedDays - halfLifeDays;
   const factor = Math.pow(0.5, overtime / halfLifeDays);
-  return Number(Math.max(0.0, Number(rx.confidence || 0) * factor).toFixed(3));
+  return Number(Math.max(0.0, confidence * factor).toFixed(3));
 }
 
 export function prunePrescriptions(list, opts = {}) {
@@ -175,25 +215,30 @@ export function prunePrescriptions(list, opts = {}) {
 }
 
 /**
+ * 从单个处方 JSON 文件加载；损坏时先 rename 为 .corrupt-<ts> 再返回空，避免后续 save 覆写丢数据。
+ */
+export function loadPrescriptionFile(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return normalizePrescriptionsList(raw);
+  } catch (err) {
+    try {
+      const corruptBackup = `${filePath}.corrupt-${Date.now()}`;
+      fs.renameSync(filePath, corruptBackup);
+      console.warn(`[prescription-flywheel] 处方文件损坏，已自动备份至 ${corruptBackup}：${err.message}`);
+    } catch {}
+    return [];
+  }
+}
+
+/**
  * 从单源 .agents/notes/prescriptions.json 加载处方库（无主文件时兼容只读 legacy jsonl）
  */
 export function loadPrescriptionStore(target) {
   if (!target) return [];
   const canonical = path.resolve(target, PRESCRIPTION_STORE_REL);
-  if (fs.existsSync(canonical)) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(canonical, 'utf8'));
-      return normalizePrescriptionsList(raw);
-    } catch (err) {
-      // 对齐模板孪生实现：先 rename 备份再返回空，避免后续 save 无条件覆写导致用户数据无声蒸发
-      try {
-        const corruptBackup = `${canonical}.corrupt-${Date.now()}`;
-        fs.renameSync(canonical, corruptBackup);
-        console.warn(`[prescription-flywheel] 处方文件损坏，已自动备份至 ${corruptBackup}：${err.message}`);
-      } catch {}
-      return [];
-    }
-  }
+  if (fs.existsSync(canonical)) return loadPrescriptionFile(canonical);
 
   const legacy = path.resolve(target, LEGACY_PRESCRIPTION_STORE_REL);
   if (!fs.existsSync(legacy)) return [];

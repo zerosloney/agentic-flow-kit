@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { hashSkillDir } from './lock.mjs';
 import { sanitizeHostEnv, executeSandbox } from '../install/sandbox.mjs';
-import { validateExecutionSafety } from '../../templates/engine/.agents/scripts/execution-guardrails.mjs';
+import { validateExecutionSafety } from '../install/execution-guardrails.mjs';
 
 export const DEFAULT_EVAL_THRESHOLD = 0.8;
 export const DEFAULT_EVAL_MAX_AGE_DAYS = 30;

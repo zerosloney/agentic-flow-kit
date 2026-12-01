@@ -45,7 +45,7 @@ export const SKIP_PATH_PATTERNS = [
   /\.(png|jpe?g|gif|ico|pdf|zip|tar|gz|woff2?|ttf|eot|mp4|mp3|exe|dll|so|dylib|map)$/i,
 ];
 
-const MAX_BYTES = 2 * 1024 * 1024;
+export const MAX_BYTES = 2 * 1024 * 1024;
 
 /**
  * 计算香农信息熵 (Shannon Entropy)

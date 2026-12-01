@@ -8,7 +8,7 @@
 //   ② 宽泛 key=value（generic-api-key 同类）与连接串口令：只对「基线豁免清单之外」的文件执法，
 //      且要求值含数字/符号、熵达标、非代码表达式续写——实测本树 2811 文件命中 0 处。
 // 豁免口径（与 gitleaks 基线同源）：.gitleaks-baseline.json 出现过的 22 个文件按**文件级**豁免
-//   （owner 拍板的 1231 处存量，值在基线内已 redact，无法按值匹配）；另加 appsettings*.json 白名单
+//   （owner 拍板的 1231 处存量，值在基线内已脱敏，无法按值匹配）；另加 appsettings*.json 白名单
 //   （owner 2026-10-27 判定开发库凭据 / JWT Secret 非风险，gitleaks 亦不命中）——该白名单仅
 //   engine.json stacks 含 dotnet 时生效：非 dotnet 项目不再豁免（安全收紧），engine.json 缺失/坏
 //   = 未声明栈，同样不豁免。
@@ -22,40 +22,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+// 密钥检测规则原语（强特征 / 宽泛 / 连接串、占位符、allow 标记、熵、脱敏、拼接视图、userinfo）
+// 唯一来源：src/install/secrets-guard.mjs。模板运行时脚本始终从 kit 包内执行（RUNTIME_SCRIPTS），
+// 该相对路径在源码仓与 npm 包内均成立，禁止在本文件再抄副本。
+import { MAX_BYTES, matchSecretLine as matchLine } from '../../../../src/install/secrets-guard.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(process.env.FLOW_KIT_PROJECT_ROOT || path.join(SCRIPT_DIR, '..', '..'));
 
-const STRONG_RULES = [
-  { id: 'private-key', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/ },
-  { id: 'aws-access-key-id', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
-  { id: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{36,}\b/ },
-  { id: 'github-pat-fine-grained', re: /\bgithub_pat_[A-Za-z0-9_]{50,}\b/ },
-  { id: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
-  { id: 'stripe-live-key', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}\b/ },
-  { id: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { id: 'square-access-token', re: /\bsq0atp-[0-9A-Za-z_-]{22}\b/ },
-  { id: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
-];
-
-const GENERIC_RULE = {
-  id: 'generic-api-key',
-  // 值类含常见口令符号（审计 D38：值止于 `@!` 等符号会整类漏报 P@ssw0rd!2026x 这类真实口令）；
-  // 仍排除空白/引号/分号/点号/括号，避免吞掉相邻字段与代码表达式
-  re: /(?:api[_-]?key|apikey|access[_-]?key|secret|token|passwd|password|pwd|_auth|authorization)["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_@!#%^&*-]{14,})["']?/i,
-};
-
-// 连接串口令：值与形态都强（`Password=xxx`），但 appsettings 属 owner 判定的非风险载体，
-// 故与 generic 同档——只对豁免清单外的文件执法。
-const CRED_RULE = {
-  id: 'connection-string-password',
-  // 值限定为「无空白/分号/引号、不含点号与括号」的字面量——含 `.`/`(` 的必是代码表达式（process.env.X 等）。
-  // 下限 8 配 matchLine 的形状判据：8–11 字符仅当含符号时执法（审计 D38：连接串 P@ssw0rd! 此前漏报）
-  re: /\b(?:password|pwd)\s*=\s*(?!\*|\$|<|\{)[A-Za-z0-9_\-+/=@!#%^&*]{8,}(?![A-Za-z0-9_.])/i,
-};
-
-const PLACEHOLDER = /^(?:x{4,}|0{4,}|your|my[-_.]|example|sample|changeme|placeholder|dummy|fake|redacted|todo|none|null|undefined|test)/i;
-const ALLOW_MARK = /(?:gitleaks|secrets-lite):allow/;
 // appsettings*.json：owner 2026-10-27 判定开发库凭据 / JWT Secret 非风险（详见本文件头注）；
 // 仅 dotnet 栈生效——非 dotnet / 未声明栈按普通文件执法。
 const ACCEPTED_FILE = [/(?:^|\/)appsettings(?:\.[\w-]+)?\.json$/i];
@@ -73,97 +47,10 @@ const SKIP_PATH = [
   // （2026-11-03，commit 546eda16 引入 vendor 时起误报；不跳过整个目录，避免放过未来新增内容）
   /(?:^|\/)frontend\/public\/pdfview\/build\/pdf\.worker\.mjs(?:\.map)?$/,
 ];
-const MAX_BYTES = 2 * 1024 * 1024;
 
-const entropy = (s) => {
-  const m = new Map();
-  for (const ch of s) m.set(ch, (m.get(ch) || 0) + 1);
-  let h = 0;
-  for (const n of m.values()) h -= (n / s.length) * Math.log2(n / s.length);
-  return h;
-};
-
-const redact = (s) => (s.length <= 8 ? '***' : `${s.slice(0, 4)}***${s.slice(-2)}`);
-
-// 宽泛规则的残余误报过滤（实测口径见头注）
-const weakNoise = (line, m) => {
-  const v = m[1];
-  if (PLACEHOLDER.test(v)) return true;
-  // 大小写+数字+符号齐全的口令形态（如 P@ssw0rd!2026x，熵 3.38）放宽熵阈值——
-  // 审计 D38：单一 3.5 阈值把它当噪声漏掉；纯字母/纯数字值的阈值不变，误报面不扩大
-  const complex = /[a-z]/.test(v) && /[A-Z]/.test(v) && /\d/.test(v) && /[^A-Za-z0-9_]/.test(v);
-  if (entropy(v) < (complex ? 3.0 : 3.5)) return true;
-  if (!/\d/.test(v)) return true;                                  // 纯字母 = 标识符 / 常量名
-  if (/^[0-9a-f]{8,20}$/i.test(v)) return true;                    // 短 hex = assembly token / GUID 片段
-  if ((v.match(/-/g) || []).length >= 3) return true;              // 多连字符 = 描述性短语（如 integration-test-jwt-secret-2026-...）
-  if (/^[A-Za-z0-9_$]/.test(line.slice(m.index + m[0].length))) return true; // 值后续写 = 代码表达式
-  return false;
-};
-
-// 拼接视图：把完整密钥拆进相邻字面量的写法（如 AWS key 的前缀与余下 16 位分处两个引号串），
-// 单看任一片段都不命中。只合并「字面量 + 字面量」链（动态操作数不并入）；
-// 构造是单遍正则替换，不引入嵌套量词回溯。
-const LITERAL_SRC = String.raw`'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|\x60(?:[^\x60\\]|\\.)*\x60`;
-const CONCAT_CHAIN_RE = new RegExp(`(?:${LITERAL_SRC})(?:\\s*\\+\\s*(?:${LITERAL_SRC}))+`, 'g');
-const LITERAL_RE = new RegExp(LITERAL_SRC, 'g');
-const concatView = (line) => {
-  if (!line.includes('+')) return line; // 快路径：无 `+` 不存在拼接
-  return line.replace(CONCAT_CHAIN_RE, (chain) => {
-    const parts = chain.match(LITERAL_RE) || [chain];
-    const quote = parts[0][0];
-    return quote + parts.map((p) => p.slice(1, -1)).join('') + quote;
-  });
-};
-
-// URL userinfo 口令：`scheme://user:密码@host`（连接串规则的第二种形态）。
-// 密码段允许含 `@`（RFC 之外的真实连接串写法常见），故以 authority 内最后一个 `@` 为界；
-// user@host（无冒号）与只有主机端口的 URL 不命中。
-const URL_USERINFO_RE = /:\/\/([^\s/'"]+)@/g;
-const userinfoHit = (line) => {
-  for (const m of line.matchAll(URL_USERINFO_RE)) {
-    const ui = m[1];
-    const sep = ui.indexOf(':');
-    if (sep < 0) continue; // 无口令段
-    const pw = ui.slice(sep + 1);
-    const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((re) => re.test(pw)).length;
-    if (pw.length < 8 && classes < 2) continue; // 短且单一字符类 = 端口 / 片段
-    if (PLACEHOLDER.test(pw) || /[${}<>]/.test(pw)) continue; // 占位符 / 代码表达式
-    return { rule: CRED_RULE.id, secret: redact(pw) };
-  }
-  return null;
-};
-
-// 单行规则扫描（不含 allow 与拼接编排）→ { rule, secret } 或 null
-const scanLine = (line, { generic }) => {
-  for (const r of STRONG_RULES) {
-    const m = r.re.exec(line);
-    if (m) return { rule: r.id, secret: redact(m[0]) };
-  }
-  if (!generic) return null;
-  const m = GENERIC_RULE.re.exec(line);
-  if (m && !weakNoise(line, m)) return { rule: GENERIC_RULE.id, secret: redact(m[1]) };
-  const c = CRED_RULE.re.exec(line);
-  if (c) {
-    const v = c[0].replace(/^[^=]*=/, '').trim();
-    const symbol = /[^A-Za-z0-9_]/.test(v);
-    // 口令须含数字或符号（纯大写/驼峰标识符如 process.env.SMOKE_ADMIN_PASSWORD 不算）；
-    // 8–11 字符的短值仅当含符号时执法（审计 D38），12+ 保持既有口径——纯数字短串误报面不扩大
-    if ((v.length >= 12 || symbol) && (/\d/.test(v) || symbol) && !PLACEHOLDER.test(v)) {
-      return { rule: CRED_RULE.id, secret: redact(v) };
-    }
-  }
-  return userinfoHit(line);
-};
-
-// 单行判定 → { rule, secret } 或 null。raw 与拼接视图双扫，raw 命中优先（既有语义不变）。
-export const matchLine = (line, { generic }) => {
-  if (ALLOW_MARK.test(line)) return null;
-  const hit = scanLine(line, { generic });
-  if (hit) return hit;
-  const joined = concatView(line);
-  if (joined === line || ALLOW_MARK.test(joined)) return null;
-  return scanLine(joined, { generic });
-};
+// 单行判定 → { rule, secret } 或 null：规则表、占位符、allow 标记、熵过滤与拼接视图
+// 全部复用 secrets-guard 的实现（raw 命中优先，拼接视图兜底）。导出名保持不变。
+export { matchLine };
 
 export const loadBaselineFiles = (file) => {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));

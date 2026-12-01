@@ -17,7 +17,8 @@ const TASK = 'workflow/tasks/2026-11-20-demo';
 
 function project() {
   const root = makeTmp('fk-fill-gate-');
-  fs.cpSync(ENGINE, path.join(root, '.agents'), { recursive: true });
+  // 脚本随包分发（R5-1b）：不拷贝 ENGINE；项目侧只建 pipeline 读取配置所需的最小目录。
+  fs.mkdirSync(path.join(root, '.agents', 'config'), { recursive: true });
   return root;
 }
 
@@ -29,7 +30,11 @@ function write(root, rel, text) {
 }
 
 function runScript(root, script, args) {
-  return spawnSync(process.execPath, [path.join(root, '.agents', 'scripts', script), ...args], { cwd: root, encoding: 'utf8' });
+  return spawnSync(process.execPath, [path.join(ENGINE, 'scripts', script), ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: root },
+  });
 }
 
 function taskIntent(root, { level = 'L2', confirm = true } = {}) {
@@ -128,10 +133,11 @@ test('D1: L2 pipeline advances past spec-fill with the real fill-spec script', (
   const env = {
     ...process.env,
     PIPELINE_RUN_ROOT: root,
-    PIPELINE_RUN_BIN: path.join(root, '.agents', 'scripts'),
+    PIPELINE_RUN_BIN: path.join(ENGINE, 'scripts'),
+    FLOW_KIT_PROJECT_ROOT: root,
     PIPELINE_RUN_TODAY: '2026-11-20',
   };
-  const pipeline = (args) => spawnSync(process.execPath, [path.join(root, '.agents', 'scripts', 'pipeline-run.mjs'), ...args], {
+  const pipeline = (args) => spawnSync(process.execPath, [path.join(ENGINE, 'scripts', 'pipeline-run.mjs'), ...args], {
     cwd: root, encoding: 'utf8', env, timeout: 120000,
   });
 

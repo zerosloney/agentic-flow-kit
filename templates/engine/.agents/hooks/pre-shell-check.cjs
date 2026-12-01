@@ -26,6 +26,12 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+// 只读角色契约单源（与 src/governance/agent-gateway.mjs 共用，禁止在本门内重复实现）。
+const {
+  READONLY_ROLE_SET,
+  MUTATING_GIT_SUBCOMMANDS,
+  resolveActiveRole,
+} = require('../../../../src/governance/readonly-roles.cjs');
 
 // --- 读取 stdin ---
 let raw = '';
@@ -391,47 +397,9 @@ const isCommit = gitSubcommands.includes('commit');
 const isPush = gitSubcommands.includes('push');
 const payloads = interpreterPayloads(command);
 
-// ── 1f) 只读角色机器侧硬拦截（先于常规 ask 与 commit/push 门卫探针）──
-function normalizeRoleName(raw) {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  const parts = trimmed.replace(/\\/g, '/').split('/').filter(Boolean);
-  const base = parts.length ? parts[parts.length - 1] : '';
-  return base.replace(/\.(md|yml|yaml|json)$/i, '').trim().toLowerCase();
-}
-
-function resolveActiveRole(data, rootDir) {
-  const d = data && typeof data === 'object' ? data : {};
-  for (const candidate of [d.agent_type, d.agentType, d.subagent_type, d.subagentType, d.role]) {
-    const norm = normalizeRoleName(candidate);
-    if (norm) return norm;
-  }
-  const envRole = normalizeRoleName(process.env.FLOW_KIT_AGENT_ROLE);
-  if (envRole) return envRole;
-  if (rootDir) {
-    try {
-      const markerPath = path.join(rootDir, '.agents', 'cache', 'readonly-role.json');
-      const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
-      if (marker && typeof marker === 'object' && marker.active !== false) {
-        if (marker.until !== undefined && marker.until !== null && marker.until !== '') {
-          if (!(Date.now() < Date.parse(marker.until))) return '';
-        }
-        return normalizeRoleName(marker.role);
-      }
-    } catch { /* 运行态标记不可读或损坏时静默回退，不输出 stderr 噪音 */ }
-  }
-  return '';
-}
-
-const READONLY_ROLES = new Set(['independent-reviewer', 'pr-adjudicator', 'ui-verifier', 'pr-finder', 'pr-verifier']);
-const MUTATING_GIT_SUBCOMMANDS = new Set([
-  'commit', 'add', 'apply', 'am', 'checkout', 'switch', 'restore', 'reset',
-  'rm', 'mv', 'clean', 'stash', 'merge', 'rebase', 'cherry-pick', 'revert',
-  'tag', 'push'
-]);
+// ── 1f) 只读角色机器侧硬拦截（单源：src/governance/readonly-roles.cjs；先于常规 ask 与 commit/push 门卫探针）──
 const activeRole = resolveActiveRole(data, projectRoot);
-if (READONLY_ROLES.has(activeRole)) {
+if (READONLY_ROLE_SET.has(activeRole)) {
   const allGitSubs = [
     ...gitSubcommands,
     ...payloads.flatMap((p) => materializeShQuotes(p).split(/&&|\|\||[;|\r\n]/).map(gitSubcommand)),

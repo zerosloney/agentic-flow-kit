@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { validateExecutionSafety } from '../../templates/engine/.agents/scripts/execution-guardrails.mjs';
+import { validateExecutionSafety } from './execution-guardrails.mjs';
 
 export const MCP_GATEWAY_CONFIG_REL = '.agents/config/mcp-gateway.json';
 export const MCP_AUDIT_LOG_REL = '.agents/mcp-audit.jsonl';
