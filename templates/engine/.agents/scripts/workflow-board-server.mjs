@@ -35,6 +35,25 @@ import {
   adoptArena,
   cleanupArena,
 } from './arena-run.mjs';
+import {
+  DAG_RUNS_REL,
+  DAG_WORKTREES_REL,
+  isValidDagRunId,
+  scanDagRuns,
+  getDagRunDetail,
+  listDagWorktrees,
+  abortDagRunSafe,
+  pruneDagWorktreesSafe,
+} from './board-dag-cockpit.mjs';
+
+export {
+  isValidDagRunId,
+  scanDagRuns,
+  getDagRunDetail,
+  listDagWorktrees,
+  abortDagRunSafe,
+  pruneDagWorktreesSafe,
+};
 
 const ROOT = process.env.FLOW_KIT_PROJECT_ROOT
   || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -43,6 +62,8 @@ const WORKFLOW = path.join(ROOT, 'workflow');
 const BOARD_DIR = path.join(ROOT, '.agents', 'board');
 const DOC_TYPES = ['intents', 'incidents', 'plans', 'specs'];
 const PIPELINE_RUNS = path.join(ROOT, '.agents', 'cache', 'pipeline-runs');
+const DAG_RUNS = path.join(ROOT, DAG_RUNS_REL);
+const DAG_WORKTREES = path.join(ROOT, DAG_WORKTREES_REL);
 // 引擎台账（2026-10-22 board-engine-views）：判定流水与全量门逐门耗时，append 型 jsonl 机器事实
 const JUDGMENTS = path.join(ROOT, '.agents', 'judgments.jsonl');
 const VERIFICATIONS = path.join(ROOT, '.agents', 'verifications.jsonl');
@@ -560,6 +581,14 @@ function watchLedger(file) {
     });
     w.on('error', () => { try { w.close(); } catch { } });
   } catch { /* 暂缺：不挂，台账生成后进程重启再挂 */ }
+}
+// 可选缓存目录监听（如 dag-runs / dag-worktrees）：目录暂缺不触发 watchdead
+function watchOptionalDir(dir) {
+  if (!fs.existsSync(dir)) return;
+  try {
+    const w = fs.watch(dir, { recursive: true }, onWatchChange);
+    w.on('error', () => { try { w.close(); } catch { } });
+  } catch { /* ignore */ }
 }
 // 25s 心跳：防半开连接；顺带清理已断开的 client
 setInterval(() => { for (const res of sseClients) { if (res.destroyed) sseClients.delete(res); else res.write(': ping\n\n'); } }, 25000).unref();
@@ -1117,6 +1146,100 @@ export async function handleBoardRequest(req, res) {
       }
     }
 
+    // ---- 多智能体 DAG / 工单 / 自愈 / Worktree 一体化驾驶舱 API ----
+    if (url.pathname === '/api/dag/runs') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      try {
+        return sendJson(res, 200, { ok: true, ...scanDagRuns(ROOT) });
+      } catch (e) {
+        return sendJson(res, 500, { error: `扫描 DAG 运行记录失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/dag/run') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const runId = url.searchParams.get('runId') || '';
+      if (!isValidDagRunId(runId)) {
+        return sendJson(res, 400, { error: '缺少或非法的 runId 格式' });
+      }
+      try {
+        const detail = await getDagRunDetail(ROOT, runId);
+        if (!detail) return sendJson(res, 404, { error: `DAG Run '${runId}' 不存在` });
+        return sendJson(res, 200, { ok: true, ...detail });
+      } catch (e) {
+        return sendJson(res, 500, { error: `读取 DAG Run 详情失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/dag/worktrees') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: '仅接受 GET' });
+      const runIdParam = url.searchParams.get('runId');
+      if (runIdParam !== null && runIdParam !== '' && !isValidDagRunId(runIdParam)) {
+        return sendJson(res, 400, { error: '非法的 runId 格式' });
+      }
+      try {
+        const worktrees = await listDagWorktrees(ROOT, { runId: runIdParam || null });
+        return sendJson(res, 200, { ok: true, runId: runIdParam || null, count: worktrees.length, worktrees });
+      } catch (e) {
+        return sendJson(res, 500, { error: `读取托管 Worktree 失败: ${e.message}` });
+      }
+    }
+
+    if (url.pathname === '/api/dag/abort') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
+      let body;
+      try {
+        body = await readReqJson(req);
+      } catch (e) {
+        return sendJson(res, 400, { error: `请求体解析失败: ${e.message}` });
+      }
+      if (!body.runId || !isValidDagRunId(body.runId)) {
+        return sendJson(res, 400, { error: '缺少或非法的 runId 格式' });
+      }
+      try {
+        const result = await abortDagRunSafe(ROOT, body.runId, {
+          reason: body.reason ? String(body.reason) : undefined,
+        });
+        if (!result.ok) {
+          return sendJson(res, result.statusCode || 400, { ok: false, error: redactSensitiveText(result.error || '中止失败') });
+        }
+        broadcast('changed');
+        return sendJson(res, 200, result);
+      } catch (e) {
+        return sendJson(res, 500, { error: redactSensitiveText(`中止 DAG Run 失败: ${e.message}`) });
+      }
+    }
+
+    if (url.pathname === '/api/dag/worktrees/prune') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
+      let body;
+      try {
+        body = await readReqJson(req);
+      } catch (e) {
+        return sendJson(res, 400, { error: `请求体解析失败: ${e.message}` });
+      }
+      const runId = body.runId ? String(body.runId) : null;
+      if (runId !== null && !isValidDagRunId(runId)) {
+        return sendJson(res, 400, { error: '非法的 runId 格式' });
+      }
+      try {
+        const result = await pruneDagWorktreesSafe(ROOT, {
+          runId,
+          all: Boolean(body.all),
+          dryRun: Boolean(body.dryRun),
+        });
+        if (!result.ok) {
+          return sendJson(res, result.statusCode || 400, { ok: false, error: redactSensitiveText(result.error || '清理失败') });
+        }
+        if (!body.dryRun) broadcast('changed');
+        return sendJson(res, 200, result);
+      } catch (e) {
+        return sendJson(res, 500, { error: redactSensitiveText(`清理 Worktree 失败: ${e.message}`) });
+      }
+    }
+
     // 开发全景：/api/tour 返回模型；/tour 返回单页模板（模板内 __TOUR_FILE__ 指向当前文档）
     if (url.pathname === '/api/tour') {
       const rel = tourDocRel(url.searchParams.get('file'));
@@ -1216,6 +1339,8 @@ if (isMain) {
   watchDir(WORKFLOW);
   watchLedger(JUDGMENTS);
   watchLedger(VERIFICATIONS);
+  watchOptionalDir(DAG_RUNS);
+  watchOptionalDir(DAG_WORKTREES);
   // 供应商资产钉扎（2026-10-11 D1，fail-closed）：vendored marked.min.js 供应链完整性——版本与 sha256
   // 双钉，替换/篡改即拒启动（看板渲染 workflow 内容，防供应链注入；「hash everything」自洽补全）。
   // CRLF 容差（2026-10-22 board-slot-strict 冒烟实测踩坑）：钉扎哈希按 git 规范内容（LF）取——

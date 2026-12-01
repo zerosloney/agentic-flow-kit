@@ -937,3 +937,86 @@ test('raw run 直驱检测行为不变（无 gateTail 时仍吃全量 events）'
   assert.equal(alert.type, 'loop_oscillation');
   assert.equal(alert.severity, 'critical');
 });
+
+test('DAG 驾驶舱端点: /api/dag/* 只读查询、CSRF 与安全控制校验', async () => {
+  const server = http.createServer(handleBoardRequest);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const socketPort = server.address().port;
+  const srvHost = '127.0.0.1:8933';
+
+  const request = (method, pathname, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: socketPort, method, path: pathname, headers: { Host: srvHost, ...headers } },
+        (res) => {
+          let raw = '';
+          res.on('data', (d) => { raw += d; });
+          res.on('end', () => {
+            let json = null;
+            try { json = JSON.parse(raw); } catch { /* ignore */ }
+            resolve({ status: res.statusCode, json });
+          });
+        },
+      );
+      req.on('error', reject);
+      if (body !== undefined) req.write(JSON.stringify(body));
+      req.end();
+    });
+
+  try {
+    // 1. /api/dag/runs 方法校验与 GET 查询
+    assert.equal((await request('POST', '/api/dag/runs')).status, 405);
+    const runsRes = await request('GET', '/api/dag/runs');
+    assert.equal(runsRes.status, 200);
+    assert.equal(runsRes.json.ok, true);
+    assert.ok(Array.isArray(runsRes.json.runs));
+    assert.ok(runsRes.json.summary && typeof runsRes.json.summary.total === 'number');
+
+    // 2. /api/dag/run 路径穿越拦截与 404
+    assert.equal((await request('GET', '/api/dag/run')).status, 400);
+    assert.equal((await request('GET', '/api/dag/run?runId=..%2Fetc%2Fpasswd')).status, 400);
+    assert.equal((await request('GET', '/api/dag/run?runId=dag-nonexistent-id')).status, 404);
+
+    // 3. /api/dag/worktrees 查询与参数校验
+    assert.equal((await request('GET', '/api/dag/worktrees?runId=..%2Fbad')).status, 400);
+    const wtRes = await request('GET', '/api/dag/worktrees');
+    assert.equal(wtRes.status, 200);
+    assert.equal(wtRes.json.ok, true);
+    assert.ok(Array.isArray(wtRes.json.worktrees));
+
+    // 4. POST /api/dag/abort：方法校验 / CSRF 拦截 / 参数校验 / 不存在 404
+    assert.equal((await request('GET', '/api/dag/abort')).status, 405);
+    assert.equal((await request('POST', '/api/dag/abort', { runId: 'dag-x' }, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await request('POST', '/api/dag/abort', { runId: '../escape' })).status, 400);
+    assert.equal((await request('POST', '/api/dag/abort', { runId: 'dag-missing-run' })).status, 404);
+
+    // 5. POST /api/dag/worktrees/prune：方法校验 / CSRF 拦截 / 参数校验 / dryRun 200
+    assert.equal((await request('GET', '/api/dag/worktrees/prune')).status, 405);
+    assert.equal((await request('POST', '/api/dag/worktrees/prune', { dryRun: true }, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await request('POST', '/api/dag/worktrees/prune', { runId: '../escape', dryRun: true })).status, 400);
+    const pruneDry = await request('POST', '/api/dag/worktrees/prune', { dryRun: true });
+    assert.equal(pruneDry.status, 200);
+    assert.equal(pruneDry.json.ok, true);
+    assert.equal(pruneDry.json.dryRun, true);
+    assert.ok(Array.isArray(pruneDry.json.candidates));
+  } finally {
+    server.close();
+  }
+});
+
+test('Web 看板 index.html DAG 一体化驾驶舱视图与交互结构检查', () => {
+  const html = fs.readFileSync(INDEX_HTML, 'utf8');
+  assert.ok(html.includes('id="view-dag"'), '顶栏应包含 DAG 驾驶舱视图按钮');
+  assert.ok(html.includes('id="dag-badge"'), '顶栏应包含 DAG 活跃/冲突徽标');
+  assert.ok(html.includes('id="dag-view"'), '主视图应包含 #dag-view 容器');
+  assert.ok(html.includes('data-dag-tab="topology"'), '驾驶舱应包含拓扑与节点页签');
+  assert.ok(html.includes('data-dag-tab="tickets"'), '驾驶舱应包含工单与蒸馏页签');
+  assert.ok(html.includes('data-dag-tab="healing"'), '驾驶舱应包含自愈记录页签');
+  assert.ok(html.includes('data-dag-tab="worktrees"'), '驾驶舱应包含 Worktree 与合并页签');
+  assert.ok(html.includes('function refreshDagCockpit('), '应提供 refreshDagCockpit 函数');
+  assert.ok(html.includes('function abortDagRunFromCockpit('), '应提供 abortDagRunFromCockpit 函数');
+  assert.ok(html.includes('function pruneDagWorktreesFromCockpit('), '应提供 pruneDagWorktreesFromCockpit 函数');
+  assert.ok(html.includes("fetch('/api/dag/runs')"), '前端应调用 /api/dag/runs');
+  assert.ok(html.includes("fetch('/api/dag/abort'"), '前端应调用 /api/dag/abort');
+  assert.ok(html.includes("fetch('/api/dag/worktrees/prune'"), '前端应调用 /api/dag/worktrees/prune');
+});
