@@ -396,7 +396,14 @@ export class HealingPlanGenerator {
    * @param {number} [params.attempt] 当前自愈尝试轮数
    * @returns {object} 自愈方案对象
    */
-  static generatePlan({ runId, node, classification, ticket = null, attempt = 1 } = {}) {
+  static generatePlan({
+    runId,
+    node,
+    classification,
+    ticket = null,
+    attempt = 1,
+    matchedPrescriptions = [],
+  } = {}) {
     if (!node || !classification) {
       throw new Error('Invalid arguments to generatePlan: node and classification are required');
     }
@@ -433,6 +440,9 @@ export class HealingPlanGenerator {
         break;
     }
 
+    const normalizedMatches = Array.isArray(matchedPrescriptions) ? matchedPrescriptions : [];
+    const appliedPrescriptionIds = normalizedMatches.map((rx) => rx.id).filter(Boolean);
+
     return {
       planId,
       runId,
@@ -442,13 +452,20 @@ export class HealingPlanGenerator {
       prescribedRole,
       signatures,
       failingFiles,
+      matchedPrescriptions: normalizedMatches,
+      appliedPrescriptionIds,
       remediationIntent,
-      remediationPrompt: this._buildPrompt({ node, classification, remediationIntent }),
+      remediationPrompt: this._buildPrompt({
+        node,
+        classification,
+        remediationIntent,
+        matchedPrescriptions: normalizedMatches,
+      }),
       createdAt: new Date().toISOString(),
     };
   }
 
-  static _buildPrompt({ node, classification, remediationIntent }) {
+  static _buildPrompt({ node, classification, remediationIntent, matchedPrescriptions = [] }) {
     const lines = [
       `=== 自愈指令: 针对节点 [${node.id}] 的自动化故障修复 ===`,
       `目标: ${remediationIntent}`,
@@ -457,8 +474,15 @@ export class HealingPlanGenerator {
       ...(classification.signatures || []).map(s => `  - ${s}`),
       `涉及关键文件:`,
       ...(classification.failingFiles || []).map(f => `  - ${f}`),
-      `修复约束: 遵循最小 diff 手术式变更原则，切忌顺手重构无关代码，严禁改动无关公共契约。`,
     ];
+    if (Array.isArray(matchedPrescriptions) && matchedPrescriptions.length > 0) {
+      lines.push(`历史验证处方参考 (来自跨运行进化飞轮):`);
+      for (const rx of matchedPrescriptions) {
+        const conf = rx.decayedConfidence ?? rx.confidence ?? 0.8;
+        lines.push(`  - [${rx.id}] (置信度 ${conf}) ${rx.actionableFix || rx.rootCause || rx.failurePattern}`);
+      }
+    }
+    lines.push(`修复约束: 遵循最小 diff 手术式变更原则，切忌顺手重构无关代码，严禁改动无关公共契约。`);
     return lines.join('\n');
   }
 }

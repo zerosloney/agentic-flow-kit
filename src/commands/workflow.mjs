@@ -18,6 +18,12 @@ import {
   readSelfHealingRecords,
 } from '../workflow/self-healing.mjs';
 import {
+  loadPrescriptionStore,
+  calculateDecayedConfidence,
+  matchPrescriptionsForFailure,
+  syncDagRunsToPrescriptions,
+} from '../workflow/prescription-flywheel.mjs';
+import {
   MERGE_STRATEGY,
   CLEANUP_POLICY,
   readWorktreeRecords,
@@ -834,18 +840,21 @@ Examples:
 
   if (sub === 'heal' || sub === 'healing') {
     return isEn
-      ? `Usage: flow-kit workflow heal <diagnose|inspect> [options]
-  flow-kit pipeline heal <diagnose|inspect> [options]
+      ? `Usage: flow-kit workflow heal <diagnose|inspect|prescriptions> [options]
+  flow-kit pipeline heal <diagnose|inspect|prescriptions> [options]
 
-Autonomous self-healing & dynamic replanning engine: failure pattern classification, repair subgraphs, and healing history inspection.
+Autonomous self-healing & dynamic replanning engine: failure pattern classification, repair subgraphs, healing history, and cross-run prescription flywheel.
 
 Sub-actions:
   diagnose --node <id> [--run <id>]      Diagnose node failure, classify root pattern, and prescribe healing plan
   inspect [--run <id>]                   Inspect self-healing event history and injected subgraphs (default: latest run)
+  prescriptions [--category <c>] [--sync] Inspect or sync cross-run self-healing prescriptions (.agents/notes/prescriptions.json)
 
 Options:
   --run <id>          Target DAG run ID (default: latest run)
   --node <id>         Target node ID to diagnose (used by diagnose)
+  --category <cat>    Filter prescriptions by category (used by prescriptions)
+  --sync              Distill and sync historical DAG healing records into prescription store
   --target <dir>      Target project root (default: current directory)
   --json              Output result as JSON
   -h, --help          Show help for heal subcommand
@@ -853,19 +862,23 @@ Options:
 Examples:
   flow-kit workflow heal inspect
   flow-kit workflow heal inspect --run dag-1730-abc123
-  flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123`
-      : `用法：flow-kit workflow heal <diagnose|inspect> [选项]
-  flow-kit pipeline heal <diagnose|inspect> [选项]
+  flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123
+  flow-kit workflow heal prescriptions --sync`
+      : `用法：flow-kit workflow heal <diagnose|inspect|prescriptions> [选项]
+  flow-kit pipeline heal <diagnose|inspect|prescriptions> [选项]
 
-多智能体流水线自主自愈与动态重规划引擎：故障特征模式分类、自愈子图注入与自愈历史事件回溯巡检。
+多智能体流水线自主自愈与动态重规划引擎：故障特征模式分类、自愈子图注入、自愈历史巡检与跨运行处方进化飞轮。
 
 子动作：
   diagnose --node <id> [--run <id>]      诊断失败节点，分析故障模式特征并生成推荐自愈方案
   inspect [--run <id>]                   巡检指定 Run 发生的自愈事件记录与子图注入明细（缺省取最新 Run）
+  prescriptions [--category <c>] [--sync] 查看或同步跨运行自愈处方库（.agents/notes/prescriptions.json）
 
 选项：
   --run <id>          目标 DAG Run ID（缺省取最新 Run）
   --node <id>         待诊断的目标节点 ID（diagnose 使用）
+  --category <cat>    按故障类别过滤处方（prescriptions 使用）
+  --sync              从历史 DAG 自愈记录蒸馏并同步至跨运行处方库
   --target <dir>      目标项目根目录（缺省为当前目录）
   --json              以 JSON 格式输出结果
   -h, --help          显示 heal 子命令帮助
@@ -873,7 +886,8 @@ Examples:
 示例：
   flow-kit workflow heal inspect
   flow-kit workflow heal inspect --run dag-1730-abc123
-  flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123`;
+  flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123
+  flow-kit workflow heal prescriptions --sync`;
   }
 
   if (sub === 'ticket' || sub === 'tickets' || sub === 'tkt') {
@@ -3451,11 +3465,18 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           };
 
           const classification = FailureClassifier.classify(errorInfo);
+          const matchedPrescriptions = classification.isHealable
+            ? matchPrescriptionsForFailure(loadPrescriptionStore(target), {
+                classification,
+                failingFiles: classification.failingFiles || [],
+              })
+            : [];
           const plan = classification.isHealable
             ? HealingPlanGenerator.generatePlan({
                 runId,
                 node: { id: nodeId, ...node },
                 classification,
+                matchedPrescriptions,
               })
             : null;
 
@@ -3483,6 +3504,65 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           if (plan) {
             console.log(t('workflow.healPlanRole', { role: plan.prescribedRole || '-' }));
             console.log(t('workflow.healPlanIntent', { intent: plan.remediationIntent || plan.intent || '-' }));
+          }
+          return 0;
+        }
+
+        case 'prescriptions':
+        case 'rx': {
+          const runId = args.run ? String(args.run) : null;
+          const categoryFilter = args.category ? String(args.category).trim().toLowerCase() : null;
+          const doSync = Boolean(flag(args, 'sync'));
+
+          let syncResult = null;
+          if (doSync) {
+            syncResult = syncDagRunsToPrescriptions(target, { runId });
+          }
+
+          let prescriptions = loadPrescriptionStore(target);
+          if (categoryFilter) {
+            prescriptions = prescriptions.filter((rx) => String(rx.category || '').toLowerCase() === categoryFilter);
+          }
+
+          const enriched = prescriptions.map((rx) => ({
+            ...rx,
+            decayedConfidence: calculateDecayedConfidence(rx),
+          }));
+
+          if (isJson) {
+            console.log(JSON.stringify({
+              ok: true,
+              count: enriched.length,
+              ...(syncResult ? { sync: syncResult } : {}),
+              prescriptions: enriched,
+            }, null, 2));
+            return 0;
+          }
+
+          if (syncResult) {
+            console.log(t('workflow.healRxSyncDone', {
+              synced: syncResult.syncedCount,
+              total: syncResult.totalPrescriptions,
+            }));
+          }
+
+          if (enriched.length === 0) {
+            console.log(t('workflow.healRxEmpty'));
+            return 0;
+          }
+
+          console.log(t('workflow.healRxTitle', { count: enriched.length }));
+          for (const rx of enriched) {
+            console.log(t('workflow.healRxRow', {
+              id: rx.id,
+              category: rx.category,
+              confidence: rx.confidence,
+              decayed: rx.decayedConfidence,
+              hits: rx.hitCount || 0,
+              success: rx.successCount || 0,
+              failure: rx.failureCount || 0,
+              fix: rx.actionableFix || rx.rootCause || rx.failurePattern || '-',
+            }));
           }
           return 0;
         }

@@ -572,6 +572,7 @@ test('en workflow heal help renders the English heal sub-action help', () => {
   assert.match(r.stdout, /Usage: flow-kit workflow heal/);
   assert.match(r.stdout, /Sub-actions:/);
   assert.match(r.stdout, /Autonomous self-healing & dynamic replanning engine/);
+  assert.match(r.stdout, /prescriptions/);
   assert.doesNotMatch(r.stdout, /子动作/);
 });
 

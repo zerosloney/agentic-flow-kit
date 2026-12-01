@@ -35,6 +35,11 @@ import {
   readSelfHealingRecords,
 } from './self-healing.mjs';
 import {
+  loadPrescriptionStore,
+  matchPrescriptionsForFailure,
+  recordDagHealingOutcome,
+} from './prescription-flywheel.mjs';
+import {
   WORKTREE_BASE_DIR_REL,
   MERGE_STRATEGY,
   MERGE_OUTCOME,
@@ -1655,13 +1660,22 @@ export class DagEngine {
 
     const currentAttempt = (budgetCheck.currentDepth || 0) + 1;
 
-    // 4. 生成自愈方案
+    // 3.5 从跨运行处方库检索高置信度历史避坑处方
+    const store = loadPrescriptionStore(this.target);
+    const matchedPrescriptions = matchPrescriptionsForFailure(store, {
+      classification,
+      failingFiles: classification.failingFiles || [],
+    });
+    const matchedPrescriptionIds = matchedPrescriptions.map((rx) => rx.id);
+
+    // 4. 生成自愈方案（注入历史处方）
     const plan = HealingPlanGenerator.generatePlan({
       runId: this.runId,
       node,
       classification,
       ticket,
       attempt: currentAttempt,
+      matchedPrescriptions,
     });
 
     this.healingGuard.recordAttempt({
@@ -1696,6 +1710,13 @@ export class DagEngine {
       });
 
       if (!diagResult?.ok) {
+        recordDagHealingOutcome(this.target, {
+          runId: this.runId,
+          classification,
+          plan,
+          succeeded: false,
+          matchedPrescriptionIds,
+        });
         return false;
       }
 
@@ -1710,6 +1731,13 @@ export class DagEngine {
       });
 
       if (!fixResult?.ok) {
+        recordDagHealingOutcome(this.target, {
+          runId: this.runId,
+          classification,
+          plan,
+          succeeded: false,
+          matchedPrescriptionIds,
+        });
         return false;
       }
 
@@ -1756,10 +1784,23 @@ export class DagEngine {
           category: classification.category,
           status: HEALING_STATUS.HEALED,
           signatures: classification.signatures,
+          failingFiles: classification.failingFiles || [],
+          summary: classification.summary || '',
+          remediationIntent: plan.remediationIntent || '',
+          appliedPrescriptionIds: matchedPrescriptionIds,
           createdAt: new Date().toISOString(),
         };
         this.healingRecords.push(healingRecord);
         saveHealingRecord(this.target, this.runId, healingRecord);
+
+        // 将成功经验与命中反馈沉淀回 .agents/notes/prescriptions.json 进化飞轮
+        recordDagHealingOutcome(this.target, {
+          runId: this.runId,
+          classification,
+          plan,
+          succeeded: true,
+          matchedPrescriptionIds,
+        });
 
         this._recordTransition(node.id, NODE_STATUS.RUNNING, NODE_STATUS.COMPLETED, {
           healed: true,
@@ -1770,8 +1811,22 @@ export class DagEngine {
         return true;
       }
 
+      recordDagHealingOutcome(this.target, {
+        runId: this.runId,
+        classification,
+        plan,
+        succeeded: false,
+        matchedPrescriptionIds,
+      });
       return false;
     } catch {
+      recordDagHealingOutcome(this.target, {
+        runId: this.runId,
+        classification,
+        plan,
+        succeeded: false,
+        matchedPrescriptionIds,
+      });
       return false;
     }
   }

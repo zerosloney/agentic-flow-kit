@@ -231,3 +231,46 @@ test('CLI workflow heal inspect displays recorded self-healing events', () => {
   assert.equal(inspectData.records[0].targetNodeId, 'test-node-1');
   assert.equal(inspectData.records[0].status, 'healed');
 });
+
+test('CLI workflow heal prescriptions lists, syncs from DAG runs, and filters by category', () => {
+  const tmp = tmpRepo();
+  const runId = 'dag-rx-sync-run-1';
+
+  // 1. 空处方库
+  const rEmpty = run(['workflow', 'heal', 'prescriptions', '--target', tmp], tmp);
+  assert.equal(rEmpty.status, 0);
+  assert.match(rEmpty.stdout, /尚无沉淀的自愈经验处方/);
+
+  // 2. 落盘一条已自愈成功的 DAG 自愈记录
+  saveHealingRecord(tmp, runId, {
+    targetNodeId: 'unit-test',
+    attempt: 1,
+    status: 'healed',
+    category: 'ASSERTION_OR_TEST_FAILURE',
+    signatures: ['AssertionError: expected 42 to strictly equal 99'],
+    failingFiles: ['src/calc.mjs'],
+    summary: 'Test mismatch in calc module',
+    remediationIntent: 'Align calc.mjs return value with expected contract',
+    planId: 'heal-unit-test-a1-1234abcd',
+    createdAt: '2026-12-01T10:00:00.000Z',
+  });
+
+  // 3. --sync 从历史 DAG 自愈记录蒸馏同步至 .agents/notes/prescriptions.json
+  const rSyncJson = run(['workflow', 'heal', 'prescriptions', '--sync', '--target', tmp, '--json'], tmp);
+  assert.equal(rSyncJson.status, 0, rSyncJson.stderr);
+  const syncData = JSON.parse(rSyncJson.stdout);
+  assert.equal(syncData.ok, true);
+  assert.equal(syncData.sync.syncedCount, 1);
+  assert.equal(syncData.count, 1);
+  assert.equal(syncData.prescriptions[0].category, 'test-failure');
+
+  // 4. --category 过滤
+  const rCatEmpty = run(['workflow', 'heal', 'prescriptions', '--category', 'syntax', '--target', tmp, '--json'], tmp);
+  assert.equal(rCatEmpty.status, 0);
+  assert.equal(JSON.parse(rCatEmpty.stdout).count, 0);
+
+  const rCatMatch = run(['workflow', 'heal', 'prescriptions', '--category', 'test-failure', '--target', tmp], tmp);
+  assert.equal(rCatMatch.status, 0);
+  assert.match(rCatMatch.stdout, /跨运行自愈经验处方库/);
+  assert.match(rCatMatch.stdout, /test-failure/);
+});

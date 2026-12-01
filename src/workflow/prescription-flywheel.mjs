@@ -1,0 +1,458 @@
+// 跨运行自愈处方库与进化飞轮桥接（Cross-Run Prescription Flywheel）
+// 单源存储：.agents/notes/prescriptions.json（与 templates/engine/.agents/scripts/self-healing-prescriptions.mjs 及 skill-optimizer.mjs 完全兼容）
+// 零外部运行时依赖，使用 Node.js >= 22 原生 node:fs, node:path, node:crypto。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { writeAtomicSync } from '../install/atomic.mjs';
+
+export const PRESCRIPTION_STORE_REL = path.join('.agents', 'notes', 'prescriptions.json');
+export const LEGACY_PRESCRIPTION_STORE_REL = path.join('.agents', 'prescriptions.jsonl');
+const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
+
+export const PRESCRIPTION_CATEGORIES = Object.freeze([
+  'touch-set',
+  'semantic-sandbox',
+  'arch',
+  'test-failure',
+  'syntax',
+  'template-lint',
+  'artifact-missing',
+  'policy-drift',
+  'budget-exceeded',
+  'general',
+]);
+
+const VALID_CATEGORIES = new Set(PRESCRIPTION_CATEGORIES);
+
+function normalizePosix(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+/**
+ * 将 DAG 故障分类映射至全局处方库分类（瞬时环境故障返回 null，不污染代码处方库）
+ */
+export function mapFailureCategoryToPrescription(failureCategory) {
+  switch (String(failureCategory || '').trim()) {
+    case 'SYNTAX_OR_TYPE_ERROR':
+      return 'syntax';
+    case 'ASSERTION_OR_TEST_FAILURE':
+      return 'test-failure';
+    case 'LINT_OR_STYLE_VIOLATION':
+      return 'template-lint';
+    case 'GATEWAY_OR_BOUNDARY_VIOLATION':
+      return 'touch-set';
+    case 'TRANSIENT_OR_ENVIRONMENT':
+      return null;
+    default:
+      return 'general';
+  }
+}
+
+export function generatePrescriptionId(category, signature = '') {
+  const normCat = String(category || 'general').trim().toLowerCase();
+  const raw = `${normCat}:${String(signature || '').trim()}`;
+  const hash = crypto.createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 8);
+  return `rx-${normCat}-${hash}`;
+}
+
+export function createPrescription(opts = {}) {
+  const now = new Date().toISOString();
+  const rawCat = opts.category || (Array.isArray(opts.categories) && opts.categories[0]) || 'general';
+  const category = VALID_CATEGORIES.has(rawCat) ? rawCat : 'general';
+  const signature = String(opts.failurePattern || opts.signature || opts.rootCause || '').trim();
+  const id = opts.id || generatePrescriptionId(category, signature);
+
+  const confidence = typeof opts.confidence === 'number'
+    ? Math.max(0.0, Math.min(1.0, opts.confidence))
+    : 0.8;
+
+  const rawFiles = opts.targetFiles || opts.affectedFiles || [];
+  const targetFiles = Array.isArray(rawFiles)
+    ? [...new Set(rawFiles.map(normalizePosix).filter(Boolean))]
+    : [];
+
+  const actionableFix = String(
+    opts.actionableFix || (Array.isArray(opts.prescriptions) && opts.prescriptions[0]) || '',
+  ).trim();
+
+  const item = {
+    id,
+    category,
+    failurePattern: signature,
+    rootCause: String(opts.rootCause || opts.summary || '').trim(),
+    actionableFix,
+    targetFiles,
+    affectedFiles: targetFiles,
+    module: String(opts.module || 'workflow').trim(),
+    confidence: Number(confidence.toFixed(2)),
+    hitCount: Number(opts.hitCount || opts.retriesCount) || 0,
+    successCount: Number(opts.successCount) || 0,
+    failureCount: Number(opts.failureCount) || 0,
+    createdAt: opts.createdAt || now,
+    lastAppliedAt: opts.lastAppliedAt || null,
+    decayHalfLifeDays: Number(opts.decayHalfLifeDays) || 14,
+  };
+
+  if (opts.runId) item.runId = opts.runId;
+  if (Array.isArray(opts.prescriptions) && opts.prescriptions.length > 0) {
+    item.prescriptions = opts.prescriptions;
+  } else if (actionableFix) {
+    item.prescriptions = [actionableFix];
+  } else {
+    item.prescriptions = [];
+  }
+
+  return item;
+}
+
+export function normalizePrescriptionsList(list) {
+  if (!Array.isArray(list)) return [];
+  const result = [];
+  const seen = new Set();
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const rx = createPrescription(raw);
+    if (!seen.has(rx.id)) {
+      seen.add(rx.id);
+      result.push(rx);
+    }
+  }
+  return result;
+}
+
+/**
+ * 14 天半衰期退火衰减计算
+ */
+export function calculateDecayedConfidence(rx, opts = {}) {
+  if (!rx) return 0.0;
+  const now = opts.now || Date.now();
+  const halfLifeDays = rx.decayHalfLifeDays || opts.halfLifeDays || 14;
+  const refStr = rx.lastAppliedAt || rx.createdAt;
+  const referenceTime = new Date(refStr).getTime();
+  if (Number.isNaN(referenceTime)) return Number(rx.confidence || 0);
+
+  const elapsedDays = Math.max(0, (now - referenceTime) / (1000 * 60 * 60 * 24));
+  if (elapsedDays <= halfLifeDays) {
+    return Number(rx.confidence || 0);
+  }
+
+  const overtime = elapsedDays - halfLifeDays;
+  const factor = Math.pow(0.5, overtime / halfLifeDays);
+  return Number(Math.max(0.0, Number(rx.confidence || 0) * factor).toFixed(3));
+}
+
+export function prunePrescriptions(list, opts = {}) {
+  const normList = normalizePrescriptionsList(list);
+  const minConfidence = typeof opts.minConfidence === 'number' ? opts.minConfidence : 0.2;
+  const maxItems = typeof opts.maxItems === 'number' ? opts.maxItems : 50;
+  const now = opts.now || Date.now();
+
+  const scored = [];
+  for (const rx of normList) {
+    const decayed = calculateDecayedConfidence(rx, { now });
+    if (decayed >= minConfidence) {
+      scored.push({ rx, decayed });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.decayed !== a.decayed) return b.decayed - a.decayed;
+    return (b.rx.hitCount || 0) - (a.rx.hitCount || 0);
+  });
+
+  return scored.slice(0, maxItems).map((entry) => entry.rx);
+}
+
+/**
+ * 从单源 .agents/notes/prescriptions.json 加载处方库（无主文件时兼容只读 legacy jsonl）
+ */
+export function loadPrescriptionStore(target) {
+  if (!target) return [];
+  const canonical = path.resolve(target, PRESCRIPTION_STORE_REL);
+  if (fs.existsSync(canonical)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(canonical, 'utf8'));
+      return normalizePrescriptionsList(raw);
+    } catch {
+      return [];
+    }
+  }
+
+  const legacy = path.resolve(target, LEGACY_PRESCRIPTION_STORE_REL);
+  if (!fs.existsSync(legacy)) return [];
+  const list = [];
+  try {
+    for (const line of fs.readFileSync(legacy, 'utf8').split('\n').filter(Boolean)) {
+      try {
+        list.push(JSON.parse(line));
+      } catch {
+        // skip malformed line
+      }
+    }
+  } catch {
+    return [];
+  }
+  return normalizePrescriptionsList(list);
+}
+
+export function savePrescriptionStore(target, list) {
+  if (!target) return false;
+  const canonical = path.resolve(target, PRESCRIPTION_STORE_REL);
+  const pruned = prunePrescriptions(list);
+  fs.mkdirSync(path.dirname(canonical), { recursive: true });
+  writeAtomicSync(canonical, JSON.stringify(pruned, null, 2) + '\n');
+  return true;
+}
+
+function tokenizeKeywords(text) {
+  return new Set(
+    String(text || '')
+      .toLowerCase()
+      .split(/[^a-z0-9_.\-/]+/)
+      .filter((tok) => tok.length >= 3),
+  );
+}
+
+/**
+ * 多维加权检索最匹配当前故障的历史处方（类别 0.4 + 文件重合 0.3 + 签名关键词 0.3）× 退火置信度
+ */
+export function matchPrescriptionsForFailure(
+  prescriptions,
+  {
+    classification,
+    failingFiles = [],
+    module = '',
+    threshold = 0.25,
+    topK = 3,
+    now = Date.now(),
+  } = {},
+) {
+  const list = normalizePrescriptionsList(prescriptions);
+  if (list.length === 0 || !classification) return [];
+
+  const targetCat = mapFailureCategoryToPrescription(classification.category);
+  if (!targetCat) return [];
+
+  const queryFiles = new Set((failingFiles || classification.failingFiles || []).map(normalizePosix).filter(Boolean));
+  const queryText = [
+    ...(classification.signatures || []),
+    ...(classification.rootCauses || []),
+    classification.summary || '',
+  ].join(' ');
+  const queryTokens = tokenizeKeywords(queryText);
+
+  const scored = [];
+  for (const rx of list) {
+    const decayedConfidence = calculateDecayedConfidence(rx, { now });
+    if (decayedConfidence < 0.2) continue;
+
+    // 1. 类别匹配 (0.40)
+    const catScore = rx.category === targetCat ? 1.0 : (rx.category === 'general' ? 0.3 : 0.0);
+
+    // 2. 文件重合度 (0.30)
+    let fileScore = 0;
+    const rxFiles = new Set((rx.targetFiles || []).map(normalizePosix));
+    if (queryFiles.size > 0 && rxFiles.size > 0) {
+      let overlap = 0;
+      for (const f of queryFiles) {
+        if (rxFiles.has(f)) overlap += 1;
+      }
+      fileScore = overlap / Math.max(queryFiles.size, rxFiles.size);
+    } else if (module && rx.module && rx.module === module) {
+      fileScore = 0.5;
+    }
+
+    // 3. 签名与关键词重合度 (0.30)
+    let sigScore = 0;
+    const rxTokens = tokenizeKeywords(`${rx.failurePattern} ${rx.rootCause} ${rx.actionableFix}`);
+    if (queryTokens.size > 0 && rxTokens.size > 0) {
+      let tokenOverlap = 0;
+      for (const t of queryTokens) {
+        if (rxTokens.has(t)) tokenOverlap += 1;
+      }
+      sigScore = tokenOverlap / Math.max(1, Math.min(queryTokens.size, rxTokens.size));
+    }
+
+    const rawScore = 0.4 * catScore + 0.3 * fileScore + 0.3 * sigScore;
+    const weightedScore = Number((rawScore * decayedConfidence).toFixed(3));
+    if (weightedScore >= threshold) {
+      scored.push({
+        ...rx,
+        decayedConfidence,
+        matchScore: weightedScore,
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.matchScore - a.matchScore);
+  return scored.slice(0, Math.max(1, topK));
+}
+
+/**
+ * 将 DAG 自愈执行结果（成功巩固/新处方沉淀，失败/震荡降权）闭环写回 .agents/notes/prescriptions.json
+ */
+export function recordDagHealingOutcome(
+  target,
+  {
+    runId = null,
+    classification,
+    plan = null,
+    succeeded = false,
+    matchedPrescriptionIds = [],
+    module = 'workflow',
+  } = {},
+) {
+  if (!target || !classification) {
+    return { updated: false, createdId: null, updatedIds: [] };
+  }
+
+  const rxCat = mapFailureCategoryToPrescription(classification.category);
+  if (!rxCat) {
+    // 瞬时环境故障不污染处方库
+    return { updated: false, createdId: null, updatedIds: [], skippedTransient: true };
+  }
+
+  const store = loadPrescriptionStore(target);
+  const byId = new Map(store.map((rx) => [rx.id, rx]));
+  const now = new Date().toISOString();
+  const updatedIds = [];
+
+  // 1. 反馈更新本次已引用的历史处方
+  for (const id of matchedPrescriptionIds || []) {
+    const rx = byId.get(id);
+    if (!rx) continue;
+    rx.hitCount = (rx.hitCount || 0) + 1;
+    rx.lastAppliedAt = now;
+    if (succeeded) {
+      rx.successCount = (rx.successCount || 0) + 1;
+      rx.confidence = Number(Math.min(1.0, (rx.confidence || 0.7) + 0.1).toFixed(2));
+    } else {
+      rx.failureCount = (rx.failureCount || 0) + 1;
+      rx.confidence = Number(Math.max(0.1, (rx.confidence || 0.7) - 0.2).toFixed(2));
+    }
+    updatedIds.push(id);
+  }
+
+  // 2. 自愈成功时：沉淀或合并一条新经验处方，供后续运行与 evolution/optimize-skill 使用
+  let createdId = null;
+  if (succeeded) {
+    const primarySig = (classification.signatures && classification.signatures[0])
+      || classification.summary
+      || `${classification.category} on ${plan?.targetNodeId || 'node'}`;
+    const targetFiles = classification.failingFiles || plan?.failingFiles || [];
+    const actionableFix = plan?.remediationIntent
+      || `Follow verified self-healing remediation for ${rxCat}: ${primarySig}`;
+
+    const candidate = createPrescription({
+      category: rxCat,
+      failurePattern: primarySig,
+      rootCause: classification.summary || primarySig,
+      actionableFix,
+      targetFiles,
+      module,
+      runId: runId || undefined,
+      confidence: 0.8,
+      hitCount: 1,
+      successCount: 1,
+      lastAppliedAt: now,
+    });
+
+    if (byId.has(candidate.id)) {
+      const existing = byId.get(candidate.id);
+      if (!updatedIds.includes(existing.id)) {
+        existing.hitCount = (existing.hitCount || 0) + 1;
+        existing.successCount = (existing.successCount || 0) + 1;
+        existing.lastAppliedAt = now;
+        existing.confidence = Number(Math.min(1.0, (existing.confidence || 0.8) + 0.1).toFixed(2));
+        existing.targetFiles = [...new Set([...(existing.targetFiles || []), ...targetFiles])];
+        existing.affectedFiles = existing.targetFiles;
+        updatedIds.push(existing.id);
+      }
+    } else {
+      store.push(candidate);
+      byId.set(candidate.id, candidate);
+      createdId = candidate.id;
+      updatedIds.push(candidate.id);
+    }
+  }
+
+  if (updatedIds.length > 0 || createdId) {
+    savePrescriptionStore(target, [...byId.values()]);
+  }
+
+  return {
+    updated: updatedIds.length > 0 || Boolean(createdId),
+    createdId,
+    updatedIds,
+  };
+}
+
+/**
+ * 批量扫描历史 DAG Runs 下的 self-healing/*.json，幂等蒸馏并同步至 .agents/notes/prescriptions.json
+ */
+export function syncDagRunsToPrescriptions(target, { runId = null } = {}) {
+  const targetAbs = path.resolve(target || process.cwd());
+  const runsDir = path.join(targetAbs, DAG_RUNS_DIR_REL);
+  if (!fs.existsSync(runsDir)) {
+    return { syncedCount: 0, totalPrescriptions: loadPrescriptionStore(targetAbs).length, updatedIds: [] };
+  }
+
+  const runDirs = runId
+    ? [runId]
+    : fs.readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+
+  let syncedCount = 0;
+  const updatedSet = new Set();
+
+  for (const rId of runDirs) {
+    const healDir = path.join(runsDir, rId, 'self-healing');
+    if (!fs.existsSync(healDir)) continue;
+    let files = [];
+    try {
+      files = fs.readdirSync(healDir).filter((f) => f.endsWith('.json')).sort();
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      let rec;
+      try {
+        rec = JSON.parse(fs.readFileSync(path.join(healDir, f), 'utf8'));
+      } catch {
+        continue;
+      }
+      if (!rec || !rec.category) continue;
+      const succeeded = rec.status === 'healed';
+      if (!succeeded) continue;
+
+      const res = recordDagHealingOutcome(targetAbs, {
+        runId: rId,
+        classification: {
+          category: rec.category,
+          signatures: rec.signatures || [],
+          failingFiles: rec.failingFiles || [],
+          summary: rec.summary || '',
+        },
+        plan: {
+          planId: rec.planId,
+          targetNodeId: rec.targetNodeId,
+          remediationIntent: rec.remediationIntent || '',
+          failingFiles: rec.failingFiles || [],
+        },
+        succeeded: true,
+        matchedPrescriptionIds: rec.appliedPrescriptionIds || [],
+      });
+      if (res.updated) {
+        syncedCount += 1;
+        for (const id of res.updatedIds) updatedSet.add(id);
+      }
+    }
+  }
+
+  return {
+    syncedCount,
+    totalPrescriptions: loadPrescriptionStore(targetAbs).length,
+    updatedIds: [...updatedSet],
+  };
+}
