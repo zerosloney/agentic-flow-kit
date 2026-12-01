@@ -353,7 +353,7 @@ export function recordSkillEvalLog(target, suiteResult, options = {}) {
   logData.updatedAt = now.toISOString();
 
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  const tmp = `${logFile}.tmp`;
+  const tmp = `${logFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(logData, null, 2)}\n`, 'utf8');
   fs.renameSync(tmp, logFile);
 

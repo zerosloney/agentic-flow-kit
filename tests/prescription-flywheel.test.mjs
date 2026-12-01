@@ -212,12 +212,69 @@ test('End-to-End Flywheel: DagEngine run 1 heals & persists prescription -> run 
   assert.ok(defectPatterns.some((d) => d.category === 'test-failure'));
 });
 
+test('prescription writeback persistence failure does not flip self-healing outcome', async () => {
+  const repo = tmpRepo();
+  // .agents/notes 为普通文件：迫使 savePrescriptionStore 的 mkdirSync 抛持久化异常（EPERM/ENOTDIR 类）
+  fs.mkdirSync(path.join(repo, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.agents', 'notes'), 'not a directory', 'utf8');
+
+  const dag = {
+    name: 'rx-writeback-isolation',
+    nodes: [
+      { id: 'test-node', role: 'tester', action: 'run-script', command: 'npm test', dependsOn: [] },
+    ],
+  };
+  let fixed = false;
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.join(' '));
+  let res;
+  try {
+    const engine = new DagEngine({
+      target: repo,
+      dag,
+      contracts: DEFAULT_AGENT_CONTRACTS,
+      selfHeal: { enabled: true, maxDepth: 1, maxBudget: 2 },
+      executor: async (node, ctx) => {
+        if (node.id === 'test-node') {
+          if (ctx.isHealingVerification || fixed) return { ok: true };
+          return {
+            ok: false,
+            stderr: 'AssertionError [ERR_ASSERTION]: Expected values to be strictly equal at src/calc.mjs:10',
+          };
+        }
+        if (node.action === 'diagnose') return { ok: true };
+        if (node.id.startsWith('heal-fix-')) {
+          fixed = true;
+          return { ok: true, touchedFiles: [] };
+        }
+        return { ok: true };
+      },
+    });
+    res = await engine.run();
+  } finally {
+    console.warn = origWarn;
+  }
+
+  assert.equal(res.status, RUN_STATUS.COMPLETED, 'healing must still succeed when prescription writeback fails');
+  assert.equal(res.nodes['test-node'].healed, true);
+  assert.ok(
+    res.history.some((h) => h.to === NODE_STATUS.COMPLETED && h.healed === true),
+    'healed COMPLETED transition must be recorded',
+  );
+  assert.ok(
+    !res.history.some((h) => h.to === NODE_STATUS.FAILED),
+    'writeback failure must not leave a spurious FAILED transition',
+  );
+  assert.ok(warns.some((w) => w.includes('处方回写失败')), 'writeback failure must be surfaced via console.warn');
+});
+
 test('syncDagRunsToPrescriptions is idempotent across historical DAG self-healing records', () => {
   const repo = tmpRepo();
   saveHealingRecord(repo, 'dag-hist-1', {
     targetNodeId: 'lint-step',
     attempt: 1,
-    status: 'healed',
+    status: 'HEALED',
     category: 'LINT_OR_STYLE_VIOLATION',
     signatures: ['ESLint unused-vars error in src/index.mjs'],
     failingFiles: ['src/index.mjs'],
@@ -230,7 +287,91 @@ test('syncDagRunsToPrescriptions is idempotent across historical DAG self-healin
   assert.equal(s1.syncedCount, 1);
   assert.equal(s1.totalPrescriptions, 1);
 
+  const after1 = loadPrescriptionStore(repo);
   const s2 = syncDagRunsToPrescriptions(repo);
-  assert.equal(s2.syncedCount, 1);
-  assert.equal(s2.totalPrescriptions, 1);
+  assert.equal(s2.syncedCount, 0, 'already-distilled sources must not be re-accounted');
+  assert.equal(s2.totalPrescriptions, 1, 'second sync must not create duplicate prescriptions');
+  const after2 = loadPrescriptionStore(repo);
+  assert.equal(after2[0].hitCount, after1[0].hitCount, 'hitCount must not inflate on repeated sync');
+  assert.equal(after2[0].confidence, after1[0].confidence, 'confidence must not inflate on repeated sync');
+});
+
+test('loadPrescriptionStore backs up corrupt canonical file before returning empty', () => {
+  const repo = tmpRepo();
+  const canonical = path.join(repo, PRESCRIPTION_STORE_REL);
+  fs.mkdirSync(path.dirname(canonical), { recursive: true });
+  fs.writeFileSync(canonical, '{ this is not json', 'utf8');
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args.join(' '));
+  let list;
+  try {
+    list = loadPrescriptionStore(repo);
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.deepEqual(list, []);
+  assert.ok(!fs.existsSync(canonical), 'corrupt file must be moved away');
+  const backups = fs.readdirSync(path.dirname(canonical)).filter((f) => f.startsWith('prescriptions.json.corrupt-'));
+  assert.equal(backups.length, 1, 'corrupt file must be backed up');
+  assert.equal(
+    fs.readFileSync(path.join(path.dirname(canonical), backups[0]), 'utf8'),
+    '{ this is not json',
+    'backup must preserve original bytes',
+  );
+  assert.ok(warns.some((w) => w.includes('处方文件损坏')));
+});
+
+test('failure penalty keeps low-confidence prescription above prune threshold', () => {
+  const repo = tmpRepo();
+  const rx = createPrescription({
+    category: 'test-failure',
+    failurePattern: 'stale record',
+    confidence: 0.35,
+    hitCount: 1,
+    successCount: 1,
+    lastAppliedAt: new Date().toISOString(),
+  });
+  savePrescriptionStore(repo, [rx]);
+  const res = recordDagHealingOutcome(repo, {
+    runId: 'dag-penalty',
+    classification: { category: FAILURE_CATEGORIES.ASSERTION_OR_TEST_FAILURE, signatures: ['x'] },
+    plan: null,
+    succeeded: false,
+    matchedPrescriptionIds: [rx.id],
+  });
+  assert.equal(res.updated, true);
+  const kept = loadPrescriptionStore(repo).find((p) => p.id === rx.id);
+  assert.ok(kept, 'penalized prescription must not vanish in the same save');
+  assert.equal(kept.confidence, 0.2);
+});
+
+test('syncDagRunsToPrescriptions rejects unsafe runId', () => {
+  const repo = tmpRepo();
+  assert.throws(
+    () => syncDagRunsToPrescriptions(repo, { runId: '..' }),
+    (err) => err.code === 'INVALID_RUN_ID',
+  );
+});
+
+test('createPrescription preserves template-compatible extended fields', () => {
+  const rx = createPrescription({
+    category: 'test-failure',
+    failurePattern: 'pattern',
+    occurredGates: ['gate-a'],
+    categories: ['test-failure', 'touch-set'],
+    problems: ['unused import'],
+    summary: 'lint drift',
+    syncedFrom: ['dag-1/a.json'],
+  });
+  assert.deepEqual(rx.occurredGates, ['gate-a']);
+  assert.deepEqual(rx.categories, ['test-failure', 'touch-set']);
+  assert.deepEqual(rx.problems, ['unused import']);
+  assert.equal(rx.summary, 'lint drift');
+  assert.deepEqual(rx.syncedFrom, ['dag-1/a.json']);
+  const repo = tmpRepo();
+  savePrescriptionStore(repo, [rx]);
+  const [back] = loadPrescriptionStore(repo);
+  assert.deepEqual(back.categories, ['test-failure', 'touch-set']);
+  assert.deepEqual(back.syncedFrom, ['dag-1/a.json']);
 });

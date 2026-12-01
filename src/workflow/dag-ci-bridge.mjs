@@ -176,7 +176,7 @@ export function formatDagCiMarkdown(report, { lang = 'zh-CN' } = {}) {
       lines.push('> [!CAUTION]');
       lines.push(isEn
         ? '> **DAG Pipeline Gate Failed (Strict Mode)**: No DAG pipeline run records were found.'
-        : '> [!CAUTION] 严苛模式 DAG 流水线门禁失败：未检测到任何 DAG 运行记录。');
+        : '> **严苛模式 DAG 流水线门禁失败**：未检测到任何 DAG 运行记录。');
     } else {
       lines.push('> [!NOTE]');
       lines.push(isEn

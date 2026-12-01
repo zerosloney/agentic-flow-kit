@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runGovernanceProbes, toGateVerdict, resolveGuardRemediation, notaryTouches } from '../governance/probes.mjs';
 import { readKitVersion } from '../install/version.mjs';
+import { loadCatalog } from '../i18n.mjs';
 import { buildDagCiSummarySection } from '../workflow/dag-ci-bridge.mjs';
 
 export { notaryTouches, resolveGuardRemediation };
@@ -251,6 +252,18 @@ export function renderGateText(result, t) {
   return lines.join('\n');
 }
 
+// G10 修复：renderGateMarkdown 只持有 t（语言由 cli/main.mjs normalizeLang -> makeT(lang) 决定），
+// makeT 闭包不暴露 lang，commands/gate.mjs 之外无独立 lang 形参可传。以 zh-CN（FALLBACK）目录为
+// 参照探测双语言必然不同的 gate.title 文案：命中即 zh-CN；t 缺省或自造 stub 探测不出时维持 en。
+function resolveLangFromT(t) {
+  const probe = 'gate.title';
+  try {
+    return t && t(probe) === loadCatalog('zh-CN')[probe] ? 'zh-CN' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
 /**
  * 渲染标准 GitHub / GitLab Markdown 报告
  */
@@ -340,7 +353,7 @@ export function renderGateMarkdown(result, t) {
     lines.push(`> **All Checks Passed**: The AI-Native workflow integrity and quality baselines are verified.`);
   }
 
-  const dagSection = buildDagCiSummarySection(result.target, { strict: result.strict, lang: 'en' });
+  const dagSection = buildDagCiSummarySection(result.target, { strict: result.strict, lang: resolveLangFromT(t) });
   if (dagSection) {
     lines.push(dagSection);
   }

@@ -18,6 +18,7 @@ import {
   buildDagCiSummarySection,
 } from '../src/workflow/dag-ci-bridge.mjs';
 import { renderGateMarkdown } from '../src/ci/gate.mjs';
+import { makeT } from '../src/i18n.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -63,6 +64,13 @@ test('all built-in DAG presets parse cleanly and conform to DEFAULT_AGENT_CONTRA
           `Preset '${p.name}': transition ${upNode.role} (${upId}) -> ${node.role} (${node.id}) not in allowedDownstream`,
         );
       }
+
+      // 预设命令必须指向已发布的 npm 包名 agentic-flow-kit（npx 按包名解析，bin 名 flow-kit 不可解析）
+      if (!node.command) continue;
+      assert.doesNotMatch(node.command, /\bnpx flow-kit\b/, `Preset '${p.name}' node '${node.id}' uses the unresolvable 'npx flow-kit' package name`);
+      if (/\b(gate|doctor)\b/.test(node.command)) {
+        assert.match(node.command, /^npx --yes agentic-flow-kit\b/, `Preset '${p.name}' node '${node.id}' gate/doctor command must start with 'npx --yes agentic-flow-kit'`);
+      }
     }
   }
 
@@ -100,6 +108,27 @@ test('scaffoldDagPipeline writes preset safely, guards overwrite and path escape
   assert.equal(res2.ok, true);
 });
 
+test('scaffoldDagPipeline --force no longer cascades into overwriting existing agent contracts', () => {
+  const repo = tmpRepo();
+  scaffoldDagPipeline({ target: repo, preset: 'parallel-refactor', withContracts: true });
+  const contractsFile = path.join(repo, AGENT_CONTRACTS_REL);
+  const tampered = JSON.stringify({ ...DEFAULT_AGENT_CONTRACTS, roles: {} }, null, 2) + '\n';
+  fs.writeFileSync(contractsFile, tampered, 'utf8');
+
+  // --force 只覆盖流水线定义；已存在的契约按帮助文本口径跳过且内容原样保留
+  const res = scaffoldDagPipeline({ target: repo, preset: 'parallel-refactor', withContracts: true, force: true });
+  assert.equal(res.ok, true);
+  assert.equal(res.contractsWritten, false);
+  assert.equal(res.contractsSkipped, true);
+  assert.equal(fs.readFileSync(contractsFile, 'utf8'), tampered);
+
+  // 未请求契约时 skip 旗标不得误报
+  const resNoContracts = scaffoldDagPipeline({ target: repo, preset: 'parallel-refactor', force: true });
+  assert.equal(resNoContracts.ok, true);
+  assert.equal(resNoContracts.contractsSkipped, false);
+  assert.equal(resNoContracts.contractsWritten, false);
+});
+
 test('evaluateDagRunForCi and formatDagCiMarkdown handle empty, passing, and failing runs', async () => {
   const repo = tmpRepo();
 
@@ -115,6 +144,18 @@ test('evaluateDagRunForCi and formatDagCiMarkdown handle empty, passing, and fai
   assert.equal(emptyStrict.verdict, 'FAIL');
   assert.equal(emptyStrict.exitCode, 1);
   assert.match(formatDagCiMarkdown(emptyStrict, { lang: 'en' }), /DAG Pipeline Gate Failed/);
+
+  // zh 严格模式：[!CAUTION] 标记独占一行，正文行紧跟且行内不得再嵌标记（重复标记会让 GitHub 渲染崩坏）
+  const zhStrict = formatDagCiMarkdown(emptyStrict, { lang: 'zh-CN' });
+  const zhStrictLines = zhStrict.split('\n');
+  assert.equal(zhStrictLines[0], '> [!CAUTION]');
+  assert.match(zhStrictLines[1], /严苛模式 DAG 流水线门禁失败/);
+  assert.doesNotMatch(zhStrictLines[1], /\[!CAUTION\]/);
+  assert.equal((zhStrict.match(/\[!CAUTION\]/g) || []).length, 1);
+  // en 同口径不回归
+  const enStrict = formatDagCiMarkdown(emptyStrict, { lang: 'en' });
+  assert.equal((enStrict.match(/\[!CAUTION\]/g) || []).length, 1);
+  assert.doesNotMatch(enStrict.split('\n')[1], /\[!CAUTION\]/);
 
   // 2. 执行一条真实通过的 DAG 流水线
   const engineOk = new DagEngine({
@@ -143,15 +184,24 @@ test('evaluateDagRunForCi and formatDagCiMarkdown handle empty, passing, and fai
   assert.match(md, /2\/2 完成/);
 
   // 3. renderGateMarkdown 非侵入式桥接：有 DAG 运行时自动附带段落
-  const gateMd = renderGateMarkdown({
+  const gateResult = {
     target: repo,
     passed: true,
     strict: false,
     durationMs: 12,
     guards: [],
     summary: { total: 0, passed: 0, failed: 0, warned: 0, skipped: 0 },
-  });
+  };
+  const gateMd = renderGateMarkdown(gateResult);
   assert.match(gateMd, /Multi-Agent DAG Pipeline Gate: \*\*PASS\*\*/);
+
+  // G10：DAG 附加段落跟随 gate 实际语言（从 t 推导），zh 场景不再混排英文段落
+  const gateMdZh = renderGateMarkdown(gateResult, makeT('zh-CN'));
+  assert.match(gateMdZh, /多智能体 DAG 流水线门禁报告：\*\*PASS\*\*/);
+  assert.doesNotMatch(gateMdZh, /Multi-Agent DAG Pipeline Gate/);
+  const gateMdEn = renderGateMarkdown(gateResult, makeT('en'));
+  assert.match(gateMdEn, /Multi-Agent DAG Pipeline Gate: \*\*PASS\*\*/);
+  assert.doesNotMatch(gateMdEn, /多智能体 DAG 流水线门禁报告/);
 
   // 4. 失败运行应判 FAIL
   const engineFail = new DagEngine({
@@ -194,6 +244,17 @@ test('CLI workflow dag presets, init, and ci-report work end-to-end', () => {
   const rBadPreset = runCli(['workflow', 'dag', 'init', '--preset', 'unknown-x', '--target', repo], repo);
   assert.equal(rBadPreset.status, 2);
 
+  // 2b. --force 重跑同一 preset：既有契约不再连带覆盖，输出跳过提示（zh/en），文件内容不变
+  const contractsFile = path.join(repo, AGENT_CONTRACTS_REL);
+  const contractsBefore = fs.readFileSync(contractsFile, 'utf8');
+  const rForceZh = runCli(['workflow', 'dag', 'init', '--preset', 'bugfix-self-heal', '--with-contracts', '--force', '--target', repo], repo);
+  assert.equal(rForceZh.status, 0, rForceZh.stderr);
+  assert.match(rForceZh.stdout, /多智能体角色契约已存在，跳过初始化/);
+  const rForceEn = runCli(['workflow', 'dag', 'init', '--preset', 'bugfix-self-heal', '--with-contracts', '--force', '--target', repo, '--lang', 'en'], repo);
+  assert.equal(rForceEn.status, 0, rForceEn.stderr);
+  assert.match(rForceEn.stdout, /Multi-agent contracts already exist, skipped initialization/);
+  assert.equal(fs.readFileSync(contractsFile, 'utf8'), contractsBefore);
+
   // 3. ci-report 在无运行记录下：普通退出 0，--strict 退出 1
   const rCiEmpty = runCli(['workflow', 'dag', 'ci-report', '--target', repo, '--json'], repo);
   assert.equal(rCiEmpty.status, 0);
@@ -201,6 +262,14 @@ test('CLI workflow dag presets, init, and ci-report work end-to-end', () => {
 
   const rCiStrict = runCli(['workflow', 'dag', 'ci-report', '--strict', '--target', repo], repo);
   assert.equal(rCiStrict.status, 1);
+
+  // 3b. ci-report --run 不存在：RUN_NOT_FOUND 退出码 3，错误文案按语言本地化
+  const rCiMissingZh = runCli(['workflow', 'dag', 'ci-report', '--run', 'dag-missing-1', '--target', repo], repo);
+  assert.equal(rCiMissingZh.status, 3);
+  assert.match(rCiMissingZh.stderr, /DAG Run 'dag-missing-1' 不存在/);
+  const rCiMissingEn = runCli(['workflow', 'dag', 'ci-report', '--run', 'dag-missing-1', '--target', repo, '--lang', 'en'], repo);
+  assert.equal(rCiMissingEn.status, 3);
+  assert.match(rCiMissingEn.stderr, /DAG run 'dag-missing-1' not found/);
 
   // 4. 运行一条简单 DAG 后生成 --markdown --out 文件
   const miniDag = path.join(repo, 'mini.json');
@@ -216,4 +285,9 @@ test('CLI workflow dag presets, init, and ci-report work end-to-end', () => {
   assert.equal(rCiOut.status, 0, rCiOut.stderr);
   assert.equal(fs.existsSync(path.join(repo, summaryPath)), true);
   assert.match(fs.readFileSync(path.join(repo, summaryPath), 'utf8'), /PASS/);
+
+  // 5. gate --markdown 桥接段落跟随默认语言 zh-CN，不再混排英文 DAG 段落
+  const rGateMd = runCli(['gate', '--markdown', '--target', repo], repo);
+  assert.match(rGateMd.stdout, /多智能体 DAG 流水线门禁报告/);
+  assert.doesNotMatch(rGateMd.stdout, /Multi-Agent DAG Pipeline Gate/);
 });

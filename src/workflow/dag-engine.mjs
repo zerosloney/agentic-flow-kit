@@ -1699,6 +1699,21 @@ export class DagEngine {
       category: classification.category,
     });
 
+    // 处方库回写失败（磁盘只读、路径被占等）不得改变自愈结论
+    const settlePrescription = (succeeded) => {
+      try {
+        recordDagHealingOutcome(this.target, {
+          runId: this.runId,
+          classification,
+          plan,
+          succeeded,
+          matchedPrescriptionIds,
+        });
+      } catch (err) {
+        console.warn(`[dag-engine] 处方回写失败（不影响自愈结论）：${err.message}`);
+      }
+    };
+
     try {
       // 执行诊断子节点
       const diagResult = await this.executor(diagNode, {
@@ -1710,13 +1725,7 @@ export class DagEngine {
       });
 
       if (!diagResult?.ok) {
-        recordDagHealingOutcome(this.target, {
-          runId: this.runId,
-          classification,
-          plan,
-          succeeded: false,
-          matchedPrescriptionIds,
-        });
+        settlePrescription(false);
         return false;
       }
 
@@ -1731,13 +1740,7 @@ export class DagEngine {
       });
 
       if (!fixResult?.ok) {
-        recordDagHealingOutcome(this.target, {
-          runId: this.runId,
-          classification,
-          plan,
-          succeeded: false,
-          matchedPrescriptionIds,
-        });
+        settlePrescription(false);
         return false;
       }
 
@@ -1794,13 +1797,7 @@ export class DagEngine {
         saveHealingRecord(this.target, this.runId, healingRecord);
 
         // 将成功经验与命中反馈沉淀回 .agents/notes/prescriptions.json 进化飞轮
-        recordDagHealingOutcome(this.target, {
-          runId: this.runId,
-          classification,
-          plan,
-          succeeded: true,
-          matchedPrescriptionIds,
-        });
+        settlePrescription(true);
 
         this._recordTransition(node.id, NODE_STATUS.RUNNING, NODE_STATUS.COMPLETED, {
           healed: true,
@@ -1811,22 +1808,10 @@ export class DagEngine {
         return true;
       }
 
-      recordDagHealingOutcome(this.target, {
-        runId: this.runId,
-        classification,
-        plan,
-        succeeded: false,
-        matchedPrescriptionIds,
-      });
+      settlePrescription(false);
       return false;
     } catch {
-      recordDagHealingOutcome(this.target, {
-        runId: this.runId,
-        classification,
-        plan,
-        succeeded: false,
-        matchedPrescriptionIds,
-      });
+      settlePrescription(false);
       return false;
     }
   }

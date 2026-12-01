@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { stripAnsi, scrubSecrets } from './ticket-router.mjs';
+import { writeAtomicSync } from '../install/atomic.mjs';
 
 /**
  * 故障模式类别枚举
@@ -583,10 +584,7 @@ export function saveHealingRecord(target, runId, record) {
 
   const fileName = `${record.targetNodeId}-a${record.attempt || 1}.json`;
   const filePath = path.resolve(healingDir, fileName);
-  // 原子写：同目录 tmp + rename，rename 前失败不损坏旧记录（与全仓 writeAtomicSync 口径一致）
-  const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(record, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, filePath);
+  writeAtomicSync(filePath, JSON.stringify(record, null, 2));
   return filePath;
 }
 

@@ -35,8 +35,8 @@ test('writeManifest：rename 前失败（.tmp 被目录占位）时抛错且旧 
   const dir = makeTmp('flow-kit-manifest-atomic-');
   fs.mkdirSync(path.dirname(manifestPath(dir)), { recursive: true });
   fs.writeFileSync(manifestPath(dir), OLD_BYTES, 'utf8');
-  // 崩溃窗口模拟：占住 tmp 路径，迫使写入在触碰最终文件之前失败
-  fs.mkdirSync(`${manifestPath(dir)}.tmp`);
+  // 崩溃窗口模拟：占住本进程的 tmp 路径，迫使写入在触碰最终文件之前失败
+  fs.mkdirSync(`${manifestPath(dir)}.${process.pid}.tmp`);
 
   // Windows 对「向目录路径写文件」报 EPERM，POSIX 报 EISDIR
   assert.throws(() => writeManifest(dir, newManifest()), (err) => ['EISDIR', 'EPERM'].includes(err.code));
@@ -53,7 +53,7 @@ test('writeManifest：正常写入内容正确、无 .tmp 残留、旧内容被�
   writeManifest(dir, manifest);
 
   assert.equal(fs.readFileSync(manifestPath(dir), 'utf8'), `${JSON.stringify(manifest, null, 2)}\n`);
-  assert.equal(fs.existsSync(`${manifestPath(dir)}.tmp`), false);
+  assert.equal(fs.existsSync(`${manifestPath(dir)}.${process.pid}.tmp`), false);
 });
 
 test('readManifest：文件缺失返回 null', () => {
@@ -86,7 +86,7 @@ test('writeAtomicSync：父目录不存在时递归创建、无 .tmp 残留', ()
   writeAtomicSync(file, 'new');
 
   assert.equal(fs.readFileSync(file, 'utf8'), 'new');
-  assert.equal(fs.existsSync(`${file}.tmp`), false);
+  assert.equal(fs.existsSync(`${file}.${process.pid}.tmp`), false);
 });
 
 // .githooks 必须带 x 位（POSIX 上 git 不执行非可执行 hook）；Windows 无权限位语义，只校验落盘内容。
@@ -109,7 +109,7 @@ test('writeBaseline：tmp 被目录占位时抛错且旧基线字节不动', () 
   const abs = baselinePath(dir, 'AGENTS.md');
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, 'OLD-BASELINE\n', 'utf8');
-  fs.mkdirSync(`${abs}.tmp`);
+  fs.mkdirSync(`${abs}.${process.pid}.tmp`);
 
   // Windows 对「向目录路径写文件」报 EPERM，POSIX 报 EISDIR
   assert.throws(() => writeBaseline(dir, 'AGENTS.md', 'NEW\n'), (err) => ['EISDIR', 'EPERM'].includes(err.code));
@@ -122,7 +122,7 @@ test('writeUserHooksConfig：tmp 被目录占位时抛错且旧配置字节不�
   const file = path.join(dir, '.codex', 'hooks.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, '{"hooks":{"x":1}}\n', 'utf8');
-  fs.mkdirSync(`${file}.tmp`);
+  fs.mkdirSync(`${file}.${process.pid}.tmp`);
 
   // Windows 对「向目录路径写文件」报 EPERM，POSIX 报 EISDIR
   assert.throws(() => writeUserHooksConfig(file, { hooks: {} }), (err) => ['EISDIR', 'EPERM'].includes(err.code));
@@ -150,19 +150,24 @@ test('空跑 upgrade 不重写未变文件：AGENTS.md mtime 不动且 strict �
   assert.equal(st.status, 0, st.stdout + st.stderr);
 });
 
-test('托管文件走原子写：写失败时旧文件字节不动', () => {
+test('托管文件走原子写：rename 失败时目标不被部分写入且无 tmp 残留', () => {
   const dir = makeTmp('flow-kit-manifest-atomic-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
   const r1 = runCli(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
   assert.equal(r1.status, 0, r1.stderr);
   const agents = path.join(dir, 'AGENTS.md');
-  const original = fs.readFileSync(agents);
 
-  // 崩溃窗口模拟（同 writeManifest 用例手法）：占住 tmp 路径，迫使 rename 前失败。
-  // 内容未变的托管条目不落盘，故第二遍用 --lang en 重装，让 AGENTS.md 渲染结果与磁盘不同、必然进入写入路径。
-  fs.mkdirSync(`${agents}.tmp`);
+  // 崩溃窗口模拟：tmp 名带进程 id 无法预占，改为把目标路径换成目录迫使 rename 失败；
+  // apply 读取失败视作内容不同照常落盘，第二遍用 --lang en 保证渲染结果与磁盘不同、必然进入写入路径。
+  fs.rmSync(agents);
+  fs.mkdirSync(agents);
   const r2 = runCli(['install', '--agent', 'claude', '--lang', 'en', '--stack', 'node', '--target', '.', '--force'], dir);
   assert.notEqual(r2.status, 0);
 
-  assert.ok(fs.readFileSync(agents).equals(original), '写入失败时 AGENTS.md 旧字节必须原样保留');
+  assert.ok(fs.statSync(agents).isDirectory(), '写入失败时目标路径不得被部分写入或替换');
+  assert.deepEqual(
+    fs.readdirSync(path.dirname(agents)).filter((f) => f.endsWith('.tmp')),
+    [],
+    '写入失败必须清理 tmp 中间文件',
+  );
 });

@@ -557,6 +557,26 @@ test('en workflow dag help renders the English dag sub-action help', () => {
   assert.doesNotMatch(r.stdout, /子动作/);
 });
 
+test('en workflow dag init skips existing contracts with the English notice', () => {
+  const dir = tmpRepo();
+  const first = run(['workflow', 'dag', 'init', '--with-contracts', '--lang', 'en', '--target', '.'], dir);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /Initialized default multi-agent contracts/);
+
+  const second = run(['workflow', 'dag', 'init', '--with-contracts', '--force', '--lang', 'en', '--target', '.'], dir);
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /Multi-agent contracts already exist, skipped initialization/);
+  assert.doesNotMatch(second.stdout, /跳过初始化/, 'en output must not fall back to the zh sentence');
+});
+
+test('en workflow dag ci-report localizes missing run errors in English', () => {
+  const dir = tmpRepo();
+  const r = run(['workflow', 'dag', 'ci-report', '--run', 'dag-missing-1', '--lang', 'en', '--target', '.'], dir);
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /DAG run 'dag-missing-1' not found/);
+  assert.doesNotMatch(r.stderr, /不存在/, 'en error must not fall back to the zh sentence');
+});
+
 test('en workflow ticket help renders the English ticket sub-action help', () => {
   const r = run(['workflow', 'ticket', '--help', '--lang', 'en'], KIT);
   assert.equal(r.status, 0, r.stderr);

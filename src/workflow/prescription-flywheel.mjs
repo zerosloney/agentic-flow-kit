@@ -6,10 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { writeAtomicSync } from '../install/atomic.mjs';
+import { HEALING_STATUS } from './self-healing.mjs';
 
 export const PRESCRIPTION_STORE_REL = path.join('.agents', 'notes', 'prescriptions.json');
 export const LEGACY_PRESCRIPTION_STORE_REL = path.join('.agents', 'prescriptions.jsonl');
 const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
+// 与 dag-engine SAFE_ID_RE 同口径；本地定义避免 dag-engine <-> prescription-flywheel 循环导入
+const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export const PRESCRIPTION_CATEGORIES = Object.freeze([
   'touch-set',
@@ -104,6 +107,12 @@ export function createPrescription(opts = {}) {
     item.prescriptions = [];
   }
 
+  if (Array.isArray(opts.occurredGates)) item.occurredGates = opts.occurredGates;
+  if (Array.isArray(opts.categories)) item.categories = opts.categories;
+  if (Array.isArray(opts.problems)) item.problems = opts.problems;
+  if (opts.summary) item.summary = opts.summary;
+  if (Array.isArray(opts.syncedFrom) && opts.syncedFrom.length > 0) item.syncedFrom = opts.syncedFrom;
+
   return item;
 }
 
@@ -175,7 +184,13 @@ export function loadPrescriptionStore(target) {
     try {
       const raw = JSON.parse(fs.readFileSync(canonical, 'utf8'));
       return normalizePrescriptionsList(raw);
-    } catch {
+    } catch (err) {
+      // 对齐模板孪生实现：先 rename 备份再返回空，避免后续 save 无条件覆写导致用户数据无声蒸发
+      try {
+        const corruptBackup = `${canonical}.corrupt-${Date.now()}`;
+        fs.renameSync(canonical, corruptBackup);
+        console.warn(`[prescription-flywheel] 处方文件损坏，已自动备份至 ${corruptBackup}：${err.message}`);
+      } catch {}
       return [];
     }
   }
@@ -330,7 +345,7 @@ export function recordDagHealingOutcome(
       rx.confidence = Number(Math.min(1.0, (rx.confidence || 0.7) + 0.1).toFixed(2));
     } else {
       rx.failureCount = (rx.failureCount || 0) + 1;
-      rx.confidence = Number(Math.max(0.1, (rx.confidence || 0.7) - 0.2).toFixed(2));
+      rx.confidence = Number(Math.max(0.2, (rx.confidence || 0.7) - 0.2).toFixed(2));
     }
     updatedIds.push(id);
   }
@@ -393,6 +408,12 @@ export function recordDagHealingOutcome(
  * 批量扫描历史 DAG Runs 下的 self-healing/*.json，幂等蒸馏并同步至 .agents/notes/prescriptions.json
  */
 export function syncDagRunsToPrescriptions(target, { runId = null } = {}) {
+  if (runId != null && (typeof runId !== 'string' || !SAFE_ID_RE.test(runId))) {
+    const err = new Error(`Invalid DAG runId '${runId}': must match ${SAFE_ID_RE}`);
+    err.code = 'INVALID_RUN_ID';
+    throw err;
+  }
+
   const targetAbs = path.resolve(target || process.cwd());
   const runsDir = path.join(targetAbs, DAG_RUNS_DIR_REL);
   if (!fs.existsSync(runsDir)) {
@@ -423,8 +444,15 @@ export function syncDagRunsToPrescriptions(target, { runId = null } = {}) {
         continue;
       }
       if (!rec || !rec.category) continue;
-      const succeeded = rec.status === 'healed';
+      const succeeded = String(rec.status || '').toUpperCase() === HEALING_STATUS.HEALED;
       if (!succeeded) continue;
+
+      // 幂等去重：同一来源（runId/记录文件名）只计账一次
+      const sourceKey = `${rId}/${f}`;
+      const alreadySynced = loadPrescriptionStore(targetAbs).some(
+        (rx) => Array.isArray(rx.syncedFrom) && rx.syncedFrom.includes(sourceKey),
+      );
+      if (alreadySynced) continue;
 
       const res = recordDagHealingOutcome(targetAbs, {
         runId: rId,
@@ -444,6 +472,16 @@ export function syncDagRunsToPrescriptions(target, { runId = null } = {}) {
         matchedPrescriptionIds: rec.appliedPrescriptionIds || [],
       });
       if (res.updated) {
+        // 为本次蒸馏涉及的处方补记来源指纹
+        const store = loadPrescriptionStore(targetAbs);
+        let stamped = false;
+        for (const rx of store) {
+          if (res.updatedIds.includes(rx.id)) {
+            rx.syncedFrom = [...new Set([...(rx.syncedFrom || []), sourceKey])];
+            stamped = true;
+          }
+        }
+        if (stamped) savePrescriptionStore(targetAbs, store);
         syncedCount += 1;
         for (const id of res.updatedIds) updatedSet.add(id);
       }

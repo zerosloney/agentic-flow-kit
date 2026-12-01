@@ -60,7 +60,7 @@ const DAG_PRESET_DEFS = {
           role: 'governor',
           title: 'Zero-Trust Quality Gate Signoff',
           action: 'gate',
-          command: 'npx flow-kit gate --strict',
+          command: 'npx --yes agentic-flow-kit gate --strict',
           dependsOn: ['review'],
         },
       ],
@@ -141,7 +141,7 @@ const DAG_PRESET_DEFS = {
           role: 'coder',
           title: 'Scan Secrets, Supply Chain & Rules Posture',
           action: 'gate',
-          command: 'npx flow-kit doctor --deep',
+          command: 'npx --yes agentic-flow-kit doctor --deep',
           model: 'claude-sonnet',
           dependsOn: [],
         },
@@ -174,7 +174,7 @@ const DAG_PRESET_DEFS = {
           role: 'governor',
           title: 'Final Governance & SBOM Gate Check',
           action: 'gate',
-          command: 'npx flow-kit gate --strict',
+          command: 'npx --yes agentic-flow-kit gate --strict',
           dependsOn: ['review'],
         },
       ],
@@ -301,10 +301,13 @@ export function scaffoldDagPipeline({
   writeAtomicSync(outAbs, JSON.stringify(resolved.definition, null, 2) + '\n');
 
   let contractsWritten = false;
+  let contractsSkipped = false;
   const contractsAbs = path.join(targetAbs, AGENT_CONTRACTS_REL);
-  if (withContracts && (!fs.existsSync(contractsAbs) || force)) {
+  if (withContracts && !fs.existsSync(contractsAbs)) {
     writeAgentContracts(targetAbs, DEFAULT_AGENT_CONTRACTS);
     contractsWritten = true;
+  } else if (withContracts) {
+    contractsSkipped = true;
   }
 
   return {
@@ -315,6 +318,7 @@ export function scaffoldDagPipeline({
     nodesCount: resolved.definition.nodes.length,
     recommendedFlags: resolved.recommendedFlags,
     contractsWritten,
+    contractsSkipped,
     contractsPath: contractsWritten ? AGENT_CONTRACTS_REL.replace(/\\/g, '/') : null,
   };
 }

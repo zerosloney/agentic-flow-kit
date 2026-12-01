@@ -34,6 +34,7 @@ import {
   listDagPresets,
   scaffoldDagPipeline,
 } from '../workflow/dag-presets.mjs';
+import { AGENT_CONTRACTS_REL } from '../governance/agent-gateway.mjs';
 import {
   evaluateDagRunForCi,
   formatDagCiMarkdown,
@@ -3074,6 +3075,9 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           if (res.contractsWritten) {
             console.log(t('workflow.dagInitContractsOk', { file: res.contractsPath }));
           }
+          if (res.contractsSkipped) {
+            console.log(t('workflow.dagInitContractsSkipped', { file: AGENT_CONTRACTS_REL.replace(/\\/g, '/') }));
+          }
           return 0;
         }
 
@@ -3084,7 +3088,15 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
           const markdownMode = Boolean(flag(args, 'markdown'));
           const out = args.out ? String(args.out) : null;
 
-          const report = evaluateDagRunForCi(target, { runId, strict });
+          let report;
+          try {
+            report = evaluateDagRunForCi(target, { runId, strict });
+          } catch (err) {
+            if (err?.code !== 'RUN_NOT_FOUND') throw err;
+            const localized = new Error(t('workflow.dagRunNotFound', { runId: runId || '-' }));
+            localized.code = 'RUN_NOT_FOUND';
+            throw localized;
+          }
           const markdown = (markdownMode || out) ? formatDagCiMarkdown(report, { lang: effectiveLang }) : null;
 
           if (out) {
