@@ -1,0 +1,671 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { makeTmp } from './helpers/tmp.mjs';
+import {
+  parseDag,
+  renderAsciiGraph,
+  renderMermaidGraph,
+  readDagRun,
+  abortDagRun,
+  DagEngine,
+  NODE_STATUS,
+  RUN_STATUS,
+  DAG_RUNS_DIR_REL,
+} from '../src/workflow/dag-engine.mjs';
+
+test('parseDag: parses linear DAG and computes topological order', () => {
+  const dagDef = {
+    name: 'linear-test',
+    version: '1.0.0',
+    maxConcurrency: 2,
+    nodes: [
+      { id: 'step-3', role: 'reviewer', dependsOn: ['step-2'] },
+      { id: 'step-1', role: 'architect', dependsOn: [] },
+      { id: 'step-2', role: 'coder', dependsOn: ['step-1'] },
+    ],
+  };
+
+  const dag = parseDag(dagDef);
+  assert.equal(dag.name, 'linear-test');
+  assert.deepEqual(dag.topologicalOrder, ['step-1', 'step-2', 'step-3']);
+  assert.equal(dag.maxConcurrency, 2);
+  assert.equal(dag.nodeMap.get('step-1').role, 'architect');
+});
+
+test('parseDag: parses diamond Fork-Join topology', () => {
+  const dagDef = {
+    name: 'fork-join-test',
+    nodes: [
+      { id: 'root', role: 'architect', dependsOn: [] },
+      { id: 'branch-a', role: 'coder', dependsOn: ['root'] },
+      { id: 'branch-b', role: 'coder', dependsOn: ['root'] },
+      { id: 'join', role: 'tester', dependsOn: ['branch-a', 'branch-b'] },
+    ],
+  };
+
+  const dag = parseDag(dagDef);
+  assert.equal(dag.topologicalOrder[0], 'root');
+  assert.equal(dag.topologicalOrder[3], 'join');
+  const middle = dag.topologicalOrder.slice(1, 3);
+  assert.ok(middle.includes('branch-a'));
+  assert.ok(middle.includes('branch-b'));
+});
+
+test('parseDag: rejects undefined dependency', () => {
+  const dagDef = {
+    name: 'broken-deps',
+    nodes: [
+      { id: 'a', role: 'coder', dependsOn: ['non-existent'] },
+    ],
+  };
+
+  assert.throws(() => parseDag(dagDef), {
+    code: 'UNDEFINED_DEPENDENCY',
+    message: /depends on undefined node 'non-existent'/,
+  });
+});
+
+test('parseDag: rejects duplicate node IDs', () => {
+  const dagDef = {
+    name: 'dup-nodes',
+    nodes: [
+      { id: 'dup', role: 'coder', dependsOn: [] },
+      { id: 'dup', role: 'tester', dependsOn: [] },
+    ],
+  };
+
+  assert.throws(() => parseDag(dagDef), {
+    code: 'DUPLICATE_NODE_ID',
+    message: /Duplicate node ID 'dup'/,
+  });
+});
+
+test('parseDag: detects circular dependencies (A -> B -> A)', () => {
+  const dagDef = {
+    name: 'cycle-2',
+    nodes: [
+      { id: 'node-a', role: 'coder', dependsOn: ['node-b'] },
+      { id: 'node-b', role: 'tester', dependsOn: ['node-a'] },
+    ],
+  };
+
+  assert.throws(() => parseDag(dagDef), (err) => {
+    assert.equal(err.code, 'CIRCULAR_DEPENDENCY');
+    assert.match(err.message, /Circular dependency detected/);
+    return true;
+  });
+});
+
+test('parseDag: detects circular dependencies (A -> B -> C -> A)', () => {
+  const dagDef = {
+    name: 'cycle-3',
+    nodes: [
+      { id: 'node-a', role: 'architect', dependsOn: ['node-c'] },
+      { id: 'node-b', role: 'coder', dependsOn: ['node-a'] },
+      { id: 'node-c', role: 'reviewer', dependsOn: ['node-b'] },
+    ],
+  };
+
+  assert.throws(() => parseDag(dagDef), (err) => {
+    assert.equal(err.code, 'CIRCULAR_DEPENDENCY');
+    assert.match(err.message, /node-a|node-b|node-c/);
+    return true;
+  });
+});
+
+test('renderAsciiGraph and renderMermaidGraph output valid visualization', () => {
+  const dag = parseDag({
+    name: 'demo-pipeline',
+    version: '1.2.0',
+    description: 'Pipeline for graph demo',
+    nodes: [
+      { id: 'init', role: 'architect', dependsOn: [] },
+      { id: 'build', role: 'coder', dependsOn: ['init'] },
+    ],
+  });
+
+  const ascii = renderAsciiGraph(dag);
+  assert.match(ascii, /demo-pipeline \(v1\.2\.0\)/);
+  assert.match(ascii, /init ➔ build/);
+  assert.match(ascii, /\[角色: architect\]/);
+
+  const mermaid = renderMermaidGraph(dag);
+  assert.match(mermaid, /flowchart TD/);
+  assert.match(mermaid, /init --> build/);
+});
+
+test('DagEngine: executes simple pipeline with state machine transitions', async () => {
+  const tmp = makeTmp('flow-kit-dag-exec-');
+  const dag = parseDag({
+    name: 'test-exec',
+    nodes: [
+      { id: 'step-1', role: 'architect', dependsOn: [] },
+      { id: 'step-2', role: 'coder', dependsOn: ['step-1'] },
+    ],
+  });
+
+  const executed = [];
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node) => {
+      executed.push(node.id);
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+  });
+
+  const result = await engine.run();
+  assert.equal(result.status, RUN_STATUS.COMPLETED);
+  assert.deepEqual(executed, ['step-1', 'step-2']);
+  assert.equal(engine.nodeStates.get('step-1').status, NODE_STATUS.COMPLETED);
+  assert.equal(engine.nodeStates.get('step-2').status, NODE_STATUS.COMPLETED);
+
+  // 验证快照落盘
+  const runFile = path.join(tmp, DAG_RUNS_DIR_REL, `${engine.runId}.json`);
+  assert.ok(fs.existsSync(runFile));
+  const saved = JSON.parse(fs.readFileSync(runFile, 'utf8'));
+  assert.equal(saved.status, RUN_STATUS.COMPLETED);
+  assert.equal(saved.nodes['step-1'].status, NODE_STATUS.COMPLETED);
+});
+
+test('DagEngine: executes Fork-Join concurrently and respects barrier', async () => {
+  const tmp = makeTmp('flow-kit-dag-fork-join-');
+  const dag = parseDag({
+    name: 'fork-join-exec',
+    maxConcurrency: 4,
+    nodes: [
+      { id: 'dispatch', role: 'architect', dependsOn: [] },
+      { id: 'worker-1', role: 'coder', dependsOn: ['dispatch'] },
+      { id: 'worker-2', role: 'coder', dependsOn: ['dispatch'] },
+      { id: 'worker-3', role: 'coder', dependsOn: ['dispatch'] },
+      { id: 'barrier', role: 'tester', dependsOn: ['worker-1', 'worker-2', 'worker-3'] },
+    ],
+  });
+
+  const runLog = [];
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node) => {
+      runLog.push(`start:${node.id}`);
+      await new Promise((r) => setTimeout(r, 20));
+      runLog.push(`finish:${node.id}`);
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+  });
+
+  const result = await engine.run();
+  assert.equal(result.status, RUN_STATUS.COMPLETED);
+
+  // barrier 必须在所有 worker 完成后才启动
+  const barrierStartIdx = runLog.indexOf('start:barrier');
+  assert.ok(barrierStartIdx > 0);
+  assert.ok(runLog.indexOf('finish:worker-1') < barrierStartIdx);
+  assert.ok(runLog.indexOf('finish:worker-2') < barrierStartIdx);
+  assert.ok(runLog.indexOf('finish:worker-3') < barrierStartIdx);
+});
+
+test('DagEngine: handles node retry policy on transient failure', async () => {
+  const tmp = makeTmp('flow-kit-dag-retry-');
+  const dag = parseDag({
+    name: 'retry-test',
+    nodes: [
+      {
+        id: 'flaky-node',
+        role: 'coder',
+        dependsOn: [],
+        retry: { maxAttempts: 2, backoffMs: 10 },
+      },
+    ],
+  });
+
+  let calls = 0;
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node, ctx) => {
+      calls++;
+      if (ctx.attempts < 2) {
+        return { ok: false, stderr: 'Temporary network glitch' };
+      }
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+  });
+
+  const result = await engine.run();
+  assert.equal(result.status, RUN_STATUS.COMPLETED);
+  assert.equal(calls, 2);
+  assert.equal(engine.nodeStates.get('flaky-node').attempts, 2);
+});
+
+test('DagEngine: supports checkpoint resume from persistent run snapshot', async () => {
+  const tmp = makeTmp('flow-kit-dag-resume-');
+  const dagDef = {
+    name: 'resume-pipeline',
+    nodes: [
+      { id: 'part-1', role: 'architect', dependsOn: [] },
+      { id: 'part-2', role: 'coder', dependsOn: ['part-1'] },
+      { id: 'part-3', role: 'reviewer', dependsOn: ['part-2'] },
+    ],
+  };
+
+  const dag = parseDag(dagDef);
+  let shouldFailPart2 = true;
+
+  const engine1 = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node) => {
+      if (node.id === 'part-2' && shouldFailPart2) {
+        return { ok: false, stderr: 'Intentional halt for resume test' };
+      }
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+  });
+
+  const res1 = await engine1.run();
+  assert.equal(res1.status, RUN_STATUS.FAILED);
+  assert.equal(engine1.nodeStates.get('part-1').status, NODE_STATUS.COMPLETED);
+  assert.equal(engine1.nodeStates.get('part-2').status, NODE_STATUS.FAILED);
+
+  // 从磁盘恢复
+  shouldFailPart2 = false;
+  const engine2 = DagEngine.load(tmp, engine1.runId, dagDef);
+  // 修改 executor
+  engine2.executor = async (node) => {
+    return { ok: true, exitCode: 0, touchedFiles: [] };
+  };
+
+  const res2 = await engine2.resume();
+  assert.equal(res2.status, RUN_STATUS.COMPLETED);
+  assert.equal(engine2.nodeStates.get('part-2').status, NODE_STATUS.COMPLETED);
+  assert.equal(engine2.nodeStates.get('part-3').status, NODE_STATUS.COMPLETED);
+});
+
+test('DagEngine: abort cancels running pipeline', async () => {
+  const tmp = makeTmp('flow-kit-dag-abort-');
+  const dag = parseDag({
+    name: 'abort-pipeline',
+    nodes: [
+      { id: 'n1', role: 'coder', dependsOn: [] },
+      { id: 'n2', role: 'tester', dependsOn: ['n1'] },
+    ],
+  });
+
+  const engine = new DagEngine({ target: tmp, dag });
+  const abortRes = engine.abort('User emergency cancel');
+  assert.equal(abortRes.status, RUN_STATUS.ABORTED);
+  assert.equal(engine.status, RUN_STATUS.ABORTED);
+  assert.equal(engine.nodeStates.get('n1').status, NODE_STATUS.SKIPPED);
+});
+
+test('parseDag: deduplicates dependsOn, validates node entries and IDs, and preserves backoffMs: 0', () => {
+  const dag = parseDag({
+    name: 'dedupe-dag',
+    nodes: [
+      { id: 'a', role: 'architect', dependsOn: [], retry: { maxAttempts: 2, backoffMs: 0 } },
+      { id: 'b', role: 'coder', dependsOn: ['a', 'a'], retry: { maxAttempts: 2 } },
+    ],
+  });
+  assert.deepEqual(dag.topologicalOrder, ['a', 'b'], 'duplicate dependsOn must not trigger false cycle');
+  assert.deepEqual(dag.nodeMap.get('b').dependsOn, ['a'], 'dependsOn should be deduplicated');
+  assert.equal(dag.nodeMap.get('a').retry.backoffMs, 0, 'explicit backoffMs: 0 must be preserved');
+  assert.equal(dag.nodeMap.get('b').retry.backoffMs, 500, 'missing backoffMs falls back to 500');
+
+  assert.throws(
+    () => parseDag({ name: 'bad-entry', nodes: [null] }),
+    { code: 'INVALID_NODE_ID' },
+    'non-object node entry must throw INVALID_NODE_ID',
+  );
+  assert.throws(
+    () => parseDag({ name: 'blank-id', nodes: [{ id: '   ', role: 'coder' }] }),
+    { code: 'INVALID_NODE_ID' },
+    'whitespace-only node id must throw INVALID_NODE_ID',
+  );
+  assert.throws(
+    () => parseDag({ name: 'unsafe-id', nodes: [{ id: 'step;rm', role: 'coder' }] }),
+    { code: 'INVALID_NODE_ID' },
+    'node id with unsafe characters must throw INVALID_NODE_ID',
+  );
+});
+
+test('renderAsciiGraph supports i18n labels and renderMermaidGraph escapes double quotes', () => {
+  const dag = parseDag({
+    name: 'quote-"pipe"',
+    version: '1.0.0',
+    nodes: [
+      { id: 'n1', title: 'Run "check"', role: 'architect', dependsOn: [] },
+      { id: 'n2', title: 'Build "app"', role: 'coder', model: 'gpt-4o', dependsOn: ['n1'] },
+    ],
+  });
+
+  const enAscii = renderAsciiGraph(dag, {
+    concurrency: 'Concurrency',
+    topoOrder: 'Topological Order',
+    topoGraph: 'Dependency Graph',
+    role: 'Role',
+    model: 'Model',
+    action: 'Action',
+    deps: 'Deps',
+    triggers: 'Triggers',
+    root: 'Root',
+    end: 'End',
+    verified: 'Verified DAG',
+  });
+  assert.match(enAscii, /\[Concurrency: 4\]/);
+  assert.match(enAscii, /├── Topological Order: n1 ➔ n2/);
+  assert.match(enAscii, /\[Role: coder \| Model: gpt-4o\] \(Action: noop\)/);
+  assert.match(enAscii, /└── Verified DAG$/);
+
+  const mermaid = renderMermaidGraph(dag);
+  assert.ok(mermaid.includes('["quote-&quot;pipe&quot; (v1.0.0)"]'), 'subgraph label quotes must be escaped');
+  assert.ok(mermaid.includes('n1["Run &quot;check&quot;<br/><i>architect</i>"]'), 'node label quotes must be escaped');
+});
+
+test('runId traversal is rejected across constructor, load, readDagRun, abortDagRun, and tampered snapshots', () => {
+  const tmp = makeTmp('flow-kit-dag-runid-');
+  const dag = parseDag({
+    name: 'runid-check',
+    nodes: [{ id: 'n1', role: 'coder', dependsOn: [] }],
+  });
+
+  for (const badId of ['../../../pwned', '../escape', 'a/b', '.dot', '']) {
+    assert.throws(
+      () => new DagEngine({ target: tmp, dag, runId: badId }),
+      { code: 'INVALID_RUN_ID' },
+      `constructor must reject runId '${badId}'`,
+    );
+    assert.throws(
+      () => DagEngine.load(tmp, badId),
+      { code: 'INVALID_RUN_ID' },
+      `DagEngine.load must reject runId '${badId}'`,
+    );
+    assert.throws(
+      () => readDagRun(tmp, badId),
+      { code: 'INVALID_RUN_ID' },
+      `readDagRun must reject runId '${badId}'`,
+    );
+    assert.throws(
+      () => abortDagRun(tmp, badId, 'stop'),
+      { code: 'INVALID_RUN_ID' },
+      `abortDagRun must reject runId '${badId}'`,
+    );
+  }
+
+  const runsDir = path.join(tmp, DAG_RUNS_DIR_REL);
+  fs.mkdirSync(runsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(runsDir, 'tampered.json'),
+    JSON.stringify({
+      runId: '../../../pwned',
+      status: RUN_STATUS.FAILED,
+      pipelineDefinition: { name: 't', nodes: [{ id: 'n1', role: 'coder', dependsOn: [] }] },
+      nodes: { n1: { id: 'n1', role: 'coder', status: NODE_STATUS.FAILED } },
+    }),
+    'utf8',
+  );
+  assert.throws(
+    () => DagEngine.load(tmp, 'tampered'),
+    { code: 'INVALID_RUN_ID' },
+    'load must reject tampered data.runId inside snapshot',
+  );
+});
+
+test('DagEngine: propagates upstream failure across a -> b -> c without leaving PENDING nodes', async () => {
+  const tmp = makeTmp('flow-kit-dag-propagate-');
+  const dag = parseDag({
+    name: 'chain-fail',
+    nodes: [
+      { id: 'c', role: 'tester', dependsOn: ['b'] },
+      { id: 'b', role: 'coder', dependsOn: ['a'] },
+      { id: 'a', role: 'architect', dependsOn: [] },
+    ],
+  });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node) => {
+      if (node.id === 'a') return { ok: false, stderr: 'boom' };
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+  });
+
+  const result = await engine.run();
+  assert.equal(result.status, RUN_STATUS.FAILED);
+  assert.equal(result.nodes.a.status, NODE_STATUS.FAILED);
+  assert.equal(result.nodes.b.status, NODE_STATUS.SKIPPED);
+  assert.equal(result.nodes.c.status, NODE_STATUS.SKIPPED);
+  const nonTerminal = Object.values(result.nodes).filter(
+    (n) => n.status === NODE_STATUS.PENDING || n.status === NODE_STATUS.READY || n.status === NODE_STATUS.RUNNING,
+  );
+  assert.equal(nonTerminal.length, 0, 'no non-terminal node may remain after run ends');
+});
+
+test('DagEngine: maxAttempts=1 runs exactly once and backoffMs delays retry', async () => {
+  const tmp = makeTmp('flow-kit-dag-retry-sem-');
+
+  let callsOne = 0;
+  const engineOne = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'max-attempts-1',
+      nodes: [{ id: 'once', role: 'coder', dependsOn: [], retry: { maxAttempts: 1, backoffMs: 0 } }],
+    }),
+    executor: async () => {
+      callsOne += 1;
+      return { ok: false, stderr: 'always fails' };
+    },
+  });
+  const resOne = await engineOne.run();
+  assert.equal(resOne.status, RUN_STATUS.FAILED);
+  assert.equal(callsOne, 1, 'maxAttempts: 1 must execute exactly once without retrying');
+
+  let callsBackoff = 0;
+  const start = Date.now();
+  const engineBackoff = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'retry-backoff',
+      nodes: [{ id: 'slow-retry', role: 'coder', dependsOn: [], retry: { maxAttempts: 2, backoffMs: 40 } }],
+    }),
+    executor: async (_node, ctx) => {
+      callsBackoff += 1;
+      if (ctx.attempts < 2) return { ok: false, stderr: 'retry me' };
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+  });
+  const resBackoff = await engineBackoff.run();
+  const elapsed = Date.now() - start;
+  assert.equal(resBackoff.status, RUN_STATUS.COMPLETED);
+  assert.equal(callsBackoff, 2);
+  assert.ok(elapsed >= 30, `expected retry backoff wait >= 30ms, got ${elapsed}ms`);
+});
+
+test('DagEngine: abort during in-flight executor prevents late resolution from overwriting SKIPPED state', async () => {
+  const tmp = makeTmp('flow-kit-dag-abort-race-');
+  let startedResolve;
+  let releaseExecutor;
+  let executorResolved;
+  const executorStarted = new Promise((r) => { startedResolve = r; });
+  const executorGate = new Promise((r) => { releaseExecutor = r; });
+  const executorDone = new Promise((r) => { executorResolved = r; });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'abort-race',
+      nodes: [
+        { id: 'slow', role: 'coder', dependsOn: [] },
+        { id: 'after', role: 'tester', dependsOn: ['slow'] },
+      ],
+    }),
+    executor: async () => {
+      startedResolve();
+      await executorGate;
+      setImmediate(executorResolved);
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+  });
+
+  const runPromise = engine.run();
+  await executorStarted;
+  const abortRes = engine.abort('operator halt');
+  assert.equal(abortRes.status, RUN_STATUS.ABORTED);
+
+  releaseExecutor();
+  await executorDone;
+  const runRes = await runPromise;
+
+  assert.equal(runRes.status, RUN_STATUS.ABORTED);
+  assert.equal(runRes.nodes.slow.status, NODE_STATUS.SKIPPED);
+  assert.equal(runRes.nodes.after.status, NODE_STATUS.SKIPPED);
+
+  const persisted = readDagRun(tmp, engine.runId);
+  assert.equal(persisted.status, RUN_STATUS.ABORTED);
+  assert.equal(persisted.nodes.slow.status, NODE_STATUS.SKIPPED);
+});
+
+test('DagEngine: default executor fails closed without retry on missing command, unknown action, non-git dir, and times out', async () => {
+  const nonGitTmp = makeTmp('flow-kit-dag-nongit-');
+
+  const missingCmdEngine = new DagEngine({
+    target: nonGitTmp,
+    dag: parseDag({
+      name: 'missing-cmd',
+      nodes: [
+        { id: 'no-cmd-script', role: 'coder', action: 'run-script', retry: { maxAttempts: 3, backoffMs: 0 } },
+        { id: 'no-cmd-gate', role: 'tester', action: 'gate', retry: { maxAttempts: 3, backoffMs: 0 } },
+        { id: 'bad-action', role: 'coder', action: 'mystery-action', retry: { maxAttempts: 3, backoffMs: 0 } },
+      ],
+    }),
+  });
+  const missingRes = await missingCmdEngine.run();
+  assert.equal(missingRes.status, RUN_STATUS.FAILED);
+  assert.equal(missingRes.nodes['no-cmd-script'].status, NODE_STATUS.FAILED);
+  assert.equal(missingRes.nodes['no-cmd-script'].attempts, 1, 'fatal missing command must not retry');
+  assert.equal(missingRes.nodes['no-cmd-gate'].status, NODE_STATUS.FAILED);
+  assert.equal(missingRes.nodes['no-cmd-gate'].attempts, 1, 'fatal missing gate command must not retry');
+  assert.equal(missingRes.nodes['bad-action'].status, NODE_STATUS.FAILED);
+  assert.equal(missingRes.nodes['bad-action'].attempts, 1, 'fatal unknown action must not retry');
+
+  const nonGitScriptEngine = new DagEngine({
+    target: nonGitTmp,
+    dag: parseDag({
+      name: 'non-git-script',
+      nodes: [{
+        id: 'script-outside-git',
+        role: 'coder',
+        action: 'run-script',
+        command: `"${process.execPath}" -e "process.exit(0)"`,
+        retry: { maxAttempts: 3, backoffMs: 0 },
+      }],
+    }),
+  });
+  const nonGitRes = await nonGitScriptEngine.run();
+  assert.equal(nonGitRes.status, RUN_STATUS.FAILED);
+  assert.equal(nonGitRes.nodes['script-outside-git'].attempts, 1, 'non-git sandbox failure is fatal and must not retry');
+  assert.match(nonGitRes.nodes['script-outside-git'].error, /outside a git repository/);
+
+  const gitTmp = makeTmp('flow-kit-dag-timeout-');
+  spawnSync('git', ['init', '-q'], { cwd: gitTmp });
+  const timeoutEngine = new DagEngine({
+    target: gitTmp,
+    commandTimeoutMs: 120,
+    dag: parseDag({
+      name: 'timeout-dag',
+      nodes: [{
+        id: 'hang',
+        role: 'coder',
+        action: 'run-script',
+        command: `"${process.execPath}" -e "setTimeout(() => {}, 10000)"`,
+      }],
+    }),
+  });
+  const timeoutRes = await timeoutEngine.run();
+  assert.equal(timeoutRes.status, RUN_STATUS.FAILED);
+  assert.equal(timeoutRes.nodes.hang.status, NODE_STATUS.FAILED);
+  assert.match(timeoutRes.nodes.hang.error, /timed out/i);
+});
+
+test('DagEngine.load rejects legacy snapshots without pipelineDefinition while readDagRun and abortDagRun support them', () => {
+  const tmp = makeTmp('flow-kit-dag-legacy-');
+  const runsDir = path.join(tmp, DAG_RUNS_DIR_REL);
+  fs.mkdirSync(runsDir, { recursive: true });
+
+  const legacyId = 'legacy-run-1';
+  fs.writeFileSync(
+    path.join(runsDir, `${legacyId}.json`),
+    JSON.stringify({
+      runId: legacyId,
+      pipeline: 'old-pipe',
+      status: RUN_STATUS.RUNNING,
+      nodes: {
+        done: { id: 'done', role: 'architect', status: NODE_STATUS.COMPLETED },
+        live: { id: 'live', role: 'coder', status: NODE_STATUS.RUNNING },
+        wait: { id: 'wait', role: 'tester', status: NODE_STATUS.PENDING },
+      },
+    }),
+    'utf8',
+  );
+
+  assert.throws(
+    () => DagEngine.load(tmp, legacyId),
+    { code: 'MISSING_DAG_DEFINITION' },
+    'load without dagDefinition on snapshot lacking pipelineDefinition must throw MISSING_DAG_DEFINITION',
+  );
+
+  fs.writeFileSync(
+    path.join(runsDir, 'bad-def.json'),
+    JSON.stringify({
+      runId: 'bad-def',
+      status: RUN_STATUS.FAILED,
+      pipelineDefinition: { name: 'empty', nodes: [] },
+      nodes: {},
+    }),
+    'utf8',
+  );
+  assert.throws(
+    () => DagEngine.load(tmp, 'bad-def'),
+    { code: 'MISSING_DAG_DEFINITION' },
+    'load with invalid pipelineDefinition must throw MISSING_DAG_DEFINITION',
+  );
+
+  fs.writeFileSync(path.join(runsDir, 'corrupt.json'), '{not-json', 'utf8');
+  assert.throws(() => readDagRun(tmp, 'missing-run'), { code: 'RUN_NOT_FOUND' });
+  assert.throws(() => readDagRun(tmp, 'corrupt'), { code: 'DAG_SNAPSHOT_CORRUPT' });
+
+  const snap = readDagRun(tmp, legacyId);
+  assert.equal(snap.runId, legacyId);
+
+  const aborted = abortDagRun(tmp, legacyId, 'manual stop');
+  assert.deepEqual(aborted, { runId: legacyId, status: RUN_STATUS.ABORTED, reason: 'manual stop' });
+  const afterAbort = readDagRun(tmp, legacyId);
+  assert.equal(afterAbort.status, RUN_STATUS.ABORTED);
+  assert.ok(afterAbort.finishedAt);
+  assert.equal(afterAbort.nodes.done.status, NODE_STATUS.COMPLETED);
+  assert.equal(afterAbort.nodes.live.status, NODE_STATUS.SKIPPED);
+  assert.equal(afterAbort.nodes.live.error, 'manual stop');
+  assert.equal(afterAbort.nodes.wait.status, NODE_STATUS.SKIPPED);
+});
+
+test('DagEngine: surfaces persistError on run result when persistence fails', async () => {
+  const tmp = makeTmp('flow-kit-dag-persist-err-');
+  const blocker = path.join(tmp, '.agents');
+  fs.writeFileSync(blocker, 'block directory creation', 'utf8');
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'persist-fail',
+      nodes: [{ id: 'n1', role: 'coder', action: 'noop', dependsOn: [] }],
+    }),
+  });
+
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.ok(res.persistError instanceof Error, 'persistError must be surfaced when snapshot cannot be written');
+});

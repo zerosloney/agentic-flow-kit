@@ -6,8 +6,28 @@ import { flag } from '../cli/args.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { RUNTIME_SCRIPTS } from '../install/runtime-paths.mjs';
 import { scanTaint, generateHandoffId } from '../install/handoff.mjs';
+import {
+  parseDag, renderAsciiGraph, renderMermaidGraph, DagEngine,
+  RUN_STATUS, DAG_RUNS_DIR_REL,
+  readDagRun, abortDagRun,
+} from '../workflow/dag-engine.mjs';
 
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
+
+// graph/渲染英文标签（键名单源 = dag-engine 的 DEFAULT_GRAPH_LABELS 键集）；中文走引擎缺省，不传 labels
+const EN_GRAPH_LABELS = {
+  concurrency: 'Concurrency',
+  topoOrder: 'Topological execution order',
+  topoGraph: 'Node dependency graph',
+  role: 'role',
+  model: 'model',
+  action: 'action',
+  deps: 'deps',
+  triggers: 'triggers',
+  root: 'Root node',
+  end: 'End',
+  verified: 'Topology verified (acyclic, valid directed-acyclic graph structure)',
+};
 
 function parseDocHeader(text) {
   const meta = {};
@@ -637,10 +657,80 @@ Aliases:
   flow-kit pipeline handoff ...`;
   }
 
+  if (sub === 'dag') {
+    return isEn
+      ? `Usage: flow-kit workflow dag <run|status|resume|graph|inspect|abort> [options]
+  flow-kit pipeline dag <run|status|resume|graph|inspect|abort> [options]
+
+Declarative multi-agent DAG pipeline engine: parse pipeline definitions, execute nodes with bounded concurrency, resume interrupted runs, and inspect run state.
+
+Sub-actions:
+  run <pipeline.json>       Parse and execute a DAG pipeline (--dry-run validates topology only)
+  status [--run <id>]       List all DAG runs, or show the status board for one run (default)
+  resume [--run <id>]       Resume a run from its on-disk snapshot (default: latest run)
+  graph <pipeline.json>     Render the pipeline topology graph (--format ascii|mermaid)
+  inspect <id>              Show snapshot details for a run (--node <nid> for a single node)
+  abort --run <id>          Terminate a DAG run (--reason <r> records why)
+
+Options:
+  --run <id>        Target run ID (used by status/resume/abort/run)
+  --node <nid>      Inspect a single node (used by inspect)
+  --format <fmt>    Graph render format: ascii or mermaid (used by graph, default: ascii)
+  --reason <r>      Abort reason (used by abort)
+  --dry-run         Validate topology and render the execution order without running (used by run)
+  --target <dir>    Target project root (default: current directory)
+  --json            Output result as JSON
+  -h, --help        Show help for dag subcommand
+
+Examples:
+  flow-kit workflow dag run pipeline.json
+  flow-kit workflow dag run pipeline.json --dry-run
+  flow-kit workflow dag status
+  flow-kit workflow dag status --run dag-1730-abc123
+  flow-kit workflow dag resume --run dag-1730-abc123
+  flow-kit workflow dag graph pipeline.json --format mermaid
+  flow-kit workflow dag inspect dag-1730-abc123
+  flow-kit workflow dag inspect dag-1730-abc123 --node step-a
+  flow-kit pipeline dag abort --run dag-1730-abc123 --reason "requirement changed"`
+      : `用法：flow-kit workflow dag <run|status|resume|graph|inspect|abort> [选项]
+  flow-kit pipeline dag <run|status|resume|graph|inspect|abort> [选项]
+
+声明式多智能体 DAG 流水线引擎：解析流水线定义、按并发上限调度节点执行、断点续跑与运行状态巡检。
+
+子动作：
+  run <pipeline.json>       解析并执行 DAG 流水线（--dry-run 仅校验拓扑不执行）
+  status [--run <id>]       列出全部 DAG 运行，或查看指定 Run 状态看板（缺省）
+  resume [--run <id>]       从磁盘快照断点续跑指定 Run（缺省取最新 Run）
+  graph <pipeline.json>     渲染流水线拓扑图（--format ascii|mermaid）
+  inspect <id>              查看指定 Run 快照详情（--node <nid> 查看单节点）
+  abort --run <id>          终止指定 DAG 运行（--reason <r> 记录原因）
+
+选项：
+  --run <id>        目标 Run ID（status/resume/abort/run 使用）
+  --node <nid>      查看单节点详情（inspect 使用）
+  --format <fmt>    图渲染格式：ascii 或 mermaid（graph 使用，缺省 ascii）
+  --reason <r>      终止原因（abort 使用）
+  --dry-run         仅校验拓扑并渲染执行序，不实际执行（run 使用）
+  --target <dir>    目标项目根目录（缺省为当前目录）
+  --json            以 JSON 格式输出结果
+  -h, --help        显示 dag 子命令帮助
+
+示例：
+  flow-kit workflow dag run pipeline.json
+  flow-kit workflow dag run pipeline.json --dry-run
+  flow-kit workflow dag status
+  flow-kit workflow dag status --run dag-1730-abc123
+  flow-kit workflow dag resume --run dag-1730-abc123
+  flow-kit workflow dag graph pipeline.json --format mermaid
+  flow-kit workflow dag inspect dag-1730-abc123
+  flow-kit workflow dag inspect dag-1730-abc123 --node step-a
+  flow-kit pipeline dag abort --run dag-1730-abc123 --reason "需求变更"`;
+  }
+
   return isEn
     ? `Usage:
-  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [options]
-  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [options]
+  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag> [options]
+  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag> [options]
 
 Subcommands:
   check        Verify orchestration specs, state machine closure, and index consistency (default)
@@ -656,6 +746,7 @@ Subcommands:
   scope        Reconcile change scope and semantic sandbox against plan (alias: diff-scope)
   test-impact  Analyze test impact and selectively run tests (alias: impact-tests, test-target)
   handoff      Extract context, touch-set, and todos into task handoff card (alias: card)
+  dag          Declarative multi-agent DAG pipeline engine (run/status/resume/graph/inspect/abort)
   help         Show this help message or help for a specific subcommand
 
 Options:
@@ -689,8 +780,8 @@ Examples:
   flow-kit workflow handoff show
   flow-kit workflow help step`
     : `用法：
-  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [选项]
-  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff> [选项]
+  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag> [选项]
+  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag> [选项]
 
 子命令：
   check        校验编排脚本规范、状态机闭包契约与索引一致性（缺省）
@@ -706,6 +797,7 @@ Examples:
   scope        对账计划声明改动面与语义沙箱护栏，防止改动蔓延（别名：diff-scope）
   test-impact  分析源码拓扑并动态选测受影响用例（别名：impact-tests、test-target）
   handoff      萃取上下文、改动面与待办至任务交接卡片（别名：card）
+  dag          声明式多智能体 DAG 流水线引擎（run/status/resume/graph/inspect/abort）
   help         显示帮助信息或指定子命令的帮助
 
 选项：
@@ -2434,6 +2526,243 @@ export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
       console.log(`    > ${isEn ? `Resume task "${taskSlug}". Read handoff card ${cardRel} and continue pending checklist items.` : `继续推进任务 "${taskSlug}"。请先阅读交接卡片 ${cardRel} 并完成待办事项。`}`);
 
       return 0;
+    }
+
+    case 'dag': {
+      const action = String(positionalAfterSub[0] || 'status').toLowerCase();
+      const dagActionArgs = positionalAfterSub.slice(1);
+
+      // 读取用户提供的流水线定义文件：先按 cwd 解析，miss 再按 target 解析
+      const readDagDefinition = (rawFile) => {
+        if (!rawFile) {
+          const err = new Error(t('workflow.dagRunMissingFile'));
+          err.code = 'BAD_ARGS';
+          throw err;
+        }
+        let dagPath = path.resolve(rawFile);
+        if (!fs.existsSync(dagPath)) {
+          const alt = path.resolve(target, rawFile);
+          if (fs.existsSync(alt)) dagPath = alt;
+        }
+        if (!fs.existsSync(dagPath)) {
+          const err = new Error(t('workflow.dagFileNotFound', { file: rawFile }));
+          err.code = 'BAD_ARGS';
+          throw err;
+        }
+        let definition;
+        try {
+          definition = JSON.parse(fs.readFileSync(dagPath, 'utf8'));
+        } catch (cause) {
+          const err = new Error(t('workflow.dagFileInvalidJson', { file: dagPath, detail: cause.message }));
+          err.code = 'INVALID_JSON';
+          throw err;
+        }
+        return definition;
+      };
+
+      // 列出 dag-runs 目录下全部快照（损坏文件跳过，按 updatedAt 升序，最新在末尾）
+      const listDagRuns = () => {
+        const runsDir = path.join(target, DAG_RUNS_DIR_REL);
+        let files = [];
+        try {
+          files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json'));
+        } catch {
+          return [];
+        }
+        const runs = [];
+        for (const f of files) {
+          try {
+            const data = JSON.parse(fs.readFileSync(path.join(runsDir, f), 'utf8'));
+            if (data && typeof data === 'object') runs.push(data);
+          } catch {
+            // ignore corrupt snapshot file
+          }
+        }
+        runs.sort((a, b) => String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')));
+        return runs;
+      };
+
+      const printDagNodeStates = (nodes) => {
+        for (const state of Object.values(nodes || {})) {
+          console.log(t('workflow.dagNodeLine', { id: state.id, role: state.role, status: state.status }));
+        }
+      };
+
+      switch (action) {
+        case 'graph': {
+          const format = String(args.format || 'ascii').toLowerCase();
+          if (format !== 'ascii' && format !== 'mermaid') {
+            const err = new Error(t('workflow.dagInvalidFormat', { format }));
+            err.code = 'BAD_ARGS';
+            throw err;
+          }
+          const dag = parseDag(readDagDefinition(dagActionArgs[0]));
+          const graphLabels = isEn ? EN_GRAPH_LABELS : undefined;
+          const content = format === 'mermaid'
+            ? renderMermaidGraph(dag, graphLabels)
+            : renderAsciiGraph(dag, graphLabels);
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, format, content }, null, 2));
+            return 0;
+          }
+          console.log(content);
+          return 0;
+        }
+
+        case 'run': {
+          const dag = parseDag(readDagDefinition(dagActionArgs[0]));
+          if (flag(args, 'dry-run')) {
+            if (isJson) {
+              console.log(JSON.stringify({ ok: true, dryRun: true, order: dag.topologicalOrder }, null, 2));
+              return 0;
+            }
+            console.log(t('workflow.dagValidateOk', { name: dag.name }));
+            console.log(renderAsciiGraph(dag, isEn ? EN_GRAPH_LABELS : undefined));
+            return 0;
+          }
+
+          const engine = new DagEngine({ target, dag, runId: args.run ? String(args.run) : null });
+          if (!isJson) {
+            console.log(t('workflow.dagRunStarting', { name: dag.name }));
+          }
+          const result = await engine.run();
+          const ok = result.status === RUN_STATUS.COMPLETED;
+          if (isJson) {
+            console.log(JSON.stringify({ ok, ...result }, null, 2));
+            return ok ? 0 : 1;
+          }
+          printDagNodeStates(result.nodes);
+          console.log(t('workflow.dagRunDone'));
+          console.log(t('workflow.dagRunFinalStatus', { status: result.status }));
+          return ok ? 0 : 1;
+        }
+
+        case 'status': {
+          const runId = args.run ? String(args.run) : null;
+          if (runId) {
+            const run = readDagRun(target, runId);
+            if (isJson) {
+              console.log(JSON.stringify({ ok: true, run }, null, 2));
+              return 0;
+            }
+            console.log(t('workflow.dagBoardTitle', { runId: run.runId || runId }));
+            console.log(t('workflow.dagStatusRow', {
+              runId: run.runId || runId,
+              pipeline: run.pipeline || '-',
+              status: run.status || '-',
+              updatedAt: run.updatedAt || '-',
+            }));
+            printDagNodeStates(run.nodes);
+            return 0;
+          }
+          const runs = listDagRuns();
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, runs }, null, 2));
+            return 0;
+          }
+          if (runs.length === 0) {
+            console.log(t('workflow.dagStatusEmpty', { dir: DAG_RUNS_DIR_REL }));
+            return 0;
+          }
+          console.log(t('workflow.dagStatusListTitle', { count: runs.length }));
+          for (const run of runs) {
+            console.log(t('workflow.dagStatusRow', {
+              runId: run.runId || '-',
+              pipeline: run.pipeline || '-',
+              status: run.status || '-',
+              updatedAt: run.updatedAt || '-',
+            }));
+          }
+          return 0;
+        }
+
+        case 'resume': {
+          let runId = args.run ? String(args.run) : null;
+          if (!runId) {
+            const runs = listDagRuns();
+            if (runs.length === 0) {
+              const err = new Error(t('workflow.dagNoRunsToResume', { dir: DAG_RUNS_DIR_REL }));
+              err.code = 'BAD_ARGS';
+              throw err;
+            }
+            runId = String(runs[runs.length - 1].runId || '');
+          }
+          readDagRun(target, runId);
+          const engine = DagEngine.load(target, runId);
+          const result = await engine.resume();
+          const ok = result.status === RUN_STATUS.COMPLETED;
+          if (isJson) {
+            console.log(JSON.stringify({ ok, ...result }, null, 2));
+            return ok ? 0 : 1;
+          }
+          printDagNodeStates(result.nodes);
+          console.log(t('workflow.dagRunDone'));
+          console.log(t('workflow.dagRunFinalStatus', { status: result.status }));
+          return ok ? 0 : 1;
+        }
+
+        case 'inspect': {
+          const runId = dagActionArgs[0] || (args.run ? String(args.run) : null);
+          if (!runId) {
+            const err = new Error(t('workflow.dagInspectMissingRun'));
+            err.code = 'BAD_ARGS';
+            throw err;
+          }
+          const run = readDagRun(target, String(runId));
+          const nodeId = args.node ? String(args.node) : null;
+          if (nodeId) {
+            const node = run.nodes && Object.prototype.hasOwnProperty.call(run.nodes, nodeId)
+              ? run.nodes[nodeId]
+              : null;
+            if (!node) {
+              const err = new Error(t('workflow.dagNodeNotFound', { runId, node: nodeId }));
+              err.code = 'BAD_ARGS';
+              throw err;
+            }
+            if (isJson) {
+              console.log(JSON.stringify({ ok: true, node }, null, 2));
+              return 0;
+            }
+            console.log(t('workflow.dagNodeLine', { id: node.id || nodeId, role: node.role || '-', status: node.status || '-' }));
+            return 0;
+          }
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, run }, null, 2));
+            return 0;
+          }
+          console.log(t('workflow.dagBoardTitle', { runId: run.runId || runId }));
+          console.log(t('workflow.dagStatusRow', {
+            runId: run.runId || runId,
+            pipeline: run.pipeline || '-',
+            status: run.status || '-',
+            updatedAt: run.updatedAt || '-',
+          }));
+          printDagNodeStates(run.nodes);
+          return 0;
+        }
+
+        case 'abort': {
+          const runId = args.run ? String(args.run) : null;
+          if (!runId) {
+            const err = new Error(t('workflow.dagAbortMissingRun'));
+            err.code = 'BAD_ARGS';
+            throw err;
+          }
+          const abort = abortDagRun(target, runId, args.reason ? String(args.reason) : undefined);
+          if (isJson) {
+            console.log(JSON.stringify({ ok: true, abort }, null, 2));
+            return 0;
+          }
+          console.log(t('workflow.dagAbortDone', { runId: abort.runId, status: abort.status }));
+          return 0;
+        }
+
+        default: {
+          // 未知的 dag 子动作：输出用法提示并以用法错误码退出
+          console.log(getWorkflowHelp('dag', effectiveLang));
+          return 2;
+        }
+      }
     }
 
     default: {

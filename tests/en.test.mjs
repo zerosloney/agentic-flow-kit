@@ -545,3 +545,12 @@ test('en install run help for headless-driver and timeline-trace is English', ()
   assert.match(timeline.stdout, /Usage: node timeline-trace\.mjs/);
   assert.doesNotMatch(timeline.stdout, /用法/);
 });
+
+test('en workflow dag help renders the English dag sub-action help', () => {
+  const r = run(['workflow', 'dag', '--help', '--lang', 'en'], KIT);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Usage: flow-kit workflow dag/);
+  assert.match(r.stdout, /Sub-actions:/);
+  assert.match(r.stdout, /Declarative multi-agent DAG pipeline engine/);
+  assert.doesNotMatch(r.stdout, /子动作/);
+});

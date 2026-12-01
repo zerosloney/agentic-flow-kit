@@ -54,6 +54,8 @@ test('repository architecture: strict layer boundaries and downward dependency f
     if (rel.startsWith('src/ci/')) return 'ci';
     if (rel.startsWith('src/render/')) return 'render';
     if (rel.startsWith('src/install/')) return 'install';
+    // workflow 是 DAG 调度领域层，纳入 domain 约束以避免反向依赖 commands/tui/cli。
+    if (rel.startsWith('src/workflow/')) return 'workflow';
     // governance 是聚合层：汇总 install/skills 的治理检查并消费 commands/policy，
     // 上游 ci/tui/commands 可依赖它；单独归层使其不落入 domain→commands 禁令。
     if (rel.startsWith('src/governance/')) return 'governance';
@@ -78,8 +80,8 @@ test('repository architecture: strict layer boundaries and downward dependency f
         violations.push(`${file} (${fromLayer}) -> ${dep} (${toLayer})`);
       }
 
-      // domain layers (install, rules, models, hosts, skills, ci, render) must never depend on upper layers (commands, tui, cli)
-      if (['install', 'rules', 'models', 'hosts', 'skills', 'ci', 'render'].includes(fromLayer)
+      // domain layers (install, workflow, rules, models, hosts, skills, ci, render) must never depend on upper layers (commands, tui, cli)
+      if (['install', 'workflow', 'rules', 'models', 'hosts', 'skills', 'ci', 'render'].includes(fromLayer)
           && ['commands', 'cli', 'tui'].includes(toLayer)) {
         violations.push(`${file} (${fromLayer}) -> ${dep} (${toLayer})`);
       }

@@ -1,0 +1,226 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { makeTmp } from './helpers/tmp.mjs';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+
+function run(args, cwd = KIT) {
+  return spawnSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+}
+
+function tmpRepo() {
+  const dir = makeTmp('flow-kit-dag-cli-');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  return dir;
+}
+
+test('CLI workflow dag --help displays bilingual dag help and sub-actions', () => {
+  const rZh = run(['workflow', 'dag', '--help']);
+  assert.equal(rZh.status, 0);
+  assert.match(rZh.stdout, /用法：flow-kit workflow dag/);
+  assert.match(rZh.stdout, /子动作：/);
+  assert.match(rZh.stdout, /run <pipeline\.json>/);
+  assert.match(rZh.stdout, /status \[--run <id>\]/);
+  assert.match(rZh.stdout, /resume \[--run <id>\]/);
+  assert.match(rZh.stdout, /graph <pipeline\.json>/);
+  assert.match(rZh.stdout, /inspect <id>/);
+  assert.match(rZh.stdout, /abort --run <id>/);
+
+  const rEn = run(['workflow', 'dag', '--help', '--lang', 'en']);
+  assert.equal(rEn.status, 0);
+  assert.match(rEn.stdout, /Usage: flow-kit workflow dag/);
+  assert.match(rEn.stdout, /Sub-actions:/);
+  assert.match(rEn.stdout, /Declarative multi-agent DAG pipeline engine/);
+
+  // pipeline dag 别名对称测试
+  const rPipe = run(['pipeline', 'dag', '-h']);
+  assert.equal(rPipe.status, 0);
+  assert.match(rPipe.stdout, /flow-kit pipeline dag/);
+});
+
+test('CLI workflow dag graph renders ASCII and Mermaid formats', () => {
+  const tmp = tmpRepo();
+  const dagFile = path.join(tmp, 'my-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'graph-demo-dag',
+      version: '1.0.0',
+      nodes: [
+        { id: 'start', role: 'architect', dependsOn: [] },
+        { id: 'code', role: 'coder', dependsOn: ['start'] },
+      ],
+    }),
+    'utf8',
+  );
+
+  // 1. ASCII 格式（默认）
+  const rAscii = run(['workflow', 'dag', 'graph', dagFile], tmp);
+  assert.equal(rAscii.status, 0);
+  assert.match(rAscii.stdout, /DAG: graph-demo-dag \(v1\.0\.0\)/);
+  assert.match(rAscii.stdout, /start ➔ code/);
+
+  // 2. Mermaid 格式
+  const rMermaid = run(['workflow', 'dag', 'graph', dagFile, '--format', 'mermaid'], tmp);
+  assert.equal(rMermaid.status, 0);
+  assert.match(rMermaid.stdout, /flowchart TD/);
+  assert.match(rMermaid.stdout, /start --> code/);
+
+  // 3. JSON 格式输出
+  const rJson = run(['workflow', 'dag', 'graph', dagFile, '--json'], tmp);
+  assert.equal(rJson.status, 0);
+  const data = JSON.parse(rJson.stdout);
+  assert.equal(data.ok, true);
+  assert.equal(data.format, 'ascii');
+  assert.match(data.content, /graph-demo-dag/);
+});
+
+test('CLI workflow dag run validates topology and supports --dry-run', () => {
+  const tmp = tmpRepo();
+  const dagFile = path.join(tmp, 'valid-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'dryrun-dag',
+      version: '2.0.0',
+      nodes: [
+        { id: 'step-a', role: 'architect', dependsOn: [] },
+        { id: 'step-b', role: 'coder', dependsOn: ['step-a'] },
+      ],
+    }),
+    'utf8',
+  );
+
+  const rDry = run(['workflow', 'dag', 'run', dagFile, '--dry-run'], tmp);
+  assert.equal(rDry.status, 0);
+  assert.match(rDry.stdout, /成功校验流水线 'dryrun-dag'/);
+  assert.match(rDry.stdout, /step-a ➔ step-b/);
+
+  const rDryJson = run(['workflow', 'dag', 'run', dagFile, '--dry-run', '--json'], tmp);
+  assert.equal(rDryJson.status, 0);
+  const data = JSON.parse(rDryJson.stdout);
+  assert.equal(data.ok, true);
+  assert.equal(data.dryRun, true);
+  assert.deepEqual(data.order, ['step-a', 'step-b']);
+});
+
+test('CLI workflow dag run executes pipeline and records state in JSON and text mode', () => {
+  const tmp = tmpRepo();
+  const dagFile = path.join(tmp, 'exec-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'cli-exec-dag',
+      version: '1.0.0',
+      nodes: [
+        { id: 'arch', role: 'architect', action: 'noop', dependsOn: [] },
+        { id: 'impl', role: 'coder', action: 'noop', dependsOn: ['arch'] },
+        { id: 'test', role: 'tester', action: 'noop', dependsOn: ['impl'] },
+      ],
+    }),
+    'utf8',
+  );
+
+  // 1. 文本执行
+  const rText = run(['workflow', 'dag', 'run', dagFile], tmp);
+  assert.equal(rText.status, 0);
+  assert.match(rText.stdout, /正在启动流水线 'cli-exec-dag'/);
+  assert.match(rText.stdout, /流水线执行完成/);
+  assert.match(rText.stdout, /终态: COMPLETED/);
+  assert.match(rText.stdout, /• \[arch\] \(architect\): COMPLETED/);
+  assert.match(rText.stdout, /• \[impl\] \(coder\): COMPLETED/);
+  assert.match(rText.stdout, /• \[test\] \(tester\): COMPLETED/);
+
+  // 2. JSON 执行
+  const rJson = run(['workflow', 'dag', 'run', dagFile, '--json'], tmp);
+  assert.equal(rJson.status, 0);
+  const data = JSON.parse(rJson.stdout);
+  assert.equal(data.ok, true);
+  assert.equal(data.status, 'COMPLETED');
+  assert.ok(data.runId);
+  assert.equal(data.nodes.arch.status, 'COMPLETED');
+  assert.equal(data.nodes.impl.status, 'COMPLETED');
+  assert.equal(data.nodes.test.status, 'COMPLETED');
+});
+
+test('CLI workflow dag status and inspect commands provide inspection details', () => {
+  const tmp = tmpRepo();
+  const dagFile = path.join(tmp, 'pipeline.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'status-inspect-dag',
+      nodes: [
+        { id: 'node-1', role: 'architect', action: 'noop', dependsOn: [] },
+      ],
+    }),
+    'utf8',
+  );
+
+  const rRun = run(['workflow', 'dag', 'run', dagFile, '--json'], tmp);
+  assert.equal(rRun.status, 0);
+  const runData = JSON.parse(rRun.stdout);
+  const runId = runData.runId;
+
+  // 1. status 命令
+  const rStatus = run(['workflow', 'dag', 'status', '--run', runId], tmp);
+  assert.equal(rStatus.status, 0);
+  assert.match(rStatus.stdout, /DAG 状态看板/);
+  assert.match(rStatus.stdout, /COMPLETED/);
+  assert.match(rStatus.stdout, /node-1/);
+
+  // 2. inspect 全局 Run
+  const rInspect = run(['workflow', 'dag', 'inspect', runId, '--json'], tmp);
+  assert.equal(rInspect.status, 0);
+  const inspectData = JSON.parse(rInspect.stdout);
+  assert.equal(inspectData.ok, true);
+  assert.equal(inspectData.run.runId, runId);
+
+  // 3. inspect 特定节点
+  const rInspectNode = run(['workflow', 'dag', 'inspect', runId, '--node', 'node-1', '--json'], tmp);
+  assert.equal(rInspectNode.status, 0);
+  const inspectNodeData = JSON.parse(rInspectNode.stdout);
+  assert.equal(inspectNodeData.ok, true);
+  assert.equal(inspectNodeData.node.status, 'COMPLETED');
+  assert.equal(inspectNodeData.node.role, 'architect');
+});
+
+test('CLI workflow dag abort terminates run safely', () => {
+  const tmp = tmpRepo();
+  const runsDir = path.join(tmp, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+
+  const fakeRunId = 'dag-run-abort-target';
+  fs.writeFileSync(
+    path.join(runsDir, `${fakeRunId}.json`),
+    JSON.stringify({
+      runId: fakeRunId,
+      pipeline: 'fake-pipeline',
+      pipelineVersion: '1.0.0',
+      status: 'RUNNING',
+      nodes: {
+        'n1': { id: 'n1', role: 'coder', status: 'RUNNING' },
+      },
+    }),
+    'utf8',
+  );
+
+  const rAbort = run(['workflow', 'dag', 'abort', '--run', fakeRunId, '--reason', 'Emergency stop', '--json'], tmp);
+  assert.equal(rAbort.status, 0);
+  const data = JSON.parse(rAbort.stdout);
+  assert.equal(data.ok, true);
+  assert.equal(data.abort.status, 'ABORTED');
+
+  // 验证写盘终态
+  const updated = JSON.parse(fs.readFileSync(path.join(runsDir, `${fakeRunId}.json`), 'utf8'));
+  assert.equal(updated.status, 'ABORTED');
+});
