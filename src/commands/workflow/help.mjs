@@ -481,6 +481,7 @@ Options:
   --self-heal             Enable autonomous self-healing & dynamic replanning on node failure (used by run)
   --max-healing-depth <n> Max self-healing attempts per node (default: 1)
   --max-healing-budget <n> Max total self-healing attempts across pipeline (default: 3)
+  --executor <spec>       External agent executor adapter for work-order and healing nodes: claude | codex | cmd:<command> (used by run/resume)
   --isolate               Run concurrent nodes in isolated git worktrees with merge arbitration (alias: --worktree)
   --merge-strategy <mode> Merge conflict strategy: fail-fast (default), ours, theirs
   --keep-worktrees        Retain all node worktrees after run for inspection
@@ -493,6 +494,7 @@ Examples:
   flow-kit workflow dag presets
   flow-kit workflow dag init --preset parallel-refactor --with-contracts
   flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json
+  flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json --executor claude --self-heal
   flow-kit workflow dag run pipeline.json --dry-run
   flow-kit workflow dag status
   flow-kit workflow dag ci-report --strict --markdown --out dag-summary.md
@@ -531,6 +533,7 @@ Examples:
   --self-heal             节点失败时启用自主自愈与动态重规划（run 使用）
   --max-healing-depth <n> 单节点最大自愈重试深度（缺省：1）
   --max-healing-budget <n> 整条流水线总自愈预算上限（缺省：3）
+  --executor <spec>       子智能体外部执行器适配器，驱动 work-order 与自愈节点：claude | codex | cmd:<command>（run/resume 使用）
   --isolate               启用节点级 Git worktree 并发沙箱隔离与合并仲裁（别名：--worktree）
   --merge-strategy <策略> 并发文件合并冲突仲裁策略：fail-fast（缺省）、ours、theirs
   --keep-worktrees        运行结束后保留全部节点 worktree 目录供事后排查
@@ -543,6 +546,7 @@ Examples:
   flow-kit workflow dag presets
   flow-kit workflow dag init --preset parallel-refactor --with-contracts
   flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json
+  flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json --executor claude --self-heal
   flow-kit workflow dag run pipeline.json --dry-run
   flow-kit workflow dag status
   flow-kit workflow dag ci-report --strict --markdown --out dag-summary.md

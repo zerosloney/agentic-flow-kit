@@ -1,0 +1,580 @@
+// DAG 子智能体标准执行器协议适配器（Executor Adapter）
+// 职责：将 DagEngine 的 work-order 与自愈 diagnose/patch 节点桥接到外部 Agent CLI（claude/codex）或 JSON stdio 进程。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import roleRegistry from '../kernel/role-registry.cjs';
+import { scrubSecrets } from './ticket-router.mjs';
+import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
+
+const { resolveCanonicalRole } = roleRegistry;
+
+export const AGENT_EXEC_PROTOCOL = 'flow-kit-agent-exec/v1';
+export const DISPATCH_CONFIG_REL = path.join('.agents', 'config', 'dispatch.json');
+
+const DEFAULT_DISPATCH_CONFIG = Object.freeze({
+  version: 1,
+  maxParallel: 2,
+  reportBudgetChars: 500,
+  workOrderContextBudgetChars: 1200,
+  roles: {
+    triage: { role: 'judgment', tier: 'pro', agent: 'pr-adjudicator' },
+    draft: { role: 'judgment', tier: 'pro', agent: 'test-designer' },
+    implement: { role: 'code', tier: 'standard', agent: 'implementer' },
+    fix: { role: 'code', tier: 'standard', agent: 'implementer' },
+    review: { role: 'review', tier: 'pro', agent: 'independent-reviewer', heterogeneous: true },
+    closeout: { role: 'judgment', tier: 'fast', agent: 'pr-verifier' },
+    'deploy-prep': { role: 'judgment', tier: 'fast', agent: 'pr-verifier' },
+  },
+  tiers: {
+    pro: { description: '强推理/长上下文模型，适合定级、架构设计、深度复核' },
+    standard: { description: '标准编程模型，平衡吞吐与代码质量，适合功能实现与定向修复' },
+    fast: { description: '轻量敏捷模型，低延迟低成本，适合表单勾验与产物校验' },
+    local: { description: '本地部署或受限离线模型' },
+  },
+  reviewPolicy: {
+    enforceHeterogeneous: false,
+    requireDualReviewLevels: ['L3'],
+  },
+  queuePolicy: {
+    maxActiveRuns: 3,
+    enforceQueueBrake: false,
+  },
+});
+
+function createBadArgsError(message) {
+  const err = new Error(message);
+  err.code = 'BAD_ARGS';
+  return err;
+}
+
+function scrubDeep(value) {
+  if (typeof value === 'string') return scrubSecrets(value);
+  if (Array.isArray(value)) return value.map(scrubDeep);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = scrubDeep(v);
+    return out;
+  }
+  return value;
+}
+
+function normalizePosixRelList(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const norm = item.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (norm && !seen.has(norm)) seen.add(norm);
+  }
+  return [...seen];
+}
+
+/**
+ * 读取项目级 .agents/config/dispatch.json；缺失或损坏时回退至默认模板配置。
+ */
+export function loadDispatchConfig(target = process.cwd()) {
+  const abs = path.join(path.resolve(target || process.cwd()), DISPATCH_CONFIG_REL);
+  let loaded = null;
+  if (fs.existsSync(abs)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(abs, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        loaded = parsed;
+      }
+    } catch {
+      loaded = null;
+    }
+  }
+  if (!loaded) {
+    return {
+      ...DEFAULT_DISPATCH_CONFIG,
+      roles: { ...DEFAULT_DISPATCH_CONFIG.roles },
+      tiers: { ...DEFAULT_DISPATCH_CONFIG.tiers },
+      reviewPolicy: { ...DEFAULT_DISPATCH_CONFIG.reviewPolicy },
+      queuePolicy: { ...DEFAULT_DISPATCH_CONFIG.queuePolicy },
+    };
+  }
+  return {
+    ...DEFAULT_DISPATCH_CONFIG,
+    ...loaded,
+    reportBudgetChars: Number(loaded.reportBudgetChars) > 0
+      ? Number(loaded.reportBudgetChars)
+      : DEFAULT_DISPATCH_CONFIG.reportBudgetChars,
+    workOrderContextBudgetChars: Number(loaded.workOrderContextBudgetChars) > 0
+      ? Number(loaded.workOrderContextBudgetChars)
+      : DEFAULT_DISPATCH_CONFIG.workOrderContextBudgetChars,
+    roles: {
+      ...DEFAULT_DISPATCH_CONFIG.roles,
+      ...(loaded.roles && typeof loaded.roles === 'object' ? loaded.roles : {}),
+    },
+    tiers: {
+      ...DEFAULT_DISPATCH_CONFIG.tiers,
+      ...(loaded.tiers && typeof loaded.tiers === 'object' ? loaded.tiers : {}),
+    },
+    reviewPolicy: {
+      ...DEFAULT_DISPATCH_CONFIG.reviewPolicy,
+      ...(loaded.reviewPolicy && typeof loaded.reviewPolicy === 'object' ? loaded.reviewPolicy : {}),
+    },
+    queuePolicy: {
+      ...DEFAULT_DISPATCH_CONFIG.queuePolicy,
+      ...(loaded.queuePolicy && typeof loaded.queuePolicy === 'object' ? loaded.queuePolicy : {}),
+    },
+  };
+}
+
+/**
+ * 基于规范角色名与 dispatch.json 解析节点的模型档位与报告预算。
+ */
+export function resolveNodeDispatchMeta(node = {}, dispatchConfig = DEFAULT_DISPATCH_CONFIG) {
+  const cfg = dispatchConfig && typeof dispatchConfig === 'object' ? dispatchConfig : DEFAULT_DISPATCH_CONFIG;
+  const canonicalRole = resolveCanonicalRole(node?.role || 'coder') || 'coder';
+  const entries = cfg.roles && typeof cfg.roles === 'object' ? Object.entries(cfg.roles) : [];
+
+  let matchedStage = null;
+  let matchedRule = null;
+  for (const [stageKey, rule] of entries) {
+    if (!rule || typeof rule !== 'object') continue;
+    const ruleCanonical = resolveCanonicalRole(rule.agent || '');
+    if (ruleCanonical === canonicalRole) {
+      matchedStage = stageKey;
+      matchedRule = rule;
+      break;
+    }
+  }
+
+  let fallbackTier = 'standard';
+  if (canonicalRole === 'architect' || canonicalRole === 'reviewer' || canonicalRole === 'independent-reviewer' || canonicalRole === 'pr-adjudicator') {
+    fallbackTier = 'pro';
+  } else if (canonicalRole === 'pr-verifier' || canonicalRole === 'ui-verifier' || canonicalRole === 'governor') {
+    fallbackTier = 'fast';
+  }
+
+  return {
+    canonicalRole,
+    stage: matchedStage,
+    tier: matchedRule?.tier || fallbackTier,
+    agent: matchedRule?.agent || canonicalRole,
+    heterogeneous: Boolean(matchedRule?.heterogeneous || canonicalRole === 'independent-reviewer'),
+    reportBudgetChars: Number(cfg.reportBudgetChars) || 500,
+    workOrderContextBudgetChars: Number(cfg.workOrderContextBudgetChars) || 1200,
+  };
+}
+
+/**
+ * 从文本中提取最后一个合法 JSON 对象（支持纯 JSON 或 Markdown ```json ... ``` 代码块）。
+ */
+export function extractJsonPayload(rawText) {
+  if (rawText && typeof rawText === 'object' && !Array.isArray(rawText)) {
+    return rawText;
+  }
+  if (typeof rawText !== 'string') return null;
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  try {
+    const direct = JSON.parse(trimmed);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct;
+  } catch {
+    // 非纯 JSON，尝试提取 fenced code block 或首尾花括号段
+  }
+
+  const fenceMatches = [...trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
+  for (let i = fenceMatches.length - 1; i >= 0; i -= 1) {
+    const candidate = fenceMatches[i][1].trim();
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // 继续尝试更早代码块
+    }
+  }
+
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 归一化子智能体执行回执（fail-closed：无法解析合法 JSON 对象一律视为失败）。
+ */
+export function normalizeAgentReceipt(
+  rawOrText,
+  { exitCode = 0, stderr = '', reportBudgetChars = 500 } = {},
+) {
+  const parsed = extractJsonPayload(rawOrText);
+  const cleanStderr = typeof stderr === 'string' ? scrubSecrets(stderr) : '';
+  const budget = Math.max(1, Number(reportBudgetChars) || 500);
+
+  if (!parsed) {
+    return {
+      ok: false,
+      exitCode,
+      error: cleanStderr
+        ? `Agent executor failed without valid JSON receipt (exitCode=${exitCode}): ${cleanStderr.slice(0, 400)}`
+        : `Agent executor did not return a valid JSON receipt (exitCode=${exitCode})`,
+      stderr: cleanStderr,
+      touchedFiles: [],
+      artifacts: [],
+      evidence: {},
+      principleReceipts: [],
+      receiptMetrics: {
+        summaryChars: 0,
+        reportBudgetChars: budget,
+        overReportBudget: false,
+      },
+    };
+  }
+
+  const summary = typeof parsed.summary === 'string'
+    ? scrubSecrets(parsed.summary.trim())
+    : '';
+  const summaryChars = summary.length;
+  const touchedFiles = normalizePosixRelList(parsed.touchedFiles);
+  const artifacts = Array.isArray(parsed.artifacts) ? scrubDeep(parsed.artifacts) : [];
+  const evidence = parsed.evidence && typeof parsed.evidence === 'object' && !Array.isArray(parsed.evidence)
+    ? scrubDeep(parsed.evidence)
+    : {};
+  const principleReceipts = Array.isArray(parsed.principleReceipts) ? scrubDeep(parsed.principleReceipts) : [];
+  const diff = typeof parsed.diff === 'string' ? scrubSecrets(parsed.diff) : null;
+  const outputs = parsed.outputs && typeof parsed.outputs === 'object' && !Array.isArray(parsed.outputs)
+    ? scrubDeep(parsed.outputs)
+    : {};
+
+  const ok = typeof parsed.ok === 'boolean'
+    ? (parsed.ok && !parsed.rejected && !parsed.suspended)
+    : (exitCode === 0 && !parsed.rejected && !parsed.suspended && !parsed.error);
+
+  return {
+    ok,
+    exitCode,
+    summary,
+    touchedFiles,
+    artifacts,
+    evidence,
+    principleReceipts,
+    ...(diff !== null ? { diff } : {}),
+    outputs,
+    rejected: Boolean(parsed.rejected),
+    ...(parsed.rejection ? { rejection: scrubDeep(parsed.rejection) } : {}),
+    suspended: Boolean(parsed.suspended),
+    ...(parsed.reason ? { reason: scrubSecrets(String(parsed.reason)) } : {}),
+    ...(parsed.error ? { error: scrubSecrets(String(parsed.error)) } : {}),
+    ...(cleanStderr ? { stderr: cleanStderr } : {}),
+    ...(typeof parsed.output === 'string' ? { output: scrubSecrets(parsed.output) } : {}),
+    receiptMetrics: {
+      summaryChars,
+      reportBudgetChars: budget,
+      overReportBudget: summaryChars > budget,
+    },
+  };
+}
+
+/**
+ * 解析 --executor 规格字符串（支持 claude | codex | cmd:<command> | stdio:<command>）。
+ */
+export function parseExecutorSpec(spec) {
+  if (typeof spec !== 'string' || !spec.trim()) {
+    throw createBadArgsError('Executor spec is required (expected: claude | codex | cmd:<command>)');
+  }
+  const trimmed = spec.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'claude') return { kind: 'claude' };
+  if (lower === 'codex') return { kind: 'codex' };
+  if (lower.startsWith('cmd:') || lower.startsWith('stdio:')) {
+    const prefixLen = lower.startsWith('cmd:') ? 4 : 6;
+    const command = trimmed.slice(prefixLen).trim();
+    if (!command) {
+      throw createBadArgsError(`Executor spec '${trimmed}' is missing a command after prefix`);
+    }
+    return { kind: 'json-stdio', command };
+  }
+  throw createBadArgsError(`Unsupported executor spec '${trimmed}' (expected: claude | codex | cmd:<command>)`);
+}
+
+/**
+ * 构造内置宿主 CLI（claude / codex）的非交互调用参数。
+ */
+export function buildHostCliInvocation(kind, { prompt = '', cwd = process.cwd(), model = null } = {}) {
+  const modelFlag = model ? ['--model', String(model)] : [];
+  if (kind === 'claude') {
+    return {
+      command: 'claude',
+      args: ['-p', '--output-format', 'json', ...modelFlag],
+      stdin: String(prompt || ''),
+    };
+  }
+  if (kind === 'codex') {
+    return {
+      command: 'codex',
+      args: ['exec', '-', '-C', path.resolve(cwd || process.cwd()), ...modelFlag],
+      stdin: String(prompt || ''),
+    };
+  }
+  throw createBadArgsError(`Unknown host CLI kind '${kind}'`);
+}
+
+/**
+ * 异步执行带 stdin 的子进程，支持输出上限截断与超时进程树回收。
+ */
+export function runProcessWithStdin({
+  command,
+  args = [],
+  shell = false,
+  cwd = process.cwd(),
+  env = process.env,
+  stdinText = '',
+  timeoutMs = 120000,
+  maxOutputBytes = 2 * 1024 * 1024,
+} = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd,
+      shell,
+      windowsHide: true,
+      env,
+      detached: process.platform !== 'win32',
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let timedOut = false;
+    let settled = false;
+    let timer = null;
+    let forceKillTimer = null;
+    let settleTimer = null;
+
+    const cleanupTimers = () => {
+      if (timer) clearTimeout(timer);
+      if (forceKillTimer) clearTimeout(forceKillTimer);
+      if (settleTimer) clearTimeout(settleTimer);
+      timer = null;
+      forceKillTimer = null;
+      settleTimer = null;
+    };
+
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimers();
+      resolve(res);
+    };
+
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk) => {
+      if (stdoutBytes >= maxOutputBytes) return;
+      const room = maxOutputBytes - stdoutBytes;
+      const slice = Buffer.byteLength(chunk, 'utf8') > room
+        ? chunk.slice(0, room)
+        : chunk;
+      stdout += slice;
+      stdoutBytes += Buffer.byteLength(slice, 'utf8');
+    });
+    child.stderr?.on('data', (chunk) => {
+      if (stderrBytes >= maxOutputBytes) return;
+      const room = maxOutputBytes - stderrBytes;
+      const slice = Buffer.byteLength(chunk, 'utf8') > room
+        ? chunk.slice(0, room)
+        : chunk;
+      stderr += slice;
+      stderrBytes += Buffer.byteLength(slice, 'utf8');
+    });
+
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        if (process.platform === 'win32' && child.pid) {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+          killer.on('error', () => {});
+          try {
+            child.kill('SIGTERM');
+          } catch {}
+        } else if (child.pid) {
+          try {
+            process.kill(-child.pid, 'SIGTERM');
+          } catch {}
+          forceKillTimer = setTimeout(() => {
+            try {
+              process.kill(-child.pid, 'SIGKILL');
+            } catch {}
+          }, 1000);
+        } else {
+          try {
+            child.kill('SIGTERM');
+          } catch {}
+        }
+        settleTimer = setTimeout(() => {
+          finish({
+            ok: false,
+            exitCode: 124,
+            stdout,
+            stderr: `${stderr}\nCommand timed out after ${timeoutMs}ms`.trim(),
+            timedOut: true,
+          });
+        }, 1500);
+      }, timeoutMs);
+    }
+
+    child.on('error', (err) => {
+      finish({
+        ok: false,
+        exitCode: 1,
+        stdout,
+        stderr: err.message,
+        timedOut: false,
+      });
+    });
+
+    child.on('close', (code) => {
+      const exitCode = code ?? (timedOut ? 124 : 1);
+      finish({
+        ok: !timedOut && exitCode === 0,
+        exitCode,
+        stdout,
+        stderr: timedOut ? `${stderr}\nCommand timed out after ${timeoutMs}ms`.trim() : stderr,
+        timedOut,
+      });
+    });
+
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      if (stdinText) child.stdin.write(stdinText);
+      child.stdin.end();
+    }
+  });
+}
+
+function resolveEnvelopeKind(node, ctx) {
+  if (ctx?.isHealingVerification) return 'verify';
+  if (node?.action === 'diagnose' || node?.meta?.healingPhase === 'DIAGNOSE') return 'diagnose';
+  if (node?.action === 'patch' || node?.meta?.healingPhase === 'FIX') return 'patch';
+  return 'work-order';
+}
+
+function formatHostPrompt(envelope) {
+  const instruction = [
+    `You are executing a flow-kit DAG node (${envelope.kind}) as role '${envelope.dispatch.canonicalRole}'.`,
+    'Return ONLY a single JSON object matching the receipt contract:',
+    '{"ok": boolean, "summary": string, "touchedFiles": string[], "artifacts": string[], "evidence": object, "principleReceipts": array, "rejected": boolean}',
+    'Input work-order envelope JSON:',
+    JSON.stringify(envelope, null, 2),
+  ];
+  return instruction.join('\n\n');
+}
+
+/**
+ * 创建符合 DagEngine 契约的子智能体外部执行器适配器。
+ */
+export function createAgentExecutorAdapter(
+  spec,
+  { target = process.cwd(), timeoutMs = 120000, dispatchConfig = null } = {},
+) {
+  const parsedSpec = parseExecutorSpec(spec);
+  const absTarget = path.resolve(target || process.cwd());
+  const effectiveDispatch = dispatchConfig || loadDispatchConfig(absTarget);
+
+  return async function agentExecutor(node, ctx = {}) {
+    const cwd = path.resolve(ctx.cwd || ctx.worktree?.path || absTarget);
+    const dispatchMeta = resolveNodeDispatchMeta(node, effectiveDispatch);
+    const envelopeKind = resolveEnvelopeKind(node, ctx);
+
+    const envelope = {
+      protocol: AGENT_EXEC_PROTOCOL,
+      kind: envelopeKind,
+      runId: ctx.runId || null,
+      target: absTarget,
+      cwd,
+      attempts: ctx.attempts || 1,
+      node: {
+        id: node.id,
+        role: dispatchMeta.canonicalRole,
+        action: node.action,
+        title: node.title || null,
+        command: node.command || null,
+        model: node.model || null,
+        meta: node.meta || null,
+      },
+      ticket: ctx.ticket || null,
+      ...(ctx.healingPlan ? { healingPlan: ctx.healingPlan } : {}),
+      ...(ctx.diagResult ? { diagResult: ctx.diagResult } : {}),
+      dispatch: dispatchMeta,
+    };
+
+    const childEnv = {
+      ...process.env,
+      FLOW_KIT_DAG_RUN: String(ctx.runId || ''),
+      FLOW_KIT_NODE_ID: String(node.id || ''),
+      FLOW_KIT_NODE_ROLE: dispatchMeta.canonicalRole,
+      FLOW_KIT_AGENT_ROLE: dispatchMeta.canonicalRole,
+      ...(ctx.worktree?.path ? { FLOW_KIT_WORKTREE_PATH: path.resolve(ctx.worktree.path) } : {}),
+    };
+
+    const trackGitBaseline = !ctx.worktree?.path;
+    const beforeGit = trackGitBaseline ? await getGitStatusPaths(cwd) : { ok: false, paths: new Set() };
+
+    let procRes;
+    if (parsedSpec.kind === 'json-stdio') {
+      procRes = await runProcessWithStdin({
+        command: parsedSpec.command,
+        args: [],
+        shell: true,
+        cwd,
+        env: childEnv,
+        stdinText: `${JSON.stringify(envelope)}\n`,
+        timeoutMs,
+      });
+    } else {
+      const invocation = buildHostCliInvocation(parsedSpec.kind, {
+        prompt: formatHostPrompt(envelope),
+        cwd,
+        model: node.model || null,
+      });
+      procRes = await runProcessWithStdin({
+        command: invocation.command,
+        args: invocation.args,
+        shell: false,
+        cwd,
+        env: childEnv,
+        stdinText: invocation.stdin,
+        timeoutMs,
+      });
+    }
+
+    let rawReceiptInput = procRes.stdout;
+    if (parsedSpec.kind === 'claude') {
+      const outer = extractJsonPayload(procRes.stdout);
+      if (outer && typeof outer.result === 'string' && outer.ok === undefined && outer.summary === undefined) {
+        rawReceiptInput = outer.result;
+      }
+    }
+
+    const receipt = normalizeAgentReceipt(rawReceiptInput, {
+      exitCode: procRes.exitCode,
+      stderr: procRes.stderr,
+      reportBudgetChars: dispatchMeta.reportBudgetChars,
+    });
+
+    if (beforeGit.ok) {
+      const afterGit = await getGitStatusPaths(cwd);
+      if (afterGit.ok) {
+        const diffFiles = symmetricDiffPaths(beforeGit.paths, afterGit.paths);
+        receipt.touchedFiles = normalizePosixRelList([...receipt.touchedFiles, ...diffFiles]);
+      }
+    }
+
+    return receipt;
+  };
+}

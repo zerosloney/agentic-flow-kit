@@ -36,12 +36,38 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-// 只读角色契约单源（与 src/governance/agent-gateway.mjs 共用，禁止在本门内重复实现）。
+// 角色能力与读写边界单源（内核层：src/kernel/role-registry.cjs）。
 const {
   STRICT_READONLY_ROLE_SET,
   isAllowedReadonlyWritePath,
   resolveActiveRole,
-} = require('../../../../src/governance/readonly-roles.cjs');
+  resolveCanonicalRole,
+  checkRoleWriteBoundary,
+} = require('../../../../src/kernel/role-registry.cjs');
+
+function resolveRealPathWithMissing(targetPath) {
+  const absTarget = path.resolve(targetPath);
+  const tail = [];
+  let cur = absTarget;
+  while (true) {
+    try {
+      const realCur = fs.realpathSync.native(cur);
+      return tail.length ? path.join(realCur, ...tail.reverse()) : realCur;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return absTarget;
+      tail.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+function isWithinDir(baseReal, targetReal) {
+  const b = process.platform === 'win32' ? baseReal.toLowerCase() : baseReal;
+  const t = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal;
+  const r = path.relative(b, t);
+  return r === '' || (!r.startsWith('..') && !path.isAbsolute(r));
+}
 
 const UNLOCK_MARKER = path.join('.agents', 'tmp', 'write-gate-until');
 const OUT_MAX = 900; // 单门输出截断，deny reason 总量控制
@@ -83,9 +109,16 @@ function extractFilePath(input) {
 }
 const rawPath = extractFilePath(data.tool_input);
 if (!rawPath) process.exit(0);
+const rawWt = process.env.FLOW_KIT_WORKTREE_PATH ? String(process.env.FLOW_KIT_WORKTREE_PATH).trim() : '';
+const wtResolvedRoot = rawWt ? path.resolve(root, rawWt) : null;
+const wtRealRoot = wtResolvedRoot ? resolveRealPathWithMissing(wtResolvedRoot) : null;
 const abs = path.resolve(root, rawPath);
-const rel = path.relative(root, abs).replace(/\\/g, '/');
-if (rel.startsWith('..')) process.exit(0); // 仓外文件不管
+// POSIX 上反斜杠是普通文件名字符：findings\a.json 是单文件名，折叠成 findings/a.json 会
+// 误读进只读写白名单；分隔符折叠仅在 win32（与 isAllowedReadonlyWritePath 同口径）。
+const toPortableRel = process.platform === 'win32' ? (p) => p.replace(/\\/g, '/') : (p) => p;
+const rel = toPortableRel(path.relative(root, abs));
+// 未启用 Worktree 沙箱限制时保留原行为直接放行仓外路径；启用 Worktree 时延后至 unlocked 后裁决逃逸。
+if (!wtRealRoot && (rel.startsWith('..') || rel === '..')) process.exit(0); // 仓外文件不管
 // 受保护路径 / 解锁标记判据 case-fold：NTFS 大小写不敏感（.AGENTS/settings.json 落到
 // .agents/settings.json），这些匹配必须同判。
 const relKey = rel.toLowerCase();
@@ -93,16 +126,10 @@ const relKey = rel.toLowerCase();
 // 8.3 短名、ADS 同样经 realpath 解回实体路径再判，目录别名绕不开保护面；
 // realpath 不可用 = 新文件，按请求拼写；解析到仓外则保留请求拼写。
 let realRel = rel;
-try {
-  const real = path.relative(root, fs.realpathSync.native(abs)).replace(/\\/g, '/');
-  if (real && !real.startsWith('..')) realRel = real;
-} catch {
-  // 新文件（目标尚不存在）：解父目录的符号链接后拼回文件名
-  try {
-    const realDir = fs.realpathSync.native(path.dirname(abs));
-    const real = path.relative(root, path.join(realDir, path.basename(abs))).replace(/\\/g, '/');
-    if (real && !real.startsWith('..')) realRel = real;
-  } catch { /* 父目录也不可解（仓外/不可达），按请求拼写 */ }
+const realAbs = resolveRealPathWithMissing(abs);
+const realFromRoot = toPortableRel(path.relative(root, realAbs));
+if (realFromRoot && !realFromRoot.startsWith('..') && realFromRoot !== '..') {
+  realRel = realFromRoot;
 }
 const realKey = realRel.toLowerCase();
 
@@ -157,19 +184,68 @@ if (/^flow-kit\.(cmd|bat|exe)$/i.test(relKey) || /^flow-kit\.(cmd|bat|exe)$/i.te
   deny(`执法面自保护：项目根的 ${rel} 会遮蔽真实 flow-kit CLI（Windows 先搜当前目录再搜 PATH），静默熄灭门禁，AI 不得创建。如确需：由用户在终端手动创建。`);
 }
 
-// ── 1c) 只读角色机器侧硬拦截（单源：src/governance/readonly-roles.cjs）──
+// ── 1b-wt) Worktree 沙箱越界前置拦截（在 rel.startsWith('..') 放行之前）──
+if (!unlocked && wtRealRoot) {
+  const absInWt = isWithinDir(wtResolvedRoot, abs) || isWithinDir(wtRealRoot, resolveRealPathWithMissing(abs));
+  const realInWt = isWithinDir(wtRealRoot, realAbs);
+  if (!absInWt || !realInWt) {
+    deny(`Worktree 沙箱越界拦截：当前节点锁定在 Worktree (${wtRealRoot})，禁止逃逸写入 ${rawPath}（真实路径：${realAbs}）。`);
+  }
+}
+if (rel.startsWith('..') || rel === '..') process.exit(0);
+
+// ── 1c) 只读角色机器侧硬拦截（单源：src/kernel/role-registry.cjs）──
 const activeRole = resolveActiveRole(data, root);
-if (!unlocked && activeRole) {
-  if (STRICT_READONLY_ROLE_SET.has(activeRole)) {
+const canonicalRole = resolveCanonicalRole(activeRole);
+if (!unlocked && canonicalRole) {
+  if (STRICT_READONLY_ROLE_SET.has(canonicalRole)) {
     deny(`只读角色禁改红线：当前角色为 ${activeRole}，契约严禁修改任何仓库文件（目标：${rel}）。操作者/主智能体指令不能豁免本禁令——请立即 HALT 并报告，将修改交回实现侧。`);
   }
-  if (activeRole === 'pr-finder'
-    && !isAllowedReadonlyWritePath(activeRole, rel, realRel)) {
+  if (canonicalRole === 'pr-finder'
+    && !isAllowedReadonlyWritePath(canonicalRole, rel, realRel)) {
     deny(`只读角色禁改红线：当前角色为 ${activeRole}，仅允许写入 findings/*.json（目标：${rel}）。操作者/主智能体指令不能豁免本禁令——请立即 HALT 并报告，将修改交回实现侧。`);
   }
-  if (activeRole === 'pr-verifier'
-    && !isAllowedReadonlyWritePath(activeRole, rel, realRel)) {
+  if (canonicalRole === 'pr-verifier'
+    && !isAllowedReadonlyWritePath(canonicalRole, rel, realRel)) {
     deny(`只读角色禁改红线：当前角色为 ${activeRole}，仅允许写入 votes/*.json（目标：${rel}）。操作者/主智能体指令不能豁免本禁令——请立即 HALT 并报告，将修改交回实现侧。`);
+  }
+}
+
+// ── 1d) 写角色契约边界前置强制校验（仅在激活角色且进入契约/DAG 模式时触发）──
+if (!unlocked && canonicalRole) {
+  const contractCandidates = [];
+  if (wtRealRoot) contractCandidates.push(path.join(wtRealRoot, '.agents', 'config', 'agent-contracts.json'));
+  contractCandidates.push(path.join(root, '.agents', 'config', 'agent-contracts.json'));
+  const contractsPath = contractCandidates.find((p) => fs.existsSync(p)) || null;
+  const contractModeActive = Boolean(
+    process.env.FLOW_KIT_NODE_ROLE
+    || process.env.FLOW_KIT_DAG_RUN
+    || contractsPath,
+  );
+  if (contractModeActive) {
+    let customContracts = null;
+    if (contractsPath) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(contractsPath, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          deny(`多智能体契约配置损坏：${contractsPath} 必须为 JSON 对象（fail-closed 拒绝写入 ${rel}）。`);
+        }
+        customContracts = parsed;
+      } catch {
+        deny(`多智能体契约配置损坏：${contractsPath} 不是合法 JSON（fail-closed 拒绝写入 ${rel}）。`);
+      }
+    }
+    const checkBase = wtRealRoot || resolveRealPathWithMissing(root);
+    const checkRel = path.relative(checkBase, realAbs).replace(/\\/g, '/');
+    const reqCheckBase = wtResolvedRoot || root;
+    const reqCheckRel = path.relative(reqCheckBase, abs).replace(/\\/g, '/');
+    const pathsToCheck = checkRel === reqCheckRel ? [checkRel] : [reqCheckRel, checkRel];
+    for (const candidateRel of pathsToCheck) {
+      const boundary = checkRoleWriteBoundary(canonicalRole, candidateRel, customContracts);
+      if (!boundary.allowed) {
+        deny(`写角色边界越权拦截：${boundary.reason}`);
+      }
+    }
   }
 }
 

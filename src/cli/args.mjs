@@ -63,7 +63,7 @@ export const VALUE_FLAGS = new Set([
   'model-mode', 'api-port', 'web-port', 'name', 'out', 'output', 'format', 'days', 'gap',
   'since', 'algorithm', 'sbom', 'file', 'key', 'pubkey', 'sig', 'root',
   'rules', 'ref', 'remote', 'provider', 'server', 'role', 'tool', 'decision', 'limit',
-  'tokens', 'type', 'mode', 'engine', 'network', 'image', 'user', 'skill',
+  'tokens', 'type', 'mode', 'engine', 'network', 'image', 'user', 'skill', 'executor',
   'subdir', 'inherit', 'mcp', 'enforce', 'dataset', 'threshold', 'range',
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',

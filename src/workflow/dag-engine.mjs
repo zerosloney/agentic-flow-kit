@@ -21,6 +21,7 @@ import {
   DEFAULT_AGENT_CONTRACTS,
 } from '../governance/agent-gateway.mjs';
 import { TicketRouter, TICKET_STATUS } from './ticket-router.mjs';
+import { loadDispatchConfig } from './agent-executor.mjs';
 import {
   FAILURE_CATEGORIES,
   HEALING_STATUS,
@@ -100,6 +101,7 @@ export class DagEngine {
     runId = null,
     maxConcurrency = null,
     executor = null,
+    agentExecutor = null,
     contracts = null,
     commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
     tokenBudget = 8000,
@@ -114,7 +116,9 @@ export class DagEngine {
 
     this.maxConcurrency = maxConcurrency ? Math.max(1, Number(maxConcurrency)) : this.dag.maxConcurrency;
     this._customExecutor = Boolean(executor);
+    this._agentExecutor = typeof agentExecutor === 'function' ? agentExecutor : null;
     this.executor = executor || this._defaultExecutor.bind(this);
+    this.dispatchConfig = loadDispatchConfig(this.target);
     this.contracts = contracts;
     const parsedTimeout = Number(commandTimeoutMs);
     this.commandTimeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0
@@ -314,18 +318,44 @@ export class DagEngine {
     if (!this.isolation.enabled) return false;
     if (node.isolation === 'none') return false;
     if (node.isolation === 'worktree') return true;
-    if (!this._customExecutor && (node.action === 'noop' || node.action === 'work-order')) {
+    if (!this._customExecutor && !this._agentExecutor && (node.action === 'noop' || node.action === 'work-order')) {
       return false;
     }
     return true;
   }
 
   /**
-   * 默认节点执行器（支持 run-script / gate / work-order / noop，fail-closed）
+   * 默认节点执行器（支持 run-script / gate / work-order / noop 及可选 agentExecutor 桥接，fail-closed）
    */
   async _defaultExecutor(node, ctx = {}) {
     if (node.action === 'noop') {
       return { ok: true, exitCode: 0, touchedFiles: [] };
+    }
+
+    if (
+      this._agentExecutor
+      && (node.action === 'work-order'
+        || node.action === 'diagnose'
+        || node.action === 'patch'
+        || node.isDynamicHealing
+        || node.isHealingSubnode)
+    ) {
+      const res = await this._agentExecutor(node, ctx);
+      // 非 worktree 模式下需同步向 _claimedFiles 认领改动，防止下游 run-script 将上游改动误判为自身越权写。
+      if (!ctx?.worktree?.path && res) {
+        const claimed = new Set(Array.isArray(res.touchedFiles) ? res.touchedFiles : []);
+        if (this._gitBaseline?.ok) {
+          const afterStatus = await getGitStatusPaths(this.target);
+          if (afterStatus.ok) {
+            const priorClaimed = this._nodeStartClaims.get(node.id) || new Map();
+            for (const p of this._claimTouchedPaths(this._gitBaseline.paths, afterStatus.paths, priorClaimed)) {
+              claimed.add(p);
+            }
+          }
+        }
+        res.touchedFiles = [...claimed];
+      }
+      return res;
     }
 
     if (node.action === 'work-order') {
@@ -892,7 +922,13 @@ export class DagEngine {
 
       state.status = NODE_STATUS.COMPLETED;
       state.finishedAt = new Date().toISOString();
-      state.outputs = execResult.outputs || {};
+      state.outputs = {
+        ...(execResult.outputs || {}),
+        ...(Array.isArray(execResult.principleReceipts) && execResult.principleReceipts.length > 0
+          ? { principleReceipts: execResult.principleReceipts }
+          : {}),
+        ...(execResult.receiptMetrics ? { receiptMetrics: execResult.receiptMetrics } : {}),
+      };
       ticket.status = TICKET_STATUS.COMPLETED;
       ticket.deliverables = {
         summary: execResult.summary || execResult.deliverables?.summary || `Executed ${node.id} successfully`,
@@ -900,6 +936,10 @@ export class DagEngine {
         evidence: execResult.evidence || execResult.deliverables?.evidence || { testsPassed: true },
         touchedFiles: state.touchedFiles || [],
         diff: execResult.diff || execResult.deliverables?.diff || null,
+        ...(Array.isArray(execResult.principleReceipts) && execResult.principleReceipts.length > 0
+          ? { principleReceipts: execResult.principleReceipts }
+          : {}),
+        ...(execResult.receiptMetrics ? { receiptMetrics: execResult.receiptMetrics } : {}),
       };
       ticket.updatedAt = new Date().toISOString();
       this.ticketRouter.saveTicket(this.target, this.runId, ticket);

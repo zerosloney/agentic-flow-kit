@@ -62,6 +62,7 @@ next: P0/P1 未清时 L1 → .agents/commands/new-task.md §L1 快速道改代�
    - **防误报**: 每条 finding 过 `review-verification-protocol`
    - **模型选择**: 取 `model-roles.json`（本地覆盖 `.local.json` 优先，皆空 = 宿主默认）；跨模型阶梯与降级以 `.agents/roles/independent-reviewer.md` Constraints 为准。换模型前按 `delegations.md` 跑 3 个已定性 bug 回归
    - **高风险 diff**: 叠加 `.agents/skills/interrogate/SKILL.md`（不替代上面的单一独立复核）
+   - **原则回执**: 复核结论或取舍若引用 `.agents/config/principles.md` 短名，须同时写明「改变了哪个具体决定」（无对应决策变更的引用不计入依据）
 3. **用户决策**: 问题定性 (误报驳回 / P0 必修 / P1,P2 裁量) + 合入时机
 **Output**: 分级问题清单 + 修复建议 $\rightarrow$ 用户确认合入
 **Next**: P0/P1 未清时，L1 回 `.agents/commands/new-task.md` §L1 快速道改代码；L2/L3 回 `stages.md` Build 章。清零后经用户确认合入。

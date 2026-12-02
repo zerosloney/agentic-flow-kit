@@ -62,6 +62,7 @@ next: while P0/P1 are uncleared, L1 → .agents/commands/new-task.md §L1 Fast T
    - **False-positive prevention**: every finding goes through `review-verification-protocol`
    - **Model selection**: take `model-roles.json` (local override `.local.json` takes precedence; both empty = host default); cross-model ladder and downgrade follow `.agents/roles/independent-reviewer.md` Constraints. Before switching models, run 3 already-classified bug regressions per `delegations.md`
    - **High-risk diff**: additionally apply `.agents/skills/interrogate/SKILL.md` (does not replace the single independent review above)
+   - **Principle receipt**: when a finding or trade-off cites a short name from `.agents/config/principles.md`, state which concrete decision it changed (a bare citation without a changed decision does not count)
 3. **User decision**: issue classification (reject as false positive / P0 must-fix / P1,P2 discretionary) + merge timing
 **Output**: graded issue list + fix suggestions $\rightarrow$ user confirms merge
 **Next**: while P0/P1 are uncleared, L1 returns to `.agents/commands/new-task.md` §L1 Fast Track to change code; L2/L3 return to `stages.md` Build chapter. After clearing, merge with user confirmation.

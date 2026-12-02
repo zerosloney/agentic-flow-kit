@@ -19,9 +19,9 @@ import { NODE_STATUS } from './constants.mjs';
 export async function attemptSelfHealing(engine, node, state, ticket, errorContext = {}) {
   if (!engine.selfHeal?.enabled) return false;
 
-  // 默认执行器只认 noop/work-order/run-script/gate，语义上无法执行 agent 驱动的 diagnose/patch 提示词子节点：
+  // 默认执行器只认 noop/work-order/run-script/gate，未挂接 customExecutor 或 agentExecutor 时无法执行 diagnose/patch 子节点：
   // 注入必然 fatal 且留下误导记录，改为记录 SKIPPED、不消耗自愈预算，节点按正常失败路径走 FAILED
-  if (!engine._customExecutor) {
+  if (!engine._customExecutor && !engine._agentExecutor) {
     const healingRecord = {
       targetNodeId: node.id,
       attempt: 1,
@@ -127,12 +127,19 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
     }
   };
 
+  const healCwd = state.worktreePath || engine.target;
+  const healWorktree = state.worktreePath
+    ? { path: state.worktreePath, baseCommit: engine.worktreeBaseCommit }
+    : null;
+
   try {
     // 执行诊断子节点
     const diagResult = await engine.executor(diagNode, {
       ticket,
       runId: engine.runId,
       target: engine.target,
+      cwd: healCwd,
+      worktree: healWorktree,
       attempts: 1,
       healingPlan: plan,
     });
@@ -147,6 +154,8 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       ticket,
       runId: engine.runId,
       target: engine.target,
+      cwd: healCwd,
+      worktree: healWorktree,
       attempts: 1,
       healingPlan: plan,
       diagResult,
@@ -162,6 +171,8 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       ticket,
       runId: engine.runId,
       target: engine.target,
+      cwd: healCwd,
+      worktree: healWorktree,
       attempts: state.attempts + 1,
       isHealingVerification: true,
     });

@@ -139,3 +139,35 @@ test('flow-kit hook session-context resolves the packaged adapter and anchors th
   assert.equal(list.status, 0, list.stderr);
   assert.ok(list.stdout.split(/\r?\n/).includes('session-context'), list.stdout);
 });
+
+test('session-context emits localized non-intrusive hint on suspended/failed DAG or conflicted worktree without touching disk', () => {
+  for (const lang of ['zh-CN', 'en']) {
+    const dir = tmpRepo(lang);
+    const runsDir = path.join(dir, '.agents', 'cache', 'dag-runs');
+    const wtMetaDir = path.join(dir, '.agents', 'cache', 'dag-worktrees', 'run-abc');
+    fs.mkdirSync(runsDir, { recursive: true });
+    fs.mkdirSync(wtMetaDir, { recursive: true });
+    fs.writeFileSync(path.join(runsDir, 'run-abc.json'), JSON.stringify({
+      runId: 'run-abc',
+      status: 'SUSPENDED',
+    }));
+    fs.writeFileSync(path.join(wtMetaDir, 'manifest.json'), JSON.stringify({
+      worktrees: {
+        coder: { nodeId: 'coder', status: 'conflicted', worktreePath: path.join(wtMetaDir, 'coder') },
+      },
+    }));
+
+    const before = tree(dir);
+    const r = run({ cwd: dir, hook_event_name: 'SessionStart', source: 'startup' }, dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.length < 1000, `too long: ${r.stdout.length}`);
+    assert.ok(!/L1|L2|L3/.test(r.stdout), r.stdout);
+    assert.deepEqual(tree(dir), before, 'hook must stay strictly read-only');
+    if (lang === 'en') {
+      assert.match(r.stdout, /Attention: pending pipeline state \(1 suspended DAG, 1 conflicted worktree\)/);
+      assert.ok(!/[\u4e00-\u9fff]/.test(r.stdout), r.stdout);
+    } else {
+      assert.match(r.stdout, /状态提示：发现待处理流水线（1 个挂起 DAG、1 个冲突 worktree）/);
+    }
+  }
+});

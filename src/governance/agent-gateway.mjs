@@ -11,104 +11,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { globToRegExp } from '../rules/glob.mjs';
-// 只读角色契约单源（CJS）：ESM 默认导入同时兼容 Node 22.0–22.11 与 26，避免 require(esm)。
-import readonlyRoles from './readonly-roles.cjs';
+// 只读与多智能体角色契约单源（CJS）：ESM 默认导入同时兼容 Node 22.0–22.11 与 26，避免 require(esm)。
+import roleRegistry from '../kernel/role-registry.cjs';
+
+const {
+  STRICT_READONLY_ROLES: REGISTRY_STRICT_READONLY_ROLES,
+  READONLY_AGENT_ROLES: REGISTRY_READONLY_AGENT_ROLES,
+  buildDefaultAgentContracts,
+  resolveCanonicalRole,
+} = roleRegistry;
 
 export const AGENT_CONTRACTS_REL = path.join('.agents', 'config', 'agent-contracts.json');
 export const AGENT_AUDIT_LOG_REL = path.join('.agents', 'runtime', 'agent-gateway-audit.jsonl');
 
 // 原样转出单源冻结数组（导出名、类型、值与引用均不变）。
-export const STRICT_READONLY_ROLES = readonlyRoles.STRICT_READONLY_ROLES;
-export const READONLY_AGENT_ROLES = readonlyRoles.READONLY_AGENT_ROLES;
+export const STRICT_READONLY_ROLES = REGISTRY_STRICT_READONLY_ROLES;
+export const READONLY_AGENT_ROLES = REGISTRY_READONLY_AGENT_ROLES;
 
 /**
- * 默认多智能体角色契约配置
+ * 默认多智能体角色契约配置（从内核角色单源生成）
  */
-export const DEFAULT_AGENT_CONTRACTS = {
-  $schema: 'flow-kit-agent-contracts/v1',
-  version: 1,
-  defaultMaxOscillations: 3,
-  enforceHeterogeneousReview: true,
-  roles: {
-    orchestrator: {
-      description: '流水线编排与需求分派智能体',
-      allowedDownstream: ['architect', 'coder'],
-      writablePaths: ['.agents/cache/**', '.agents/pipelines/**', 'docs/specs/**'],
-      forbiddenPaths: ['src/**', 'tests/**', '.agents/config/**'],
-    },
-    architect: {
-      description: '方案架构与规范设计智能体',
-      allowedDownstream: ['coder', 'reviewer', 'independent-reviewer'],
-      writablePaths: ['docs/**', 'architecture/**', '.agents/pipelines/**'],
-      forbiddenPaths: ['src/**', '.agents/config/**'],
-    },
-    coder: {
-      description: '业务逻辑实现与单元测试编写智能体',
-      allowedDownstream: ['tester', 'reviewer', 'independent-reviewer'],
-      writablePaths: ['src/**', 'tests/**', 'lib/**'],
-      forbiddenPaths: [
-        '.agents/config/**',
-        '.agents/notary/**',
-        '.agents/sbom/**',
-        '.agents/reviews/**',
-      ],
-    },
-    tester: {
-      description: '质量保障与回归验证智能体',
-      allowedDownstream: ['reviewer', 'coder', 'independent-reviewer'],
-      writablePaths: ['tests/**', '.agents/evals/**'],
-      forbiddenPaths: ['src/**', '.agents/config/**'],
-    },
-    reviewer: {
-      description: '代码安全审查与规范背书智能体',
-      allowedDownstream: ['governor', 'coder'],
-      writablePaths: ['.agents/reviews/**', '.agents/attestations/**'],
-      forbiddenPaths: ['src/**', 'tests/**', '.agents/config/**'],
-    },
-    'independent-reviewer': {
-      description: '独立只读异构审查智能体',
-      allowedDownstream: ['governor', 'coder'],
-      writablePaths: [],
-      forbiddenPaths: ['**'],
-    },
-    'pr-adjudicator': {
-      description: 'PR 发现项只读裁决智能体',
-      allowedDownstream: ['coder'],
-      writablePaths: [],
-      forbiddenPaths: ['**'],
-    },
-    'ui-verifier': {
-      description: 'UI 行为只读核验智能体',
-      allowedDownstream: ['coder'],
-      writablePaths: [],
-      forbiddenPaths: ['**'],
-    },
-    'pr-finder': {
-      description: 'PR 缺陷发现与结构化取证智能体',
-      allowedDownstream: ['pr-verifier', 'pr-adjudicator'],
-      writablePaths: ['findings/*.json', '**/findings/*.json'],
-      forbiddenPaths: ['src/**', 'tests/**', '.agents/config/**', 'workflow/**'],
-    },
-    'pr-verifier': {
-      description: 'PR 候选缺陷独立投票验证智能体',
-      allowedDownstream: ['pr-adjudicator', 'coder'],
-      writablePaths: ['votes/*.json', '**/votes/*.json'],
-      forbiddenPaths: ['src/**', 'tests/**', '.agents/config/**', 'workflow/**'],
-    },
-    governor: {
-      description: '安全策略、公证发布与合规归档智能体',
-      allowedDownstream: [],
-      writablePaths: ['.agents/**', 'CHANGELOG.md'],
-      forbiddenPaths: [],
-    },
-  },
-  globalForbiddenPaths: [
-    '.env*',
-    '**/.env*',
-    '**/*id_rsa*',
-    '**/*id_ed25519*',
-  ],
-};
+export const DEFAULT_AGENT_CONTRACTS = buildDefaultAgentContracts();
 
 /**
  * 规范化模型族系名称（用于异构审查约束校验）
@@ -325,8 +248,8 @@ export function enforceAgentBoundary(target, { role, action = 'write', filePath,
     }
   }
 
-  // 2. 角色合法性检验
-  const roleName = String(role || '').toLowerCase().trim();
+  // 2. 角色合法性检验（支持别名收敛到规范角色）
+  const roleName = resolveCanonicalRole(role) || String(role || '').toLowerCase().trim();
   const roleDef = cfg.roles?.[roleName];
   if (!roleDef) {
     const res = {

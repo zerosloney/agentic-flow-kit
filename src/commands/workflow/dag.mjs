@@ -20,6 +20,7 @@ import {
   formatDagCiMarkdown,
 } from '../../workflow/dag-ci-bridge.mjs';
 import { getWorkflowHelp } from './help.mjs';
+import { createAgentExecutorAdapter } from '../../workflow/agent-executor.mjs';
 
 // graph/渲染英文标签（键名单源 = dag-engine 的 DEFAULT_GRAPH_LABELS 键集）；中文走引擎缺省，不传 labels
 const EN_GRAPH_LABELS = {
@@ -169,11 +170,15 @@ export async function dagCommand(ctx) {
       }
       const keepWorktrees = Boolean(flag(args, 'keep-worktrees'));
       const allowDirty = Boolean(flag(args, 'allow-dirty'));
+      const agentExecutor = args.executor
+        ? createAgentExecutorAdapter(String(args.executor), { target })
+        : null;
 
       const engine = new DagEngine({
         target,
         dag,
         runId: args.run ? String(args.run) : null,
+        ...(agentExecutor ? { agentExecutor } : {}),
         selfHeal: selfHealEnabled ? {
           enabled: true,
           maxDepth: maxHealingDepth,
@@ -252,7 +257,10 @@ export async function dagCommand(ctx) {
         runId = String(runs[runs.length - 1].runId || '');
       }
       readDagRun(target, runId);
-      const engine = DagEngine.load(target, runId);
+      const agentExecutor = args.executor
+        ? createAgentExecutorAdapter(String(args.executor), { target })
+        : null;
+      const engine = DagEngine.load(target, runId, null, agentExecutor ? { agentExecutor } : {});
       const result = await engine.resume();
       const ok = result.status === RUN_STATUS.COMPLETED;
       if (isJson) {

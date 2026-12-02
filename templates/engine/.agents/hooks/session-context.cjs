@@ -63,6 +63,76 @@ function disabled(root) {
   return Boolean(local) && local.enabled === false;
 }
 
+function collectWorktreeManifests(dir, depth, out) {
+  if (depth > 2 || !fs.existsSync(dir)) return;
+  try {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isFile() && ent.name === 'manifest.json') {
+        out.push(full);
+      } else if (ent.isDirectory() && depth < 2) {
+        collectWorktreeManifests(full, depth + 1, out);
+      }
+    }
+  } catch { /* 只读嗅探容错 */ }
+}
+
+function detectDagAttention(root) {
+  let suspendedRuns = 0;
+  let failedRuns = 0;
+  let conflictedWorktrees = 0;
+
+  const runsDir = path.join(root, '.agents', 'cache', 'dag-runs');
+  if (fs.existsSync(runsDir)) {
+    try {
+      const entries = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json') && !f.includes('.tmp')).slice(-20);
+      for (const file of entries) {
+        const doc = readJson(path.join(runsDir, file));
+        if (!doc || typeof doc !== 'object') continue;
+        if (doc.status === 'SUSPENDED') suspendedRuns += 1;
+        else if (doc.status === 'FAILED') failedRuns += 1;
+        const isoWts = doc.isolation && Array.isArray(doc.isolation.worktrees) ? doc.isolation.worktrees : [];
+        for (const w of isoWts) {
+          if (w && w.status === 'conflicted') conflictedWorktrees += 1;
+        }
+      }
+    } catch { /* 只读嗅探容错 */ }
+  }
+
+  const manifests = [];
+  collectWorktreeManifests(path.join(root, '.agents', 'cache', 'dag-worktrees'), 0, manifests);
+  collectWorktreeManifests(path.join(root, '.agents', 'cache', 'dag-runs'), 0, manifests);
+  for (const mPath of manifests.slice(-20)) {
+    const m = readJson(mPath);
+    const wts = m && m.worktrees && typeof m.worktrees === 'object' ? Object.values(m.worktrees) : [];
+    for (const w of wts) {
+      if (w && w.status === 'conflicted') conflictedWorktrees += 1;
+    }
+  }
+
+  if (suspendedRuns === 0 && failedRuns === 0 && conflictedWorktrees === 0) return null;
+  return { suspendedRuns, failedRuns, conflictedWorktrees };
+}
+
+function formatDagAttention(lang, info) {
+  if (!info) return null;
+  const isEn = lang === 'en';
+  const parts = [];
+  if (info.suspendedRuns > 0) {
+    parts.push(isEn ? `${info.suspendedRuns} suspended DAG` : `${info.suspendedRuns} 个挂起 DAG`);
+  }
+  if (info.failedRuns > 0) {
+    parts.push(isEn ? `${info.failedRuns} failed DAG` : `${info.failedRuns} 个失败 DAG`);
+  }
+  if (info.conflictedWorktrees > 0) {
+    parts.push(isEn ? `${info.conflictedWorktrees} conflicted worktree` : `${info.conflictedWorktrees} 个冲突 worktree`);
+  }
+  if (parts.length === 0) return null;
+  return isEn
+    ? `Attention: pending pipeline state (${parts.join(', ')}); inspect with \`flow-kit dag status\` / \`flow-kit worktree list\`.`
+    : `状态提示：发现待处理流水线（${parts.join('、')}），可用 \`flow-kit dag status\` / \`flow-kit worktree list\` 查看。`;
+}
+
 function emit() {
   let data = {};
   try {
@@ -74,7 +144,9 @@ function emit() {
   if (disabled(root)) process.exit(0);
   const manifest = readJson(path.join(root, MANIFEST_REL));
   if (!manifest) process.exit(0);
-  const lines = TEXT[manifest.language] || TEXT['zh-CN'];
+  const baseLines = TEXT[manifest.language] || TEXT['zh-CN'];
+  const attention = formatDagAttention(manifest.language, detectDagAttention(root));
+  const lines = attention ? [...baseLines, attention] : baseLines;
   process.stdout.write(`${lines.join('\n')}\n`);
   process.exit(0);
 }

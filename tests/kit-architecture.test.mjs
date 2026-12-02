@@ -238,3 +238,29 @@ test('repository architecture: KIT_ROOT re-exports preserve every historical exp
   assert.equal(mcp.KIT_ROOT, runtimePaths.KIT_ROOT);
   assert.equal(newHost.KIT_ROOT, runtimePaths.KIT_ROOT);
 });
+
+test('repository architecture: role definitions originate from src/kernel/role-registry.cjs', async () => {
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const roleRegistry = req('../src/kernel/role-registry.cjs');
+  const [gateway, mcpGateway] = await Promise.all([
+    import('../src/governance/agent-gateway.mjs'),
+    import('../src/install/mcp-gateway.mjs'),
+  ]);
+  assert.deepEqual(gateway.DEFAULT_AGENT_CONTRACTS, roleRegistry.buildDefaultAgentContracts());
+  assert.deepEqual(mcpGateway.DEFAULT_GATEWAY_POLICY.roles, roleRegistry.buildDefaultMcpGatewayRoles());
+
+  const srcRoot = path.join(KIT_ROOT, 'src');
+  const offenders = [];
+  for (const entry of fs.readdirSync(srcRoot, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(mjs|cjs)$/i.test(entry.name)) continue;
+    const abs = path.join(entry.parentPath, entry.name);
+    const rel = path.relative(KIT_ROOT, abs).replace(/\\/g, '/');
+    if (rel === 'src/kernel/role-registry.cjs') continue;
+    const content = fs.readFileSync(abs, 'utf8');
+    if (/\bGLOBAL_FORBIDDEN_PATHS\s*=/.test(content)) {
+      offenders.push(rel);
+    }
+  }
+  assert.deepEqual(offenders, [], `Duplicate GLOBAL_FORBIDDEN_PATHS outside kernel/role-registry.cjs: ${offenders.join(', ')}`);
+});

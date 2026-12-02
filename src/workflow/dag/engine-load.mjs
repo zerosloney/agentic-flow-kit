@@ -29,6 +29,7 @@ export function loadDagEngine(target, runId, dagDefinition = null, opts = {}, En
 
   const {
     executor = null,
+    agentExecutor = null,
     contracts = null,
     commandTimeoutMs,
     tokenBudget,
@@ -50,6 +51,7 @@ export function loadDagEngine(target, runId, dagDefinition = null, opts = {}, En
     runId: data.runId,
     maxConcurrency: data.maxConcurrency ?? null,
     executor,
+    agentExecutor,
     contracts,
     ...(commandTimeoutMs !== undefined ? { commandTimeoutMs } : {}),
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
