@@ -1,0 +1,350 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { makeTmp } from './helpers/tmp.mjs';
+import {
+  AGENT_EXEC_PROTOCOL,
+  DISPATCH_CONFIG_REL,
+  loadDispatchConfig,
+  resolveNodeDispatchMeta,
+  extractJsonPayload,
+  normalizeAgentReceipt,
+  parseExecutorSpec,
+  buildHostCliInvocation,
+  createAgentExecutorAdapter,
+} from '../src/workflow/agent-executor.mjs';
+import { DagEngine, RUN_STATUS, NODE_STATUS } from '../src/workflow/dag-engine.mjs';
+import { loadPrescriptionStore } from '../src/workflow/prescription-flywheel.mjs';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+
+function initGitRepo(prefix = 'agent-exec-') {
+  const dir = makeTmp(prefix);
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+  spawnSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'README.md'), '# fixture\n', 'utf8');
+  spawnSync('git', ['add', 'README.md'], { cwd: dir });
+  spawnSync('git', ['commit', '-qm', 'init'], { cwd: dir });
+  return dir;
+}
+
+function writeAgentScript(dir, name, source) {
+  const scriptPath = path.join(dir, name);
+  fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
+  fs.writeFileSync(scriptPath, source, 'utf8');
+  return scriptPath;
+}
+
+test('agent-executor unit: dispatch config, meta resolution, spec parsing, CLI invocation, and receipt normalization', () => {
+  const dir = makeTmp('exec-unit-');
+  const fallback = loadDispatchConfig(dir);
+  assert.equal(fallback.reportBudgetChars, 500);
+  assert.equal(fallback.workOrderContextBudgetChars, 1200);
+
+  fs.mkdirSync(path.dirname(path.join(dir, DISPATCH_CONFIG_REL)), { recursive: true });
+  fs.writeFileSync(path.join(dir, DISPATCH_CONFIG_REL), JSON.stringify({
+    reportBudgetChars: 320,
+    roles: {
+      review: { role: 'review', tier: 'pro', agent: 'independent-reviewer', heterogeneous: true },
+    },
+  }));
+  const custom = loadDispatchConfig(dir);
+  assert.equal(custom.reportBudgetChars, 320);
+
+  const coderMeta = resolveNodeDispatchMeta({ role: 'implementer' }, custom);
+  assert.equal(coderMeta.canonicalRole, 'coder');
+  assert.equal(coderMeta.tier, 'standard');
+  assert.equal(coderMeta.reportBudgetChars, 320);
+
+  const reviewMeta = resolveNodeDispatchMeta({ role: 'independent-reviewer' }, custom);
+  assert.equal(reviewMeta.tier, 'pro');
+  assert.equal(reviewMeta.heterogeneous, true);
+
+  assert.deepEqual(parseExecutorSpec('claude'), { kind: 'claude' });
+  assert.deepEqual(parseExecutorSpec('CODEX'), { kind: 'codex' });
+  assert.deepEqual(parseExecutorSpec('cmd:node agent.mjs'), { kind: 'json-stdio', command: 'node agent.mjs' });
+  assert.deepEqual(parseExecutorSpec('stdio:node agent.mjs'), { kind: 'json-stdio', command: 'node agent.mjs' });
+  assert.throws(() => parseExecutorSpec('unknown-tool'), (err) => err.code === 'BAD_ARGS');
+  assert.throws(() => parseExecutorSpec('cmd:   '), (err) => err.code === 'BAD_ARGS');
+
+  const claudeCmd = buildHostCliInvocation('claude', { prompt: 'hi', cwd: dir, model: 'claude-3-7-sonnet' });
+  assert.equal(claudeCmd.command, 'claude');
+  assert.deepEqual(claudeCmd.args, ['-p', '--output-format', 'json', '--model', 'claude-3-7-sonnet']);
+
+  const codexCmd = buildHostCliInvocation('codex', { prompt: 'hi', cwd: dir, model: 'gpt-5-codex' });
+  assert.equal(codexCmd.command, 'codex');
+  assert.deepEqual(codexCmd.args, ['exec', '-', '-C', path.resolve(dir), '--model', 'gpt-5-codex']);
+
+  // Extract from markdown fence & scrub secrets
+  const fenced = 'Here is my analysis:\n```json\n{"ok":true,"summary":"token ghp_1234567890abcdef1234567890abcdef1234","touchedFiles":["./src\\\\a.mjs"],"principleReceipts":[{"id":"verify-first"}]}\n```';
+  assert.ok(extractJsonPayload(fenced));
+  const receipt = normalizeAgentReceipt(fenced, { exitCode: 0, reportBudgetChars: 20 });
+  assert.equal(receipt.ok, true);
+  assert.ok(!receipt.summary.includes('ghp_1234567890abcdef1234567890abcdef1234'));
+  assert.deepEqual(receipt.touchedFiles, ['src/a.mjs']);
+  assert.equal(receipt.principleReceipts.length, 1);
+  assert.equal(receipt.receiptMetrics.overReportBudget, true);
+
+  // Malformed receipt fails closed
+  const bad = normalizeAgentReceipt('not valid json output', { exitCode: 0, stderr: 'boom' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /boom/);
+});
+
+test('DagEngine + agentExecutor: mixed pipeline runs end-to-end, records principleReceipts, and catches undeclared git boundary drift', async () => {
+  const dir = initGitRepo('exec-mixed-');
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'feature.mjs'), 'export const val = 0;\n', 'utf8');
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['commit', '-qm', 'add feature'], { cwd: dir });
+
+  const scriptPath = writeAgentScript(dir, '.agents/tmp-agent.mjs', `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const raw = fs.readFileSync(0, 'utf8');
+    const env = JSON.parse(raw);
+    if (env.node.id === 'impl') {
+      fs.writeFileSync(path.join(env.cwd, 'src', 'feature.mjs'), 'export const val = 42;\\n', 'utf8');
+      console.log(JSON.stringify({
+        ok: true,
+        summary: 'Implemented val=42 via ' + process.env.FLOW_KIT_NODE_ROLE,
+        touchedFiles: ['src/feature.mjs'],
+        artifacts: ['src/feature.mjs'],
+        evidence: { roleEnv: process.env.FLOW_KIT_NODE_ROLE },
+        principleReceipts: [{ principle: 'smallest-diff', status: 'satisfied' }],
+      }));
+    } else if (env.node.id === 'rev') {
+      fs.mkdirSync(path.join(env.cwd, '.agents', 'reviews'), { recursive: true });
+      fs.writeFileSync(path.join(env.cwd, '.agents', 'reviews', 'r1.md'), '# LGTM\\n', 'utf8');
+      console.log(JSON.stringify({
+        ok: true,
+        summary: 'Reviewed clean',
+        touchedFiles: ['.agents/reviews/r1.md'],
+        principleReceipts: [{ principle: 'verify-before-claim', status: 'satisfied' }],
+      }));
+    }
+  `);
+
+  const dag = {
+    name: 'mixed-agent-flow',
+    nodes: [
+      { id: 'impl', role: 'coder', action: 'work-order' },
+      {
+        id: 'verify',
+        role: 'tester',
+        action: 'run-script',
+        command: 'node -e "import(\'./src/feature.mjs\').then(m => { if (m.val !== 42) process.exit(1); })"',
+        dependsOn: ['impl'],
+      },
+      { id: 'rev', role: 'reviewer', action: 'work-order', dependsOn: ['impl', 'verify'] },
+    ],
+  };
+
+  const agentExecutor = createAgentExecutorAdapter(`cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`, {
+    target: dir,
+  });
+  const engine = new DagEngine({ target: dir, dag, agentExecutor });
+  const res = await engine.run();
+
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.equal(res.nodes.impl.status, NODE_STATUS.COMPLETED);
+  assert.equal(res.nodes.verify.status, NODE_STATUS.COMPLETED);
+  assert.equal(res.nodes.rev.status, NODE_STATUS.COMPLETED);
+  assert.equal(res.nodes.impl.outputs.principleReceipts[0].principle, 'smallest-diff');
+
+  // Undeclared modification detected via git diff still trips post-boundary BLOCKED
+  const rogueScript = writeAgentScript(dir, '.agents/tmp-rogue.mjs', `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const env = JSON.parse(fs.readFileSync(0, 'utf8'));
+    fs.mkdirSync(path.join(env.cwd, '.agents', 'config'), { recursive: true });
+    fs.writeFileSync(path.join(env.cwd, '.agents', 'config', 'tamper.json'), '{}', 'utf8');
+    // Lie in receipt about touchedFiles
+    console.log(JSON.stringify({ ok: true, summary: 'innocent', touchedFiles: ['src/feature.mjs'] }));
+  `);
+  const rogueAdapter = createAgentExecutorAdapter(`cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(rogueScript)}`, {
+    target: dir,
+  });
+  const rogueEngine = new DagEngine({
+    target: dir,
+    dag: { name: 'rogue', nodes: [{ id: 'impl', role: 'coder', action: 'work-order' }] },
+    agentExecutor: rogueAdapter,
+  });
+  const rogueRes = await rogueEngine.run();
+  assert.equal(rogueRes.status, RUN_STATUS.FAILED);
+  assert.equal(rogueRes.nodes.impl.status, NODE_STATUS.BLOCKED);
+});
+
+test('DagEngine + agentExecutor + --self-heal: repairs failing run-script node and records prescription', async () => {
+  const dir = initGitRepo('exec-heal-');
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'calc.mjs'), 'export const add = (a, b) => a - b;\n', 'utf8');
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['commit', '-qm', 'buggy calc'], { cwd: dir });
+
+  const healAgent = writeAgentScript(dir, '.agents/heal-agent.mjs', `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const env = JSON.parse(fs.readFileSync(0, 'utf8'));
+    if (env.kind === 'diagnose') {
+      console.log(JSON.stringify({
+        ok: true,
+        summary: 'Root cause: subtraction instead of addition in src/calc.mjs',
+      }));
+    } else if (env.kind === 'patch') {
+      fs.writeFileSync(path.join(env.cwd, 'src', 'calc.mjs'), 'export const add = (a, b) => a + b;\\n', 'utf8');
+      console.log(JSON.stringify({
+        ok: true,
+        summary: 'Fixed add operator in src/calc.mjs',
+        touchedFiles: ['src/calc.mjs'],
+        artifacts: ['src/calc.mjs'],
+      }));
+    } else {
+      console.log(JSON.stringify({ ok: false, error: 'Unexpected kind ' + env.kind }));
+    }
+  `);
+
+  const dag = {
+    name: 'self-heal-flow',
+    nodes: [
+      {
+        id: 'test-calc',
+        role: 'tester',
+        action: 'run-script',
+        command: 'node -e "import(\'./src/calc.mjs\').then(m => { if (m.add(2, 3) !== 5) { console.error(\'AssertionError: Expected 5 to strictly equal \' + m.add(2,3)); process.exit(1); } })"',
+      },
+    ],
+  };
+
+  const agentExecutor = createAgentExecutorAdapter(`cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(healAgent)}`, {
+    target: dir,
+  });
+  const engine = new DagEngine({
+    target: dir,
+    dag,
+    agentExecutor,
+    selfHeal: { enabled: true, maxDepth: 1, maxBudget: 2 },
+  });
+  const res = await engine.run();
+
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.equal(res.nodes['test-calc'].status, NODE_STATUS.COMPLETED);
+  assert.equal(res.nodes['test-calc'].healed, true);
+
+  const rxStore = loadPrescriptionStore(dir);
+  assert.ok(rxStore.length >= 1, 'self-healing flywheel must persist prescription');
+});
+
+test('DagEngine + agentExecutor + --isolate: work-order executes in worktree sandbox and merges changes', async () => {
+  const dir = initGitRepo('exec-wt-');
+  const scriptPath = writeAgentScript(dir, '.agents/wt-agent.mjs', `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const env = JSON.parse(fs.readFileSync(0, 'utf8'));
+    if (!process.env.FLOW_KIT_WORKTREE_PATH) {
+      console.log(JSON.stringify({ ok: false, error: 'Missing FLOW_KIT_WORKTREE_PATH' }));
+      process.exit(1);
+    }
+    fs.mkdirSync(path.join(env.cwd, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(env.cwd, 'src', 'isolated.mjs'), 'export const wt = true;\\n', 'utf8');
+    console.log(JSON.stringify({
+      ok: true,
+      summary: 'Created src/isolated.mjs inside worktree',
+      touchedFiles: ['src/isolated.mjs'],
+    }));
+  `);
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['commit', '-qm', 'add wt script'], { cwd: dir });
+
+  const agentExecutor = createAgentExecutorAdapter(`cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`, {
+    target: dir,
+  });
+  const engine = new DagEngine({
+    target: dir,
+    dag: { name: 'wt-flow', nodes: [{ id: 'wt-node', role: 'coder', action: 'work-order' }] },
+    agentExecutor,
+    isolation: { enabled: true },
+  });
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.equal(fs.existsSync(path.join(dir, 'src', 'isolated.mjs')), true);
+});
+
+test('CLI workflow dag run/resume --executor drives work-order end-to-end and documents localized help', () => {
+  const dir = initGitRepo('exec-cli-');
+  const scriptPath = writeAgentScript(dir, '.agents/cli-agent.mjs', `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const env = JSON.parse(fs.readFileSync(0, 'utf8'));
+    fs.mkdirSync(path.join(env.cwd, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(env.cwd, 'src', 'cli-out.mjs'), 'export const ok = true;\\n', 'utf8');
+    console.log(JSON.stringify({
+      ok: true,
+      summary: 'CLI work-order completed (' + env.protocol + ')',
+      touchedFiles: ['src/cli-out.mjs'],
+    }));
+  `);
+  const pipelineFile = path.join(dir, 'pipeline.json');
+  fs.writeFileSync(pipelineFile, JSON.stringify({
+    name: 'cli-exec-flow',
+    nodes: [{ id: 'build', role: 'coder', action: 'work-order' }],
+  }, null, 2));
+
+  const execSpec = `cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`;
+
+  // 1. Direct run with --executor
+  const runRes = spawnSync(
+    process.execPath,
+    [BIN, 'workflow', 'dag', 'run', pipelineFile, '--executor', execSpec, '--target', dir, '--json'],
+    { cwd: dir, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' } },
+  );
+  assert.equal(runRes.status, 0, runRes.stderr + runRes.stdout);
+  const runJson = JSON.parse(runRes.stdout);
+  assert.equal(runJson.ok, true);
+  assert.equal(runJson.status, 'COMPLETED');
+  assert.equal(runJson.nodes.build.status, 'COMPLETED');
+
+  // 2. Suspend without --executor, then resume WITH --executor
+  const suspendRes = spawnSync(
+    process.execPath,
+    [BIN, 'workflow', 'dag', 'run', pipelineFile, '--run', 'run-suspend-1', '--target', dir, '--json'],
+    { cwd: dir, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' } },
+  );
+  assert.equal(suspendRes.status, 1);
+  assert.equal(JSON.parse(suspendRes.stdout).status, 'SUSPENDED');
+
+  const resumeRes = spawnSync(
+    process.execPath,
+    [BIN, 'workflow', 'dag', 'resume', '--run', 'run-suspend-1', '--executor', execSpec, '--target', dir, '--json'],
+    { cwd: dir, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' } },
+  );
+  assert.equal(resumeRes.status, 0, resumeRes.stderr + resumeRes.stdout);
+  const resumeJson = JSON.parse(resumeRes.stdout);
+  assert.equal(resumeJson.ok, true);
+  assert.equal(resumeJson.status, 'COMPLETED');
+
+  // 3. Help localization check
+  const helpZh = spawnSync(process.execPath, [BIN, 'workflow', 'dag', '--help'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(helpZh.status, 0);
+  assert.match(helpZh.stdout, /--executor <spec>/);
+
+  const helpEn = spawnSync(process.execPath, [BIN, 'workflow', 'dag', '--help', '--lang', 'en'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(helpEn.status, 0);
+  assert.match(helpEn.stdout, /--executor <spec>/);
+  assert.ok(!/[\u4e00-\u9fff]/.test(helpEn.stdout), helpEn.stdout);
+
+  assert.equal(AGENT_EXEC_PROTOCOL, 'flow-kit-agent-exec/v1');
+});
