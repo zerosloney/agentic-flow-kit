@@ -342,6 +342,8 @@ test('serveWorkflowMcpStdio parses JSON lines, handles parse errors, and suppres
   const done = serveWorkflowMcpStdio({ target: dir, role: 'independent-reviewer', input, output });
   input.write('{bad json\n');
   input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  // 无 id 即 notification：method 不以 notifications/ 开头同样不得回包。
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'ping' })}\n`);
   input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`);
   input.end();
 

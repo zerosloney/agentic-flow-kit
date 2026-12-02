@@ -672,9 +672,7 @@ export function serveWorkflowMcpStdio({
           return;
         }
         // JSON-RPC notifications（无 id）不得返回响应。
-        if (request?.id == null && String(request?.method || '').startsWith('notifications/')) {
-          return;
-        }
+        if (!Object.hasOwn(request ?? {}, 'id')) return;
         const reply = await server.handleRequest(request);
         if (reply !== undefined) send(reply);
       }).catch((err) => {
