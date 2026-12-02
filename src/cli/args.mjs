@@ -15,7 +15,7 @@ export const BOOLEAN_FLAGS = new Set([
   'force', 'git-config', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
   'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
-  'permissions', 'probe-models', 'sandbox',
+  'permissions', 'probe-models', 'require-dag', 'sandbox',
   'staged', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
   ...Object.values(EVOLUTION_COMMAND_FLAGS).flat(),
 ]);

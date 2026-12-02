@@ -47,16 +47,22 @@ test('gate includes a skipped DAG guard when no run exists and strict mode is of
   assert.equal(result.guards.find((g) => g.name === 'dag-pipeline')?.status, 'skipped');
 });
 
-test('gate rejects strict mode when no DAG run exists', () => {
+test('gate skips DAG guard in strict mode when no DAG run exists unless --require-dag is set', () => {
   const dir = makeTmp('flow-kit-gate-dag-strict-empty-');
-  const result = runGateChecks({ target: dir, strict: true, rules: ['metrics'], t });
+  const strictOnly = runGateChecks({ target: dir, strict: true, rules: ['metrics'], t });
 
-  assert.equal(result.passed, false);
-  assert.equal(result.verdict, 'REJECTED');
-  assert.equal(result.dagCi.hasRuns, false);
-  assert.equal(result.dagCi.verdict, 'FAIL');
-  assert.equal(result.guards.find((g) => g.name === 'dag-pipeline')?.status, 'failed');
-  assert.match(renderGateMarkdown(result, t), /DAG Pipeline Gate Failed|严苛模式 DAG 流水线门禁失败/);
+  assert.equal(strictOnly.passed, true);
+  assert.equal(strictOnly.dagCi.hasRuns, false);
+  assert.equal(strictOnly.dagCi.verdict, 'SKIPPED');
+  assert.equal(strictOnly.guards.find((g) => g.name === 'dag-pipeline')?.status, 'skipped');
+
+  const required = runGateChecks({ target: dir, strict: true, requireDag: true, rules: ['metrics'], t });
+  assert.equal(required.passed, false);
+  assert.equal(required.verdict, 'REJECTED');
+  assert.equal(required.dagCi.hasRuns, false);
+  assert.equal(required.dagCi.verdict, 'FAIL');
+  assert.equal(required.guards.find((g) => g.name === 'dag-pipeline')?.status, 'failed');
+  assert.match(renderGateMarkdown(required, t), /DAG Pipeline Gate Failed|严苛模式 DAG 流水线门禁失败/);
 });
 
 test('gate rejects a failed DAG run and keeps the report in JSON output', async () => {

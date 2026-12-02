@@ -31,6 +31,7 @@ function parseNumericThreshold(args, key) {
 function parseCommonGateOptions(args) {
   return {
     strict: flag(args, 'strict'),
+    requireDag: flag(args, 'require-dag'),
     rules: parseRulesArg(args),
     diff: flag(args, 'diff'),
     since: args.since || null,
@@ -56,10 +57,10 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
 
   // 2. 生成状态徽章 (flow-kit gate badge)
   if (sub === 'badge' || flag(args, 'badge')) {
-    const { strict, rules, diff, since } = parseCommonGateOptions(args);
+    const { strict, requireDag, rules, diff, since } = parseCommonGateOptions(args);
     const badgeFormat = args.format || args['badge-format'] || 'markdown';
 
-    const result = runGateChecks({ target, strict, rules, diff, since, t });
+    const result = runGateChecks({ target, strict, requireDag, rules, diff, since, t });
     const badgeContent = generateGateBadge(result, { format: badgeFormat });
 
     const outFile = args.out || args['badge-out'];
@@ -79,7 +80,7 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
   }
 
   // 3. 执行零信任门禁卡口检查
-  const { strict, rules, diff, since } = parseCommonGateOptions(args);
+  const { strict, requireDag, rules, diff, since } = parseCommonGateOptions(args);
   const doFix = flag(args, 'fix');
 
   // 数值参数校验先于任何自愈动作：无效阈值必须在写盘前失败
@@ -97,6 +98,7 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
   let result = runGateChecks({
     target,
     strict,
+    requireDag,
     rules,
     thresholds,
     diff,
@@ -132,6 +134,7 @@ export async function gateCommand({ args, t, lang = 'zh-CN' }) {
         result = runGateChecks({
           target,
           strict,
+          requireDag,
           rules,
           thresholds,
           diff,

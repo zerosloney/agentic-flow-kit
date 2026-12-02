@@ -58,6 +58,7 @@ export function resolveChangedFiles(target, { since = null } = {}) {
 export function runGateChecks({
   target,
   strict = false,
+  requireDag = false,
   rules = null,
   thresholds = {},
   diff = false,
@@ -96,14 +97,14 @@ export function runGateChecks({
   });
 
   // DAG 运行事实与治理探针共用同一裁决：失败运行必须影响 gate 退出码；
-  // strict 下没有运行记录同样 fail-closed，非 strict 则明确跳过。
-  const dagCi = evaluateDagRunForCi(target, { strict });
+  // 仅在显式 --require-dag 时对“无 DAG 记录” fail-closed，避免误伤未启用 DAG 的项目。
+  const dagCi = evaluateDagRunForCi(target, { strict: Boolean(requireDag) });
   const dagStatus = !dagCi.hasRuns
-    ? (strict ? 'failed' : 'skipped')
+    ? (requireDag ? 'failed' : 'skipped')
     : (!dagCi.ok ? 'failed' : (dagCi.verdict === 'WARN' ? 'warned' : 'passed'));
   const dagReason = !dagCi.hasRuns
-    ? (strict
-      ? 'No DAG pipeline runs found in strict CI mode'
+    ? (requireDag
+      ? 'No DAG pipeline runs found (--require-dag)'
       : 'No DAG pipeline runs recorded; DAG gate skipped')
     : (dagCi.findings?.[0]?.message || `DAG run '${dagCi.runId}' ${dagCi.ok ? 'completed cleanly' : `ended with status '${dagCi.status}'`}`);
   const dagProbe = {
@@ -127,6 +128,7 @@ export function runGateChecks({
     t,
   });
   result.dagCi = dagCi;
+  result.requireDag = Boolean(requireDag);
   return result;
 }
 
@@ -381,7 +383,7 @@ export function renderGateMarkdown(result, t) {
   }
 
   const dagSection = buildDagCiSummarySection(result.target, {
-    strict: result.strict,
+    strict: Boolean(result.requireDag),
     lang: resolveLangFromT(t),
     report: result.dagCi,
   });
