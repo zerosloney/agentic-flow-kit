@@ -240,8 +240,8 @@ export function formatDagCiMarkdown(report, { lang = 'zh-CN' } = {}) {
 /**
  * 供 src/ci/gate.mjs 调用的非侵入式摘要片段：仅当存在 DAG 运行记录时才输出附加段落
  */
-export function buildDagCiSummarySection(target, { strict = false, lang = 'en' } = {}) {
-  const report = evaluateDagRunForCi(target, { strict });
-  if (!report.hasRuns) return '';
-  return `\n---\n\n${formatDagCiMarkdown(report, { lang })}`;
+export function buildDagCiSummarySection(target, { strict = false, lang = 'en', report = null } = {}) {
+  const resolved = report || evaluateDagRunForCi(target, { strict });
+  if (!resolved.hasRuns && !strict) return '';
+  return `\n---\n\n${formatDagCiMarkdown(resolved, { lang })}`;
 }

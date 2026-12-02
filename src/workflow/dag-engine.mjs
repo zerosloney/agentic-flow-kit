@@ -20,6 +20,7 @@ import {
   readAgentContracts,
   DEFAULT_AGENT_CONTRACTS,
 } from '../governance/agent-gateway.mjs';
+import { evaluateExecutionAllowed } from '../governance/runtime-defense.mjs';
 import { TicketRouter, TICKET_STATUS } from './ticket-router.mjs';
 import { loadDispatchConfig } from './agent-executor.mjs';
 import {
@@ -658,6 +659,34 @@ export class DagEngine {
       });
       this.tickets.set(nodeId, ticket);
       this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+
+      // 运行时防御前置拦截：熔断器 OPEN 或高危指令污点直接阻断节点执行
+      const runtimeContent = [node.description, ticket?.prompt, ticket?.summary].filter(Boolean).join('\n') || null;
+      const runtimeCheck = evaluateExecutionAllowed(this.target, {
+        taskId: `${this.runId}:${nodeId}`,
+        tool: `dag-node:${node.role || nodeId}`,
+        content: runtimeContent,
+      });
+      if (!runtimeCheck.allowed) {
+        state.status = NODE_STATUS.BLOCKED;
+        state.blockReason = runtimeCheck.reason;
+        state.finishedAt = new Date().toISOString();
+        ticket.status = TICKET_STATUS.REJECTED;
+        ticket.rejection = {
+          rejectedByRole: 'runtime-defense',
+          rejectedByNode: nodeId,
+          reason: runtimeCheck.reason,
+          defectFingerprints: [runtimeCheck.decision || 'RUNTIME_DEFENSE_BLOCKED'],
+          timestamp: new Date().toISOString(),
+        };
+        ticket.updatedAt = new Date().toISOString();
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+        this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
+          code: runtimeCheck.decision || 'RUNTIME_DEFENSE_BLOCKED',
+          reason: runtimeCheck.reason,
+        });
+        return;
+      }
 
       const contractCheck = this._verifyNodeContract(node);
       if (!contractCheck.allowed) {

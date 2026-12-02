@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { runGovernanceProbes, toGateVerdict, resolveGuardRemediation, notaryTouches } from '../governance/probes.mjs';
 import { readKitVersion } from '../install/version.mjs';
 import { loadCatalog } from '../i18n.mjs';
-import { buildDagCiSummarySection } from '../workflow/dag-ci-bridge.mjs';
+import { buildDagCiSummarySection, evaluateDagRunForCi } from '../workflow/dag-ci-bridge.mjs';
 
 export { notaryTouches, resolveGuardRemediation };
 
@@ -95,12 +95,42 @@ export function runGateChecks({
     t,
   });
 
-  return toGateVerdict(probeBatch, {
+  // DAG 运行事实与治理探针共用同一裁决：失败运行必须影响 gate 退出码；
+  // strict 下没有运行记录同样 fail-closed，非 strict 则明确跳过。
+  const dagCi = evaluateDagRunForCi(target, { strict });
+  const dagStatus = !dagCi.hasRuns
+    ? (strict ? 'failed' : 'skipped')
+    : (!dagCi.ok ? 'failed' : (dagCi.verdict === 'WARN' ? 'warned' : 'passed'));
+  const dagReason = !dagCi.hasRuns
+    ? (strict
+      ? 'No DAG pipeline runs found in strict CI mode'
+      : 'No DAG pipeline runs recorded; DAG gate skipped')
+    : (dagCi.findings?.[0]?.message || `DAG run '${dagCi.runId}' ${dagCi.ok ? 'completed cleanly' : `ended with status '${dagCi.status}'`}`);
+  const dagProbe = {
+    id: 'dag-pipeline',
+    name: 'dag-pipeline',
+    title: t('gate.guardDagPipelineTitle') || 'Multi-Agent DAG Pipeline Gate',
+    status: dagStatus,
+    advisory: dagStatus === 'warned',
+    reason: dagReason,
+    hint: dagCi.runId ? `flow-kit workflow dag inspect ${dagCi.runId}` : null,
+    details: dagCi,
+    durationMs: 0,
+    doctorChecks: [],
+  };
+  probeBatch.probes.push(dagProbe);
+  probeBatch.byId['dag-pipeline'] = dagProbe;
+  probeBatch.summary.total += 1;
+  probeBatch.summary[dagStatus === 'passed' ? 'passed' : dagStatus === 'failed' ? 'failed' : dagStatus === 'warned' ? 'warned' : 'skipped'] += 1;
+
+  const result = toGateVerdict(probeBatch, {
     strict,
     diffScoping,
     durationMs: Date.now() - startMs,
     t,
   });
+  result.dagCi = dagCi;
+  return result;
 }
 
 /**
