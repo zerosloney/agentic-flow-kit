@@ -252,7 +252,7 @@ export function splitCommandString(cmd) {
   return parts;
 }
 
-export const quoteCommandArg = (p) => (/\s/.test(p) ? `"${p}"` : p);
+export { quoteCommandArg } from '../../kernel/quote-command-arg.mjs';
 
 export function runScript({ scriptFile, target, args = [], isJson = false }) {
   const result = spawnSync(process.execPath, [scriptFile, ...args], {

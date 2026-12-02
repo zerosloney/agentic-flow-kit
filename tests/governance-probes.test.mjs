@@ -73,6 +73,20 @@ test('runGovernanceProbes: filters by selected probes subset', () => {
   assert.equal(res.byId.metrics, undefined);
 });
 
+test('runGovernanceProbes: rejects unregistered probe names instead of silently passing', () => {
+  const tmp = makeTmp('gov-unknown-probe-');
+  assert.throws(
+    () => runGovernanceProbes({ target: tmp, probes: ['does-not-exist'], t }),
+    (err) => err.code === 'BAD_GATE_USAGE'
+      && err.message.includes('does-not-exist')
+      && err.message.includes('arch, skills, mcp'),
+  );
+  assert.throws(
+    () => runGovernanceProbes({ target: tmp, probes: ['arch', 'nope'], t }),
+    (err) => err.code === 'BAD_GATE_USAGE' && err.message.includes('nope'),
+  );
+});
+
 test('runGovernanceProbes: arch probe 4-state lifecycle', () => {
   const tmp = makeTmp('gov-arch-');
 

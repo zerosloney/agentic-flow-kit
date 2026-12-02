@@ -324,6 +324,53 @@ test('pr-finder allows only findings/*.json and pr-verifier allows only votes/*.
   assert.equal(fs.readFileSync(path.join(dir, 'src/a.js'), 'utf8'), 'export const a = 1;\n');
 });
 
+test('readonly role with trailing slash still denies writes (no fail-open)', () => {
+  const dir = fixture();
+  write(dir, 'src/a.js', 'export const a = 1;\n');
+  const r = runHookWith(dir, 'src/a.js', 'export const a = 2;\n', {
+    extraPayload: { agent_type: 'pr-finder/' },
+  });
+  assert.equal(denied(r), true, r.stdout + r.stderr);
+  assert.match(r.stdout, /只读角色禁改红线/);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/a.js'), 'utf8'), 'export const a = 1;\n');
+});
+
+test('readonly pr-finder cannot write a backslash-named file on POSIX', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX-only: backslash is an ordinary filename character');
+  const dir = fixture();
+  const r = runHookWith(dir, 'findings\\a.json', '{"findings":[]}\n', {
+    extraPayload: { agent_type: 'pr-finder' },
+  });
+  assert.equal(denied(r), true, r.stdout + r.stderr);
+  assert.match(r.stdout, /只读角色禁改红线/);
+});
+
+test('global forbidden paths are case-insensitive on win32', (t) => {
+  if (process.platform !== 'win32') return t.skip('NTFS-only: case-insensitive path matching');
+  const dir = fixture();
+  for (const rel of ['src/.ENV', 'src/.Env']) {
+    const r = runHookWith(dir, rel, 'SECRET=1\n', { envExtra: { FLOW_KIT_NODE_ROLE: 'coder' } });
+    assert.equal(denied(r), true, `${rel}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /命中全局禁止写入模式/);
+  }
+});
+
+test('unregistered agent types stay writable on the hook face by design', () => {
+  const dir = fixture();
+  write(dir, 'src/a.js', 'export const a = 1;\n');
+
+  const plain = runHookWith(dir, 'src/a.js', 'export const a = 2;\n', {
+    extraPayload: { agent_type: 'my-custom-subagent' },
+  });
+  assert.equal(denied(plain), false, plain.stdout + plain.stderr);
+
+  const contractMode = runHookWith(dir, 'src/a.js', 'export const a = 3;\n', {
+    extraPayload: { agent_type: 'my-custom-subagent' },
+    envExtra: { FLOW_KIT_NODE_ROLE: 'my-custom-subagent' },
+  });
+  assert.equal(denied(contractMode), false, contractMode.stdout + contractMode.stderr);
+});
+
 test('pre-write hook enforces worktree sandbox containment before external-root exit', () => {
   const dir = fixture();
   const wtDir = path.join(dir, '.agents', 'cache', 'dag-worktrees', 'run-1', 'coder-1');

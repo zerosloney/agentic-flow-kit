@@ -200,6 +200,28 @@ test('repository architecture: src/ contains no duplicate function isObject defi
   );
 });
 
+test('repository architecture: quoteCommandArg is defined once (src/kernel/quote-command-arg.mjs)', () => {
+  const srcRoot = path.join(KIT_ROOT, 'src');
+  const CANONICAL = 'src/kernel/quote-command-arg.mjs';
+  const offenders = [];
+  for (const entry of fs.readdirSync(srcRoot, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(mjs|cjs)$/.test(entry.name)) continue;
+    const abs = path.join(entry.parentPath, entry.name);
+    const rel = path.relative(KIT_ROOT, abs).replace(/\\/g, '/');
+    if (rel === CANONICAL) continue;
+    const content = fs.readFileSync(abs, 'utf8');
+    // 只认赋值定义：import 与纯 export {} 转发不算定义。
+    if (/(?:^|\n)\s*(?:export\s+)?const\s+quoteCommandArg\s*=/.test(content)) {
+      offenders.push(rel);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `Duplicate quoteCommandArg definitions found outside ${CANONICAL}:\n${offenders.join('\n')}`,
+  );
+});
+
 // KIT_ROOT 是包根路径判定，必须在 src/install/runtime-paths.mjs 单源定义：
 // 多份各自 resolve(import.meta.url, '..', '..') 会在模块被搬迁或包内层级变化时静默指向不同根，
 // 表现为「模板找不到 / 位置漂移」这类难以定位的故障。其余模块一律 import（允许 re-export 转发）。

@@ -91,7 +91,7 @@ export function scrubSecrets(text) {
  * 递归脱敏：对嵌套对象/数组中的所有字符串做凭证掩码，
  * 保证 artifacts / failedCases / apiSignatures / evidenceSummary 等字段不漏
  */
-function deepScrubSecrets(value) {
+export function deepScrubSecrets(value) {
   if (typeof value === 'string') return scrubSecrets(value);
   if (Array.isArray(value)) return value.map(deepScrubSecrets);
   if (value && typeof value === 'object') {

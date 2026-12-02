@@ -17,6 +17,8 @@ const {
   resolveCanonicalRole,
   resolveActiveRole,
   checkRoleWriteBoundary,
+  isAllowedReadonlyWritePath,
+  matchRolePathGlob,
   getRolePerspective,
   getRoleTokenBudget,
   buildDefaultAgentContracts,
@@ -49,6 +51,19 @@ test('role-registry: exposes 11 canonical roles, frozen sets, and aliases', () =
   assert.equal(resolveCanonicalRole('.claude/agents/Implementer.md'), 'coder');
   assert.equal(normalizeRoleName('.claude/agents/implementer.md'), 'implementer');
   assert.equal(resolveCanonicalRole(''), '');
+});
+
+test('role-registry: path-style role names keep trailing-separator normalization and extension whitelist', () => {
+  assert.equal(normalizeRoleName('pr-finder/'), 'pr-finder');
+  assert.equal(normalizeRoleName('pr-finder//'), 'pr-finder');
+  assert.equal(normalizeRoleName('.claude/agents/pr-finder.md/'), 'pr-finder');
+  assert.equal(resolveCanonicalRole('pr-finder/'), 'pr-finder');
+  assert.equal(resolveCanonicalRole('.claude/agents/pr-finder.md/'), 'pr-finder');
+  assert.equal(normalizeRoleName('admin.txt'), 'admin.txt');
+  assert.equal(resolveCanonicalRole('admin.txt'), 'admin.txt');
+  assert.equal(normalizeRoleName('pr-finder.md'), 'pr-finder');
+  assert.equal(normalizeRoleName('pr-finder.JSON'), 'pr-finder');
+  for (const bad of ['///', '\\']) assert.equal(normalizeRoleName(bad), '');
 });
 
 test('role-registry: resolveActiveRole prioritizes payload and FLOW_KIT_NODE_ROLE over FLOW_KIT_AGENT_ROLE', () => {
@@ -87,6 +102,46 @@ test('role-registry: checkRoleWriteBoundary enforces writablePaths, forbiddenPat
   assert.equal(checkRoleWriteBoundary('tester', 'tests/unit.test.mjs').allowed, true);
   assert.equal(checkRoleWriteBoundary('independent-reviewer', 'docs/a.md').allowed, false);
   assert.equal(checkRoleWriteBoundary('', 'src/anything.mjs').allowed, true);
+});
+
+test('role-registry: readonly write allowlist folds backslashes only on win32', (t) => {
+  if (process.platform !== 'win32') return t.skip('win32-only: backslash is a path separator');
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', '.\\findings\\a.json', '.\\findings\\a.json'), true);
+  assert.equal(isAllowedReadonlyWritePath('pr-verifier', '.\\votes\\v1.json', '.\\votes\\v1.json'), true);
+});
+
+test('role-registry: readonly write allowlist keeps backslash as a filename character on POSIX', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX-only: backslash is an ordinary filename character');
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'findings\\a.json', 'findings\\a.json'), false);
+  assert.equal(isAllowedReadonlyWritePath('pr-finder', 'findings/a.json', 'findings/a.json'), true);
+});
+
+test('role-registry: global forbidden globs case-fold on win32 only', () => {
+  if (process.platform === 'win32') {
+    assert.equal(matchRolePathGlob('.env*', '.ENV'), true);
+    assert.equal(matchRolePathGlob('**/.env*', 'src/.Env'), true);
+    assert.equal(checkRoleWriteBoundary('coder', 'src/.ENV').allowed, false);
+  } else {
+    assert.equal(matchRolePathGlob('.env*', '.ENV'), false);
+    assert.equal(checkRoleWriteBoundary('coder', 'src/.ENV').allowed, true);
+  }
+});
+
+test('role-registry: bare * glob matches within one segment only', () => {
+  assert.equal(matchRolePathGlob('*', 'a'), true);
+  assert.equal(matchRolePathGlob('*', 'a/b'), false);
+  assert.equal(matchRolePathGlob('**', 'a/b'), true);
+  assert.equal(matchRolePathGlob('src/*', 'src/a'), true);
+  assert.equal(matchRolePathGlob('src/*', 'src/a/b'), false);
+});
+
+test('role-registry: default MCP RBAC grants match the intentional widened role matrix', () => {
+  const roles = buildDefaultMcpGatewayRoles();
+  assert.deepEqual(roles.orchestrator.allow, ['*']);
+  assert.equal(roles.orchestrator.deny.includes('dangerous_system_exec'), true);
+  assert.equal(roles.tester.allow.includes('execute_command'), true);
+  assert.deepEqual([...roles.planner.allow].sort(), [...roles.architect.allow].sort());
+  assert.deepEqual([...roles.admin.allow].sort(), [...roles.governor.allow].sort());
 });
 
 test('role-registry: downstream consumers match single source exports and aliases', () => {

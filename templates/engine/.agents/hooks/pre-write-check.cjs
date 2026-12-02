@@ -113,7 +113,10 @@ const rawWt = process.env.FLOW_KIT_WORKTREE_PATH ? String(process.env.FLOW_KIT_W
 const wtResolvedRoot = rawWt ? path.resolve(root, rawWt) : null;
 const wtRealRoot = wtResolvedRoot ? resolveRealPathWithMissing(wtResolvedRoot) : null;
 const abs = path.resolve(root, rawPath);
-const rel = path.relative(root, abs).replace(/\\/g, '/');
+// POSIX 上反斜杠是普通文件名字符：findings\a.json 是单文件名，折叠成 findings/a.json 会
+// 误读进只读写白名单；分隔符折叠仅在 win32（与 isAllowedReadonlyWritePath 同口径）。
+const toPortableRel = process.platform === 'win32' ? (p) => p.replace(/\\/g, '/') : (p) => p;
+const rel = toPortableRel(path.relative(root, abs));
 // 未启用 Worktree 沙箱限制时保留原行为直接放行仓外路径；启用 Worktree 时延后至 unlocked 后裁决逃逸。
 if (!wtRealRoot && (rel.startsWith('..') || rel === '..')) process.exit(0); // 仓外文件不管
 // 受保护路径 / 解锁标记判据 case-fold：NTFS 大小写不敏感（.AGENTS/settings.json 落到
@@ -124,7 +127,7 @@ const relKey = rel.toLowerCase();
 // realpath 不可用 = 新文件，按请求拼写；解析到仓外则保留请求拼写。
 let realRel = rel;
 const realAbs = resolveRealPathWithMissing(abs);
-const realFromRoot = path.relative(root, realAbs).replace(/\\/g, '/');
+const realFromRoot = toPortableRel(path.relative(root, realAbs));
 if (realFromRoot && !realFromRoot.startsWith('..') && realFromRoot !== '..') {
   realRel = realFromRoot;
 }

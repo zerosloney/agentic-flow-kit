@@ -75,6 +75,73 @@ export function readDagRun(target, runId) {
 }
 
 /**
+ * 节点状态计数（快照列举与详情共用）。
+ */
+export function summarizeNodes(nodesObj) {
+  const nodes = nodesObj && typeof nodesObj === 'object' ? Object.values(nodesObj) : [];
+  const counts = {
+    total: nodes.length,
+    completed: 0,
+    failed: 0,
+    running: 0,
+    blocked: 0,
+    skipped: 0,
+    pending: 0,
+    ready: 0,
+  };
+  for (const n of nodes) {
+    const st = String(n?.status || '').toUpperCase();
+    if (st === NODE_STATUS.COMPLETED) counts.completed += 1;
+    else if (st === NODE_STATUS.FAILED) counts.failed += 1;
+    else if (st === NODE_STATUS.RUNNING) counts.running += 1;
+    else if (st === NODE_STATUS.BLOCKED) counts.blocked += 1;
+    else if (st === NODE_STATUS.SKIPPED) counts.skipped += 1;
+    else if (st === NODE_STATUS.READY) counts.ready += 1;
+    else counts.pending += 1;
+  }
+  return counts;
+}
+
+/**
+ * 列举运行快照摘要：排除 .tmp，按 updatedAt 降序，limit 夹取 1..50。
+ */
+export function listDagRunSummaries(target, limit = 10) {
+  const capped = Math.max(1, Math.min(50, Number(limit) || 10));
+  const runsDir = path.resolve(target, DAG_RUNS_DIR_REL);
+  if (!fs.existsSync(runsDir)) return [];
+  let files;
+  try {
+    files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json') && !f.includes('.tmp'));
+  } catch {
+    return [];
+  }
+  const items = [];
+  for (const file of files) {
+    try {
+      const snap = JSON.parse(fs.readFileSync(path.join(runsDir, file), 'utf8'));
+      if (!snap || typeof snap !== 'object' || Array.isArray(snap)) continue;
+      items.push({
+        runId: snap.runId || file.replace(/\.json$/, ''),
+        pipeline: snap.pipeline || snap.pipelineDefinition?.name || null,
+        status: snap.status || 'UNKNOWN',
+        startedAt: snap.startedAt || null,
+        updatedAt: snap.updatedAt || null,
+        finishedAt: snap.finishedAt || null,
+        nodeCounts: summarizeNodes(snap.nodes),
+      });
+    } catch {
+      // 跳过损坏快照
+    }
+  }
+  items.sort((a, b) => {
+    const ta = Date.parse(a.updatedAt || a.startedAt || '') || 0;
+    const tb = Date.parse(b.updatedAt || b.startedAt || '') || 0;
+    return tb - ta;
+  });
+  return items.slice(0, capped);
+}
+
+/**
  * 直接中止磁盘上的 DAG 运行快照（不要求 pipelineDefinition 存在）
  */
 export function abortDagRun(target, runId, reason = 'Aborted by user') {

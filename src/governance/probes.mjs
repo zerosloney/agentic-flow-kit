@@ -74,6 +74,14 @@ export function runGovernanceProbes({
       err.code = 'BAD_GATE_USAGE';
       throw err;
     }
+    const unknown = normalized.filter((id) => !PROBE_DEFS[id]);
+    if (unknown.length) {
+      const err = new Error(
+        `Unknown governance probe(s): ${unknown.join(', ')} (available: ${PROBE_ORDER.join(', ')})`,
+      );
+      err.code = 'BAD_GATE_USAGE';
+      throw err;
+    }
     selectedSet = new Set(normalized);
   }
   const activeProbeIds = PROBE_ORDER.filter((id) => !selectedSet || selectedSet.has(id));

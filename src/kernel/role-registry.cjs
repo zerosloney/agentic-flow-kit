@@ -220,10 +220,9 @@ function normalizeRoleName(role) {
   const trimmed = role.trim();
   if (!trimmed) return '';
   const slashNorm = trimmed.replace(/\\/g, '/');
-  if (slashNorm.endsWith('/')) return '';
-  const base = slashNorm.split('/').pop() || '';
+  const base = slashNorm.split('/').filter(Boolean).pop() || '';
   if (!base) return '';
-  return base.replace(/\.[^.]+$/, '').trim().toLowerCase();
+  return base.replace(/\.(md|yml|yaml|json)$/i, '').trim().toLowerCase();
 }
 
 /**
@@ -240,16 +239,20 @@ function resolveCanonicalRole(role) {
  */
 function matchRolePathGlob(pattern, targetPath) {
   if (!pattern || !targetPath) return false;
+  const win32 = process.platform === 'win32';
   const normTarget = String(targetPath).replace(/\\/g, '/').replace(/^\/+/, '');
   const normPattern = String(pattern).replace(/\\/g, '/').replace(/^\/+/, '');
-  if (normPattern === '**' || normPattern === '*') return true;
+  const fold = (value) => (win32 ? value.toLowerCase() : value);
+  const target = fold(normTarget);
+  const pat = fold(normPattern);
+  if (pat === '**') return true;
 
   let regexStr = '^';
-  for (let i = 0; i < normPattern.length; i += 1) {
-    const ch = normPattern[i];
+  for (let i = 0; i < pat.length; i += 1) {
+    const ch = pat[i];
     if (ch === '*') {
-      if (normPattern[i + 1] === '*') {
-        if (normPattern[i + 2] === '/') {
+      if (pat[i + 1] === '*') {
+        if (pat[i + 2] === '/') {
           regexStr += '(?:.*/)?';
           i += 2;
         } else {
@@ -269,7 +272,7 @@ function matchRolePathGlob(pattern, targetPath) {
   }
   regexStr += '$';
   try {
-    return new RegExp(regexStr).test(normTarget);
+    return new RegExp(regexStr).test(target);
   } catch {
     return false;
   }
@@ -333,11 +336,11 @@ function isAllowedReadonlyWritePath(role, relPath, realRelPath) {
   const matcher = READONLY_WRITE_ALLOWLIST[canonical];
   if (!(matcher instanceof RegExp)) return false;
   if (typeof relPath !== 'string' || !relPath) return false;
-  const normRel = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const normRel = (process.platform === 'win32' ? relPath.replace(/\\/g, '/') : relPath).replace(/^\.\//, '');
   if (!matcher.test(normRel)) return false;
   if (arguments.length >= 3) {
     if (typeof realRelPath !== 'string' || !realRelPath) return false;
-    const normReal = realRelPath.replace(/\\/g, '/').replace(/^\.\//, '');
+    const normReal = (process.platform === 'win32' ? realRelPath.replace(/\\/g, '/') : realRelPath).replace(/^\.\//, '');
     if (!matcher.test(normReal)) return false;
   }
   return true;
