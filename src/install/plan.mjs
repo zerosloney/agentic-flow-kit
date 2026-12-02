@@ -15,6 +15,7 @@ import { compilePermissions, mergePermissionsIntoRoot, parsePermissionSpec } fro
 import { readPlanEntry } from './apply.mjs';
 import { parseFrontmatter, yamlScalar } from './frontmatter.mjs';
 import { SKILL_NAME_RE } from '../skills/lint.mjs';
+import { classifySkillTier, formatTieredSkillsIndex } from '../skills/tiers.mjs';
 import { localizePath } from './wiki-names.mjs';
 import { KIT_ROOT } from './runtime-paths.mjs';
 
@@ -123,22 +124,22 @@ function readTemplate(abs, fallback) {
 function readSkillMeta(entry) {
   let name = path.basename(path.dirname(entry.targetRel));
   let description = name;
+  let explicitTier = null;
   try {
     const fm = parseFrontmatter(fs.readFileSync(entry.srcAbs, 'utf8'));
     // name 会拼进宿主指针路径：只采信安全名字，否则回退目录名（坏名字的报告面是 lint 工具）
     if (fm.name && SKILL_NAME_RE.test(fm.name)) name = fm.name;
     if (fm.description) description = fm.description;
+    if (fm.tier) explicitTier = fm.tier;
   } catch {
     /* 源缺失时保留目录名 */
   }
-  return { name, description, targetRel: entry.targetRel };
+  const tier = classifySkillTier({ name, tier: explicitTier, targetRel: entry.targetRel });
+  return { name, description, tier, targetRel: entry.targetRel };
 }
 
 function buildSkillsList(skills, t) {
-  if (!skills.length) return `- ${t('host.skillsIndexEmpty')}`;
-  return skills
-    .map((s) => t('host.skillsIndexLine', { name: s.name, description: s.description, path: s.targetRel }))
-    .join('\n');
+  return formatTieredSkillsIndex(skills, t);
 }
 
 function addGeneratedSkillSurfaces({ plan, hosts, skillEntries, t, hostMetaDir = HOST_META }) {

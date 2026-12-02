@@ -134,6 +134,10 @@ test('en claude install writes English skill pointer and English descriptions', 
   const index = read(dir, '.trae/commands/wf-skills.md');
   assert.match(index, /Skills index/i);
   assert.match(index, /authoritative/i);
+  assert.match(index, /## Core Skills/);
+  assert.match(index, /## On-Demand Skills/);
+  assert.match(index, /## Stack & Specialized Skills/);
+  assert.match(index, /\(`\.agents\/skills\/[^`]+`\)/);
 
   // 阶段装载表绑定的技能必须有整文件 en 覆盖，不回退中文（BACKLOG #15 / #20）。
   for (const name of ['grilling', 'codebase-design', 'domain-modeling', 'wayfinder']) {

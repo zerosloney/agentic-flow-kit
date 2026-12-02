@@ -129,7 +129,7 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `optimize-skill` | 技能自优化：分析会话日志并提出技能正文调优建议，双臂比对防退化 |
 | `run <script>` | 执行包内引擎脚本（`--list` 列出可用；评测记录用 `run agent-eval.mjs record`） |
 | `hook <hook>` | 执行包内宿主 hook 适配器，支持 `list`/`check`/`status`/`test` 门禁测试与诊断（stdin 与参数透传） |
-| `skills` | `skills lint` 准入检查；`add-skill` / `remove-skill` 管理外部技能与 lockfile |
+| `skills` | `skills lint` 准入检查；`skills audit` 分层/退火审计；`add-skill` / `remove-skill` 管理外部技能与 lockfile |
 | `workspace` | `workspace init` / `status`：多仓安装聚合 |
 | `new-host <name>` | 生成可安装的宿主插件（后续命令自动发现） |
 

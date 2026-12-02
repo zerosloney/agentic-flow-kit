@@ -132,7 +132,7 @@ L1 的立档、实现、验证与关单都在 `.agents/commands/new-task.md` §L
    - 上界：每维 ≤2 行、合计 ≤12、单轮问询 ≤5。
    - 推断类结论 → 另记「假设与推断」。
    - 缺节 / 缺维 / 待澄清 ≠ 0 / 依据空 / 超界 → 确认门拒。
-8. **前提质询**: 写「前提质询」表——列出 spec 立论的解读性前提（如「展示诉求 vs 存储改写」），逐条反问对立解读并写选定依据；无解读风险的小件写一行「无关键前提」+ 理由。缺节 / 空表 / 占位 / 缺反问或缺依据 → 确认门拒（锚 premiseSince 起；10-23 identity-overwrite 三层同源失效的堵口）
+8. **前提质询**: 写「前提质询」表——列出 spec 立论的解读性前提并逐条反问与写选定依据；无解读风险的小件写「无关键前提」+ 理由（缺节/空表/占位/缺反问或依据 → 确认门拒）。
 **Output**: `workflow/specs/{name}.md` (Status: Draft)
 
 ## 3. 独立复核 (L2/L3 强制)
@@ -183,15 +183,15 @@ L1 不在本章起草 plan，回 `.agents/commands/new-task.md` §L1 快速道�
 2. **列清单**: 明确 [读后改/新建] 文件清单 + [动作 $\rightarrow$ 对象] 执行步骤
 3. **同步审计**: 改动命中 `.agents/commands/` 或 `.agents/roles/` 时，正文只改权威源，宿主壳保持指针（见 §🛠️ 辅助与同步）
 4. **红线核对**: 对照根 `AGENTS.md` 及目录级 `AGENTS.md` 标注触达红线
-5. **生成全景 + 拉起看板**: 先 `flow-kit run gen-dev-tour.mjs workflow/plans/{name}.md --strict` 过每步文件门（实现步骤缺 `- 文件：` 拒产；纯验证步骤标「验证步骤」），再 `flow-kit run auto-tour.mjs workflow/plans/{name}.md` 拉起看板（幂等，失败只告警）。需要快照另跑 gen-dev-tour；核对「文档外实际改动」，越界先回填/回滚；口径见 dev-tour/SKILL.md。层兜底（直认 0）= 标题失约，规范后重生成
+5. **生成全景 + 拉起看板**: 先 `flow-kit run gen-dev-tour.mjs workflow/plans/{name}.md --strict`（实现步须带 `- 文件：`），再 `flow-kit run auto-tour.mjs workflow/plans/{name}.md` 拉起看板；核对「文档外实际改动」，越界先回填/回滚（口径见 `.agents/skills/dev-tour/SKILL.md`）。
 6. **HALT**: 输出改动清单 $\rightarrow$ 等待用户确认
-**Output**: 确认的改动清单 $\rightarrow$ **回填 plan「改动面/任务拆解」落盘**（session-context：对话留痕仅供当次，重入以 plan 为准——改动面 + 任务勾选态 + git status = 会话重入三锚）。**落盘后重跑 `flow-kit run auto-tour.mjs workflow/plans/{name}.md`**——真实目的是确保看板进程在跑（幂等，已在跑即复用）；在跑则实时页自动重绘（SSE 推送 + 5s 兜底轮询），落盘后的改动面自会进图
+**Output**: 确认的改动清单 $\rightarrow$ **回填 plan「改动面/任务拆解」落盘**（重入三锚：plan 改动面 + 任务勾选态 + `git status`），并重跑 `auto-tour.mjs` 刷新看板。
 
 ## 3. 实现与自验
 **Input**: `workflow/plans/{name}.md` (Approved，含落盘的改动面与任务清单)
 **Process**:
-1. **会话重入**（压缩 / 新会话 / 交接续作必走）: 读 plan 任务清单勾选态 + `git status` / `git diff` 现场比对 $\rightarrow$ 重建进度再继续。勾选态与工作树不符（勾了未提交 / 提交了未勾）$\rightarrow$ 先对齐再写新代码；改动清单只在对话里时，以 plan 改动面 + 工作树为准并回填 plan
-2. **推进实现**: 按依赖执行任务——**frontier = 任务拆解中「依赖」行无未决阻塞的任务**，可并行派发（多 worktree 各自分支 / 委派「新开+合并范围」），纯顺序链即自上而下；**每完成一项立刻回填任务清单勾选与留痕**（commit SHA / 测试名 / 实测输出），并解锁依赖它的下游任务（每完成一项顺手刷新 `/tour?file=workflow/plans/{name}.md`，确认没有「文档外实际改动」）。满足 `.agents/roles/implementer.md` 边界时可委派 `implementer`（模型取 `model-roles.json`，本地覆盖优先，皆空 = 宿主默认）。**派发前过切片判据（advisory，不阻断）**：每个待派任务须是一条窄而端到端可演示的垂直切片（能指着跑一次给人看），且触达面在预算内——默认 ≤5 个产品面文件、diff ≤400 行、触达文件与相关规范能装进一份上下文；超限**先拆成更小切片再派**，拆不动就在该任务「风险」行写明理由。任务行「切片」形状单源 = `workflow/plans/_TEMPLATE.md`「任务拆解」节；本节只定预算与超限处理，不新增硬门
+1. **会话重入**（压缩/新会话/交接）: 对齐 plan 勾选态与 `git status` / `git diff`，不一致先对齐再写代码。
+2. **推进实现**: 按依赖推进——**frontier =「依赖」行无阻塞的任务**，可并行派发；每完成一项立刻回填勾选与留痕并刷新 `/tour`。满足边界可委派 `implementer`。**派发前过切片判据（advisory）**：垂直切片、默认 ≤5 个产品面文件、diff ≤400 行；超限先拆分，拆不动于「风险」行说明；「切片」形状单源 = `workflow/plans/_TEMPLATE.md`。
 3. **架构约束**: 严禁自创旁路数据访问，遵循根/目录级 `AGENTS.md` 红线；功能与缺陷修复遵循 `tdd-cycle`（测试先行与防弱化闭环）；公共契约变更遵循 `api-contract-guard`
 4. **L3 专项**: Schema 变更必须走项目约定维护方式，禁擅自引入迁移机制；遵循 `db-migration-guard` 的锁安全与双向兼容规范
 5. **变更管控**: 若需偏离 plan (改公共接口 / 动未列文件 / 引新依赖) $\rightarrow$ **HALT** $\rightarrow$ 确认后继续
@@ -228,8 +228,8 @@ L1 不在本章起草 plan，回 `.agents/commands/new-task.md` §L1 快速道�
 **Process**:
 1. **执行门禁**: `flow-kit run verify.mjs`（档位口径以 verify.mjs 头注为准，本文不复述）。项目构建、测试、类型检查的命令清单单源是 `.agents/hooks/commit-check.config.json`。
 2. **故障处置**: 任一失败 $\rightarrow$ **HALT**。L1 回 `.agents/commands/new-task.md` 快速道第 5 步改代码。L2/L3 回 Build 章修复。门禁受阻或时序排障用 `diagnose-and-heal` 回溯关键帧并检索自愈处方；偶发/跨层问题用 `diagnosing-bugs` 诊断。全量首跑红、隔离重跑转绿不算绿：按 flaky 立项（papercut/incident）后修复，禁以重跑绿直接关单。
-3. **档位按任务小类**: 纯文档/业务面 → 默认档（产品门按 diff 面裁）；跨面或发版前 → `--full`。引擎面无测试门，`*.test.mjs` 不入库不自动跑（2026-10-29 清库）；手动工具——合并语义探针 `flow-kit run check-loop-rev-semantics.mjs`（FULL 模式末尾自动跑）。
-4. **行为评测（引擎面/模型面）**: 本批改动触及 `.agents/skills/**`、`.agents/commands/**`、`.agents/roles/**` 或模型配置时，跑 `flow-kit run agent-eval.mjs check`。无当前内容签名的凭证 → 按 `.agents/skills/eval/SKILL.md` 跑任务集，再 `agent-eval.mjs record`。**修复类**在动手前 `flow-kit run fix-task.mjs start`，关单后 `stop`——窗口内修改既有测试会被写前门拒绝（新建复现测试放行）。
+3. **档位按任务小类**: 纯文档/业务面 → 默认档；跨面或发版前 → `--full`。引擎面无测试门，`*.test.mjs` 不入库不自动跑（2026-10-29 清库）；手动工具——合并语义探针 `flow-kit run check-loop-rev-semantics.mjs`（FULL 模式末尾自动跑）。
+4. **行为评测（引擎/模型面）**: 改动触及 `.agents/skills/**`、`.agents/commands/**`、`.agents/roles/**` 或模型配置时跑 `flow-kit run agent-eval.mjs check`（无凭证按 `.agents/skills/eval/SKILL.md` 评测并 `record`）。**修复类**先 `flow-kit run fix-task.mjs start`，关单后 `stop`。
 **Output**: 静态门全绿证据 +（引擎面/模型面）行为评测凭证
 **Note**: 运行环境细节见 `.agents/notes/runtime-env.md` §1, §2；长门禁命令（verify 全量/`dotnet test`）**分段等 + 每段回报进度**，不阻塞到 timeout 上限——口径 §6.4「后台长任务取结果」
 
