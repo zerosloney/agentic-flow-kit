@@ -761,6 +761,10 @@ test('DagEngine: resume retries BLOCKED nodes after contract repair', async () =
 test('DagEngine: POSIX timeout kills the whole process tree (no orphaned grandchildren)', { skip: process.platform === 'win32' ? 'process-group kill is POSIX-only; verified on Linux CI' : false }, async () => {
   const tmp = makeTmp('flow-kit-dag-treekill-');
   spawnSync('git', ['init', '-q'], { cwd: tmp });
+  // pid 文件落在 coder 角色的可写目录内（默认契约 writablePaths: src/**、tests/**、lib/**）：
+  // 本用例验证的是「超时击杀整棵进程树」，写仓库根会被路径沙箱判成 BLOCKED（state.error 为 null），
+  // 让断言偏离被测目标——2026-12-01 Linux CI 实证：status=FAILED 但 error=null。
+  fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
   const engine = new DagEngine({
     target: tmp,
     commandTimeoutMs: 300,
@@ -770,16 +774,19 @@ test('DagEngine: POSIX timeout kills the whole process tree (no orphaned grandch
         id: 'spawn-tree',
         role: 'coder',
         action: 'run-script',
-        command: 'sleep 30 & echo $! > gc.pid; wait',
+        command: 'sleep 30 & echo $! > src/gc.pid; wait',
       }],
     }),
   });
 
   const res = await engine.run();
   assert.equal(res.status, RUN_STATUS.FAILED);
+  // 必须是执行失败（FAILED），不能是路径沙箱拦截（BLOCKED）——后者 error 为 null，说明 pid 文件
+  // 写到了角色可写边界之外，用例就没有真正测到超时路径。
+  assert.equal(res.nodes['spawn-tree'].status, NODE_STATUS.FAILED);
   assert.match(res.nodes['spawn-tree'].error, /timed out/i);
 
-  const grandchildPid = Number(fs.readFileSync(path.join(tmp, 'gc.pid'), 'utf8').trim());
+  const grandchildPid = Number(fs.readFileSync(path.join(tmp, 'src', 'gc.pid'), 'utf8').trim());
   assert.ok(grandchildPid > 0, 'grandchild sleep must have written its pid');
   const deadline = Date.now() + 3000;
   let alive = true;

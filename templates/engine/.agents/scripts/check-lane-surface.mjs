@@ -83,14 +83,18 @@ const argOf = (k) => {
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : '';
 };
 
-const gitRun = (cwd, gitArgs) => {
-  const r = spawnSync('git', ['-c', 'core.quotepath=off', ...gitArgs], { cwd, encoding: 'utf8' });
+const gitRun = (cwd, gitArgs, { input } = {}) => {
+  const r = spawnSync('git', ['-c', 'core.quotepath=off', ...gitArgs], { cwd, encoding: 'utf8', ...(input !== undefined ? { input } : {}) });
   return { ok: r.status === 0, out: String(r.stdout || '') };
 };
-const gitOut = (cwd, gitArgs) => {
-  const r = gitRun(cwd, gitArgs);
+const gitOut = (cwd, gitArgs, opts) => {
+  const r = gitRun(cwd, gitArgs, opts);
   return r.ok ? r.out : '';
 };
+// 空树对象：根提交的 diff 基准。按仓库哈希算法动态求值（不写死 sha1 常量，sha-256 仓库同样成立）。
+// 显式喂空 stdin：否则继承父进程 stdin，非空时 hash-object 会以 exit 128 拒绝生成畸形树对象。
+// 求值失败时留空 → 下方走 HEAD~1 原路径（根提交仍会 fail-closed 并给出修法），不伪造哈希。
+const EMPTY_TREE = gitOut(process.cwd(), ['hash-object', '-t', 'tree', '--stdin'], { input: '' }).trim();
 
 const CI = argv.includes('--ci');
 const FORCE_MERGE = argv.includes('--merge');
@@ -271,8 +275,15 @@ if (CI) {
           baseWhy = 'CI main 单亲推送 → CI_PUSH_BEFORE（本次构建最老一笔的第一父/推送前基准，同一次 push 的多笔都在 diff 内）';
         } else {
           if (before) advisories.push(`[CI]（advisory）CI_PUSH_BEFORE=${before} 不能作为 diff 基准，退回 HEAD~1（多提交直推仅核末笔）`);
-          base = 'HEAD~1';
-          baseWhy = 'CI main 单亲推送 → HEAD~1（未得到可用的 CI_PUSH_BEFORE；多提交直推仅核末笔）';
+          // 根提交没有 HEAD~1 是正常事实而非基准损坏：首笔提交的全部文件都是本次触达面。
+          // 用空树作基准让 diff 覆盖整棵首笔树；不这样做会把 CI main 上任何新建仓库的首笔
+          // 提交永久判成「基准不可解」而 fail-closed（2026-12-01 CI 实证：en fresh install 4 平台全红）。
+          // 空树求值失败（git 异常）时仍走 HEAD~1：保持 fail-closed，绝不退化成静默跳过。
+          const isRoot = parents.length === 1 && Boolean(EMPTY_TREE);
+          base = isRoot ? EMPTY_TREE : 'HEAD~1';
+          baseWhy = isRoot
+            ? 'CI main 单亲推送 → 根提交无父，以空树为基准（首笔提交全部文件计入触达面）'
+            : 'CI main 单亲推送 → HEAD~1（未得到可用的 CI_PUSH_BEFORE；多提交直推仅核末笔）';
         }
       }
     }
