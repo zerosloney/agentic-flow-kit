@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import roleRegistry from '../kernel/role-registry.cjs';
-import { scrubSecrets } from './ticket-router.mjs';
+import { quoteCommandArg } from '../kernel/quote-command-arg.mjs';
+import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
 
 const { resolveCanonicalRole } = roleRegistry;
@@ -47,17 +48,6 @@ function createBadArgsError(message) {
   const err = new Error(message);
   err.code = 'BAD_ARGS';
   return err;
-}
-
-function scrubDeep(value) {
-  if (typeof value === 'string') return scrubSecrets(value);
-  if (Array.isArray(value)) return value.map(scrubDeep);
-  if (value && typeof value === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = scrubDeep(v);
-    return out;
-  }
-  return value;
 }
 
 function normalizePosixRelList(list) {
@@ -241,19 +231,24 @@ export function normalizeAgentReceipt(
     : '';
   const summaryChars = summary.length;
   const touchedFiles = normalizePosixRelList(parsed.touchedFiles);
-  const artifacts = Array.isArray(parsed.artifacts) ? scrubDeep(parsed.artifacts) : [];
+  const artifacts = Array.isArray(parsed.artifacts) ? deepScrubSecrets(parsed.artifacts) : [];
   const evidence = parsed.evidence && typeof parsed.evidence === 'object' && !Array.isArray(parsed.evidence)
-    ? scrubDeep(parsed.evidence)
+    ? deepScrubSecrets(parsed.evidence)
     : {};
-  const principleReceipts = Array.isArray(parsed.principleReceipts) ? scrubDeep(parsed.principleReceipts) : [];
+  const principleReceipts = Array.isArray(parsed.principleReceipts) ? deepScrubSecrets(parsed.principleReceipts) : [];
   const diff = typeof parsed.diff === 'string' ? scrubSecrets(parsed.diff) : null;
   const outputs = parsed.outputs && typeof parsed.outputs === 'object' && !Array.isArray(parsed.outputs)
-    ? scrubDeep(parsed.outputs)
+    ? deepScrubSecrets(parsed.outputs)
     : {};
 
   const ok = typeof parsed.ok === 'boolean'
-    ? (parsed.ok && !parsed.rejected && !parsed.suspended)
+    ? (exitCode === 0 && parsed.ok && !parsed.rejected && !parsed.suspended)
     : (exitCode === 0 && !parsed.rejected && !parsed.suspended && !parsed.error);
+  const receiptError = parsed.error
+    ? scrubSecrets(String(parsed.error))
+    : (parsed.ok === true && exitCode !== 0
+      ? `Agent executor reported ok=true but exited with exitCode=${exitCode}`
+      : null);
 
   return {
     ok,
@@ -266,10 +261,10 @@ export function normalizeAgentReceipt(
     ...(diff !== null ? { diff } : {}),
     outputs,
     rejected: Boolean(parsed.rejected),
-    ...(parsed.rejection ? { rejection: scrubDeep(parsed.rejection) } : {}),
+    ...(parsed.rejection ? { rejection: deepScrubSecrets(parsed.rejection) } : {}),
     suspended: Boolean(parsed.suspended),
     ...(parsed.reason ? { reason: scrubSecrets(String(parsed.reason)) } : {}),
-    ...(parsed.error ? { error: scrubSecrets(String(parsed.error)) } : {}),
+    ...(receiptError ? { error: receiptError } : {}),
     ...(cleanStderr ? { stderr: cleanStderr } : {}),
     ...(typeof parsed.output === 'string' ? { output: scrubSecrets(parsed.output) } : {}),
     receiptMetrics: {
@@ -352,9 +347,28 @@ export function runProcessWithStdin({
     let stderrBytes = 0;
     let timedOut = false;
     let settled = false;
+    let stdoutCapped = false;
+    let stderrCapped = false;
     let timer = null;
     let forceKillTimer = null;
     let settleTimer = null;
+
+    const capChunk = (chunk, usedBytes) => {
+      const room = maxOutputBytes - usedBytes;
+      if (room <= 0) return { text: '', bytes: 0, capped: true };
+      const buf = Buffer.from(chunk, 'utf8');
+      if (buf.length <= room) return { text: chunk, bytes: buf.length, capped: false };
+      // 按完整字符边界裁切：半个多字节字符解码为 U+FFFD 会以 3 字节反超预算。
+      let text = '';
+      let bytes = 0;
+      for (const ch of chunk) {
+        const size = Buffer.byteLength(ch, 'utf8');
+        if (bytes + size > room) break;
+        text += ch;
+        bytes += size;
+      }
+      return { text, bytes, capped: true };
+    };
 
     const cleanupTimers = () => {
       if (timer) clearTimeout(timer);
@@ -375,22 +389,18 @@ export function runProcessWithStdin({
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk) => {
-      if (stdoutBytes >= maxOutputBytes) return;
-      const room = maxOutputBytes - stdoutBytes;
-      const slice = Buffer.byteLength(chunk, 'utf8') > room
-        ? chunk.slice(0, room)
-        : chunk;
-      stdout += slice;
-      stdoutBytes += Buffer.byteLength(slice, 'utf8');
+      if (stdoutCapped) return;
+      const part = capChunk(chunk, stdoutBytes);
+      stdout += part.text;
+      stdoutBytes += part.bytes;
+      stdoutCapped = part.capped;
     });
     child.stderr?.on('data', (chunk) => {
-      if (stderrBytes >= maxOutputBytes) return;
-      const room = maxOutputBytes - stderrBytes;
-      const slice = Buffer.byteLength(chunk, 'utf8') > room
-        ? chunk.slice(0, room)
-        : chunk;
-      stderr += slice;
-      stderrBytes += Buffer.byteLength(slice, 'utf8');
+      if (stderrCapped) return;
+      const part = capChunk(chunk, stderrBytes);
+      stderr += part.text;
+      stderrBytes += part.bytes;
+      stderrCapped = part.capped;
     });
 
     if (timeoutMs > 0) {
@@ -542,10 +552,14 @@ export function createAgentExecutorAdapter(
         cwd,
         model: node.model || null,
       });
+      // win32 全局 claude/codex 是 .cmd shim，shell:false 无法解析；POSIX 保持数组 + shell:false 防注入。
+      const useWinShell = process.platform === 'win32';
       procRes = await runProcessWithStdin({
-        command: invocation.command,
-        args: invocation.args,
-        shell: false,
+        command: useWinShell
+          ? [invocation.command, ...invocation.args].map(quoteCommandArg).join(' ')
+          : invocation.command,
+        args: useWinShell ? [] : invocation.args,
+        shell: useWinShell,
         cwd,
         env: childEnv,
         stdinText: invocation.stdin,

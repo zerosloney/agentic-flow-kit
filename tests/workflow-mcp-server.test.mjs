@@ -223,6 +223,17 @@ test('workflow MCP server handles JSON-RPC lifecycle, resources, and all 6 read-
   assert.equal(gateRes.dagCi.runId, runId);
   assert.equal(fs.existsSync(path.join(dir, MCP_AUDIT_LOG_REL)), false, 'default mode must not write audit log');
 
+  // Unknown probe names must surface as tool errors, not a vacuous APPROVED verdict.
+  const badProbeRes = await srv.handleRequest({
+    jsonrpc: '2.0',
+    id: 16,
+    method: 'tools/call',
+    params: { name: 'gate_check', arguments: { probes: ['does-not-exist'] } },
+  });
+  assert.equal(badProbeRes.result.isError, true);
+  const badProbeBody = JSON.parse(badProbeRes.result.content[0].text);
+  assert.equal(badProbeBody.code, 'BAD_GATE_USAGE');
+
   // Resources list & read
   const resList = await srv.handleRequest({ jsonrpc: '2.0', id: 13, method: 'resources/list' });
   assert.equal(resList.result.resources.length, WORKFLOW_MCP_RESOURCES.length);
@@ -244,6 +255,45 @@ test('workflow MCP server handles JSON-RPC lifecycle, resources, and all 6 read-
     params: { uri: 'flow-kit://missing' },
   });
   assert.equal(badRes.error.code, -32602);
+});
+
+test('dag_status listing excludes .tmp snapshots, sorts by updatedAt desc, and clamps limit', async () => {
+  const dir = makeTmp('wf-mcp-dag-list-');
+  const runsDir = path.join(dir, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  const snapshot = (runId, updatedAt) => JSON.stringify({
+    runId,
+    status: 'COMPLETED',
+    updatedAt,
+    nodes: { a: { status: 'COMPLETED' } },
+  });
+  fs.writeFileSync(path.join(runsDir, 'old.json'), snapshot('run-old', '2026-12-01T09:00:00.000Z'));
+  fs.writeFileSync(path.join(runsDir, 'new.json'), snapshot('run-new', '2026-12-01T11:00:00.000Z'));
+  fs.writeFileSync(path.join(runsDir, 'mid.json'), snapshot('run-mid', '2026-12-01T10:00:00.000Z'));
+  fs.writeFileSync(path.join(runsDir, 'tmp.tmp.json'), snapshot('run-tmp', '2026-12-01T12:00:00.000Z'));
+
+  const srv = createWorkflowMcpServer({ target: dir, role: 'independent-reviewer' });
+  const listed = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'dag_status', arguments: { limit: 2 } },
+    })).result.content[0].text,
+  );
+  assert.equal(listed.total, 2);
+  assert.deepEqual(listed.runs.map((r) => r.runId), ['run-new', 'run-mid']);
+
+  const clamped = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'dag_status', arguments: { limit: -1 } },
+    })).result.content[0].text,
+  );
+  assert.equal(clamped.total, 1);
+  assert.equal(clamped.runs[0].runId, 'run-new');
 });
 
 test('workflow MCP server enforces RBAC, toolPolicy, anti-escalation, and optional audit recording', async () => {
@@ -331,6 +381,8 @@ test('serveWorkflowMcpStdio parses JSON lines, handles parse errors, and suppres
   const done = serveWorkflowMcpStdio({ target: dir, role: 'independent-reviewer', input, output });
   input.write('{bad json\n');
   input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  // 无 id 即 notification：method 不以 notifications/ 开头同样不得回包。
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'ping' })}\n`);
   input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`);
   input.end();
 

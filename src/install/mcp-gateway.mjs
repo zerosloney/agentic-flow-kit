@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { validateExecutionSafety } from './execution-guardrails.mjs';
+import { validateExecutionSafety, redactSensitiveText } from './execution-guardrails.mjs';
 import roleRegistry from '../kernel/role-registry.cjs';
 
 const {
@@ -455,7 +455,9 @@ export function recordMcpAudit(target, entry) {
     server: entry.server || 'unknown',
     tool: entry.tool,
     level: entry.level || 'L0',
-    argsSummary: typeof entry.args === 'string' ? entry.args : JSON.stringify(entry.args || {}).slice(0, 200),
+    argsSummary: typeof entry.args === 'string'
+      ? redactSensitiveText(entry.args)
+      : redactSensitiveText(JSON.stringify(entry.args || {})).slice(0, 200),
     decision: entry.decision || 'ALLOWED',
     reason: entry.reason || null,
     durationMs: Number.isInteger(entry.durationMs) ? entry.durationMs : 0,

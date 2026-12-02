@@ -8,6 +8,7 @@ import {
   PERSPECTIVES,
   stripAnsi,
   scrubSecrets,
+  deepScrubSecrets,
   compactLogs,
   extractApiSignatures,
   detectSensitiveCallsInDiff,
@@ -40,6 +41,24 @@ test('scrubSecrets: masks API keys, GitHub tokens, and private keys', () => {
   assert.match(scrubbed, /sk-a\*\*\*\*\[REDACTED\]/);
   assert.match(scrubbed, /ghp_\*\*\*\*\[REDACTED\]/);
   assert.match(scrubbed, /\[REDACTED_PRIVATE_KEY\]/);
+});
+
+test('deepScrubSecrets: masks secrets recursively across nested strings, arrays, and objects', () => {
+  const secret = 'sk-abcdefghijklmnop1234567890';
+  const out = deepScrubSecrets({
+    note: `token=${secret}`,
+    list: [secret, { nested: secret }],
+    count: 3,
+    flag: true,
+    nil: null,
+  });
+  assert.equal(JSON.stringify(out).includes(secret), false);
+  assert.match(out.note, /REDACTED/);
+  assert.match(out.list[0], /REDACTED/);
+  assert.match(out.list[1].nested, /REDACTED/);
+  assert.equal(out.count, 3);
+  assert.equal(out.flag, true);
+  assert.equal(out.nil, null);
 });
 
 test('compactLogs: collapses thinking blocks, summarizes passing tests, and filters node:internal frames', () => {
