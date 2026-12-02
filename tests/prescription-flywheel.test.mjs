@@ -444,7 +444,11 @@ test('normalizePrescriptionsList dedupes strings and objects identically across 
 
   const fromFlywheel = normalizePrescriptionsList(list);
   const fromEngine = engineRx.normalizePrescriptionsList(list);
-  assert.deepEqual(fromFlywheel, fromEngine);
+  // createdAt 是墙钟戳：两次调用在毫秒边界附近会得到不同值（CI Node 22 实测 .966 vs .967），
+  // 比较前剥离该字段；其余字段仍全量 deepEqual，两模块归一结果必须完全一致。
+  const stripClock = (rows) => rows.map(({ createdAt, ...rest }) => rest);
+  assert.deepEqual(stripClock(fromFlywheel), stripClock(fromEngine));
+  assert.match(fromFlywheel[0].createdAt, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(fromFlywheel.length, 2);
   assert.equal(fromFlywheel[0].category, 'touch-set');
   assert.equal(fromFlywheel[1].category, 'arch');
