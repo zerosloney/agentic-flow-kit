@@ -2,7 +2,7 @@
 
 > 分支：`refactor/arch-governance`（已 Fast-Forward 合入 `main`）
 > 基线：1952 tests, 1948 pass, 0 fail, 4 skipped | 4/4 repo checks pass
-> 最终状态：1955 tests, 1951 pass, 0 fail, 4 skipped | 循环依赖 0 | 跨层违规 0 | 100% 通过
+> 最终状态：2439 tests, 2433 pass, 0 fail, 6 skipped | 循环依赖 0 | 跨层违规 0 | src→templates 反向依赖 0 | 100% 通过
 
 ---
 
@@ -50,7 +50,7 @@
 | E-03 | 工具重复 | `sha256` / `canonical` 重复出现在 5 个文件 | 归一至 `src/install/notary.mjs`，消除各处平行手写 | ✅ 已完成 (`e62ca67`) |
 | E-04 | 职责外溢 | 17 个命令从 `commands/install.mjs` 引入 `resolveTarget` | 提取 `src/install/target.mjs` 权威实现，迁移所有调用方 | ✅ 已完成 (`2acc10b`) |
 | E-05 | 逻辑重复 | `requireManifest` 在 `diff.mjs`、`skills.mjs`、`flows.mjs` 重复 | 归一至 `src/install/manifest.mjs` 单源，迁移所有命令 | ✅ 已完成 (`2acc10b`) |
-| E-06 | 逻辑重复 | `isObject` 校验在 5 个底层文件各自实现 | 新建 `src/kernel/is-object.mjs` 单源，迁移 5 处调用并由 `tests/kit-architecture.test.mjs` 锁定防回归 | ✅ 已完成 (`ec58350`) |
+| E-06 | 逻辑重复 | `isObject` 校验在 5 个底层文件各自实现 | 新建 `src/kernel/is-object.mjs` 单源，迁移 5 处调用并由 `tests/kit-architecture.test.mjs` 锁定防回归 | ✅ 已完成 (`ec58350`, `a4bc6ab`) |
 | E-07 | 内部重复 | `getFileLayer` 在 `src/install/arch-guard.mjs` 内重复定义两次 | 提升至模块作用域单一函数 | ✅ 已完成 (`e62ca67`) |
 | E-08 | 模块内聚 | `rehashDerivedArtifacts` 滞留在 `install.mjs` | 迁移至 `src/install/derived.mjs` 领域模块 | ✅ 已完成 (`fad354c`) |
 | E-09 | 防回归 | 仓库自身缺乏机器可执行的架构守卫测试 | 建立 `tests/kit-architecture.test.mjs` 自动化架构回归测试 | ✅ 已完成 (`566ebad`) |
@@ -60,6 +60,7 @@
 | E-13 | 上帝模块 | `commands/workflow.mjs` 3726 行（单函数 2576 行 / 17 个 case）；`workflow/dag-engine.mjs` 2045 行（单类 1400 行）；`governance/probes.mjs` 1562 行（单表 988 行） | 按领域拆为 `commands/workflow/`（10 文件）、`workflow/dag/`（7 文件）、`governance/probes/`（12 文件）；入口文件保留并 re-export 全部原导出，消费者零改动 | ✅ 已完成 (`53fb54d`, `f3583d1`) |
 | E-14 | 层倒灌 | `hosts/external.mjs` 为取 4 行的 `isObject` 而依赖 `install` 层 | `isObject` 归位 `src/kernel/is-object.mjs`（零依赖叶子层）；守卫新增「`hosts` 不得依赖 `install`」 | ✅ 已完成 (`a4bc6ab`) |
 | E-15 | 入口耦合 | `cli/main.mjs` 静态 import 全部 28 个命令模块，任何短命令（`--version` / `help` / `hook`）都要解析 DAG 引擎与治理探针，静态可达图 139 个模块 | 命令表 + 无插值静态字符串 `import()` 懒加载；`KIT_ROOT` 改取零依赖的 `runtime-paths.mjs`；静态图降至 9 个模块。守卫仍可见全部 31 条 `cli → commands` 边 | ✅ 已完成 (`a4bc6ab`) |
+| E-16 | 逻辑重复 | `KIT_ROOT` 包根路径在 `install/{runtime-paths,plan,mcp}.mjs`、`commands/new-host.mjs`、`models/resolve.mjs`、`rules/load.mjs` 6 处各自计算 | 收敛至唯一单源 `src/install/runtime-paths.mjs`（`plan` / `mcp` / `new-host` 保留 re-export），并由 `tests/kit-architecture.test.mjs` 锁死防分裂 | ✅ 已完成 (`d2b3c75`) |
 
 ---
 
@@ -134,23 +135,23 @@
   - 结构化交接卡片生成：在 `workflow/handoffs/` 生成携带严谨 YAML frontmatter 的标准化 Markdown 卡片（包含任务背景、核心约束、已完成/待办事项、变动文件清单与下任会话恢复启动指令）
   - 支持 `handoff list` 列表查看、`handoff show` 详情展示、`--dry-run` 终端预览与 `--json` 结构化输出
 
-### Batch 7: 系统性架构降熵第二期——双源收口、上帝模块拆解、入口懒加载与执行面审计 (`cdd9304`..`a4bc6ab`)
+### Batch 7: 系统性架构降熵第二期——双源收口、上帝模块拆解、入口懒加载与执行面审计 (`cdd9304`..`6d09665`)
 
 - [x] 文档同步 + 8 个底层模块进程内单测（`tests/core-modules-unit.test.mjs`，48 用例，行覆盖 81%–100%）
-- [x] E-11 / E-12：`src → templates` 反向依赖归零；密钥规则 / 处方飞轮 / 只读角色契约收敛单源（`ba171d3`）
-- [x] E-13：拆解 `commands/workflow.mjs`（3726 → 125）、`workflow/dag-engine.mjs`（2045 → 1213）、`governance/probes.mjs`（1562 → 488）；`probes/touches.mjs` 作为资产触碰判定单源（`53fb54d`、`f3583d1`）
-- [x] E-14 / E-15：`isObject` 归位 kernel、`hosts → install` 层倒灌归零；CLI 命令分派改懒加载，静态可达图 139 → 9（`a4bc6ab`）
+- [x] E-11 / E-12：`src → templates` 反向依赖归零；密钥规则 / 处方飞轮 / 只读角色契约收敛单源（`ba171d3`、`6d09665`）
+- [x] E-13：拆解 `commands/workflow.mjs`（3726 → 124）、`workflow/dag-engine.mjs`（2045 → 1213）、`governance/probes.mjs`（1562 → 487）；`probes/touches.mjs` 作为资产触碰判定单源（`53fb54d`、`f3583d1`）
+- [x] E-14 / E-15 / E-16：`isObject` 归位 kernel、`hosts → install` 层倒灌归零；CLI 命令分派改懒加载，静态可达图 139 → 9（`a4bc6ab`）；`KIT_ROOT` 6 处重复计算收敛至 `install/runtime-paths.mjs` 单源并加架构守卫（`d2b3c75`）
 - [x] `DagEngine._executeNode`（381 行、15 个状态属性）与调度状态深度耦合，判定为正确边界**不再拆分**；`static load` 与 `_attemptSelfHealing` 已抽为 `dag/engine-load.mjs` / `dag/self-healing-step.mjs`
-- [x] 全量验证：`npm test` 2407 用例 / 2401 通过 / 0 失败 / 6 跳过；`coverage-gate`（`origin/main` 口径）ok=true，变更文件行覆盖 69.3%–100%；`check:i18n` / `lint:templates` / `policy:check` / `changelog --check` / `devcontainer:check` 全部通过；`mutate-sample` 19 个变异体全杀
+- [x] 引擎判据下沉与 CI 边界修复：下沉 `check-ledger-invariant` 与 `verify` 纯函数核心至 `ledger-invariant-core.mjs` / `verify-core.mjs` 并补 27 个进程内单测（`bfd859f`）；修复 CI 根提交下 `check-lane-surface` 空树基准与 DAG 沙箱测试路径（`e4d64c4`）
+- [x] 全量验证：`npm test` 2439 用例 / 2433 通过 / 0 失败 / 6 跳过；`coverage-gate`（`origin/main` 口径）ok=true，变更文件行覆盖 69.3%–100%；`check:i18n` / `lint:templates` / `policy:check` / `changelog --check` / `devcontainer:check` 全部通过；`mutate-sample` 19 个变异体全杀
 
-**执行面审计（阶段 4，结论：0 处需要修改）**
+**执行面审计（阶段 4，结论：CLI 主体不再强拆）**
 
 - `shell: true` 共 5 处，逐处核实均为「设计上就要执行命令串」的场景，非疏忽：`workflow/scope.mjs`（仅 win32 分支，POSIX 走 `shell:false` + 数组参数）、`rules/run-tree.mjs`（`command` 规则的进程树执行器）、`install/execution-guardrails.mjs`（`safeExec`，前置 `validateExecutionSafety` 拦截）、`skills/eval-harness.mjs`（评测用例 `command` 字符串）、`workflow/dag/exec.mjs`（DAG `run-script`，带超时与进程组击杀）。**不改。**
 - 单行空 `catch {}` 共 56 处：19 处带解释注释；其余为「枚举/扫描循环内逐项容错」（A-SBOM 收集、供应链扫描、审计日志逐行解析），单项读不了跳过而不中断整体。安全关键文件内的 20 处逐一核实 fail-closed：`supply-chain.mjs` 的 `trusted` / `signatureValid` 初始值为 `false`，验签异常不会被当成可信；`install/atomic.mjs` 的内层空 `catch` 仅吞「清理 tmp 失败」，原始 `err` 照常上抛。**不改。**
-- 引擎模板脚本 ≥ 800 行共 13 个（最大 `pipeline-run.mjs` 3696 行）：11 个已有进程内直接 import 的测试；仅 `verify.mjs` / `check-ledger-invariant.mjs` 为 spawn-only。这些脚本随包分发、在目标项目内运行，且 ROADMAP §12 明确「不为了覆盖率重写已验证的引擎脚本」。**不拆分。**
+- 引擎模板脚本 ≥ 800 行共 13 个（最大 `pipeline-run.mjs` 3696 行）：原 11 个已有进程内直接 import 的测试，其余 2 个（`verify.mjs` / `check-ledger-invariant.mjs`）已在 `bfd859f` 将无副作用纯判据核心下沉为 `verify-core.mjs` 与 `ledger-invariant-core.mjs` 并补进程内单测；这些脚本的 CLI 取证主体随包分发并在目标项目运行，符合 ROADMAP §12「不为了覆盖率重写已验证的引擎脚本」原则，**CLI 主体不再拆分。**
 
 **评估后不做的项（附依据，避免重复评估）**
 
 - `src/cli/args.mjs` 双模旗标声明式化：`isBooleanFlag` 的硬编码分支是单遍解析的根本约束——扫描到 `--run` 时尚未看到其后的子命令 token，必须靠「命令 token 是否已出现」消歧。改为命令级声明需重写为两遍解析并改动 44 个命令的旗标声明，且无测试直接 pin 该函数（行为契约仅由 167 个 spawn 测试间接覆盖）。属 STOP 线 #1/#2，收益为整洁而非修缺陷。
 - 完整 `src/foundation/` 迁移：6 个基础原语 fan-in 合计 67 处，分布于 commands / workflow / ci / governance / tui / tools / tests；而真实的跨层倒灌仅 3 条轻量边（`render → install` 是读单源常量，方向正确）。已用最小改动消除其中唯一真正的坏味道（E-14）。
-- `KIT_ROOT` 在 `install/{plan,mcp,runtime-paths}.mjs` 三处重复定义：清理涉及 `plan.mjs` / `mcp.mjs` 导出契约，留作后续项。
