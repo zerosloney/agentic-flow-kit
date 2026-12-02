@@ -228,7 +228,7 @@ This chapter is for L2/L3, DB-switch smoke tests, flaky, and independent review.
 **Process**:
 1. **Run gates**: `flow-kit run verify.mjs` (tier policy per the verify.mjs header note, not restated here). The single source for project build, test, and type-check command lists is `.agents/hooks/commit-check.config.json`.
 2. **Failure handling**: any failure $\rightarrow$ **HALT**. L1 returns to `.agents/commands/new-task.md` Fast Track step 5 to change code. L2/L3 return to the Build chapter to fix. For gate stalls and timeline troubleshooting use `diagnose-and-heal` to inspect keyframes and match prescriptions; for intermittent/cross-layer issues use `diagnosing-bugs` diagnosis. A full-suite first run red with an isolated rerun green does not count as green: file it as flaky (papercut/incident) and fix it; do not close out just because a rerun is green.
-3. **Tier by subtype**: docs/single-surface → default tier; cross-surface or pre-release → `--full` (runs `check-loop-rev-semantics.mjs` at end).
+3. **Tier by subtype**: docs/single-surface → default tier; cross-surface or pre-release → `--full`. The engine surface has no test gate; `*.test.mjs` is not checked in and does not run automatically (cleared 2026-10-29); manual tool — merge-semantics probe `flow-kit run check-loop-rev-semantics.mjs` (runs automatically at the end of FULL mode).
 **Output**: static-gate all-green evidence
 **Note**: runtime environment details in `.agents/notes/runtime-env.md` §1, §2; for long gate commands (verify full / `dotnet test`) **wait in segments + report progress per segment**, do not block to the timeout limit — policy in §6.4 "retrieving results of long background tasks"
 
