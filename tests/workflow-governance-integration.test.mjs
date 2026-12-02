@@ -10,6 +10,11 @@ import { DagEngine, NODE_STATUS, RUN_STATUS } from '../src/workflow/dag-engine.m
 import { DEFAULT_AGENT_CONTRACTS } from '../src/governance/agent-gateway.mjs';
 import { recordCircuitFailure, readCircuitState } from '../src/governance/runtime-defense.mjs';
 import { HANDOFF_SCHEMA, listHandoffFiles } from '../src/install/handoff.mjs';
+import {
+  WORKFLOW_FACT_SCHEMA,
+  createWorkflowFact,
+  validateWorkflowFact,
+} from '../src/governance/workflow-fact.mjs';
 
 const t = makeT('zh-CN');
 
@@ -238,4 +243,63 @@ test('notary gate fails when an artifact referenced by a DAG handoff envelope is
   const gate = runGateChecks({ target: dir, strict: false, rules: ['notary'], t });
   assert.equal(gate.passed, false);
   assert.equal(gate.guards.find((g) => g.name === 'notary')?.status, 'failed');
+});
+
+test('WorkflowFact contract validates required fields and gate exposes normalized facts from DAG runs', async () => {
+  const validFact = createWorkflowFact({
+    runId: 'run-1',
+    nodeId: 'impl',
+    role: 'coder',
+    model: 'claude-sonnet-4-5',
+    status: 'COMPLETED',
+    artifacts: ['src/app.mjs'],
+    evidenceRefs: { handoffIds: ['handoff-1'] },
+  });
+  assert.equal(validFact.schema, WORKFLOW_FACT_SCHEMA);
+  assert.equal(validFact.gateVerdict, 'ALLOW');
+  assert.equal(validateWorkflowFact(validFact).ok, true);
+  assert.equal(validateWorkflowFact({ schema: 'bad' }).ok, false);
+
+  const dir = makeTmp('flow-kit-workflow-fact-');
+  const artifactRel = 'src/feature.mjs';
+  const artifactAbs = path.join(dir, artifactRel);
+
+  const engine = new DagEngine({
+    target: dir,
+    contracts: DEFAULT_AGENT_CONTRACTS,
+    executor: async (node) => {
+      if (node.id === 'impl') {
+        fs.mkdirSync(path.dirname(artifactAbs), { recursive: true });
+        fs.writeFileSync(artifactAbs, 'export const ok = true;\n', 'utf8');
+        return { ok: true, exitCode: 0, touchedFiles: [artifactRel], artifacts: [artifactRel] };
+      }
+      return { ok: true, exitCode: 0, touchedFiles: [] };
+    },
+    dag: {
+      name: 'fact-contract-flow',
+      nodes: [
+        { id: 'impl', role: 'coder', model: 'claude-sonnet-4-5', action: 'work-order', dependsOn: [] },
+        { id: 'review', role: 'reviewer', model: 'gpt-5', action: 'work-order', dependsOn: ['impl'] },
+      ],
+    },
+  });
+
+  const run = await engine.run();
+  assert.equal(run.status, RUN_STATUS.COMPLETED);
+
+  const gate = runGateChecks({ target: dir, strict: false, rules: ['notary'], t });
+  assert.equal(gate.passed, true);
+  assert.equal(Array.isArray(gate.dagCi.facts), true);
+  assert.equal(gate.dagCi.facts.length, 2);
+
+  for (const fact of gate.dagCi.facts) {
+    assert.equal(validateWorkflowFact(fact).ok, true);
+    assert.equal(fact.runId, engine.runId);
+    assert.equal(fact.gateVerdict, 'ALLOW');
+  }
+  const implFact = gate.dagCi.facts.find((f) => f.nodeId === 'impl');
+  const reviewFact = gate.dagCi.facts.find((f) => f.nodeId === 'review');
+  assert.deepEqual(implFact.artifacts, [artifactRel]);
+  assert.equal(reviewFact.evidenceRefs.handoffIds.length, 1);
+  assert.equal(reviewFact.evidenceRefs.handoffIds[0], engine.roleHandoffHistory[0].handoffId);
 });
