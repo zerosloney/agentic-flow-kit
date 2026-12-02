@@ -622,6 +622,7 @@
   "gate.diffSecretsNoChanges": "增量范围内未涉及可能泄漏机密的文本文件变更（共 {{count}} 个文件变更）",
   "gate.diffScopeFailed": "差异集解析失败（git diff/status 均不可用），已回退全量检查",
   "gate.badgeSaved": "已生成门禁状态徽章：{{file}}",
+  "gate.guardDagPipelineTitle": "多智能体 DAG 流水线门禁",
   "gate.remediationTitle": "门禁自愈与修复指引 (Remediation Guidance)",
   "gate.autoFixAvailable": "发现 {{count}} 个可自动修复的治理差距：",
   "gate.autoFixOneClick": "一键自动自愈所有问题：",

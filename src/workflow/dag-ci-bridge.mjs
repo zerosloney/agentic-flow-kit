@@ -4,6 +4,7 @@ import { DAG_RUNS_DIR_REL, RUN_STATUS, NODE_STATUS, readDagRun } from './dag-eng
 import { TicketRouter } from './ticket-router.mjs';
 import { readSelfHealingRecords } from './self-healing.mjs';
 import { readWorktreeRecords, MERGE_OUTCOME } from './worktree-arbiter.mjs';
+import { extractWorkflowFactsFromDagRun } from '../governance/workflow-fact.mjs';
 
 function listSortedDagRunSnapshots(target) {
   const runsDir = path.join(target, DAG_RUNS_DIR_REL);
@@ -161,6 +162,7 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
     updatedAt: snap.updatedAt || null,
     metrics,
     findings,
+    facts: extractWorkflowFactsFromDagRun(snap),
   };
 }
 
@@ -240,8 +242,8 @@ export function formatDagCiMarkdown(report, { lang = 'zh-CN' } = {}) {
 /**
  * 供 src/ci/gate.mjs 调用的非侵入式摘要片段：仅当存在 DAG 运行记录时才输出附加段落
  */
-export function buildDagCiSummarySection(target, { strict = false, lang = 'en' } = {}) {
-  const report = evaluateDagRunForCi(target, { strict });
-  if (!report.hasRuns) return '';
-  return `\n---\n\n${formatDagCiMarkdown(report, { lang })}`;
+export function buildDagCiSummarySection(target, { strict = false, lang = 'en', report = null } = {}) {
+  const resolved = report || evaluateDagRunForCi(target, { strict });
+  if (!resolved.hasRuns && !strict) return '';
+  return `\n---\n\n${formatDagCiMarkdown(resolved, { lang })}`;
 }

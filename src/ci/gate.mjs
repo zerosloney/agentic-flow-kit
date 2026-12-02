@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { runGovernanceProbes, toGateVerdict, resolveGuardRemediation, notaryTouches } from '../governance/probes.mjs';
 import { readKitVersion } from '../install/version.mjs';
 import { loadCatalog } from '../i18n.mjs';
-import { buildDagCiSummarySection } from '../workflow/dag-ci-bridge.mjs';
+import { buildDagCiSummarySection, evaluateDagRunForCi } from '../workflow/dag-ci-bridge.mjs';
 
 export { notaryTouches, resolveGuardRemediation };
 
@@ -58,6 +58,7 @@ export function resolveChangedFiles(target, { since = null } = {}) {
 export function runGateChecks({
   target,
   strict = false,
+  requireDag = false,
   rules = null,
   thresholds = {},
   diff = false,
@@ -95,12 +96,40 @@ export function runGateChecks({
     t,
   });
 
-  return toGateVerdict(probeBatch, {
+  // DAG 运行事实与治理探针共用同一裁决：失败运行必须影响 gate 退出码；
+  // 仅在显式 --require-dag 时对“无 DAG 记录” fail-closed，避免误伤未启用 DAG 的项目。
+  const dagCi = evaluateDagRunForCi(target, { strict: Boolean(requireDag) });
+  const dagStatus = !dagCi.hasRuns
+    ? (requireDag ? 'failed' : 'skipped')
+    : (!dagCi.ok ? 'failed' : (dagCi.verdict === 'WARN' ? 'warned' : 'passed'));
+  const dagReason = !dagCi.hasRuns
+    ? (requireDag
+      ? 'No DAG pipeline runs found (--require-dag)'
+      : 'No DAG pipeline runs recorded; DAG gate skipped')
+    : (dagCi.findings?.[0]?.message || `DAG run '${dagCi.runId}' ${dagCi.ok ? 'completed cleanly' : `ended with status '${dagCi.status}'`}`);
+  const dagProbe = {
+    id: 'dag-pipeline',
+    name: 'dag-pipeline',
+    title: t('gate.guardDagPipelineTitle') || 'Multi-Agent DAG Pipeline Gate',
+    status: dagStatus,
+    advisory: dagStatus === 'warned',
+    reason: dagReason,
+    hint: dagCi.runId ? `flow-kit workflow dag inspect ${dagCi.runId}` : null,
+    details: dagCi,
+    durationMs: 0,
+    doctorChecks: [],
+  };
+  probeBatch.probes.push(dagProbe);
+
+  const result = toGateVerdict(probeBatch, {
     strict,
     diffScoping,
     durationMs: Date.now() - startMs,
     t,
   });
+  result.dagCi = dagCi;
+  result.requireDag = Boolean(requireDag);
+  return result;
 }
 
 /**
@@ -353,7 +382,11 @@ export function renderGateMarkdown(result, t) {
     lines.push(`> **All Checks Passed**: The AI-Native workflow integrity and quality baselines are verified.`);
   }
 
-  const dagSection = buildDagCiSummarySection(result.target, { strict: result.strict, lang: resolveLangFromT(t) });
+  const dagSection = buildDagCiSummarySection(result.target, {
+    strict: Boolean(result.requireDag),
+    lang: resolveLangFromT(t),
+    report: result.dagCi,
+  });
   if (dagSection) {
     lines.push(dagSection);
   }

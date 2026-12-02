@@ -117,6 +117,7 @@ export function parseDag(definition) {
       id,
       role,
       title: String(raw.title || id).trim(),
+      description: raw.description ? String(raw.description).trim() : null,
       action: String(raw.action || 'noop').trim(),
       command: raw.command ? String(raw.command).trim() : null,
       model: raw.model ? String(raw.model).trim() : null,
