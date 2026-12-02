@@ -15,6 +15,7 @@ import {
   parseExecutorSpec,
   buildHostCliInvocation,
   createAgentExecutorAdapter,
+  runProcessWithStdin,
 } from '../src/workflow/agent-executor.mjs';
 import { DagEngine, RUN_STATUS, NODE_STATUS } from '../src/workflow/dag-engine.mjs';
 import { loadPrescriptionStore } from '../src/workflow/prescription-flywheel.mjs';
@@ -208,8 +209,40 @@ test('DagEngine + agentExecutor: timeout-killed child claiming ok:true must end 
   assert.equal(res.nodes.impl.status, NODE_STATUS.FAILED);
 });
 
-test('DagEngine + agentExecutor: win32 resolves claude .cmd shim via PATH', { skip: process.platform !== 'win32' }, async () => {
-  const dir = initGitRepo('exec-win32-claude-');
+test('runProcessWithStdin caps stdout/stderr by bytes and stops appending after overflow', async () => {
+  const dir = makeTmp('exec-cap-');
+  const scriptPath = writeAgentScript(dir, 'cap-stream.mjs', `
+    for (let i = 0; i < 6; i += 1) {
+      process.stdout.write('中'.repeat(4000));
+      process.stderr.write('中'.repeat(4000));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    process.stdout.write('TAIL-OUT');
+    process.stderr.write('TAIL-ERR');
+  `);
+
+  const res = await runProcessWithStdin({
+    command: process.execPath,
+    args: [scriptPath],
+    timeoutMs: 30000,
+    maxOutputBytes: 10000,
+  });
+  assert.equal(res.exitCode, 0);
+  assert.ok(Buffer.byteLength(res.stdout, 'utf8') <= 10000, 'stdout must stay within the byte budget');
+  assert.ok(Buffer.byteLength(res.stderr, 'utf8') <= 10000, 'stderr must stay within the byte budget');
+  assert.ok(!res.stdout.includes('TAIL-OUT'), 'stdout chunks after overflow must be dropped');
+  assert.ok(!res.stderr.includes('TAIL-ERR'), 'stderr chunks after overflow must be dropped');
+
+  const small = await runProcessWithStdin({
+    command: process.execPath,
+    args: ['-e', 'process.stdout.write("hello world")'],
+    timeoutMs: 30000,
+    maxOutputBytes: 12000,
+  });
+  assert.equal(small.stdout, 'hello world');
+});
+
+test('DagEngine + agentExecutor: win32 resolves claude .cmd shim via PATH', { skip: process.platform !== 'win32' }, async () => {  const dir = initGitRepo('exec-win32-claude-');
   const binDir = path.join(dir, 'fake-bin');
   fs.mkdirSync(binDir, { recursive: true });
   fs.writeFileSync(

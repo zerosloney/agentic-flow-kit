@@ -358,9 +358,28 @@ export function runProcessWithStdin({
     let stderrBytes = 0;
     let timedOut = false;
     let settled = false;
+    let stdoutCapped = false;
+    let stderrCapped = false;
     let timer = null;
     let forceKillTimer = null;
     let settleTimer = null;
+
+    const capChunk = (chunk, usedBytes) => {
+      const room = maxOutputBytes - usedBytes;
+      if (room <= 0) return { text: '', bytes: 0, capped: true };
+      const buf = Buffer.from(chunk, 'utf8');
+      if (buf.length <= room) return { text: chunk, bytes: buf.length, capped: false };
+      // 按完整字符边界裁切：半个多字节字符解码为 U+FFFD 会以 3 字节反超预算。
+      let text = '';
+      let bytes = 0;
+      for (const ch of chunk) {
+        const size = Buffer.byteLength(ch, 'utf8');
+        if (bytes + size > room) break;
+        text += ch;
+        bytes += size;
+      }
+      return { text, bytes, capped: true };
+    };
 
     const cleanupTimers = () => {
       if (timer) clearTimeout(timer);
@@ -381,22 +400,18 @@ export function runProcessWithStdin({
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk) => {
-      if (stdoutBytes >= maxOutputBytes) return;
-      const room = maxOutputBytes - stdoutBytes;
-      const slice = Buffer.byteLength(chunk, 'utf8') > room
-        ? chunk.slice(0, room)
-        : chunk;
-      stdout += slice;
-      stdoutBytes += Buffer.byteLength(slice, 'utf8');
+      if (stdoutCapped) return;
+      const part = capChunk(chunk, stdoutBytes);
+      stdout += part.text;
+      stdoutBytes += part.bytes;
+      stdoutCapped = part.capped;
     });
     child.stderr?.on('data', (chunk) => {
-      if (stderrBytes >= maxOutputBytes) return;
-      const room = maxOutputBytes - stderrBytes;
-      const slice = Buffer.byteLength(chunk, 'utf8') > room
-        ? chunk.slice(0, room)
-        : chunk;
-      stderr += slice;
-      stderrBytes += Buffer.byteLength(slice, 'utf8');
+      if (stderrCapped) return;
+      const part = capChunk(chunk, stderrBytes);
+      stderr += part.text;
+      stderrBytes += part.bytes;
+      stderrCapped = part.capped;
     });
 
     if (timeoutMs > 0) {
