@@ -5,9 +5,8 @@ import roleRegistry from '../kernel/role-registry.cjs';
 import { evaluateMcpCall, recordMcpAudit } from '../install/mcp-gateway.mjs';
 import { readKitVersion } from '../install/version.mjs';
 import { runGovernanceProbes, toGateVerdict } from '../governance/probes.mjs';
-import { DAG_RUNS_DIR_REL, NODE_STATUS } from './dag/constants.mjs';
 import { validateRunId } from './dag/definition.mjs';
-import { readDagRun } from './dag/run-store.mjs';
+import { readDagRun, listDagRunSummaries, summarizeNodes } from './dag/run-store.mjs';
 import { evaluateDagRunForCi } from './dag-ci-bridge.mjs';
 import {
   TicketRouter,
@@ -136,67 +135,6 @@ export const WORKFLOW_MCP_RESOURCES = Object.freeze([
     mimeType: 'application/json',
   },
 ]);
-
-function summarizeNodes(nodesObj) {
-  const nodes = nodesObj && typeof nodesObj === 'object' ? Object.values(nodesObj) : [];
-  const counts = {
-    total: nodes.length,
-    completed: 0,
-    failed: 0,
-    running: 0,
-    blocked: 0,
-    skipped: 0,
-    pending: 0,
-    ready: 0,
-  };
-  for (const n of nodes) {
-    const st = String(n?.status || '').toUpperCase();
-    if (st === NODE_STATUS.COMPLETED) counts.completed += 1;
-    else if (st === NODE_STATUS.FAILED) counts.failed += 1;
-    else if (st === NODE_STATUS.RUNNING) counts.running += 1;
-    else if (st === NODE_STATUS.BLOCKED) counts.blocked += 1;
-    else if (st === NODE_STATUS.SKIPPED) counts.skipped += 1;
-    else if (st === NODE_STATUS.READY) counts.ready += 1;
-    else counts.pending += 1;
-  }
-  return counts;
-}
-
-function listDagRunSummaries(targetAbs, limit = 10) {
-  const capped = Math.max(1, Math.min(50, Number(limit) || 10));
-  const runsDir = path.join(targetAbs, DAG_RUNS_DIR_REL);
-  if (!fs.existsSync(runsDir)) return [];
-  const items = [];
-  let files = [];
-  try {
-    files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json') && !f.includes('.tmp'));
-  } catch {
-    return [];
-  }
-  for (const file of files) {
-    try {
-      const snap = JSON.parse(fs.readFileSync(path.join(runsDir, file), 'utf8'));
-      if (!snap || typeof snap !== 'object' || Array.isArray(snap)) continue;
-      items.push({
-        runId: snap.runId || file.replace(/\.json$/, ''),
-        pipeline: snap.pipeline || snap.pipelineDefinition?.name || null,
-        status: snap.status || 'UNKNOWN',
-        startedAt: snap.startedAt || null,
-        updatedAt: snap.updatedAt || null,
-        finishedAt: snap.finishedAt || null,
-        nodeCounts: summarizeNodes(snap.nodes),
-      });
-    } catch {
-      // 跳过损坏快照
-    }
-  }
-  items.sort((a, b) => {
-    const ta = Date.parse(a.updatedAt || a.startedAt || '') || 0;
-    const tb = Date.parse(b.updatedAt || b.startedAt || '') || 0;
-    return tb - ta;
-  });
-  return items.slice(0, capped);
-}
 
 function loadEnvToolPolicy(explicitPolicy = null) {
   if (explicitPolicy) {

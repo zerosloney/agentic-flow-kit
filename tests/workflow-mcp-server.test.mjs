@@ -257,6 +257,45 @@ test('workflow MCP server handles JSON-RPC lifecycle, resources, and all 6 read-
   assert.equal(badRes.error.code, -32602);
 });
 
+test('dag_status listing excludes .tmp snapshots, sorts by updatedAt desc, and clamps limit', async () => {
+  const dir = makeTmp('wf-mcp-dag-list-');
+  const runsDir = path.join(dir, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  const snapshot = (runId, updatedAt) => JSON.stringify({
+    runId,
+    status: 'COMPLETED',
+    updatedAt,
+    nodes: { a: { status: 'COMPLETED' } },
+  });
+  fs.writeFileSync(path.join(runsDir, 'old.json'), snapshot('run-old', '2026-12-01T09:00:00.000Z'));
+  fs.writeFileSync(path.join(runsDir, 'new.json'), snapshot('run-new', '2026-12-01T11:00:00.000Z'));
+  fs.writeFileSync(path.join(runsDir, 'mid.json'), snapshot('run-mid', '2026-12-01T10:00:00.000Z'));
+  fs.writeFileSync(path.join(runsDir, 'tmp.tmp.json'), snapshot('run-tmp', '2026-12-01T12:00:00.000Z'));
+
+  const srv = createWorkflowMcpServer({ target: dir, role: 'independent-reviewer' });
+  const listed = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'dag_status', arguments: { limit: 2 } },
+    })).result.content[0].text,
+  );
+  assert.equal(listed.total, 2);
+  assert.deepEqual(listed.runs.map((r) => r.runId), ['run-new', 'run-mid']);
+
+  const clamped = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'dag_status', arguments: { limit: -1 } },
+    })).result.content[0].text,
+  );
+  assert.equal(clamped.total, 1);
+  assert.equal(clamped.runs[0].runId, 'run-new');
+});
+
 test('workflow MCP server enforces RBAC, toolPolicy, anti-escalation, and optional audit recording', async () => {
   const { dir, runId } = setupWorkflowFixture();
 
