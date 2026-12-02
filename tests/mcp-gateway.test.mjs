@@ -274,6 +274,25 @@ test('recordMcpAudit and queryMcpAudit compute accurate analytics', () => {
   assert.equal(filtered.entries[0].tool, 'wiki_search');
 });
 
+test('recordMcpAudit scrubs credential-like args before writing the audit log', () => {
+  const tmp = makeTmp('flow-kit-mcp-audit-scrub-');
+  const secret = 'sk-live-abcdefghijklmnop1234567890';
+  recordMcpAudit(tmp, {
+    role: 'coder',
+    tool: 'heal_diagnose',
+    decision: 'ALLOWED',
+    args: { errorText: `token=${secret}` },
+  });
+
+  const line = fs.readFileSync(path.join(tmp, MCP_AUDIT_LOG_REL), 'utf8').trim();
+  assert.ok(!line.includes(secret), 'secret must not be persisted in the audit log');
+  const record = JSON.parse(line);
+  assert.equal(record.schema, 'flow-kit-mcp-audit/v1');
+  assert.equal(record.tool, 'heal_diagnose');
+  assert.match(record.argsSummary, /errorText/);
+  assert.match(record.argsSummary, /REDACTED/);
+});
+
 test('queryMcpAudit skips corrupt audit lines instead of crashing or inflating counts', () => {
   // 审计日志是用户可改的外部输入：null 行 / 缺 timestamp 行 / 非 JSON 行此前以 NaN 时间
   // 混入窗口统计，并在 mcp audit 展示路径 entry.timestamp.slice 崩溃。
