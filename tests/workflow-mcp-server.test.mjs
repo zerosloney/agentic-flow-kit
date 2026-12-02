@@ -223,6 +223,17 @@ test('workflow MCP server handles JSON-RPC lifecycle, resources, and all 6 read-
   assert.equal(gateRes.dagCi.runId, runId);
   assert.equal(fs.existsSync(path.join(dir, MCP_AUDIT_LOG_REL)), false, 'default mode must not write audit log');
 
+  // Unknown probe names must surface as tool errors, not a vacuous APPROVED verdict.
+  const badProbeRes = await srv.handleRequest({
+    jsonrpc: '2.0',
+    id: 16,
+    method: 'tools/call',
+    params: { name: 'gate_check', arguments: { probes: ['does-not-exist'] } },
+  });
+  assert.equal(badProbeRes.result.isError, true);
+  const badProbeBody = JSON.parse(badProbeRes.result.content[0].text);
+  assert.equal(badProbeBody.code, 'BAD_GATE_USAGE');
+
   // Resources list & read
   const resList = await srv.handleRequest({ jsonrpc: '2.0', id: 13, method: 'resources/list' });
   assert.equal(resList.result.resources.length, WORKFLOW_MCP_RESOURCES.length);
