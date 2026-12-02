@@ -79,7 +79,13 @@ description: 时序排障追溯与处方自愈沉淀 — 指导当门禁失败�
      ```
    - 确保处方步骤具备清晰可执行性，杜绝含糊其辞的泛化描述。
 
-## 2. 避免排障反模式
+## 2. 自愈预算与环境噪声过滤
+
+- **DAG 自愈命令**：多智能体 DAG 节点失败时，使用 `flow-kit workflow heal diagnose --node <id>` 查看故障分类与推荐方案，`flow-kit workflow heal inspect` 回溯自愈记录，`flow-kit workflow heal prescriptions --sync` 将历史成功记录同步至 `.agents/notes/prescriptions.json`。
+- **深度、预算与振荡熔断**：同一节点超最大自愈深度、整条流水线耗尽自愈预算、或连续尝试产生相同错误签名哈希时，必须立刻触发安全熔断升级人工，禁止死循环试错。
+- **环境噪声过滤**：`TRANSIENT_OR_ENVIRONMENT`（网络抖动、锁超时、临时环境缺失）严禁写入 `.agents/notes/prescriptions.json`，避免污染跨运行代码经验处方库。
+
+## 3. 避免排障反模式
 
 - **盲目重试（Retry Slamming）**：在没有定位到根因前，连续多次微调代码并寄希望于测试碰巧通过（不仅浪费 Token，更易触发死循环熔断）。
 - **掩盖症状（Symptom Masking）**：为了让门禁通过而直接关掉门禁、注释规则或跳过检查项。

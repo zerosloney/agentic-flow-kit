@@ -79,7 +79,13 @@ Map failure symptoms to standardized attribution dimensions (aligned with `failu
      ```
    - Ensure the remedy steps are precise and actionable.
 
-## 2. Anti-Patterns to Avoid
+## 2. Self-Healing Budget & Environmental Noise Filtering
+
+- **DAG Self-Healing CLI**: When a multi-agent DAG node fails, run `flow-kit workflow heal diagnose --node <id>` for failure classification and plan preview, `flow-kit workflow heal inspect` for healing history, and `flow-kit workflow heal prescriptions --sync` to sync verified recoveries into `.agents/notes/prescriptions.json`.
+- **Depth, Budget & Oscillation Circuit Breakers**: Exceeding per-node depth, exhausting global pipeline budget, or repeating identical failure signature hashes must trip the circuit breaker and escalate immediately.
+- **Environmental Noise Filtering**: `TRANSIENT_OR_ENVIRONMENT` failures (network blips, transient lock timeouts, missing runtime env) must never be written to `.agents/notes/prescriptions.json`.
+
+## 3. Anti-Patterns to Avoid
 
 - **Blind Retry Slamming**: Modifying code repeatedly without understanding the root cause in hopes of lucky test passes.
 - **Symptom Masking**: Silencing gates, commenting out checks, or relaxing rules simply to force a green status.

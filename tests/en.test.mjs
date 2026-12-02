@@ -101,6 +101,11 @@ test('en install uses English command, memory, host and scaffold overrides', () 
   const timelineCmd = read(dir, '.agents/commands/timeline.md');
   assert.ok(!timelineCmd.includes('流水线时序轨迹与回溯对质'), 'timeline command doc must not fall back to Chinese title');
   assert.match(timelineCmd, /Pipeline Timeline Trace and Forensic Replay/);
+
+  const dagRunCmd = read(dir, '.agents/commands/dag-run.md');
+  assert.ok(!dagRunCmd.includes('多智能体声明式流水线'), 'dag-run command doc must not fall back to Chinese title');
+  assert.match(dagRunCmd, /Declarative Multi-Agent Pipeline/);
+  assert.match(dagRunCmd, /Principle Receipt/);
 });
 
 test('en install lock conflict reports in English', () => {
