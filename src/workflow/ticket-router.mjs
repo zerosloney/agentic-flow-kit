@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import roleRegistry from '../kernel/role-registry.cjs';
+
+const { getRolePerspective, getRoleTokenBudget, resolveCanonicalRole } = roleRegistry;
 
 /**
  * 工单状态常量
@@ -175,13 +178,8 @@ export function detectSensitiveCallsInDiff(diffText) {
  * 将上游所有 Ticket 与 Outputs 针对目标角色进行定向蒸馏
  */
 export function projectRolePerspective(role, upstreamTickets = [], options = {}) {
-  const normRole = String(role || '').toLowerCase().trim();
-  let perspective = PERSPECTIVES.DEFAULT;
-
-  if (normRole === 'coder') perspective = PERSPECTIVES.CODER_FOCUS;
-  else if (normRole === 'tester') perspective = PERSPECTIVES.TESTER_FOCUS;
-  else if (normRole === 'reviewer') perspective = PERSPECTIVES.REVIEWER_FOCUS;
-  else if (normRole === 'governor') perspective = PERSPECTIVES.GOVERNOR_FOCUS;
+  const perspectiveKey = getRolePerspective(role);
+  const perspective = PERSPECTIVES[perspectiveKey] || PERSPECTIVES.DEFAULT;
 
   const artifacts = [];
   const touchedFiles = new Set();
@@ -406,6 +404,7 @@ export function allocateBudgetAndTruncate(distilledContext, maxChars = 8000) {
  */
 export class TicketRouter {
   constructor(options = {}) {
+    this.hasCustomBudget = options.tokenBudget !== undefined && options.tokenBudget !== null;
     this.tokenBudget = options.tokenBudget ?? 8000;
   }
 
@@ -435,7 +434,7 @@ export class TicketRouter {
     }
 
     const ticketId = this.generateTicketId(node.id);
-    const role = String(node.role || 'coder').toLowerCase().trim();
+    const role = resolveCanonicalRole(node.role || 'coder') || 'coder';
     const roleDef = contracts?.roles?.[role] || {};
 
     // 1. 动态视差投影
@@ -445,7 +444,9 @@ export class TicketRouter {
     const scrubbedPerspective = deepScrubSecrets(rawPerspective);
 
     // 3. Token 预算分配与保序截断
-    const budgetLimit = options.tokenBudget || this.tokenBudget;
+    const budgetLimit = options.tokenBudget
+      || (this.hasCustomBudget ? this.tokenBudget : getRoleTokenBudget(role))
+      || this.tokenBudget;
     const distilledContext = allocateBudgetAndTruncate(scrubbedPerspective, budgetLimit);
 
     // 4. 组装标准 Ticket

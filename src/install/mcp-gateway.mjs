@@ -2,30 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { validateExecutionSafety } from './execution-guardrails.mjs';
+import roleRegistry from '../kernel/role-registry.cjs';
+
+const { buildDefaultMcpGatewayRoles, resolveCanonicalRole } = roleRegistry;
 
 export const MCP_GATEWAY_CONFIG_REL = '.agents/config/mcp-gateway.json';
 export const MCP_AUDIT_LOG_REL = '.agents/mcp-audit.jsonl';
 
-// 默认 MCP RBAC 角色与等级策略
+// 默认 MCP RBAC 角色与等级策略（roles 由内核角色单源生成）
 export const DEFAULT_GATEWAY_POLICY = {
-  roles: {
-    planner: {
-      allow: ['wiki_search', 'read_file', 'list_dir', 'read_resource'],
-      deny: ['write_file', 'edit_file', 'execute_command', 'shell', 'bash'],
-    },
-    reviewer: {
-      allow: ['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource'],
-      deny: ['write_file', 'edit_file', 'execute_command', 'shell', 'bash'],
-    },
-    coder: {
-      allow: ['*'],
-      deny: ['dangerous_system_exec'],
-    },
-    admin: {
-      allow: ['*'],
-      deny: [],
-    },
-  },
+  roles: buildDefaultMcpGatewayRoles(),
   levels: {
     L0: ['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource'],
     L1: ['write_file', 'edit_file', 'create_dir', 'delete_file'],
@@ -240,7 +226,8 @@ export function evaluateMcpCall({
   }
 
   // 2. Role-Based Access Control (RBAC)
-  const roleConfig = activePolicy.roles?.[role];
+  const canonicalRole = resolveCanonicalRole(role);
+  const roleConfig = activePolicy.roles?.[role] || (canonicalRole ? activePolicy.roles?.[canonicalRole] : undefined);
   if (!roleConfig) {
     return {
       allowed: false,

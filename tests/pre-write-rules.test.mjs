@@ -323,3 +323,58 @@ test('pr-finder allows only findings/*.json and pr-verifier allows only votes/*.
   assert.match(verifierBad.stdout, /只读角色禁改红线/);
   assert.equal(fs.readFileSync(path.join(dir, 'src/a.js'), 'utf8'), 'export const a = 1;\n');
 });
+
+test('pre-write hook enforces worktree sandbox containment before external-root exit', () => {
+  const dir = fixture();
+  const wtDir = path.join(dir, '.agents', 'cache', 'dag-worktrees', 'run-1', 'coder-1');
+  fs.mkdirSync(path.join(wtDir, 'src'), { recursive: true });
+  write(dir, 'src/main-secret.mjs', 'export const s = 1;\n');
+  write(wtDir, 'src/local.mjs', 'export const x = 1;\n');
+
+  const escapeAttempt = runHookWith(wtDir, '../../../main-escape.mjs', 'export const bad = 1;\n', {
+    envExtra: { FLOW_KIT_WORKTREE_PATH: wtDir },
+  });
+  assert.equal(denied(escapeAttempt), true, escapeAttempt.stdout + escapeAttempt.stderr);
+  assert.match(escapeAttempt.stdout, /Worktree 沙箱越界拦截/);
+
+  const insideOk = runHookWith(wtDir, 'src/local.mjs', 'export const x = 2;\n', {
+    envExtra: { FLOW_KIT_WORKTREE_PATH: wtDir },
+  });
+  assert.equal(denied(insideOk), false, insideOk.stdout + insideOk.stderr);
+});
+
+test('pre-write hook enforces write-role contract boundaries and fails closed on corrupt contracts', () => {
+  const dir = fixture();
+  write(dir, 'src/app.mjs', 'export const v = 1;\n');
+  write(dir, 'tests/app.test.mjs', '// test\n');
+
+  const testerDenied = runHookWith(dir, 'src/app.mjs', 'export const v = 2;\n', {
+    envExtra: { FLOW_KIT_NODE_ROLE: 'tester' },
+  });
+  assert.equal(denied(testerDenied), true, testerDenied.stdout + testerDenied.stderr);
+  assert.match(testerDenied.stdout, /写角色边界越权拦截/);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/app.mjs'), 'utf8'), 'export const v = 1;\n');
+
+  const testerAllowed = runHookWith(dir, 'tests/app.test.mjs', '// updated test\n', {
+    envExtra: { FLOW_KIT_NODE_ROLE: 'tester' },
+  });
+  assert.equal(denied(testerAllowed), false, testerAllowed.stdout + testerAllowed.stderr);
+
+  const implementerAllowed = runHookWith(dir, 'src/app.mjs', 'export const v = 3;\n', {
+    envExtra: { FLOW_KIT_NODE_ROLE: 'implementer' },
+  });
+  assert.equal(denied(implementerAllowed), false, implementerAllowed.stdout + implementerAllowed.stderr);
+
+  const implementerSecretDenied = runHookWith(dir, '.env.local', 'KEY=1\n', {
+    envExtra: { FLOW_KIT_NODE_ROLE: 'implementer' },
+  });
+  assert.equal(denied(implementerSecretDenied), true, implementerSecretDenied.stdout + implementerSecretDenied.stderr);
+
+  // Broken agent-contracts.json must fail closed when contract mode + role are active
+  write(dir, '.agents/config/agent-contracts.json', '{ not json');
+  const corruptDenied = runHookWith(dir, 'tests/app.test.mjs', '// fail closed\n', {
+    envExtra: { FLOW_KIT_NODE_ROLE: 'tester' },
+  });
+  assert.equal(denied(corruptDenied), true, corruptDenied.stdout + corruptDenied.stderr);
+  assert.match(corruptDenied.stdout, /多智能体契约配置损坏/);
+});
