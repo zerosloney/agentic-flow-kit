@@ -127,6 +127,23 @@ test('role-registry: global forbidden globs case-fold on win32 only', () => {
   }
 });
 
+test('role-registry: bare * glob matches within one segment only', () => {
+  assert.equal(matchRolePathGlob('*', 'a'), true);
+  assert.equal(matchRolePathGlob('*', 'a/b'), false);
+  assert.equal(matchRolePathGlob('**', 'a/b'), true);
+  assert.equal(matchRolePathGlob('src/*', 'src/a'), true);
+  assert.equal(matchRolePathGlob('src/*', 'src/a/b'), false);
+});
+
+test('role-registry: default MCP RBAC grants match the intentional widened role matrix', () => {
+  const roles = buildDefaultMcpGatewayRoles();
+  assert.deepEqual(roles.orchestrator.allow, ['*']);
+  assert.equal(roles.orchestrator.deny.includes('dangerous_system_exec'), true);
+  assert.equal(roles.tester.allow.includes('execute_command'), true);
+  assert.deepEqual([...roles.planner.allow].sort(), [...roles.architect.allow].sort());
+  assert.deepEqual([...roles.admin.allow].sort(), [...roles.governor.allow].sort());
+});
+
 test('role-registry: downstream consumers match single source exports and aliases', () => {
   assert.deepEqual(DEFAULT_AGENT_CONTRACTS, buildDefaultAgentContracts());
   assert.deepEqual(STRICT_READONLY_ROLES, roleRegistry.STRICT_READONLY_ROLES);

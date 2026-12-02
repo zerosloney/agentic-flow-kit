@@ -355,6 +355,22 @@ test('global forbidden paths are case-insensitive on win32', (t) => {
   }
 });
 
+test('unregistered agent types stay writable on the hook face by design', () => {
+  const dir = fixture();
+  write(dir, 'src/a.js', 'export const a = 1;\n');
+
+  const plain = runHookWith(dir, 'src/a.js', 'export const a = 2;\n', {
+    extraPayload: { agent_type: 'my-custom-subagent' },
+  });
+  assert.equal(denied(plain), false, plain.stdout + plain.stderr);
+
+  const contractMode = runHookWith(dir, 'src/a.js', 'export const a = 3;\n', {
+    extraPayload: { agent_type: 'my-custom-subagent' },
+    envExtra: { FLOW_KIT_NODE_ROLE: 'my-custom-subagent' },
+  });
+  assert.equal(denied(contractMode), false, contractMode.stdout + contractMode.stderr);
+});
+
 test('pre-write hook enforces worktree sandbox containment before external-root exit', () => {
   const dir = fixture();
   const wtDir = path.join(dir, '.agents', 'cache', 'dag-worktrees', 'run-1', 'coder-1');

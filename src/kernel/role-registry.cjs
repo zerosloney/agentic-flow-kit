@@ -245,7 +245,7 @@ function matchRolePathGlob(pattern, targetPath) {
   const fold = (value) => (win32 ? value.toLowerCase() : value);
   const target = fold(normTarget);
   const pat = fold(normPattern);
-  if (pat === '**' || pat === '*') return true;
+  if (pat === '**') return true;
 
   let regexStr = '^';
   for (let i = 0; i < pat.length; i += 1) {
