@@ -242,7 +242,8 @@ test('runProcessWithStdin caps stdout/stderr by bytes and stops appending after 
   assert.equal(small.stdout, 'hello world');
 });
 
-test('DagEngine + agentExecutor: win32 resolves claude .cmd shim via PATH', { skip: process.platform !== 'win32' }, async () => {  const dir = initGitRepo('exec-win32-claude-');
+test('DagEngine + agentExecutor: win32 resolves claude .cmd shim via PATH', { skip: process.platform !== 'win32' }, async () => {
+  const dir = initGitRepo('exec-win32-claude-');
   const binDir = path.join(dir, 'fake-bin');
   fs.mkdirSync(binDir, { recursive: true });
   fs.writeFileSync(
