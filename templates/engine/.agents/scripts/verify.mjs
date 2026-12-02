@@ -90,6 +90,7 @@ import { classifyFailure } from './failure-attribution.mjs';
 import { dirtyTreeDigest } from './git-tree-digest.mjs';
 import { t } from './lang.mjs';
 import { isCi } from './ci-provider.mjs';
+import { parseCounts, gateBudgetFromConfig } from './verify-core.mjs';
 let findProjectRulesFile = () => null;
 let loadProjectRules = () => null;
 let extractVerifyCommandGates = () => [];
@@ -507,23 +508,14 @@ if (STACKS.includes('cpp')) {
 
 // 计数捕获：优先 run-tests 的「断言合计」汇总行，退路取末条「合计: PASS x / FAIL y」
 //（夹具假命令与单套件输出皆走退路；无匹配则省略计数键，exitCode 才是硬事实）。
-const parseCounts = (out) => {
-  const agg = /断言合计 PASS (\d+) \/ FAIL (\d+)/.exec(out || '');
-  if (agg) return { passed: Number(agg[1]), failed: Number(agg[2]) };
-  const all = [...(out || '').matchAll(/合计: PASS (\d+) \/ FAIL (\d+)/g)];
-  if (all.length) return { passed: Number(all[all.length - 1][1]), failed: Number(all[all.length - 1][2]) };
-  return null;
-};
+// 实现下沉至 verify-core.mjs（进程内单测）。
 
 // 门禁成本预算（gate-budget 2026-10-22）：advisory——超限只告警不阻断；连续两月超限由 owner
 // 裁决降档/退役一门（一进一出）。配置缺失/非法 = 不告警（fail-open，观测面不挡裁决面）。
 const readGateConfig = (root) => {
   try { return JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'gate-budgets.json'), 'utf8')); } catch { return {}; }
 };
-const readGateBudget = (root, key) => {
-  const v = Number(readGateConfig(root)[key]);
-  return Number.isFinite(v) && v > 0 ? v : null;
-};
+const readGateBudget = (root, key) => gateBudgetFromConfig(readGateConfig(root), key);
 
 // 脏树摘要（BACKLOG 34 验证证据绑定）：单源 git-tree-digest.mjs（干净 ''/脏 16hex/非 git 根 null）。
 // 头注「凭证落账」段有完整口径；失败不静默吞——降级值恒可判定。
