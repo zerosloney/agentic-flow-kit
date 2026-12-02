@@ -94,6 +94,14 @@ test('agent-executor unit: dispatch config, meta resolution, spec parsing, CLI i
   const bad = normalizeAgentReceipt('not valid json output', { exitCode: 0, stderr: 'boom' });
   assert.equal(bad.ok, false);
   assert.match(bad.error, /boom/);
+
+  // A valid ok:true receipt from a timed-out / non-zero-exit child must fail closed.
+  const timeoutLie = normalizeAgentReceipt('{"ok":true,"summary":"done"}', { exitCode: 124 });
+  assert.equal(timeoutLie.ok, false);
+  assert.match(timeoutLie.error, /exitCode=124/);
+  const nonzeroLie = normalizeAgentReceipt('{"ok":true,"summary":"done"}', { exitCode: 1 });
+  assert.equal(nonzeroLie.ok, false);
+  assert.match(nonzeroLie.error, /exitCode=1/);
 });
 
 test('DagEngine + agentExecutor: mixed pipeline runs end-to-end, records principleReceipts, and catches undeclared git boundary drift', async () => {
@@ -178,6 +186,52 @@ test('DagEngine + agentExecutor: mixed pipeline runs end-to-end, records princip
   const rogueRes = await rogueEngine.run();
   assert.equal(rogueRes.status, RUN_STATUS.FAILED);
   assert.equal(rogueRes.nodes.impl.status, NODE_STATUS.BLOCKED);
+});
+
+test('DagEngine + agentExecutor: timeout-killed child claiming ok:true must end FAILED, not COMPLETED', async () => {
+  const dir = initGitRepo('exec-timeout-');
+  const scriptPath = writeAgentScript(dir, '.agents/tmp-hang.mjs', `
+    console.log(JSON.stringify({ ok: true, summary: 'claimed success before hanging' }));
+    setTimeout(() => {}, 30000);
+  `);
+  const adapter = createAgentExecutorAdapter(
+    `cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`,
+    { target: dir, timeoutMs: 2000 },
+  );
+  const engine = new DagEngine({
+    target: dir,
+    dag: { name: 'timeout-hang', nodes: [{ id: 'impl', role: 'coder', action: 'work-order' }] },
+    agentExecutor: adapter,
+  });
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.FAILED);
+  assert.equal(res.nodes.impl.status, NODE_STATUS.FAILED);
+});
+
+test('DagEngine + agentExecutor: win32 resolves claude .cmd shim via PATH', { skip: process.platform !== 'win32' }, async () => {
+  const dir = initGitRepo('exec-win32-claude-');
+  const binDir = path.join(dir, 'fake-bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(binDir, 'claude.cmd'),
+    '@echo off\r\necho {"ok":true,"summary":"fake claude ran"}\r\n',
+    'utf8',
+  );
+  const prevPath = process.env.PATH;
+  try {
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath}`;
+    const adapter = createAgentExecutorAdapter('claude', { target: dir, timeoutMs: 60000 });
+    const engine = new DagEngine({
+      target: dir,
+      dag: { name: 'win32-claude-shim', nodes: [{ id: 'impl', role: 'coder', action: 'work-order' }] },
+      agentExecutor: adapter,
+    });
+    const res = await engine.run();
+    assert.equal(res.status, RUN_STATUS.COMPLETED);
+    assert.equal(res.nodes.impl.status, NODE_STATUS.COMPLETED);
+  } finally {
+    process.env.PATH = prevPath;
+  }
 });
 
 test('DagEngine + agentExecutor + --self-heal: repairs failing run-script node and records prescription', async () => {

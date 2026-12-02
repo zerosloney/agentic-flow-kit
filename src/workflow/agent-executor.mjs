@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import roleRegistry from '../kernel/role-registry.cjs';
+import { quoteCommandArg } from '../kernel/quote-command-arg.mjs';
 import { scrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
 
@@ -252,8 +253,13 @@ export function normalizeAgentReceipt(
     : {};
 
   const ok = typeof parsed.ok === 'boolean'
-    ? (parsed.ok && !parsed.rejected && !parsed.suspended)
+    ? (exitCode === 0 && parsed.ok && !parsed.rejected && !parsed.suspended)
     : (exitCode === 0 && !parsed.rejected && !parsed.suspended && !parsed.error);
+  const receiptError = parsed.error
+    ? scrubSecrets(String(parsed.error))
+    : (parsed.ok === true && exitCode !== 0
+      ? `Agent executor reported ok=true but exited with exitCode=${exitCode}`
+      : null);
 
   return {
     ok,
@@ -269,7 +275,7 @@ export function normalizeAgentReceipt(
     ...(parsed.rejection ? { rejection: scrubDeep(parsed.rejection) } : {}),
     suspended: Boolean(parsed.suspended),
     ...(parsed.reason ? { reason: scrubSecrets(String(parsed.reason)) } : {}),
-    ...(parsed.error ? { error: scrubSecrets(String(parsed.error)) } : {}),
+    ...(receiptError ? { error: receiptError } : {}),
     ...(cleanStderr ? { stderr: cleanStderr } : {}),
     ...(typeof parsed.output === 'string' ? { output: scrubSecrets(parsed.output) } : {}),
     receiptMetrics: {
@@ -542,10 +548,14 @@ export function createAgentExecutorAdapter(
         cwd,
         model: node.model || null,
       });
+      // win32 全局 claude/codex 是 .cmd shim，shell:false 无法解析；POSIX 保持数组 + shell:false 防注入。
+      const useWinShell = process.platform === 'win32';
       procRes = await runProcessWithStdin({
-        command: invocation.command,
-        args: invocation.args,
-        shell: false,
+        command: useWinShell
+          ? [invocation.command, ...invocation.args].map(quoteCommandArg).join(' ')
+          : invocation.command,
+        args: useWinShell ? [] : invocation.args,
+        shell: useWinShell,
         cwd,
         env: childEnv,
         stdinText: invocation.stdin,

@@ -147,7 +147,7 @@
 
 **执行面审计（阶段 4，结论：CLI 主体不再强拆）**
 
-- `shell: true` 共 5 处，逐处核实均为「设计上就要执行命令串」的场景，非疏忽：`workflow/scope.mjs`（仅 win32 分支，POSIX 走 `shell:false` + 数组参数）、`rules/run-tree.mjs`（`command` 规则的进程树执行器）、`install/execution-guardrails.mjs`（`safeExec`，前置 `validateExecutionSafety` 拦截）、`skills/eval-harness.mjs`（评测用例 `command` 字符串）、`workflow/dag/exec.mjs`（DAG `run-script`，带超时与进程组击杀）。**不改。**
+- `shell: true` 共 7 处，逐处核实均为「设计上就要执行命令串」的场景，非疏忽：`workflow/scope.mjs`（仅 win32 分支，POSIX 走 `shell:false` + 数组参数）、`workflow/agent-executor.mjs`（`cmd:` 规格整串执行：输入仅操作者 argv，与 `rules/run-tree.mjs` 同信任档）、`workflow/agent-executor.mjs`（claude/codex 的 win32 分支：PATH 解析 .cmd shim，定长 argv 经 `quoteCommandArg` 拼整串，POSIX 保持数组 + `shell:false`）、`rules/run-tree.mjs`（`command` 规则的进程树执行器）、`install/execution-guardrails.mjs`（`safeExec`，前置 `validateExecutionSafety` 拦截）、`skills/eval-harness.mjs`（评测用例 `command` 字符串）、`workflow/dag/exec.mjs`（DAG `run-script`，带超时与进程组击杀）。**不改。**
 - 单行空 `catch {}` 共 56 处：19 处带解释注释；其余为「枚举/扫描循环内逐项容错」（A-SBOM 收集、供应链扫描、审计日志逐行解析），单项读不了跳过而不中断整体。安全关键文件内的 20 处逐一核实 fail-closed：`supply-chain.mjs` 的 `trusted` / `signatureValid` 初始值为 `false`，验签异常不会被当成可信；`install/atomic.mjs` 的内层空 `catch` 仅吞「清理 tmp 失败」，原始 `err` 照常上抛。**不改。**
 - 引擎模板脚本 ≥ 800 行共 13 个（最大 `pipeline-run.mjs` 3696 行）：原 11 个已有进程内直接 import 的测试，其余 2 个（`verify.mjs` / `check-ledger-invariant.mjs`）已在 `bfd859f` 将无副作用纯判据核心下沉为 `verify-core.mjs` 与 `ledger-invariant-core.mjs` 并补进程内单测；这些脚本的 CLI 取证主体随包分发并在目标项目运行，符合 ROADMAP §12「不为了覆盖率重写已验证的引擎脚本」原则，**CLI 主体不再拆分。**
 
