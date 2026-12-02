@@ -14,6 +14,7 @@ import {
   projectRolePerspective,
   allocateBudgetAndTruncate,
   scrubSecrets,
+  deepScrubSecrets,
 } from './ticket-router.mjs';
 import { FailureClassifier, readSelfHealingRecords } from './self-healing.mjs';
 import {
@@ -135,17 +136,6 @@ export const WORKFLOW_MCP_RESOURCES = Object.freeze([
     mimeType: 'application/json',
   },
 ]);
-
-function scrubValue(value) {
-  if (typeof value === 'string') return scrubSecrets(value);
-  if (Array.isArray(value)) return value.map(scrubValue);
-  if (value && typeof value === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = scrubValue(v);
-    return out;
-  }
-  return value;
-}
 
 function summarizeNodes(nodesObj) {
   const nodes = nodesObj && typeof nodesObj === 'object' ? Object.values(nodesObj) : [];
@@ -319,7 +309,7 @@ export function createWorkflowMcpServer({
         const tickets = new TicketRouter().listTicketsForRun(targetAbs, runId);
         const targetRole = resolveCanonicalRole(safeArgs.role || activeRole) || 'reviewer';
         const rawPerspective = projectRolePerspective(targetRole, tickets);
-        const scrubbed = scrubValue(rawPerspective);
+        const scrubbed = deepScrubSecrets(rawPerspective);
         const requestedMax = Number(safeArgs.maxChars);
         const budgetLimit = Number.isFinite(requestedMax) && requestedMax > 0
           ? Math.min(requestedMax, 64000)

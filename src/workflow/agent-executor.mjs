@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import roleRegistry from '../kernel/role-registry.cjs';
 import { quoteCommandArg } from '../kernel/quote-command-arg.mjs';
-import { scrubSecrets } from './ticket-router.mjs';
+import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
 
 const { resolveCanonicalRole } = roleRegistry;
@@ -48,17 +48,6 @@ function createBadArgsError(message) {
   const err = new Error(message);
   err.code = 'BAD_ARGS';
   return err;
-}
-
-function scrubDeep(value) {
-  if (typeof value === 'string') return scrubSecrets(value);
-  if (Array.isArray(value)) return value.map(scrubDeep);
-  if (value && typeof value === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) out[k] = scrubDeep(v);
-    return out;
-  }
-  return value;
 }
 
 function normalizePosixRelList(list) {
@@ -242,14 +231,14 @@ export function normalizeAgentReceipt(
     : '';
   const summaryChars = summary.length;
   const touchedFiles = normalizePosixRelList(parsed.touchedFiles);
-  const artifacts = Array.isArray(parsed.artifacts) ? scrubDeep(parsed.artifacts) : [];
+  const artifacts = Array.isArray(parsed.artifacts) ? deepScrubSecrets(parsed.artifacts) : [];
   const evidence = parsed.evidence && typeof parsed.evidence === 'object' && !Array.isArray(parsed.evidence)
-    ? scrubDeep(parsed.evidence)
+    ? deepScrubSecrets(parsed.evidence)
     : {};
-  const principleReceipts = Array.isArray(parsed.principleReceipts) ? scrubDeep(parsed.principleReceipts) : [];
+  const principleReceipts = Array.isArray(parsed.principleReceipts) ? deepScrubSecrets(parsed.principleReceipts) : [];
   const diff = typeof parsed.diff === 'string' ? scrubSecrets(parsed.diff) : null;
   const outputs = parsed.outputs && typeof parsed.outputs === 'object' && !Array.isArray(parsed.outputs)
-    ? scrubDeep(parsed.outputs)
+    ? deepScrubSecrets(parsed.outputs)
     : {};
 
   const ok = typeof parsed.ok === 'boolean'
@@ -272,7 +261,7 @@ export function normalizeAgentReceipt(
     ...(diff !== null ? { diff } : {}),
     outputs,
     rejected: Boolean(parsed.rejected),
-    ...(parsed.rejection ? { rejection: scrubDeep(parsed.rejection) } : {}),
+    ...(parsed.rejection ? { rejection: deepScrubSecrets(parsed.rejection) } : {}),
     suspended: Boolean(parsed.suspended),
     ...(parsed.reason ? { reason: scrubSecrets(String(parsed.reason)) } : {}),
     ...(receiptError ? { error: receiptError } : {}),
