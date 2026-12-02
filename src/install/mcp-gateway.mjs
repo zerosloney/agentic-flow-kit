@@ -4,7 +4,11 @@ import crypto from 'node:crypto';
 import { validateExecutionSafety } from './execution-guardrails.mjs';
 import roleRegistry from '../kernel/role-registry.cjs';
 
-const { buildDefaultMcpGatewayRoles, resolveCanonicalRole } = roleRegistry;
+const {
+  WORKFLOW_READONLY_MCP_TOOLS,
+  buildDefaultMcpGatewayRoles,
+  resolveCanonicalRole,
+} = roleRegistry;
 
 export const MCP_GATEWAY_CONFIG_REL = '.agents/config/mcp-gateway.json';
 export const MCP_AUDIT_LOG_REL = '.agents/mcp-audit.jsonl';
@@ -13,7 +17,7 @@ export const MCP_AUDIT_LOG_REL = '.agents/mcp-audit.jsonl';
 export const DEFAULT_GATEWAY_POLICY = {
   roles: buildDefaultMcpGatewayRoles(),
   levels: {
-    L0: ['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource'],
+    L0: ['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS],
     L1: ['write_file', 'edit_file', 'create_dir', 'delete_file'],
     L2: ['execute_command', 'shell', 'bash', 'run_script'],
     L3: ['format_disk', 'drop_database', 'curl_pipe_sh'],

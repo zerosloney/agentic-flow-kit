@@ -1,0 +1,386 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { makeTmp } from './helpers/tmp.mjs';
+import {
+  WORKFLOW_MCP_SERVER_NAME,
+  WORKFLOW_MCP_TOOLS,
+  WORKFLOW_MCP_RESOURCES,
+  createWorkflowMcpServer,
+  serveWorkflowMcpStdio,
+} from '../src/workflow/mcp-server.mjs';
+import { TicketRouter, PERSPECTIVES } from '../src/workflow/ticket-router.mjs';
+import { createPrescription, savePrescriptionStore } from '../src/workflow/prescription-flywheel.mjs';
+import { saveHealingRecord } from '../src/workflow/self-healing.mjs';
+import { MCP_GATEWAY_CONFIG_REL, MCP_AUDIT_LOG_REL } from '../src/install/mcp-gateway.mjs';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+
+function setupWorkflowFixture({ withGit = false } = {}) {
+  const dir = makeTmp('wf-mcp-');
+  if (withGit) {
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+    spawnSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+    fs.writeFileSync(path.join(dir, 'README.md'), '# test\n', 'utf8');
+    spawnSync('git', ['add', 'README.md'], { cwd: dir });
+    spawnSync('git', ['commit', '-qm', 'init'], { cwd: dir });
+  }
+
+  const runId = 'run-mcp-001';
+  const runsDir = path.join(dir, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(runsDir, `${runId}.json`),
+    JSON.stringify({
+      runId,
+      pipeline: 'feature-delivery',
+      status: 'COMPLETED',
+      startedAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T10:05:00.000Z',
+      finishedAt: '2026-12-01T10:05:00.000Z',
+      nodes: {
+        coder: { id: 'coder', role: 'coder', status: 'COMPLETED', attempts: 1 },
+        tester: { id: 'tester', role: 'tester', status: 'COMPLETED', attempts: 1 },
+      },
+    }, null, 2),
+  );
+
+  // Upstream ticket with sensitive credential string to verify scrubbing + distillation
+  const router = new TicketRouter();
+  const ticket = router.assembleTicket({
+    runId,
+    node: { id: 'coder', role: 'coder', title: 'Implement auth' },
+  });
+  ticket.deliverables = {
+    summary: 'Implemented token validator with secret ghp_1234567890abcdef1234567890abcdef1234',
+    artifacts: ['src/auth.mjs'],
+    touchedFiles: ['src/auth.mjs'],
+    diff: '+export function verifyToken(t) { return Boolean(t); }\n+const leaked = "sk-abcdefghijklmnop1234567890";\n',
+    evidence: { testsPassed: true },
+  };
+  router.saveTicket(dir, runId, ticket);
+
+  // Prescription + healing record fixtures
+  const rx1 = createPrescription({
+    category: 'test-failure',
+    module: 'auth',
+    failurePattern: 'AssertionError Expected auth check strictly equal false',
+    rootCause: 'Empty token edge case returned true',
+    actionableFix: 'Return false when token string is empty',
+    targetFiles: ['src/auth.mjs'],
+    confidence: 0.9,
+  });
+  const rx2 = createPrescription({
+    category: 'syntax',
+    module: 'billing',
+    failurePattern: 'SyntaxError unexpected token in billing',
+    rootCause: 'Trailing bracket mismatch',
+    actionableFix: 'Fix closing brace',
+    targetFiles: ['src/billing.mjs'],
+    confidence: 0.45,
+  });
+  savePrescriptionStore(dir, [rx1, rx2]);
+
+  saveHealingRecord(dir, runId, {
+    targetNodeId: 'coder',
+    attempt: 1,
+    status: 'HEALED',
+    category: 'ASSERTION_OR_TEST_FAILURE',
+    createdAt: '2026-12-01T10:02:00.000Z',
+  });
+
+  return { dir, runId };
+}
+
+test('workflow MCP server handles JSON-RPC lifecycle, resources, and all 6 read-only tools', async () => {
+  const { dir, runId } = setupWorkflowFixture({ withGit: true });
+  const srv = createWorkflowMcpServer({ target: dir, role: 'independent-reviewer' });
+
+  const init = await srv.handleRequest({
+    jsonrpc: '2.0',
+    id: 0,
+    method: 'initialize',
+    params: { protocolVersion: '2024-11-05' },
+  });
+  assert.equal(init.id, 0);
+  assert.equal(init.result.serverInfo.name, WORKFLOW_MCP_SERVER_NAME);
+  assert.ok(init.result.capabilities.tools);
+  assert.ok(init.result.capabilities.resources);
+
+  const ping = await srv.handleRequest({ jsonrpc: '2.0', id: 2, method: 'ping' });
+  assert.deepEqual(ping.result, {});
+
+  const badMethod = await srv.handleRequest({ jsonrpc: '2.0', id: 3, method: 'unknown/method' });
+  assert.equal(badMethod.error.code, -32601);
+
+  const list = await srv.handleRequest({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
+  assert.deepEqual(
+    list.result.tools.map((t) => t.name).sort(),
+    WORKFLOW_MCP_TOOLS.map((t) => t.name).sort(),
+  );
+
+  // 1. dag_status (list & runId + path traversal check)
+  const dagList = JSON.parse(
+    (await srv.handleRequest({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'dag_status', arguments: {} } }))
+      .result.content[0].text,
+  );
+  assert.equal(dagList.total, 1);
+  assert.equal(dagList.runs[0].runId, runId);
+
+  const dagDetail = JSON.parse(
+    (await srv.handleRequest({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'dag_status', arguments: { runId } } }))
+      .result.content[0].text,
+  );
+  assert.equal(dagDetail.nodeCounts.completed, 2);
+
+  const dagBadId = await srv.handleRequest({
+    jsonrpc: '2.0',
+    id: 7,
+    method: 'tools/call',
+    params: { name: 'dag_status', arguments: { runId: '../../etc/passwd' } },
+  });
+  assert.equal(dagBadId.result.isError, true);
+
+  // 2. ticket_distill (perspective projection + secret scrubbing + budget clamping)
+  const distilledRes = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: { name: 'ticket_distill', arguments: { runId, role: 'tester', maxChars: 2000 } },
+    })).result.content[0].text,
+  );
+  assert.equal(distilledRes.targetRole, 'tester');
+  assert.equal(distilledRes.budgetLimit, 2000);
+  assert.equal(distilledRes.distilled.perspective, PERSPECTIVES.TESTER_FOCUS);
+  const serializedDistill = JSON.stringify(distilledRes.distilled);
+  assert.ok(!serializedDistill.includes('ghp_1234567890abcdef1234567890abcdef1234'), 'secret must be scrubbed');
+  assert.ok(!serializedDistill.includes('sk-abcdefghijklmnop1234567890'), 'secret must be scrubbed');
+
+  // 3. heal_diagnose
+  const healRes = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
+      params: {
+        name: 'heal_diagnose',
+        arguments: {
+          runId,
+          errorText: 'AssertionError: Expected auth check to strictly equal false at src/auth.mjs:1',
+          topK: 2,
+        },
+      },
+    })).result.content[0].text,
+  );
+  assert.equal(healRes.classification.category, 'ASSERTION_OR_TEST_FAILURE');
+  assert.equal(healRes.healingRecords.length, 1);
+  assert.ok(healRes.matchedPrescriptions.length >= 1);
+  assert.equal(healRes.matchedPrescriptions[0].module, 'auth');
+
+  // 4. prescriptions_query
+  const rxRes = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: { name: 'prescriptions_query', arguments: { category: 'test-failure', minConfidence: 0.5 } },
+    })).result.content[0].text,
+  );
+  assert.equal(rxRes.total, 1);
+  assert.equal(rxRes.prescriptions[0].module, 'auth');
+
+  // 5. worktree_list
+  const wtRes = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: { name: 'worktree_list', arguments: { runId } },
+    })).result.content[0].text,
+  );
+  assert.equal(wtRes.runId, runId);
+  assert.ok(Array.isArray(wtRes.worktrees));
+  assert.ok(wtRes.record);
+
+  // 6. gate_check (verify zero audit writes by default)
+  const gateRes = JSON.parse(
+    (await srv.handleRequest({
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'tools/call',
+      params: { name: 'gate_check', arguments: { runId } },
+    })).result.content[0].text,
+  );
+  assert.equal(typeof gateRes.passed, 'boolean');
+  assert.ok(Array.isArray(gateRes.guards));
+  assert.equal(gateRes.dagCi.runId, runId);
+  assert.equal(fs.existsSync(path.join(dir, MCP_AUDIT_LOG_REL)), false, 'default mode must not write audit log');
+
+  // Resources list & read
+  const resList = await srv.handleRequest({ jsonrpc: '2.0', id: 13, method: 'resources/list' });
+  assert.equal(resList.result.resources.length, WORKFLOW_MCP_RESOURCES.length);
+
+  const rolesRes = await srv.handleRequest({
+    jsonrpc: '2.0',
+    id: 14,
+    method: 'resources/read',
+    params: { uri: 'flow-kit://roles' },
+  });
+  const rolesBody = JSON.parse(rolesRes.result.contents[0].text);
+  assert.ok(rolesBody.roles['independent-reviewer']);
+  assert.equal(rolesBody.aliases.implementer, 'coder');
+
+  const badRes = await srv.handleRequest({
+    jsonrpc: '2.0',
+    id: 15,
+    method: 'resources/read',
+    params: { uri: 'flow-kit://missing' },
+  });
+  assert.equal(badRes.error.code, -32602);
+});
+
+test('workflow MCP server enforces RBAC, toolPolicy, anti-escalation, and optional audit recording', async () => {
+  const { dir, runId } = setupWorkflowFixture();
+
+  // Planner (alias -> architect) allowed all 6 readonly tools
+  const plannerSrv = createWorkflowMcpServer({ target: dir, role: 'planner' });
+  assert.equal(plannerSrv.role, 'architect');
+  assert.equal(plannerSrv.listAllowedTools().length, 6);
+
+  // Project mcp-gateway.json explicit deny on gate_check for reviewer
+  fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, MCP_GATEWAY_CONFIG_REL),
+    JSON.stringify({
+      roles: {
+        reviewer: {
+          deny: ['gate_check'],
+        },
+      },
+    }),
+  );
+
+  // Even if tool arguments pass role: 'governor', server keeps bound RBAC role 'reviewer'
+  const restrictedSrv = createWorkflowMcpServer({ target: dir, role: 'reviewer', record: true });
+  const visibleTools = restrictedSrv.listAllowedTools().map((t) => t.name);
+  assert.equal(visibleTools.includes('gate_check'), false);
+
+  const deniedCall = await restrictedSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'gate_check', arguments: { role: 'governor', strict: false } },
+  });
+  assert.equal(deniedCall.error.code, -32604);
+
+  const unknownTool = await restrictedSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'nonexistent_tool', arguments: {} },
+  });
+  assert.equal(unknownTool.error.code, -32602);
+
+  // Audit log was recorded because record: true was set
+  const auditPath = path.join(dir, MCP_AUDIT_LOG_REL);
+  assert.equal(fs.existsSync(auditPath), true);
+  const auditLines = fs.readFileSync(auditPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(auditLines.length, 1);
+  assert.equal(auditLines[0].tool, 'gate_check');
+  assert.equal(auditLines[0].role, 'reviewer');
+
+  // FLOW_KIT_MCP_TOOL_POLICY whitelist restricts tools/list and tools/call
+  const policyFile = path.join(dir, '.flow-kit-policy.json');
+  fs.writeFileSync(policyFile, JSON.stringify({
+    toolPolicy: { mode: 'allow', servers: { [WORKFLOW_MCP_SERVER_NAME]: ['dag_status'] } },
+  }));
+  const prevPolicyEnv = process.env.FLOW_KIT_MCP_TOOL_POLICY;
+  try {
+    process.env.FLOW_KIT_MCP_TOOL_POLICY = policyFile;
+    const policySrv = createWorkflowMcpServer({ target: dir, role: 'coder' });
+    assert.deepEqual(policySrv.listAllowedTools().map((t) => t.name), ['dag_status']);
+    const blockedByPolicy = await policySrv.handleRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'ticket_distill', arguments: { runId } },
+    });
+    assert.equal(blockedByPolicy.error.code, -32604);
+  } finally {
+    if (prevPolicyEnv === undefined) delete process.env.FLOW_KIT_MCP_TOOL_POLICY;
+    else process.env.FLOW_KIT_MCP_TOOL_POLICY = prevPolicyEnv;
+  }
+});
+
+test('serveWorkflowMcpStdio parses JSON lines, handles parse errors, and suppresses notifications', async () => {
+  const { dir } = setupWorkflowFixture();
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let stdoutText = '';
+  output.on('data', (chunk) => {
+    stdoutText += chunk.toString('utf8');
+  });
+
+  const done = serveWorkflowMcpStdio({ target: dir, role: 'independent-reviewer', input, output });
+  input.write('{bad json\n');
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`);
+  input.end();
+
+  const exitCode = await done;
+  assert.equal(exitCode, 0);
+  const lines = stdoutText.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].error.code, -32700);
+  assert.equal(lines[1].id, 1);
+  assert.deepEqual(lines[1].result, {});
+});
+
+test('CLI flow-kit mcp serve runs stdio MCP session and provides localized help', () => {
+  const { dir, runId } = setupWorkflowFixture();
+  const requests = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'dag_status', arguments: { runId } } },
+  ].map((r) => JSON.stringify(r)).join('\n');
+
+  const res = spawnSync(process.execPath, [BIN, 'mcp', 'serve', '--target', dir, '--role', 'independent-reviewer'], {
+    cwd: dir,
+    input: `${requests}\n`,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const replies = res.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(replies.length, 3);
+  assert.equal(replies[0].result.serverInfo.name, WORKFLOW_MCP_SERVER_NAME);
+  assert.equal(replies[1].result.tools.length, 6);
+  const dagPayload = JSON.parse(replies[2].result.content[0].text);
+  assert.equal(dagPayload.runId, runId);
+  assert.equal(dagPayload.status, 'COMPLETED');
+
+  const helpZh = spawnSync(process.execPath, [BIN, 'mcp', 'serve', '--help'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(helpZh.status, 0);
+  assert.match(helpZh.stdout, /flow-kit mcp serve/);
+
+  const helpEn = spawnSync(process.execPath, [BIN, 'mcp', 'serve', '--help', '--lang', 'en'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(helpEn.status, 0);
+  assert.match(helpEn.stdout, /read-only workflow MCP stdio server/);
+  assert.ok(!/[\u4e00-\u9fff]/.test(helpEn.stdout), helpEn.stdout);
+});

@@ -590,4 +590,11 @@ test('readGatewayPolicy normalizes hand-written roles to array allow/deny (fail-
   const denied = evaluateMcpCall({ target: tmp, role: 'observer', tool: 'read_file' });
   assert.equal(denied.allowed, false);
   assert.equal(denied.decision, 'DENIED_RBAC');
+
+  // mcp policy --role implementer resolves canonical coder alias cleanly
+  const aliasRes = run(['mcp', 'policy', '--role', 'implementer', '--json', '--target', tmp], tmp);
+  assert.equal(aliasRes.status, 0, aliasRes.stderr);
+  const aliasPolicy = JSON.parse(aliasRes.stdout);
+  assert.equal(aliasPolicy.role, 'implementer');
+  assert.ok(aliasPolicy.allow.includes('*'));
 });

@@ -6,6 +6,10 @@ import {
   queryMcpAudit,
   readGatewayPolicy,
 } from '../install/mcp-gateway.mjs';
+import { serveWorkflowMcpStdio } from '../workflow/mcp-server.mjs';
+import roleRegistry from '../kernel/role-registry.cjs';
+
+const { resolveCanonicalRole } = roleRegistry;
 
 function fail(detail, code = 'MCP_ERROR') {
   const err = new Error(detail);
@@ -123,6 +127,28 @@ Options:
   -h, --help         显示帮助信息`;
   }
 
+  if (sub === 'serve') {
+    return isEn
+      ? `Usage: flow-kit mcp serve [options]
+
+Start built-in zero-dependency read-only workflow MCP stdio server.
+
+Options:
+  --role <role>      Bind caller agent role (default: active role or reviewer)
+  --record           Record tool calls into MCP audit log (default: disabled / zero-write)
+  --target <dir>     Target project directory (default: cwd)
+  -h, --help         Show this help message`
+      : `用法: flow-kit mcp serve [选项]
+
+启动内置零依赖只读工作流 MCP stdio 服务端。
+
+选项:
+  --role <role>      绑定调用方角色（默认：当前激活角色或 reviewer）
+  --record           将工具调用记录到 MCP 审计日志（默认关闭/零写盘）
+  --target <dir>     目标项目目录（默认：当前目录）
+  -h, --help         显示帮助信息`;
+  }
+
   return isEn
     ? `Usage: flow-kit mcp <subcommand> [options]
 
@@ -133,6 +159,7 @@ Subcommands:
   check-call  Pre-flight check MCP tool permissions against security gateway policy
   policy      Inspect effective MCP security gateway policy
   stats       Show MCP tool usage statistics
+  serve       Start built-in read-only workflow MCP stdio server
 
 Options:
   --target <dir>     Target project directory (default: cwd)
@@ -149,6 +176,7 @@ Model Context Protocol (MCP) 工具安全网关与审计命令行。
   check-call  根据安全网关策略对 MCP 工具调用进行权限预检
   policy      查看当前生效的 MCP 工具安全网关策略
   stats       查看 MCP 工具调用与拦截统计
+  serve       启动内置只读工作流 MCP stdio 服务端
 
 选项:
   --target <dir>     目标项目目录（默认：当前目录）
@@ -158,7 +186,7 @@ Model Context Protocol (MCP) 工具安全网关与审计命令行。
 运行 'flow-kit mcp <子命令> --help' 查看指定子命令的详细帮助。`;
 }
 
-export function mcpCommand({ args, t, lang = 'zh-CN' }) {
+export async function mcpCommand({ args, t, lang = 'zh-CN' }) {
   const isEn = lang === 'en' || flag(args, 'en') || args.lang === 'en';
   const effectiveLang = isEn ? 'en' : 'zh-CN';
   const hasHelpFlag = flag(args, 'help') || flag(args, 'h') || args._.includes('-h') || args._.includes('--help');
@@ -290,7 +318,8 @@ export function mcpCommand({ args, t, lang = 'zh-CN' }) {
       const isJson = flag(args, 'json');
 
       if (role) {
-        const roleConfig = policy.roles?.[role];
+        const canonicalRole = resolveCanonicalRole(role);
+        const roleConfig = policy.roles?.[role] || (canonicalRole ? policy.roles?.[canonicalRole] : undefined);
         if (!roleConfig) {
           fail(t('error.mcpUnknownRole', { role }), 'BAD_ARGS');
         }
@@ -364,6 +393,14 @@ export function mcpCommand({ args, t, lang = 'zh-CN' }) {
       }
 
       return 0;
+    }
+
+    case 'serve': {
+      return serveWorkflowMcpStdio({
+        target,
+        role: args.role || null,
+        record: flag(args, 'record'),
+      });
     }
 
     default:

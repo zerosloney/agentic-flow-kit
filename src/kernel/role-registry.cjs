@@ -56,6 +56,18 @@ const READONLY_WRITE_ALLOWLIST = Object.freeze({
 });
 
 /**
+ * 只读工作流 MCP Server（flow-kit-workflow）暴露的 6 个只读 L0 工具单源清单。
+ */
+const WORKFLOW_READONLY_MCP_TOOLS = Object.freeze([
+  'dag_status',
+  'ticket_distill',
+  'heal_diagnose',
+  'prescriptions_query',
+  'worktree_list',
+  'gate_check',
+]);
+
+/**
  * 11 个规范角色的能力、契约、MCP RBAC 权限、工单视角与 Token 预算单源表。
  */
 const ROLE_DEFINITIONS = Object.freeze({
@@ -75,7 +87,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['coder', 'reviewer', 'independent-reviewer']),
     writablePaths: Object.freeze(['docs/**', 'architecture/**', '.agents/pipelines/**']),
     forbiddenPaths: Object.freeze(['src/**', '.agents/config/**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'read_resource']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS]),
     mcpDeny: Object.freeze(['write_file', 'edit_file', 'execute_command', 'shell', 'bash']),
     perspective: 'DEFAULT',
     tokenBudget: 6000,
@@ -102,7 +114,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['reviewer', 'coder', 'independent-reviewer']),
     writablePaths: Object.freeze(['tests/**', '.agents/evals/**']),
     forbiddenPaths: Object.freeze(['src/**', '.agents/config/**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', 'execute_command']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS, 'execute_command']),
     mcpDeny: Object.freeze(['dangerous_system_exec']),
     perspective: 'TESTER_FOCUS',
     tokenBudget: 5000,
@@ -113,7 +125,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['governor', 'coder']),
     writablePaths: Object.freeze(['.agents/reviews/**', '.agents/attestations/**']),
     forbiddenPaths: Object.freeze(['src/**', 'tests/**', '.agents/config/**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS]),
     mcpDeny: Object.freeze(['write_file', 'edit_file', 'execute_command', 'shell', 'bash']),
     perspective: 'REVIEWER_FOCUS',
     tokenBudget: 6000,
@@ -124,7 +136,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['governor', 'coder']),
     writablePaths: Object.freeze([]),
     forbiddenPaths: Object.freeze(['**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS]),
     mcpDeny: Object.freeze(['write_file', 'edit_file', 'execute_command', 'shell', 'bash']),
     perspective: 'REVIEWER_FOCUS',
     tokenBudget: 6000,
@@ -135,7 +147,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['coder']),
     writablePaths: Object.freeze([]),
     forbiddenPaths: Object.freeze(['**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS]),
     mcpDeny: Object.freeze(['write_file', 'edit_file', 'execute_command', 'shell', 'bash']),
     perspective: 'REVIEWER_FOCUS',
     tokenBudget: 4000,
@@ -146,7 +158,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['coder']),
     writablePaths: Object.freeze([]),
     forbiddenPaths: Object.freeze(['**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'read_resource']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS]),
     mcpDeny: Object.freeze(['write_file', 'edit_file', 'execute_command', 'shell', 'bash']),
     perspective: 'TESTER_FOCUS',
     tokenBudget: 4000,
@@ -157,7 +169,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['pr-verifier', 'pr-adjudicator']),
     writablePaths: Object.freeze(['findings/*.json', '**/findings/*.json']),
     forbiddenPaths: Object.freeze(['src/**', 'tests/**', '.agents/config/**', 'workflow/**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS]),
     mcpDeny: Object.freeze(['write_file', 'edit_file', 'execute_command', 'shell', 'bash']),
     perspective: 'REVIEWER_FOCUS',
     tokenBudget: 4000,
@@ -168,7 +180,7 @@ const ROLE_DEFINITIONS = Object.freeze({
     allowedDownstream: Object.freeze(['pr-adjudicator', 'coder']),
     writablePaths: Object.freeze(['votes/*.json', '**/votes/*.json']),
     forbiddenPaths: Object.freeze(['src/**', 'tests/**', '.agents/config/**', 'workflow/**']),
-    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource']),
+    mcpAllow: Object.freeze(['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS]),
     mcpDeny: Object.freeze(['write_file', 'edit_file', 'execute_command', 'shell', 'bash']),
     perspective: 'REVIEWER_FOCUS',
     tokenBudget: 4000,
@@ -467,6 +479,7 @@ module.exports = {
   MUTATING_GIT_SUBCOMMANDS,
   READONLY_WRITE_ALLOWLIST,
   GLOBAL_FORBIDDEN_PATHS,
+  WORKFLOW_READONLY_MCP_TOOLS,
   normalizeRoleName,
   resolveCanonicalRole,
   resolveActiveRole,

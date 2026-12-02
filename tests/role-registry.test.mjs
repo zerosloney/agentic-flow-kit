@@ -106,4 +106,19 @@ test('role-registry: downstream consumers match single source exports and aliase
   assert.equal(getRoleTokenBudget('tester'), 5000);
   const projected = projectRolePerspective('implementer', []);
   assert.equal(projected.perspective, PERSPECTIVES.CODER_FOCUS);
+
+  // Workflow L0 readonly MCP tools propagate cleanly to gateway L0 & readonly roles
+  assert.deepEqual([...roleRegistry.WORKFLOW_READONLY_MCP_TOOLS], [
+    'dag_status',
+    'ticket_distill',
+    'heal_diagnose',
+    'prescriptions_query',
+    'worktree_list',
+    'gate_check',
+  ]);
+  for (const tool of roleRegistry.WORKFLOW_READONLY_MCP_TOOLS) {
+    assert.ok(DEFAULT_GATEWAY_POLICY.levels.L0.includes(tool), `${tool} missing in L0`);
+    assert.equal(evaluateMcpCall({ role: 'independent-reviewer', tool }).allowed, true, `independent-reviewer should allow ${tool}`);
+    assert.equal(evaluateMcpCall({ role: 'planner', tool }).allowed, true, `planner should allow ${tool}`);
+  }
 });
