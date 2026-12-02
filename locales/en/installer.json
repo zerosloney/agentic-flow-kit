@@ -622,6 +622,7 @@
   "gate.diffSecretsNoChanges": "0 secret-bearing text files modified in diff scope ({{count}} files changed)",
   "gate.diffScopeFailed": "Failed to resolve diff scope (git diff/status unavailable); falling back to full checks",
   "gate.badgeSaved": "Gate badge generated: {{file}}",
+  "gate.guardDagPipelineTitle": "Multi-Agent DAG Pipeline Gate",
   "gate.remediationTitle": "Remediation Guidance",
   "gate.autoFixAvailable": "Found {{count}} auto-fixable governance gap(s):",
   "gate.autoFixOneClick": "One-click auto-repair all issues:",

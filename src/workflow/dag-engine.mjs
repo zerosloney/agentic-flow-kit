@@ -231,6 +231,7 @@ export class DagEngine {
             id: n.id,
             role: n.role,
             title: n.title,
+            ...(n.description ? { description: n.description } : {}),
             action: n.action,
             command: n.command,
             model: n.model,
@@ -511,6 +512,15 @@ export class DagEngine {
           };
         }
 
+        // 重试/续跑幂等：同一条跨角色边已签发信封时直接复用，不重复落盘与写入历史
+        const existingRecord = this.roleHandoffHistory.find(
+          (h) => h && h.fromNodeId === predId && h.toNodeId === node.id && h.handoffId,
+        );
+        if (existingRecord) {
+          handoffIds.push(existingRecord.handoffId);
+          continue;
+        }
+
         // 只把 target 下真实存在的常规文件装入正式信封：
         // 既有单元测试会给出虚拟工件路径，不能被信封的哈希锁定误伤。
         const targetAbs = path.resolve(this.target);
@@ -528,6 +538,17 @@ export class DagEngine {
           }
         }
 
+        // 若项目已配置公证私钥，自动签名信封以满足 notary 探针验签要求
+        const privKeyPath = path.join(this.target, '.agents', 'keys', 'flow-kit-key.pem');
+        let signWithKey = null;
+        if (fs.existsSync(privKeyPath)) {
+          try {
+            signWithKey = fs.readFileSync(privKeyPath, 'utf8');
+          } catch {
+            /* 私钥不可读时按未签名处理 */
+          }
+        }
+
         let envelope;
         try {
           envelope = createHandoffEnvelope({
@@ -537,6 +558,7 @@ export class DagEngine {
             task: `${this.runId}:${predId}->${node.id}`,
             summary: predTicket?.deliverables?.summary || `DAG handoff from ${predId} to ${node.id}`,
             artifacts: existingArtifacts,
+            signWithKey,
             dagContext: {
               runId: this.runId,
               fromNodeId: predId,
@@ -714,7 +736,12 @@ export class DagEngine {
       this.ticketRouter.saveTicket(this.target, this.runId, ticket);
 
       // 运行时防御前置拦截：熔断器 OPEN 或高危指令污点直接阻断节点执行
-      const runtimeContent = [node.description, ticket?.prompt, ticket?.summary].filter(Boolean).join('\n') || null;
+      const runtimeContent = [
+        node.description,
+        node.command,
+        ticket?.intent?.goal,
+        ticket?.deliverables?.summary,
+      ].filter(Boolean).join('\n') || null;
       const runtimeCheck = evaluateExecutionAllowed(this.target, {
         taskId: `${this.runId}:${nodeId}`,
         tool: `dag-node:${node.role || nodeId}`,
@@ -763,6 +790,30 @@ export class DagEngine {
         return;
       }
 
+      if (node.role === 'reviewer') {
+        const heteroCheck = this._verifyReviewHeterogeneity(node);
+        if (!heteroCheck.allowed) {
+          state.status = NODE_STATUS.BLOCKED;
+          state.blockReason = heteroCheck.reason;
+          state.finishedAt = new Date().toISOString();
+          ticket.status = TICKET_STATUS.REJECTED;
+          ticket.rejection = {
+            rejectedByRole: 'gateway',
+            rejectedByNode: nodeId,
+            reason: heteroCheck.reason,
+            defectFingerprints: [heteroCheck.code || 'HOMOGENEOUS_REVIEW_PROHIBITED'],
+            timestamp: new Date().toISOString(),
+          };
+          ticket.updatedAt = new Date().toISOString();
+          this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+          this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
+            code: heteroCheck.code,
+            reason: heteroCheck.reason,
+          });
+          return;
+        }
+      }
+
       const handoffCheck = this._verifyPreHandoff(node);
       if (!handoffCheck.allowed) {
         state.status = NODE_STATUS.BLOCKED;
@@ -789,30 +840,6 @@ export class DagEngine {
         ticket.handoffRefs = handoffCheck.handoffIds;
         ticket.updatedAt = new Date().toISOString();
         this.ticketRouter.saveTicket(this.target, this.runId, ticket);
-      }
-
-      if (node.role === 'reviewer') {
-        const heteroCheck = this._verifyReviewHeterogeneity(node);
-        if (!heteroCheck.allowed) {
-          state.status = NODE_STATUS.BLOCKED;
-          state.blockReason = heteroCheck.reason;
-          state.finishedAt = new Date().toISOString();
-          ticket.status = TICKET_STATUS.REJECTED;
-          ticket.rejection = {
-            rejectedByRole: 'gateway',
-            rejectedByNode: nodeId,
-            reason: heteroCheck.reason,
-            defectFingerprints: [heteroCheck.code || 'HOMOGENEOUS_REVIEW_PROHIBITED'],
-            timestamp: new Date().toISOString(),
-          };
-          ticket.updatedAt = new Date().toISOString();
-          this.ticketRouter.saveTicket(this.target, this.runId, ticket);
-          this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
-            code: heteroCheck.code,
-            reason: heteroCheck.reason,
-          });
-          return;
-        }
       }
 
       if (this._shouldIsolateNode(node) && this.worktreeManager && this.worktreeBaseCommit) {

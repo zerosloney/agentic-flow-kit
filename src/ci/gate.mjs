@@ -119,9 +119,6 @@ export function runGateChecks({
     doctorChecks: [],
   };
   probeBatch.probes.push(dagProbe);
-  probeBatch.byId['dag-pipeline'] = dagProbe;
-  probeBatch.summary.total += 1;
-  probeBatch.summary[dagStatus === 'passed' ? 'passed' : dagStatus === 'failed' ? 'failed' : dagStatus === 'warned' ? 'warned' : 'skipped'] += 1;
 
   const result = toGateVerdict(probeBatch, {
     strict,
@@ -383,7 +380,11 @@ export function renderGateMarkdown(result, t) {
     lines.push(`> **All Checks Passed**: The AI-Native workflow integrity and quality baselines are verified.`);
   }
 
-  const dagSection = buildDagCiSummarySection(result.target, { strict: result.strict, lang: resolveLangFromT(t) });
+  const dagSection = buildDagCiSummarySection(result.target, {
+    strict: result.strict,
+    lang: resolveLangFromT(t),
+    report: result.dagCi,
+  });
   if (dagSection) {
     lines.push(dagSection);
   }
