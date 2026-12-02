@@ -60,7 +60,7 @@ function isBooleanFlag(key, args) {
 export const VALUE_FLAGS = new Set([
   'agent', 'agents', 'model', 'host-manifest', 'surface', 'stack', 'repos',
   'target', 'lang', 'tier', 'ci', 'product', 'scaffold', 'profile', 'preset', 'bundle',
-  'model-mode', 'api-port', 'web-port', 'name', 'out', 'output', 'format', 'days', 'gap',
+  'model-mode', 'api-port', 'web-port', 'name', 'out', 'output', 'format', 'days', 'months', 'gap',
   'since', 'algorithm', 'sbom', 'file', 'key', 'pubkey', 'sig', 'root',
   'rules', 'ref', 'remote', 'provider', 'server', 'role', 'tool', 'decision', 'limit',
   'tokens', 'type', 'mode', 'engine', 'network', 'image', 'user', 'skill', 'executor',

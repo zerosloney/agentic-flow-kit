@@ -46,56 +46,13 @@ The stage machine is aligned with the commands manual. Mutually exclusive with m
 | **review / closeout** | Produce per the order and write to the specified location (after review-only reporting, finish with `--done`) | Load the same `new-task.md` §1c row: review→Review, closeout→Test. |
 
 3. **Abort**: the user explicitly declines $\rightarrow$ `abort --run <id> --to superseded|cancelled --delegated "<verbatim words>"` (approved documents go through confirm-doc --to one by one)
-4. **Observe** (optional): `status [--run <id>] [--json]` full event stream / `watch` (or `dashboard`) TUI view / `inspect [target]` terminal artifact view
+4. **Observe** (optional): `status [--run <id>] [--json]` / `watch` (`dashboard`) TUI / `inspect [target]`
 
-### Terminal Artifact Inspection and TUI Dashboard Integration (inspect / dashboard -v)
+### Extended Reference (details in `.agents/notes/pipeline-run-reference.md`)
 
-- **Terminal Artifact Inspection (`inspect [target]`)**: Formatted preview of workflow artifacts, work-orders, gate failures, or risk reports:
-  - `inspect`: Smart inspect of current core artifact or work order; `--json` outputs raw structure;
-  - `inspect intent|spec|plan|api`: Inspect specific intent, spec, plan, or API contracts;
-  - `inspect work-order` (or `wo`): Inspect current work order details and failure logs;
-  - `inspect problems`: Inspect gate failure reasons; `inspect risk`: Inspect risk intercept report;
-  - `inspect <path>`: Direct formatted preview for any relative Markdown file (e.g. `workflow/intents/risk-intercept.md`).
-- **TUI Dashboard Shortcuts (`dashboard` / `watch`)**:
-  - `V` toggles between stage flow and artifact inspect view; `W` jumps to work-order; `P` jumps to gate failures;
-  - In inspect view: `1-5`/`Tab` cycles artifact tabs, `▲/▼`/`j/k` scrolls content, `Esc`/`B` returns to main dashboard.
-
-### Single-Step Debugging and Gate Isolation (--step / gate / --gate)
-
-- **Single-Step Debugging (`--step`)**: Pauses at stage transition boundaries (`PIPELINE-STOP step <runId> <stage>`, exit 0) for inspecting documents before entering next stage; rerun `next --step` to keep single-stepping, or `next` to resume full speed.
-- **Standalone Gate Debugging (`gate <script.mjs>`)**: Executes a single gate script directly on the current run (`flow-kit run pipeline-run.mjs gate <script.mjs> [--run <id>] [--retry <0-5>]`), recording debug events without altering stage routing.
-- **Targeted Gate Re-run (`next --gate <script.mjs>`)**: Selectively runs a specific gate in the verify stage; `--interactive-gate` prints diagnostic prompts during verification.
-
-### Resume / Retry / Parallel Branches (R3-5)
-
-- **Resume**: before running a gate the script marks the run `inFlight` and persists it. If the process is killed (CI timeout / interruption), `next` re-enters that gate automatically and `resume --run <id>` does it explicitly. Recovery records a `resume` event; `status` shows "↻ interrupted at …".
-- **Retry**: `next --retry <0-5>` applies only to the verify gate; failures are re-run up to N times and each attempt records a `retry` event. Only after the budget is exhausted does it enter the fix loop / `gate-fail`; retries never skip the `--files` authorization check.
-- **Parallel branches**: `next --parallel "check-a.mjs,check-b.mjs"` runs extra gates concurrently with `verify.mjs`; any non-zero makes the whole gate non-zero and events carry a `parallel` group id. Only gate script names are accepted (paths are rejected).
-- **Stage artifact contracts**: `stageArtifacts` in `.agents/config/pipeline.json` declares products with `{entry}/{spec}/{plan}`; a missing or empty product stops with `gate-fail` before the gate runs (the template covers `spec-confirm` / `plan-confirm` / `verify` / `closeout`). A declarative `{apiDocs}` placeholder expands to `api.md` in the task directory (not declared by default — projects touching API contract surfaces can add it); once declared it applies to all kinds for the whole run (fix/verify short paths also check it — unlike `{plan}`, which is skipped when absent for the flow).
-- **Resume idempotency**: if HEAD already carries the same subject, `docsCommit` does not commit again (a commit event with `resumed: true` is recorded).
-
-### Failure routing / task state (R6-1 / R6-2)
-
-- **Failure routing table**: `onFail` in `.agents/config/pipeline.json` declares `{to, retry}` per stage (`verify → fix`, `retry: 3`). Undeclared stages stop in place with `gate-fail`. Contract failures and verify-only short paths do not consume the budget.
-- **Task state**: the run file records `retries` and `nextTarget`. While stopped, `stage` stays at the failure point; `next` re-enters from `nextTarget`. Routing emits a `route` event and resume emits a `resume` event (with artifact checklist).
-- **Smart Fix Attribution**: On gate failure or routing to `fix`, the executor automatically attributes errors into six categories (tests, rule budget, scope deviation, missing artifacts, policy drift, lint format), attaching targeted fix advice, impacted files, and debug commands (e.g. `next --gate <gate.mjs>`).
-
-### Independent Code-Diff Review (review → code-review)
-
-- **Independent code-diff review**: spec review endorses the spec; the code commit itself was never independently reviewed. The `review` stage now issues a separate review work order, and the endorsement line is written into the "Confirmation and Review" section of `workflow/tasks/<date>-<topic>/code-review.md` — the spec's endorsement line no longer stands in for a code review.
-- **Range binding**: the executor machine-writes "Review baseline SHA" and "Review range `base..head`"; the `code-review` stage reads them back for comparison — a mismatched baseline is red, and an expired range (code changed again) re-issues the order with the new range, voiding the old endorsement.
-- **Rejection routes to fix**: a "not approved" conclusion issues a `fix` work order into the fix loop; after the fix, verify re-runs and a fresh code review happens.
-- **Artifact contract**: `stageArtifacts` declares `code-review: ["{codeReview}"]` — a missing or empty artifact is red before the gate runs; the artifact is committed at closeout.
-
-### Semantic sandbox (optional)
-
-- **Declaration**: add a parenthesized clause to a plan path, e.g. `- src/a.mjs (symbols: x; freeze: y; freeze-exports)`. `symbols` allows only listed symbols to change; the rest (imports, top-level statements, unrecognized declarations) stays unchanged; `freeze` = absolute; `freeze-exports` = exports frozen; `next --files` stops violations. Only JS/TS/Python/Go; others violate.
-
-### Review Downgrade and Work-Order Context Budget
-
-- **Review Downgrade**: In `spec-review` and `code-review` stages, the executor parses review metadata (reviewer ID, model, and downgrade declaration). If an external model is unavailable or exhausted, declare a downgrade in the document (e.g. `跨模型降级: <reason>`) or run CLI `next --review-downgrade "<reason>"`. The executor records a `review-downgrade` event and highlights the warning on the dashboard without blocking the pipeline.
-- **dispatch.json policy switches**: heterogeneous review (`reviewPolicy.enforceHeterogeneous`) and queue brake (`queuePolicy.enforceQueueBrake`) are single-sourced from `.agents/config/dispatch.json`, both off by default; keys, defaults and CLI flags are in `.agents/notes/project-configs.md` ("dispatch.json policy switches"). L3 always needs two reviewers from distinct sessions/families.
-- **Context Budgeting**: Work-order dispatch automatically prunes context against `workOrderContextBudgetChars` (default 1200) from `.agents/config/dispatch.json`: dedupes `relatedDocs` (top 4), trims `kbHits` (top 3, max 120 chars each), collapses `stderrTail` (top 3 and bottom 5 lines, max 400 chars), and attaches a `budget` metrics section.
+- **Debugging, Resume & Parallel Gates (R3-5)**: supports `next --step`, `gate <script.mjs>`, `next --gate <script.mjs>`, `next --retry <0-5>`, `next --parallel "a,b"`, `resume --run <id>`, and `stageArtifacts` enforcement in `.agents/config/pipeline.json`.
+- **Failure Routing & Independent Code-Diff Review (R6-1 / R6-2)**: `onFail` (`verify → fix`, `retry: 3`) with Smart Fix 6-category attribution; `review` issues an independent code-diff work-order with range binding to `workflow/tasks/<date>-<topic>/code-review.md`; optional JS/TS/Python/Go semantic sandbox `(symbols/freeze/freeze-exports)`.
+- **Evolution & Adaptive Context Budgeting**: matches `.agents/notes/prescriptions.json` on gate fail with AST-scoped verify (see `.agents/notes/evolution-architecture.md`); supports `next --review-downgrade "<reason>"`; `dispatch.json` switches (`reviewPolicy.enforceHeterogeneous`, `queuePolicy.enforceQueueBrake`) are single-sourced in `.agents/config/dispatch.json` (see `.agents/notes/project-configs.md`, L3 always requires two distinct reviewers); context prunes to `workOrderContextBudgetChars` (default 1200).
 
 ## 🚫 Hard Discipline (violation breaks the protocol)
 

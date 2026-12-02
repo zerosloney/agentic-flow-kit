@@ -15,6 +15,7 @@ import {
 import { lintSkillDir, lintSkills, readEvalTaskIds } from '../skills/lint.mjs';
 import { copySkillDir, resolveSkillSource } from '../skills/source.mjs';
 import { runSkillEvalSuite, DEFAULT_EVAL_THRESHOLD } from '../skills/eval-harness.mjs';
+import { auditSkills } from '../skills/tiers.mjs';
 
 function usageError(message, code) {
   const err = new Error(message);
@@ -257,7 +258,10 @@ export function skillsCommand({ args, t, lang }) {
   if (sub === 'eval') {
     return evalSkillsSubcommand({ args, t });
   }
-  const err = usageError(`未知 skills 子命令：${sub || '(空)'}（可用：lint, eval）`, 'BAD_COMMAND');
+  if (sub === 'audit') {
+    return auditSkillsSubcommand({ args, t });
+  }
+  const err = usageError(`未知 skills 子命令：${sub || '(空)'}（可用：lint, eval, audit）`, 'BAD_COMMAND');
   throw err;
 }
 
@@ -354,4 +358,43 @@ function evalSkillsSubcommand({ args, t }) {
   }
 
   return result.ok ? 0 : 1;
+}
+
+function auditSkillsSubcommand({ args, t }) {
+  const target = resolveTarget(args);
+  requireManifest(target, t);
+  const days = args.days != null ? Number(args.days) : 90;
+  const minMonths = args.months != null ? Number(args.months) : 3;
+  if (!Number.isInteger(days) || days < 1) {
+    throw usageError('--days 须为正整数', 'BAD_ARGS');
+  }
+  if (!Number.isInteger(minMonths) || minMonths < 1) {
+    throw usageError('--months 须为正整数', 'BAD_ARGS');
+  }
+
+  const result = auditSkills(target, { days, minMonths });
+  if (flag(args, 'json')) {
+    console.log(JSON.stringify({
+      command: 'skills audit',
+      target,
+      ...result,
+    }, null, 2));
+    return 0;
+  }
+
+  console.log(`📊 技能分级审计（${result.totalSkills} 个技能 | 描述合计 ${result.totalDescriptionChars} 字符 | 正文 ${result.totalBodyLines} 行）`);
+  console.log(`   分层：core=${result.tierCounts.core} / on-demand=${result.tierCounts['on-demand']} / stack=${result.tierCounts.stack}`);
+  console.log(`   遥测：近 ${days} 天 ${result.telemetry.eventCount} 条事件（覆盖 ${result.telemetry.dataMonths} 个月，充分=${result.telemetry.sufficient}）`);
+  if (result.slimCandidates.length) {
+    console.log(`   瘦身候选 (${result.slimCandidates.length})：${result.slimCandidates.map((s) => `${s.name}(desc=${s.descriptionChars},lines=${s.bodyLines})`).join(', ')}`);
+  }
+  if (result.retireCandidates.length) {
+    console.log(`   退役候选 (${result.retireCandidates.length})：${result.retireCandidates.map((s) => s.name).join(', ')}`);
+  } else {
+    console.log(`   退役候选 (0)：${result.telemetry.sufficient ? '无连续零命中非核心技能' : `有效月数不足 ${minMonths} 个月，跳过退役判定`}`);
+  }
+  if (result.linkedFailures.length) {
+    console.log(`   纠错/失败关联：${result.linkedFailures.map((s) => `${s.name}(${s.count})`).join(', ')}`);
+  }
+  return 0;
 }
