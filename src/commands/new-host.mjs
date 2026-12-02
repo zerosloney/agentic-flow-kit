@@ -3,12 +3,12 @@
 // 零依赖：只读引擎模板的 commands / roles 生成指针壳。
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { HOSTS } from '../hosts/registry.mjs';
 import { validateHostDefinition } from '../hosts/external.mjs';
+import { KIT_ROOT } from '../install/runtime-paths.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const KIT_ROOT = path.resolve(HERE, '..', '..');
+// KIT_ROOT 单源在 install/runtime-paths.mjs；此处 re-export 保持本模块既有导出面。
+export { KIT_ROOT };
 const ENGINE = path.join(KIT_ROOT, 'templates', 'engine', '.agents');
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const HOST_DIR_RE = /^\.[A-Za-z0-9._-]+$/;

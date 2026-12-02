@@ -199,3 +199,42 @@ test('repository architecture: src/ contains no duplicate function isObject defi
     `Duplicate function isObject( definitions found outside src/kernel/is-object.mjs:\n${offenders.join('\n')}`,
   );
 });
+
+// KIT_ROOT 是包根路径判定，必须在 src/install/runtime-paths.mjs 单源定义：
+// 多份各自 resolve(import.meta.url, '..', '..') 会在模块被搬迁或包内层级变化时静默指向不同根，
+// 表现为「模板找不到 / 位置漂移」这类难以定位的故障。其余模块一律 import（允许 re-export 转发）。
+test('repository architecture: KIT_ROOT is defined once (src/install/runtime-paths.mjs)', () => {
+  const srcRoot = path.join(KIT_ROOT, 'src');
+  const CANONICAL = 'src/install/runtime-paths.mjs';
+  const offenders = [];
+  for (const entry of fs.readdirSync(srcRoot, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(mjs|cjs)$/.test(entry.name)) continue;
+    const abs = path.join(entry.parentPath, entry.name);
+    const rel = path.relative(KIT_ROOT, abs).replace(/\\/g, '/');
+    if (rel === CANONICAL) continue;
+    const content = fs.readFileSync(abs, 'utf8');
+    // 只认赋值定义：import 与纯 export {} 转发不算定义。
+    if (/(?:^|\n)\s*(?:export\s+)?const\s+KIT_ROOT\s*=/.test(content)) {
+      offenders.push(rel);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `Duplicate KIT_ROOT definitions found outside ${CANONICAL} (import it instead of recomputing):\n${offenders.join('\n')}`,
+  );
+});
+
+// 原 6 处定义点收敛为消费单源后，导出面须保持不变（plan / mcp / new-host 继续 re-export KIT_ROOT）。
+test('repository architecture: KIT_ROOT re-exports preserve every historical export site', async () => {
+  const [plan, mcp, newHost, runtimePaths] = await Promise.all([
+    import('../src/install/plan.mjs'),
+    import('../src/install/mcp.mjs'),
+    import('../src/commands/new-host.mjs'),
+    import('../src/install/runtime-paths.mjs'),
+  ]);
+  assert.equal(typeof plan.KIT_ROOT, 'string');
+  assert.equal(plan.KIT_ROOT, runtimePaths.KIT_ROOT);
+  assert.equal(mcp.KIT_ROOT, runtimePaths.KIT_ROOT);
+  assert.equal(newHost.KIT_ROOT, runtimePaths.KIT_ROOT);
+});

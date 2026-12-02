@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { HOSTS, hostTargetRel, isAgentTemplate, modelRoleForAgent } from '../hosts/registry.mjs';
 import { makeT } from '../i18n.mjs';
 import { mergeMcpFile, mergeMcpInto, readMcpServers } from './mcp.mjs';
@@ -17,9 +16,10 @@ import { readPlanEntry } from './apply.mjs';
 import { parseFrontmatter, yamlScalar } from './frontmatter.mjs';
 import { SKILL_NAME_RE } from '../skills/lint.mjs';
 import { localizePath } from './wiki-names.mjs';
+import { KIT_ROOT } from './runtime-paths.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const KIT_ROOT = path.resolve(HERE, '..', '..');
+// KIT_ROOT 单源在 runtime-paths.mjs（零依赖）；此处 re-export 保持本模块既有导出面。
+export { KIT_ROOT };
 export const TEMPLATES = path.join(KIT_ROOT, 'templates');
 export const LOCALES = path.join(KIT_ROOT, 'locales');
 // host-meta 存放生成技能指针/索引用的模板，不参与 templates/hosts/<host> 的静态枚举

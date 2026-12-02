@@ -1,14 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { HOSTS, HOST_NAMES, modelRoleForAgent } from '../hosts/registry.mjs';
 import { getField } from '../install/frontmatter.mjs';
+import { KIT_ROOT } from '../install/runtime-paths.mjs';
 import { probeModels } from './probe.mjs';
 import { knownFor } from './known.mjs';
 
 export const ROLE_NAMES = ['code', 'judgment', 'review'];
 export const LOCAL_REL = '.agents/config/model-roles.local.json';
-const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // --model 支持两种形式：code=sonnet（全局）、claude:code=sonnet（宿主级）。
 export function parseModelFlags(values = []) {

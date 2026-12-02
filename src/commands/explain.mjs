@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getField } from '../install/frontmatter.mjs';
 import { requireManifest, sha256Text } from '../install/manifest.mjs';
-import { KIT_ROOT } from '../install/plan.mjs';
+import { KIT_ROOT } from '../install/runtime-paths.mjs';
 import { flag } from '../cli/args.mjs';
 import { makeT } from '../i18n.mjs';
 import { resolveTarget } from '../install/target.mjs';

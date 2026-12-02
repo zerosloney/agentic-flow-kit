@@ -2,13 +2,11 @@
 // legacy（旧配置投影）← stack.<栈名> ← preset（通过 extends 引入）← project（flow-rules.yml / project.json）← local（本机）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { loadLayer, mergeLayers, validateRule } from './model.mjs';
 import { RulesConfigError } from './errors.mjs';
 import { adaptLegacy } from './adapters.mjs';
+import { KIT_ROOT } from '../install/runtime-paths.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const KIT_ROOT = path.resolve(HERE, '../..');
 const RULES_DIR = '.agents/rules';
 
 export const PROJECT_CANDIDATES = [

@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isObject } from '../kernel/is-object.mjs';
+import { KIT_ROOT } from './runtime-paths.mjs';
 
 export { isObject };
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const KIT_ROOT = path.resolve(HERE, '..', '..');
+// KIT_ROOT 单源在 runtime-paths.mjs（零依赖）；此处 re-export 保持本模块既有导出面。
+export { KIT_ROOT };
 export const MCP_TEMPLATE = path.join(KIT_ROOT, 'templates', 'mcp', 'servers.json');
 export const MCP_PROJECT_REL = '.flow-kit/mcp/servers.json';
 
