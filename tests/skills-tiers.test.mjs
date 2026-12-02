@@ -8,6 +8,8 @@ import { makeTmp } from './helpers/tmp.mjs';
 import { makeT } from '../src/i18n.mjs';
 import {
   SKILL_TIERS,
+  CORE_SKILLS,
+  STACK_SKILLS,
   classifySkillTier,
   groupSkillsByTier,
   truncateSkillDesc,
@@ -171,4 +173,21 @@ test('command templates retain >=7KB headroom under the 86016B budget ceiling', 
   assert.ok(zhSizes.lfTotal <= 79000, `zh commands LF bytes too high: ${zhSizes.lfTotal}`);
   assert.ok(enSizes.lfTotal <= 79000, `en commands LF bytes too high: ${enSizes.lfTotal}`);
   assert.ok(enSizes.rawTotal <= 79000, `en commands raw bytes too high: ${enSizes.rawTotal}`);
+});
+
+test('skills/tiers: tier lists stay in sync with the shipped skill directories', () => {
+  const skillsDir = path.join(KIT, 'templates', 'engine', '.agents', 'skills');
+  const shipped = new Set(
+    fs.readdirSync(skillsDir).filter((name) => fs.existsSync(path.join(skillsDir, name, 'SKILL.md'))),
+  );
+  assert.deepEqual(
+    [...CORE_SKILLS, ...STACK_SKILLS].filter((name) => !shipped.has(name)),
+    [],
+    'tier lists must not name skills that no longer ship',
+  );
+  assert.deepEqual(
+    [...shipped].filter((name) => !CORE_SKILLS.has(name) && !STACK_SKILLS.has(name)).sort(),
+    ['codebase-design', 'domain-modeling', 'grilling', 'interrogate', 'papercut-fix', 'why'],
+    'new skills must be explicitly classified into a tier',
+  );
 });
