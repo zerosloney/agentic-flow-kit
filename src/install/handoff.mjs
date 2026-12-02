@@ -100,6 +100,7 @@ export function createHandoffEnvelope({
   artifacts = [],
   assumptions = [],
   verifications = [],
+  dagContext = null,
   signWithKey = null,
   algorithm = 'ed25519',
 }) {
@@ -176,6 +177,7 @@ export function createHandoffEnvelope({
       clean: allFindings.length === 0,
       warnings: allFindings.map((f) => `${f.type}: ${f.name}`),
     },
+    ...(dagContext && typeof dagContext === 'object' ? { dagContext } : {}),
     signature: null,
   };
 

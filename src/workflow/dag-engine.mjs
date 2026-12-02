@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { writeAtomicSync } from '../install/atomic.mjs';
+import { createHandoffEnvelope, writeHandoffFile } from '../install/handoff.mjs';
 import {
   enforceAgentBoundary,
   verifyAgentHandoff,
@@ -482,6 +483,7 @@ export class DagEngine {
    */
   _verifyPreHandoff(node) {
     const preds = this.dag.predecessorsMap.get(node.id) || [];
+    const handoffIds = [];
     for (const predId of preds) {
       const predNode = this.dag.nodeMap.get(predId);
       if (predNode && predNode.role !== node.role) {
@@ -509,14 +511,65 @@ export class DagEngine {
           };
         }
 
+        // 只把 target 下真实存在的常规文件装入正式信封：
+        // 既有单元测试会给出虚拟工件路径，不能被信封的哈希锁定误伤。
+        const targetAbs = path.resolve(this.target);
+        const targetBase = targetAbs.endsWith(path.sep) ? targetAbs : targetAbs + path.sep;
+        const existingArtifacts = [];
+        for (const art of artifacts) {
+          const rel = typeof art === 'string' ? art : art?.path;
+          if (!rel) continue;
+          const abs = path.resolve(targetAbs, rel);
+          if (abs === targetAbs || !abs.startsWith(targetBase)) continue;
+          try {
+            if (fs.statSync(abs).isFile()) existingArtifacts.push(rel);
+          } catch {
+            /* 不存在的工件跳过 */
+          }
+        }
+
+        let envelope;
+        try {
+          envelope = createHandoffEnvelope({
+            target: this.target,
+            fromRole: predNode.role,
+            toRole: node.role,
+            task: `${this.runId}:${predId}->${node.id}`,
+            summary: predTicket?.deliverables?.summary || `DAG handoff from ${predId} to ${node.id}`,
+            artifacts: existingArtifacts,
+            dagContext: {
+              runId: this.runId,
+              fromNodeId: predId,
+              toNodeId: node.id,
+              fromModel: predNode.model || null,
+              toModel: node.model || null,
+              gateVerdict: 'ALLOW',
+            },
+          });
+        } catch (err) {
+          if (err.code === 'CONTEXT_TAINTED') {
+            return { allowed: false, code: 'CONTEXT_TAINTED', reason: err.message };
+          }
+          throw err;
+        }
+
+        writeHandoffFile(
+          path.join(this.target, '.agents', 'handoffs', `${envelope.id}.json`),
+          envelope,
+        );
+
         this.roleHandoffHistory.push({
           fromRole: predNode.role,
           toRole: node.role,
           timestamp: new Date().toISOString(),
+          fromNodeId: predId,
+          toNodeId: node.id,
+          handoffId: envelope.id,
         });
+        handoffIds.push(envelope.id);
       }
     }
-    return { allowed: true };
+    return { allowed: true, handoffIds };
   }
 
   /**
@@ -732,6 +785,12 @@ export class DagEngine {
         return;
       }
 
+      if (Array.isArray(handoffCheck.handoffIds) && handoffCheck.handoffIds.length > 0) {
+        ticket.handoffRefs = handoffCheck.handoffIds;
+        ticket.updatedAt = new Date().toISOString();
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+      }
+
       if (node.role === 'reviewer') {
         const heteroCheck = this._verifyReviewHeterogeneity(node);
         if (!heteroCheck.allowed) {
@@ -796,9 +855,15 @@ export class DagEngine {
         });
       }
 
-      const touched = capturedChanges && capturedChanges.touchedFiles.length > 0
+      const engineHandoffPaths = new Set(
+        (handoffCheck.handoffIds || []).map((id) => `.agents/handoffs/${id}.json`),
+      );
+      const rawTouched = capturedChanges && capturedChanges.touchedFiles.length > 0
         ? capturedChanges.touchedFiles
         : (execResult.touchedFiles || []);
+      const touched = engineHandoffPaths.size > 0
+        ? rawTouched.filter((f) => !engineHandoffPaths.has(String(f).replace(/\\/g, '/')))
+        : rawTouched;
       state.touchedFiles = touched;
       if (touched.length > 0) {
         const boundaryCheck = this._enforcePostBoundary(node, touched);

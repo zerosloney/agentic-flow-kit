@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { makeTmp } from './helpers/tmp.mjs';
 import { makeT } from '../src/i18n.mjs';
@@ -7,6 +9,7 @@ import { runGateChecks, renderGateMarkdown } from '../src/ci/gate.mjs';
 import { DagEngine, NODE_STATUS, RUN_STATUS } from '../src/workflow/dag-engine.mjs';
 import { DEFAULT_AGENT_CONTRACTS } from '../src/governance/agent-gateway.mjs';
 import { recordCircuitFailure, readCircuitState } from '../src/governance/runtime-defense.mjs';
+import { HANDOFF_SCHEMA, listHandoffFiles } from '../src/install/handoff.mjs';
 
 const t = makeT('zh-CN');
 
@@ -141,4 +144,98 @@ test('runtime defense blocks a critical prompt injection in node instructions an
   assert.deepEqual(ticket.rejection.defectFingerprints, ['CRITICAL_TAINT_BLOCKED']);
 
   assert.equal(readCircuitState(dir).state, 'OPEN');
+});
+
+test('cross-role DAG handoff issues a notary envelope linked to history and ticket', async () => {
+  const dir = makeTmp('flow-kit-dag-handoff-ok-');
+  const artifactRel = 'src/feature.mjs';
+  const artifactAbs = path.join(dir, artifactRel);
+
+  const engine = new DagEngine({
+    target: dir,
+    contracts: DEFAULT_AGENT_CONTRACTS,
+    executor: async (node) => {
+      if (node.id === 'impl') {
+        fs.mkdirSync(path.dirname(artifactAbs), { recursive: true });
+        fs.writeFileSync(artifactAbs, 'export const feature = 42;\n', 'utf8');
+        return {
+          ok: true,
+          exitCode: 0,
+          stdout: 'implemented',
+          stderr: '',
+          touchedFiles: [artifactRel],
+          artifacts: [artifactRel],
+          summary: 'Implemented feature module',
+        };
+      }
+      return { ok: true, exitCode: 0, stdout: 'reviewed', stderr: '', touchedFiles: [] };
+    },
+    dag: {
+      name: 'handoff-evidence-flow',
+      nodes: [
+        { id: 'impl', role: 'coder', model: 'claude-sonnet-4-5', action: 'work-order', dependsOn: [] },
+        { id: 'review', role: 'reviewer', model: 'gpt-5', action: 'work-order', dependsOn: ['impl'] },
+      ],
+    },
+  });
+
+  const run = await engine.run();
+  assert.equal(run.status, RUN_STATUS.COMPLETED);
+
+  const handoffs = listHandoffFiles(dir);
+  assert.equal(handoffs.length, 1);
+  const env = handoffs[0].envelope;
+  assert.equal(env.schema, HANDOFF_SCHEMA);
+  assert.equal(env.fromRole, 'coder');
+  assert.equal(env.toRole, 'reviewer');
+  assert.equal(env.dagContext?.runId, engine.runId);
+  assert.equal(env.dagContext?.fromNodeId, 'impl');
+  assert.equal(env.dagContext?.toNodeId, 'review');
+  assert.equal(env.artifacts.length, 1);
+  assert.equal(env.artifacts[0].path, artifactRel);
+  assert.ok(env.artifacts[0].hash);
+
+  assert.equal(engine.roleHandoffHistory.length, 1);
+  assert.equal(engine.roleHandoffHistory[0].handoffId, env.id);
+  assert.deepEqual(engine.getTicket('review').handoffRefs, [env.id]);
+
+  const gate = runGateChecks({ target: dir, strict: false, rules: ['notary'], t });
+  assert.equal(gate.passed, true);
+  assert.equal(gate.guards.find((g) => g.name === 'notary')?.status, 'passed');
+});
+
+test('notary gate fails when an artifact referenced by a DAG handoff envelope is tampered', async () => {
+  const dir = makeTmp('flow-kit-dag-handoff-tamper-');
+  const artifactRel = 'src/feature.mjs';
+  const artifactAbs = path.join(dir, artifactRel);
+
+  const engine = new DagEngine({
+    target: dir,
+    contracts: DEFAULT_AGENT_CONTRACTS,
+    executor: async (node) => {
+      if (node.id === 'impl') {
+        fs.mkdirSync(path.dirname(artifactAbs), { recursive: true });
+        fs.writeFileSync(artifactAbs, 'export const feature = 42;\n', 'utf8');
+        return { ok: true, exitCode: 0, stdout: 'ok', stderr: '', touchedFiles: [artifactRel], artifacts: [artifactRel] };
+      }
+      return { ok: true, exitCode: 0, stdout: 'ok', stderr: '', touchedFiles: [] };
+    },
+    dag: {
+      name: 'handoff-tamper-flow',
+      nodes: [
+        { id: 'impl', role: 'coder', model: 'claude-sonnet-4-5', action: 'work-order', dependsOn: [] },
+        { id: 'review', role: 'reviewer', model: 'gpt-5', action: 'work-order', dependsOn: ['impl'] },
+      ],
+    },
+  });
+
+  const run = await engine.run();
+  assert.equal(run.status, RUN_STATUS.COMPLETED);
+
+  // 事后篡改已交接工件
+  fs.writeFileSync(artifactAbs, 'export const feature = 999;\n', 'utf8');
+
+  const gate = runGateChecks({ target: dir, strict: false, rules: ['notary'], t });
+  assert.equal(gate.passed, false);
+  assert.equal(gate.guards.find((g) => g.name === 'notary')?.status, 'failed');
 });
