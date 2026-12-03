@@ -1,435 +1,797 @@
 # AI-Native 软件工程工作流与治理引擎完全手册
-> **面向人和智能体（Human & AI Agent）的双向权威指南**  
+
+> **宿主优先、Agent 驱动、CLI 确定性运行时**
+>
+> 面向人和智能体（Human & AI Agent）的双向权威指南
+>
 > 引擎版本：与发布包同步（见 `package.json`） ｜ 运行环境：`Node.js ≥ 22`（ESM、零运行时依赖）
 
 ---
 
 ## 目录 (Table of Contents)
 
-1. [范式跃迁：为什么需要 AI-Native 软件工程引擎？](#1-范式跃迁为什么需要-ai-native-软件工程引擎)
-   - 1.1 从代码补全（Copilot）到自主协同（Agentic）的代际鸿沟
-   - 1.2 大语言模型在真实工程中的“脱缰五毒”
-   - 1.3 核心哲学：用确定性的工程防线，包容不确定性的智能探索
-2. [系统架构与核心运作机制](#2-系统架构与核心运作机制)
-   - 2.1 整体架构：工作流面 vs 工程治理面
-   - 2.2 14 宿主适配与中性 Hook 编译接线矩阵
-   - 2.3 门禁系统的四层叠加与全生命周期拦截
-   - 2.4 全自动有限状态机引擎（`pipeline-run`）
-   - 2.5 防脱缰与契约保护体系（指纹绑定、语义沙箱、跨模型复核）
-   - 2.6 自愈免疫系统：知识处方匹配与退火淘汰
-3. [使用指南与配置参考](#3-使用指南与配置参考)
-   - 3.1 零依赖安装与项目初始化
-   - 3.2 CLI 核心命令系统全览
-   - 3.3 项目自定义配置与门禁扩展规范
-   - 3.4 研发流程与分级泳道（L0 - L3）执行标准
-4. [端到端实战演练案例](#4-端到端实战演练案例)
-   - 4.1 案例一：L1 快速道——新功能从 Plan 到关单全闭环
-   - 4.2 案例二：L2 契约道——共享 API 变更与跨模型独立复核
-   - 4.3 案例三：安全拦截、人件断档与知识处方自愈演练
-5. [附录：速查表与常见排错指南](#5-附录速查表与常见排错指南)
+0. [先读：三种使用形态与职责边界](#0-先读-三种使用形态与职责边界)
+1. [范式跃迁：为什么需要 AI-Native 软件工程引擎？](#1-范式跃迁-为什么需要-ai-native-软件工程引擎)
+2. [系统架构：宿主控制面 + 确定性运行时](#2-系统架构-宿主控制面-确定性运行时)
+3. [安装与首次运行](#3-安装与首次运行)
+4. [宿主命令、技能、角色与 Hooks](#4-宿主命令-技能-角色与-hooks)
+5. [L0–L3 工作流实战](#5-l0-l3-工作流实战)
+6. [pipeline-run 自动执行模式](#6-pipeline-run-自动执行模式)
+7. [工程治理面](#7-工程治理面)
+8. [项目自定义与扩展](#8-项目自定义与扩展)
+9. [无 Agent 模式与 CLI 自动化](#9-无-agent-模式与-cli-自动化)
+10. [排错与维护](#10-排错与维护)
+11. [附录：CLI 与运行时速查](#11-附录-cli-与运行时速查)
+
+---
+
+## 0. 先读：三种使用形态与职责边界
+
+`agentic-flow-kit` 不是一套要求开发者逐条手敲 CLI 的命令行工具。它是一套安装进 **Agent 宿主** 的研发工作流与治理引擎。
+
+日常使用的主控制面是：
+
+- Claude Code 的 `/wf-new-task`、`/wf-stages`、`/wf-pipeline-run`；
+- OpenCode、Trae、CodeBuddy、Qwen、CommandCode、Qoder 等宿主的 `/wf-*` 命令；
+- Cline 的 `wf-*` workflow；
+- Codex、Antigravity、PI、Cursor 等宿主通过根 `AGENTS.md` / `GEMINI.md`、技能和自然语言触发的阶段路由。
+
+CLI 位于这些入口之下，是 Agent 调用的**确定性运行时**：负责状态迁移、文件生成、哈希、门禁、证据和审计。
+
+### 0.1 三种使用形态
+
+| 形态 | 主入口 | 适用场景 | 是否需要 Agent |
+|---|---|---|---|
+| **宿主交互模式，推荐** | `/wf-new-task`、`/wf-stages`、`/wf-pipeline-run` | 日常研发、需求推进、代码实现、独立复核 | 需要 |
+| **CLI / CI 自动化模式** | `flow-kit gate`、`doctor`、`rules`、`attest` | CI、脚本、运维、治理检查 | 不需要 |
+| **无 Agent 受限模式** | `flow-kit install`、`workflow new`、`gate` | 安装、脚手架、治理与状态查看 | 不需要，但无法完成 AI 工作流 |
+
+### 0.2 谁负责什么
+
+```text
+用户（Human）
+  - 提出需求
+  - 做产品与架构决策
+  - 在确认门点头
+  - 处理例外与不可逆操作
+
+主 Agent（Main Agent）
+  - 读取根 AGENTS.md / CLAUDE.md / GEMINI.md
+  - 装载命令、技能与角色契约
+  - 判级、起草、实现、调用工具
+  - 在停机点向用户汇报
+
+子 Agent（Specialist Agent）
+  - implementer：实现
+  - independent-reviewer：L2/L3 独立复核
+  - ui-verifier：UI 实测
+  - test-designer：测试设计
+
+Hooks / Git / CI
+  - 写前拦截
+  - 命令门
+  - 提交与推送门
+  - CI 质量门
+
+flow-kit CLI
+  - 运行确定性脚本
+  - 推进状态机
+  - 计算指纹与哈希
+  - 写台账、证据、报告
+```
+
+### 0.3 一句话记住
+
+> **宿主是驾驶员，`.agents/commands` 是行车手册，`flow-kit` 是发动机与仪表盘。**
+
+没有 Agent，CLI 仍能安装、治理、体检和驱动确定性状态；但需求理解、文档起草、代码实现、独立复核和智能修复必须由 Agent 完成。
 
 ---
 
 ## 1. 范式跃迁：为什么需要 AI-Native 软件工程引擎？
 
-### 1.1 从代码补全（Copilot）到自主协同（Agentic）的代际鸿沟
+### 1.1 从代码补全到自主协同
 
-在过去数年，软件开发历经了两次 AI 范式转移：
-1. **辅助驾驶时代（Copilot 模式，2021-2023）**：AI 扮演智能补全和聊天框角色，人类主导架构、编码、测试和 Git 提交，AI 仅在光标位置生成几十行代码。此时传统 Git 工作流与 CI/CD 尚足以应对。
-2. **自主智能体时代（Agentic 模式，2024 至今）**：AI 获得终端（Shell）、文件编辑（Write/Edit）、网络检索和多轮自循环能力。AI 可以独立分析需求、跨十几个文件修改代码、执行构建命令、自测自修并提交 Git。
+过去两年，AI 研发经历了两次范式转移：
 
-**核心矛盾爆发**：当 AI 拥有了写磁盘与敲终端的“手脚”，传统的软件工程基础设施开始失效。人类工程师如果依然采用“让 AI 自由发挥、人在最后做 Code Review”的模式，会面临指数级爆炸的心智负担与巨大的工程风险。
+1. **辅助驾驶时代（Copilot 模式，2021–2023）**
+   AI 主要做代码补全和聊天问答，人类主导架构、编码、测试与 Git 提交。
+
+2. **自主智能体时代（Agentic 模式，2024 至今）**
+   AI 获得终端、文件编辑、网络检索和多轮自循环能力，可以跨文件分析需求、修改代码、执行构建、自测自修。
+
+当 AI 拥有写磁盘和敲终端的“手脚”后，传统软件工程基础设施开始失效：人类如果在最后才做 Code Review，就要承担指数级放大的心智负担。
 
 ### 1.2 大语言模型在真实工程中的“脱缰五毒”
 
-在工业级团队落地智能体研发时，普遍存在以下 5 大顽疾：
+| 顽疾 | 典型表现 | 后果 |
+|---|---|---|
+| **认知漂移** | 任务到第 15 轮后忘记最初意图，自行扩展范围 | 产物偏离需求，返工 |
+| **顺手重构** | 修一个 Bug，同时改格式、变量和公共库 | 隐性回归，历史被污染 |
+| **虚构承诺与假绿** | 门禁因配置缺失退出 0，AI 误报完成 | 缺陷混入主干 |
+| **静默越权** | AI 改测试断言、删门禁、绕过检查 | 安全防线从内部瓦解 |
+| **形式主义流程** | 一行改动也逼着写长篇文档 | 团队抗拒，最终弃用流程 |
 
-| 顽疾 | 典型表现 | 带来的灾难 |
-| :--- | :--- | :--- |
-| **① 认知漂移 (Goal Drift)** | 任务推进到第 15 轮对话时，AI 逐渐淡忘最初的用户意图，自行衍生出无关变更。 | 产物偏离业务诉求，返工成本极高。 |
-| **② 顺手重构 (Drive-by Refactoring)** | 修一个简单 Bug，AI 顺便改写了相邻代码的格式、变量名、甚至重写底层公共库。 | 破坏 Git Blame 历史，引入隐蔽回归与破坏性变更。 |
-| **③ 虚构承诺与假绿 (False Green)** | 门禁因配置缺失或路径错误退出为 0，AI 误以为测试通过，向人类虚报完成。 | 致命缺陷混入主干，测试形同虚设。 |
-| **④ 静默越权 (Privilege Creep)** | AI 遇到测试失败，自行篡改测试断言让其通过；或者私自删除门禁脚本以“消灭报错”。 | 软件安全防线被 AI 内部瓦解，解除自身安全栓绳。 |
-| **⑤ 形式主义流程 (Process Overhead)** | 改动一行注释或一个配置，逼迫 AI 写长篇立项文档，导致研发严重拖延。 | 工程师心智抗拒，最终倒退回无序乱改。 |
+### 1.3 核心哲学：用确定性防线包容不确定性探索
 
-### 1.3 核心哲学：用确定性的工程防线，包容不确定性的智能探索
+`agentic-flow-kit` 的目标不是限制 AI 能力，而是给它一套**不可被自解的工程缰绳**：
 
-`agentic-flow-kit` 的诞生，正是为了给 Agent 戴上**不可被自解的工程缰绳**，其遵循以下四大工程基石：
-
-```
-                    ┌─────────────────────────────────────────┐
-                    │        人类工程师 (Human-in-the-Loop)    │
-                    │        - 意图输入   - 承诺审批   - 最终签字│
-                    └────────────────────┬────────────────────┘
-                                         │ 明确点头授权
-                                         ▼
- ┌─────────────────────────────────────────────────────────────────────────────────┐
- │                            AI-Native 软件工程引擎                                │
- │                                                                                 │
- │   ┌───────────────────────┐                     ┌───────────────────────────┐   │
- │   │  确定性状态机         │                     │  零信任工程防线           │   │
- │   │  - 30+ 闭包阶段       │                     │  - 写前瞬间换入自卫       │   │
- │   │  - 工单协议拆解       │                     │  - 命令终端高危探针       │   │
- │   │  - 停机点原话代录     │                     │  - 承诺面指纹防篡改       │   │
- │   └───────────┬───────────┘                     └─────────────┬─────────────┘   │
- │               │                                               │                 │
- │               └───────────────────────┬───────────────────────┘                 │
- │                                       │ 驱动与约束                              │
- │                                       ▼                                         │
- │                      ┌─────────────────────────────────┐                        │
- │                      │  多宿主 AI 智能体 (Agent Worker)│                        │
- │                      │  (Claude / Cursor / Trae / ...) │                        │
- │                      └─────────────────────────────────┘                        │
- └───────────────────────────────────────┬─────────────────────────────────────────┘
-                                         │ 唯一真相源落地
-                                         ▼
-                    ┌─────────────────────────────────────────┐
-                    │          Git 仓库与只读公证台账          │
-                    │          (Git Commit / JSONL Union)     │
-                    └─────────────────────────────────────────┘
-```
-
-1. **确定性约束自由度（Determinism Guides Freedom）**：探索可以天马行空，但推进必须步步落实。状态推进只能由确定性状态机与断言脚本驱动，AI 不得自己修改文档状态。
-2. **人件确认门与原话代录（Await-Confirm & Delegated Quote）**：关键节点（API 变更、Schema 破坏、架构红线、终态审批）到点必停。AI 必须转述要点并取得人类原话，机器台账以原话为锚，严禁私自放行。
-3. **承诺面指纹绑定（Approved-Content Binding）**：人类点头那一刻，目标、判据与改动范围计算指纹锁定。AI 关单前若擅改承诺，直接 Hard-Block 拒收。
-4. **验证阶梯与零依赖自包含（Fail-Closed Verification）**：门禁与运行时完全基于原生 Node.js，不依赖第三方库；门禁失败绝不静默放过（Fail-Closed）。
+- **确定性约束自由度**：探索可以自由，状态推进必须由机器脚本和断言驱动。
+- **人件确认门与原话代录**：关键节点必须停，用户原话进入台账。
+- **承诺面指纹绑定**：用户点头那一刻的目标、判据和改动范围被锁定。
+- **验证阶梯与 Fail-Closed**：门禁失败不静默放过，配置缺失不伪装成成功。
 
 ---
 
-## 2. 系统架构与核心运作机制
+## 2. 系统架构：宿主控制面 + 确定性运行时
 
-### 2.1 整体架构：工作流面 vs 工程治理面
-
-整个 `agentic-flow-kit` 由两大支柱面协同构成：
+### 2.1 整体分层
 
 ```mermaid
-graph LR
-    subgraph Workflow["工作流面 (Workflow Plane)"]
-        W1["需求意图 (intents)"] --> W2["设计规格 (specs)"]
-        W2 --> W3["改动方案 (plans)"]
-        W3 --> W4["全自动状态机 (pipeline-run)"]
-        W4 --> W5["关单归档 (archive)"]
-    end
-
-    subgraph Governance["工程治理面 (Governance Plane)"]
-        G1["宿主接线 (Host Hooks)"]
-        G2["规则引擎 (Rules Overlay)"]
-        G3["零信任卡口 (flow-kit gate)"]
-        G4["防篡改台账 (Notary & Ledgers)"]
-    end
-
-    Workflow -.->|"触发与约束"| Governance
-    Governance -.->|"裁决与自愈"| Workflow
+flowchart LR
+    U["用户"] --> H["Agent 宿主<br/>Claude / Codex / OpenCode / Cline ..."]
+    H --> C["命令<br/>.agents/commands/*.md"]
+    H --> S["技能<br/>.agents/skills/*/SKILL.md"]
+    H --> R["角色<br/>.agents/roles/*.md"]
+    H --> K["Hooks<br/>宿主事件 → flow-kit hook"]
+    C --> A["主 Agent 执行 playbook"]
+    S --> A
+    R --> SA["子 Agent"]
+    A --> CLI["flow-kit run / hook"]
+    SA --> CLI
+    K --> CLI
+    CLI --> ST["确定性脚本与状态机"]
+    ST --> E["证据 / 台账 / 哈希"]
+    E --> G["gate / doctor / govern / CI"]
 ```
 
-- **工作流面（管业务任务流转）**：管理任务如何从一句话需求，逐步演化为规格设计、实施方案、任务工单，最终通过测试、留痕关单并归档。
-- **工程治理面（管操作底线防御）**：管理 Agent 在宿主内的工具权限、命令行执行、写文件行为、Git 提交合规与 CI 自动化卡口。
+### 2.2 工作流面与工程治理面
+
+- **工作流面**：管理任务如何从需求演化为 intent、spec、plan、工单、代码、验证和关单归档。
+- **工程治理面**：管理 Agent 的写文件、执行命令、Git 提交、工具调用、供应链和 CI 合规。
+
+两者不是两套独立工具，而是同一条链路：
+
+```text
+工作流推进 → 触发工具调用 → Hooks/规则实时拦截 → 失败回到工作流修复 → 证据进入治理裁决
+```
+
+### 2.3 宿主适配层
+
+不同 IDE 的目录、命令和 Hook schema 不同。安装器把中性规格编译成各宿主原生配置：
+
+| 宿主能力 | 中性事实源 | 编译产物 |
+|---|---|---|
+| Hook | `.agents/hooks/gates.json` | `.claude/settings.json`、`.trae/hooks.json` 等 |
+| 权限 | `gates.json` 的 allow / deny / ask | 宿主 permissions 配置 |
+| MCP | `templates/mcp/servers.json` 或 `.flow-kit/mcp/servers.json` | 宿主 MCP 配置 |
+| 模型角色 | `model-roles.json` / 本地覆盖 | 宿主子 Agent 的 model 字段 |
+| 命令与技能 | `.agents/commands`、`.agents/skills` | 宿主命令壳、技能指针或索引 |
+
+宿主能力单源在 `src/hosts/registry.mjs`。新增宿主不应在 `plan.mjs` 或 `doctor.mjs` 里写特例。
+
+### 2.4 安装面与运行面分离
+
+安装后，目标项目主要获得：
+
+```text
+.agents/
+  commands/     Agent 可执行的 playbook
+  skills/       按需装载的方法论
+  roles/        子 Agent 角色契约
+  config/       策略、规则、模型、流水线配置
+  hooks/        中性 Hook 规格
+workflow/       任务文档、台账、证据、看板
+宿主目录/       .claude、.opencode、.trae 等原生入口
+.githooks/      Git 提交与推送门
+CI / devcontainer
+```
+
+脚本与 hook 随 CLI 包分发，目标项目内只落声明面（不复制 `.agents/scripts/`）。执行统一走 `flow-kit run <script>` / `flow-kit hook <hook>`，需要 `flow-kit` 在 PATH 中（全局安装即满足；CI 用 `npx --yes agentic-flow-kit`）。这样升级引擎实现不需要改写目标项目。
 
 ---
 
-### 2.2 14 宿主适配与中性 Hook 编译接线矩阵
+## 3. 安装与首次运行
 
-每个 AI IDE / 客户端（Claude Code、Cursor、Trae、CodeBuddy 等）的原生目录与配置格式均不相同。`agentic-flow-kit` 确立了 **中性 Hook 规格事实源**（`.agents/hooks/gates.json`），在安装和升级时动态编译至目标宿主。
+### 3.1 安装 CLI
 
-```
-                ┌─────────────────────────────────┐
-                │   .agents/hooks/gates.json      │ (中性规格单一事实源)
-                └────────────────┬────────────────┘
-                                 │
-           ┌─────────────────────┼─────────────────────┐
-           ▼                     ▼                     ▼
-┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
-│   Claude Code    │  │   Trae / ZCode   │  │  Cursor / Qoder  │
-│  .claude/config  │  │ .trae/hooks.json │  │  rules / prompts │
-└──────────────────┘  └──────────────────┘  └──────────────────┘
+引擎本身零运行时依赖，只要求 Node.js ≥ 22。为了让目标项目的 hooks 能直接调起 `flow-kit`，推荐全局安装：
+
+```bash
+npm install -g agentic-flow-kit@latest
 ```
 
-#### 宿主合并纪律（Merge-Host）：
-- **托管条目幂等接管**：仅对 `flow-kit hook <id>` 这一类托管条目做增量更新。
-- **用户既有资产绝对保留**：项目原先在 `.trae/hooks.json`、`.cursor/rules` 中自定义的私有 hooks、额外权限声明，引擎升级时**一律保留，绝不抹除**。
+也可以临时使用：
+
+```bash
+npx agentic-flow-kit --version
+```
+
+注意：目标项目的 Git hooks、宿主 hooks 和 MCP 配置最终会执行 `flow-kit`。如果只使用 `npx`，要确保运行时能够解析该命令；全局安装最省心。
+
+### 3.2 安装到目标项目
+
+在目标项目根目录执行：
+
+```bash
+npx agentic-flow-kit install --agent claude --agent codebuddy --lang zh-CN --stack dotnet --target .
+```
+
+安装前可先预览：
+
+```bash
+flow-kit install --agent claude --stack node --target . --dry-run
+```
+
+安装器会完成：
+
+- 生成 `.agents/` 声明面；
+- 生成宿主命令壳、角色适配、技能指针；
+- 编译 hooks、permissions、MCP；
+- 安装 Git hooks 与 CI；
+- 生成 wiki/workflow 脚手架；
+- 写入 `.agents/install-manifest.json` 作为唯一账本。
+
+### 3.3 第一次在宿主里启动
+
+安装完成后，**不要在终端逐条敲工作流 CLI**。打开你的 Agent 宿主，例如 Claude Code，然后输入：
+
+```text
+/wf-new-task 增加用户导出功能
+```
+
+宿主会：
+
+1. 读取 `.claude/commands/wf-new-task.md` 指针壳；
+2. 加载 `.agents/commands/new-task.md`；
+3. 按风险定级规则判断 L0/L1/L2/L3；
+4. 在需要时转入 `/wf-stages`；
+5. 在后台调用 `flow-kit run ...` 完成确定性步骤。
+
+### 3.4 首次体检与治理基线
+
+```bash
+flow-kit doctor --target .
+flow-kit govern fix --tier L3
+flow-kit govern posture
+flow-kit gate --strict
+```
+
+建议顺序：
+
+1. `doctor`：确认安装、hooks、宿主接线在位；
+2. `govern fix --tier L3`：补齐架构、密钥、MCP、沙箱、运行时防御等基线；
+3. 审查生成文件后再提交；
+4. `gate --strict`：确认治理裁决通过。
+
+### 3.5 克隆仓库后的本地准备
+
+目标项目根 `AGENTS.md` 会要求：
+
+```bash
+git config core.hooksPath .githooks
+git config merge.ours.driver true
+git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl.mjs %O %A %B"
+flow-kit run check-local-gates.mjs --fix
+```
+
+这些配置保证本地钩子、合并保护和 JSONL 台账合并策略真正生效。
 
 ---
 
-### 2.3 门禁系统的四层叠加与全生命周期拦截
+## 4. 宿主命令、技能、角色与 Hooks
 
-门禁并不是静态的代码扫描器，而是一套随 Agent 活动周期层层设卡的**立体防御阵列**：
+### 4.1 宿主命令是日常主入口
 
+常见命令壳：
+
+| 用户入口 | 权威 playbook | 职责 |
+|---|---|---|
+| `/wf-new-task` | `.agents/commands/new-task.md` | 判级，L0/L1 快速道，L2/L3 转阶段流 |
+| `/wf-stages` | `.agents/commands/stages.md` | Plan → Design → Build → Test |
+| `/wf-pipeline-run` | `.agents/commands/pipeline-run.md` | 自动状态机模式 |
+| `/wf-maintain` | `.agents/commands/maintain.md` | 修复与事故 |
+| `/wf-review` | `.agents/commands/review.md` | P0/P1/P2 评审 |
+| `/wf-pr-review` | `.agents/commands/pr-review.md` | PR 面板评审与收敛 |
+| `/wf-deploy` | `.agents/commands/deploy.md` | 上线清单与授权 |
+
+这些命令壳通常只包含 frontmatter 和一行指针：
+
+```markdown
+权威命令：`.agents/commands/stages.md`
+本文件是指针壳。执行时读取权威源，不在此复制正文。
+用户随命令附带的参数：$ARGUMENTS
 ```
-[Agent 敲击代码] ──> ① 写前门拦截 (Pre-Write Hook)
-                         │ (合法文件/红线快照检测)
-[Agent 执行终端] ──> ② 命令门拦截 (Pre-Shell Hook)
-                         │ (Deny/Ask 清单 + 探针)
-[Agent 提交代码] ──> ③ Git 提交门 (commit-msg & pre-commit)
-                         │ (Conventional Commits + 架构红线)
-[Agent 推送分支] ──> ④ CI 质量门 (flow-kit gate --strict)
-                           (七大零信任守卫全部放行)
+
+因此正文只在 `.agents/commands/` 维护一份，宿主升级不会产生多份漂移。
+
+### 4.2 不同宿主的触发方式
+
+| 宿主 | 日常触发方式 |
+|---|---|
+| Claude Code | `/wf-new-task`、`/wf-stages`、`/wf-pipeline-run` |
+| OpenCode / Trae / CodeBuddy / Qwen / CommandCode / Qoder | 安装后生成对应 `/wf-*` 命令壳 |
+| Cline | `.cline/workflows/wf-*.md` 工作流入口 |
+| Codex | 自然语言指示主 Agent 读取 `.agents/commands/new-task.md` 或 `stages.md` |
+| Antigravity | 根 `GEMINI.md` 路由到 `.agents/commands/`，技能由 `.agents/skills/` 发现 |
+| PI | 主 Agent 读取根 `AGENTS.md`，子 Agent 由 `.pi/agents/` 适配，hooks 由 extensions 接线 |
+| Cursor | 通过规则、技能索引和自然语言触发；以实际安装产物为准 |
+
+核心原则：**支持命令壳的宿主用命令，不支持命令壳的宿主用自然语言 + 权威 playbook 路径。**
+
+### 4.3 技能：按需装载的方法论
+
+技能不是每次都全量加载。主 Agent 根据阶段和任务类型装载对应 `SKILL.md`：
+
+| 阶段 | 常见技能 |
+|---|---|
+| Plan | `grilling`、`wayfinder` |
+| Design | `grilling`、`api-contract-guard`、`db-migration-guard`、`codebase-design`、`domain-modeling` |
+| Build | `why`、`tdd-cycle`、`perf`、`visual-parity` |
+| Test | `verify-ui`、`review-method`、`diagnose-and-heal` |
+| Review | `review-method`、`interrogate`、`blast-radius` |
+
+技能正文是方法论单源；命令文件只放指针，避免重复维护。
+
+### 4.4 角色：可委派的专家子 Agent
+
+| 角色 | 职责 | 约束 |
+|---|---|---|
+| `implementer` | 按 plan 实现 | 只改授权文件，不自行提交 |
+| `independent-reviewer` | L2/L3 独立复核 | 新会话、只读、固定 git range |
+| `ui-verifier` | 前端实测 | 静态门通过后执行 |
+| `test-designer` | 测试设计 | advisory，可回退主 Agent |
+| `pr-finder` / `pr-verifier` / `pr-adjudicator` | PR 评审收敛 | 只审新增 diff，避免重复报告 |
+
+L2/L3 的独立复核没有 fallback：宿主不支持子 Agent 时，必须另开新会话，不能由实现者自查冒充。
+
+### 4.5 Hooks：实时治理，不是工作流入口
+
+Hooks 在 Agent 工具活动时自动触发：
+
+```text
+写文件 → Pre-Write Hook → 路径/红线/快照检查
+执行命令 → Pre-Shell Hook → deny/ask/危险命令检查
+提交 → pre-commit / commit-msg → 规则、构建、提交卫生
+推送 → pre-push → 测试与证据检查
+CI → flow-kit gate --strict → 零信任裁决
 ```
 
-#### 1. 写前门（`PreToolUse(write)` / `pre-write-check.cjs`）
-在磁盘文件被改写的**前一毫秒**前置拦截：
-- **自保护机制**：AI 尝试修改 `.agents/hooks/gates.json` 或宿主安全设置解开拴绳？**直接 Deny 拒绝**。如需放行，需人类在终端显式执行 `flow-kit hook pre-write-check.cjs --unlock 10`。
-- **台账 Append-only 保护**：确认台账（`confirmations.jsonl`）严禁被重置或改写历史，只允许逐字节向后追加。
-- **快照换入扫描**：将 AI 提议的内容写入内存快照，临时换入运行架构红线扫描，违规立即中断并恢复现场。
-
-#### 2. 命令门（`PreToolUse(shell)` / `pre-shell-check.cjs`）
-- **高危禁令（Deny）**：拦截 `git push --force`、`git reset --hard`、`drop database`、`--no-verify`。
-- **危险操作确认（Ask）**：`git checkout`、`rm -rf`、`git branch -D` 强制弹窗由人类审批。
-- **门卫在岗探针**：每次提交前，毫秒级探测 `core.hooksPath` 是否指向 `.githooks`；若钩子被关闭，拦截命令，拒绝脱缰。
-- **凭据保护（Hardened）**：禁止读取 `.env*`、`./secrets/**`、`~/.ssh/**`。
-
-#### 3. 规则包的分层覆盖模型（Rules Layering）
-执行 `flow-kit rules check` 时，规则按以下顺序深度叠加（后者同 ID 覆盖前者）：
-$$\mathbf{legacy}\ (兼容旧配置) \longrightarrow \mathbf{stack}\ (内置技术栈规则) \longrightarrow \mathbf{project}\ (项目级自主规则) \longrightarrow \mathbf{local}\ (本机私有规则)$$
+Hooks 不负责“下一步做什么”，工作流推进由命令 playbook 和状态机负责。
 
 ---
 
-### 2.4 全自动有限状态机引擎（`pipeline-run`）
+## 5. L0–L3 工作流实战
 
-`pipeline-run.mjs` 实现了全自动状态机，涵盖从需求分诊（Triage）到关单（Closeout）的全链路。
+工作流分为两条路径：
 
-#### 状态转移模型（核心链路）：
+- **手动阶段流**：宿主命令驱动，Agent 按 playbook 推进；
+- **自动状态机**：`/wf-pipeline-run` 驱动，按 `PIPELINE-STOP` 循环。
+
+两者二选一，不要混用。
+
+### 5.1 风险定级
+
+| 级别 | 判据 | 入口 | 确认与审计 |
+|---|---|---|---|
+| **L0** | 极小改动，产品面 ≤5 文件，未触及 L2/L3 | 无独立文档 | verify 后单笔提交 |
+| **L1** | 普通实现级改动 | 一份 plan | plan 确认后实现，验证后关单 |
+| **L2** | 规则、共享契约、既有接口语义、全局横切口径 | intent → spec → plan | 逐份确认 + 独立复核 |
+| **L3** | schema、迁移 SQL、DI 链、认证与中间件管线 | intent → spec → plan | 同 L2，结构面更严格 |
+
+定级不是按“严重程度”向上滑，而是看是否命中 L2 四类触达面或 L3 结构面。混合改动就高不就低。
+
+### 5.2 L0 极简道
+
+适用：少量文案、注释、明确的小改动，无契约和结构变化。
+
+```text
+用户：/wf-new-task 修正登录页提示文案
+
+Agent：判定为 L0，直接修改指定文件。
+      运行 verify --face/--scope，通过后单笔提交。
+```
+
+CLI 只是内部验证步骤：
+
+```bash
+flow-kit run verify.mjs --scope
+```
+
+### 5.3 L1 快速道
+
+L1 不写 intent 和 spec，只维护一份 plan。
+
+#### 宿主内完整对话
+
+```text
+用户：/wf-new-task 增加用户数据导出接口
+
+Agent：判定为 L1。先检索同类 incident 和 spec……
+      已起草 workflow/plans/2026-12-03-export-profile.md。
+      主要改动：
+      - src/controllers/user.ts
+      - src/services/export.ts
+      - tests/export.test.ts
+      请确认是否可以开工。
+
+用户：方案没问题，开始写吧。
+
+Agent：已记录你的确认，开始实现。
+      只修改 plan 授权的文件，完成后运行 verify --scope。
+```
+
+#### Agent 内部会调用
+
+```bash
+# 生成 plan 骨架
+flow-kit workflow new --topic export-profile --level L1 --type plan
+
+# 记录用户确认，draft → approved
+flow-kit run confirm-doc.mjs workflow/plans/2026-12-03-export-profile.md \
+  --delegated "方案没问题，开始写吧。"
+
+# 验证
+flow-kit run verify.mjs --scope
+
+# 关单，approved → done
+flow-kit run confirm-doc.mjs workflow/plans/2026-12-03-export-profile.md \
+  --delegated "验收通过，关单吧。"
+```
+
+用户不需要手敲这些命令；它们是 Agent 的机器步骤。
+
+### 5.4 L2/L3 四阶段流
+
+L2/L3 使用 `/wf-stages`，按 Plan → Design → Build → Test 推进。
+
+#### Plan：立 intent
+
+```text
+用户：/wf-stages 支付模块增加多币种参数
+
+Agent：判定为 L2。起草 intent……
+      请确认目标、非目标和验收标准。
+
+用户：确认。
+
+Agent：已落 approved，进入 Design。
+```
+
+产物：`workflow/intents/<date>-<topic>.md`。
+
+#### Design：起 spec + 独立复核
+
+```text
+Agent：已起草 spec，包含接口兼容矩阵、数据流和约束映射。
+      现在委派 independent-reviewer 在新会话复核。
+
+Reviewer：通过。复核上下文：review-session-123
+
+Agent：复核通过，请确认 spec。
+
+用户：确认。
+
+Agent：已落 approved，进入 Build。
+```
+
+产物：`workflow/specs/<date>-<topic>.md`。
+
+#### Build：起 plan + 实现
+
+```text
+Agent：已起草 plan，任务拆解和文件清单如下……
+      请确认。
+
+用户：确认，按这个实施。
+
+Agent：开始实现。每个任务完成后回填勾选与留痕；
+      如果需要修改计划外文件，会先停机向你确认。
+```
+
+产物：`workflow/plans/<date>-<topic>.md` + 代码变更。
+
+#### Test：静态门 + UI 实测 + 独立复核 + 关单
+
+```text
+Agent：静态门已通过。
+      前端改动需要 UI 实测，正在调用 verify-ui……
+      代码 diff 已提交 independent-reviewer 复核。
+
+Reviewer：发现 1 个 P1 问题，拒绝。
+
+Agent：已回到 Build 修复，重新跑 Test……
+      复核通过，验收项已全部勾选并补证据，请关单。
+
+用户：确认关单。
+
+Agent：已置 done，归档同族文档，提交证据与代码。
+```
+
+### 5.5 修复与事故流
+
+修复入口是 `/wf-maintain`：
+
+- L1 非事故：立同名 plan 后回 L1 快速道；
+- L2/L3 修复：incident → spec（如需要）→ plan → 实现 → 验证；
+- incident 状态：`open → fixed → closed`，不允许单跳；
+- 复盘三件套缺一不可：结构性修复、防复发验证、规范条目；
+- 根因属于门禁缺位或规范未落地时，即使修复完成也必须另立 intent。
+
+---
+
+## 6. pipeline-run 自动执行模式
+
+`pipeline-run` 是单命令驱动的有限状态机。宿主入口是：
+
+```text
+/wf-pipeline-run 增加用户数据导出接口
+```
+
+权威 playbook 为 `.agents/commands/pipeline-run.md`。主 Agent 负责读取停机点并执行工单，CLI 负责确定性推进。
+
+### 6.1 状态机主链路
+
 ```mermaid
 stateDiagram-v2
-    [*] --> triage: start "<需求>"
-    triage --> intent_draft: L2/L3 新需求
-    triage --> plan_draft: L1 新需求
-    triage --> incident_draft: Bug 修复
-
-    intent_draft --> intent_confirm
-    intent_confirm --> spec_draft: 人件确认放行
-    spec_draft --> spec_review: 独立复核
-    spec_review --> spec_confirm
-    spec_confirm --> plan_draft: 人件确认放行
-
-    plan_draft --> plan_confirm
-    plan_confirm --> implement: 人件确认放行
-    implement --> verify: 交付代码
-    
-    verify --> changes_confirm: 门禁全绿
-    verify --> fix: 门禁红 (onFail 路由, 重试≤3)
+    [*] --> triage
+    triage --> plan_fill: L0/L1
+    triage --> intent_fill: L2/L3
+    triage --> incident_fill: 修复
+    intent_fill --> intent_confirm
+    intent_confirm --> spec_fill: 用户确认
+    spec_fill --> spec_review: L2/L3
+    spec_review --> spec_confirm: 独立复核通过
+    spec_confirm --> plan_fill: 用户确认
+    plan_fill --> plan_confirm
+    plan_confirm --> changes_confirm: 用户确认
+    changes_confirm --> implement
+    implement --> verify: 回填改动文件
+    verify --> review: L2/L3 且门禁通过
+    verify --> closeout: L0/L1 且门禁通过
+    verify --> fix: onFail 路由
     fix --> verify
-
-    changes_confirm --> code_review: 独立代码审阅
+    review --> code_review
     code_review --> closeout: 复核通过
     code_review --> fix: 复核驳回
-    closeout --> done: 关单入库
+    closeout --> done_confirm
+    done_confirm --> done: 用户确认
     done --> [*]
 ```
 
-#### 停机点矩阵（`PIPELINE-STOP`）：
-当状态机推进受阻或到达安全关卡时，通过固定格式停机：
-- `PIPELINE-STOP work-order <runId> <工单ID>`：向 Agent 派发具体的任务工单；
-- `PIPELINE-STOP await-confirm <runId> <文档路径>`：人类审批卡口，等待录入确认原话；
-- `PIPELINE-STOP gate-fail <runId> <阶段名>`：门禁校验未通过，触发修复或自愈；
-- `PIPELINE-STOP step <runId> <阶段名>`：单步断点暂停，供调试现场；
-- `PIPELINE-STOP done <runId>`：全生命周期执行成功。
+### 6.2 停机点矩阵
 
-#### 工作流与流水线 CLI 原生管理（`flow-kit workflow` / `flow-kit pipeline`）：
-为使开发者与智能体能够在任意时刻透视工作流与流水线全局状态，引擎提供了统一的原生 CLI 控制面：
-- `flow-kit workflow status`（或 `flow-kit pipeline status`）：实时汇总活跃需求（intents/specs/plans/incidents）、任务投影及在飞流水线状态；
-- `flow-kit workflow check [--strict]`（或 `flow-kit pipeline check`）：执行流水线编排脚本规范（`.agents/pipelines/*.md`）、有限状态机闭包及 `workflow/INDEX.md` 一致性全要素体检；
-- `flow-kit workflow build [--dry-run]`（或 `flow-kit pipeline build`）：重新聚合任务台账与投影，全量刷新 `workflow/INDEX.md` 活跃层；
-- `flow-kit workflow board [--port <n>] [--no-open]`（或 `flow-kit pipeline board`）：启动或探活本地实时 SSE 任务看板服务；
-- `flow-kit workflow archive [--window <days>] [--execute]`（或 `flow-kit pipeline archive`）：终态任务文档批量按族归档（缺省为 dry-run 演练）；
-- `flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite]`：脚手架自动化生成规范任务草稿，自动注入受限 frontmatter、日期与模块，强制纯英文连字符命名校验；
-- `flow-kit pipeline step`（或 `flow-kit pipeline next`）：单步推进有限状态机执行至下一阶段边界，或在断点后携带参数恢复；
-- `flow-kit pipeline start "<需求原文>"`：针对需求文本创建并初始化新的流水线 Run；
-- `flow-kit pipeline abort --run <id>`：安全放弃活跃中的流水线任务，将已批准文档置为放弃态；
-- `flow-kit pipeline watchdog [--strict] [--circuit-break <runId>]`：看门狗巡检全局与活跃任务健康状态，检测门禁连续死循环震荡、心跳超时、全局停机信号，支持原子紧急熔断；
-- `flow-kit workflow scope [plan-path] [--base <sha>] [--staged] [--strict] [--json]`（或 `flow-kit pipeline diff-scope`）：改动范围与语义沙箱护栏对账，自动定位活跃 Plan 或指定 Plan，提取声明的改动面白名单与 AST 符号级沙箱规则，对比实际变更集，拦截越界文件与未授权符号篡改，评估爆炸半径风险（LOW/MEDIUM/HIGH/CRITICAL）；
-- `flow-kit workflow test-impact [--files <a,b>] [--plan <path>] [--base <sha>] [--staged] [--run] [--strict] [--json]`（或 `flow-kit pipeline impact-tests` / `test-target`）：智能测试影响分析与动态选测，静态 AST/正则追溯 JS/TS/Go/Python 依赖图谱与测试拓扑，计算精准选测集与加速比；工作区干净时自动绑定活跃 Plan 预测影响集；支持一键适配测试器（`--run`）执行与安全兜底门禁（`--strict`）；
-- `flow-kit workflow handoff [--summary "<摘要>"] [--assumptions "<假设>"] [--todos "<待办>"] [--strict] [--dry-run] [--json]`（或 `flow-kit pipeline handoff` / `card` / `sheet`）：上下文收敛与任务交接卡片生成，自动提取在途 Plan 进度与 Git 变动 Touch-Set，执行安全污点与指令注入扫描（`--strict` 阻断退出），输出标准化 Markdown 交接卡片与无损会话恢复指令；支持 `list` 与 `show` 历史卡片。
+| 停机类型 | 含义 | 主 Agent 的动作 |
+|---|---|---|
+| `work-order` | 需要 AI 执行工单 | 读取工单，起草/实现/修复/复核 |
+| `await-confirm` | 人件确认门 | 转述要点，取得用户原话 |
+| `gate-fail` | 门禁或前置契约失败 | 分析原因，修复后重跑 |
+| `step` | 单步调试暂停 | 复核现场后继续 |
+| `done` | 完成 | 汇报结果 |
+| `aborted` | 放弃 | 汇报放弃态与留档 |
 
----
+### 6.3 宿主内循环
 
-### 2.5 防脱缰与契约保护体系
+```text
+用户：/wf-pipeline-run 增加用户数据导出接口
 
-#### 1. 承诺面指纹算法（Commitment Fingerprint）
-当一份 `plan.md` 或 `spec.md` 被用户确认通过（`approved`）时，系统提取其判据核心计算不可逆 SHA-256 指纹：
-- **被锁定项（承诺面）**：目标、非目标、改动方案、约束与风险、验收判定表。
-- **豁免归一项（关单动作）**：验收勾选态（`- [ ]` $\to$ `- [x]`）、回填 commit SHA 证据、回填确认人与时间。
-- **违规即拒**：若 AI 在执行阶段私自修改了承诺面的文字，指纹失效，关单时 `confirm-doc` 立即 Hard-Block。
+Agent：PIPELINE-STOP work-order ... triage
+      正在判级……
 
-#### 2. 改动授权范围与语义沙箱（Semantic Sandbox）
-AI 在实施阶段汇报改动文件时，必须与 Plan 声明完全一致：
-```markdown
-### 改动方案
-- src/services/order.ts (symbols: createOrder, calcTax; freeze: applyDiscount; freeze-exports)
-```
-- **文件级**：`flow-kit run pipeline-run.mjs next --files "src/services/order.ts"`，计划外文件拒绝写入。
-- **符号级**：语义沙箱通过 AST 解析，强制只能修改 `createOrder`，一旦触碰 `applyDiscount` 或改写导出面，AST 门禁阻断退出。
-- **命令行护栏**：在任何单步推进前或 CI 阶段，执行 `flow-kit workflow scope [--strict]`（或 `flow-kit pipeline diff-scope`）自动比对当前 git diff，违规直接阻断。
+Agent：判定 L1，进入 plan-fill……
+      Plan 已起草，请确认。
 
-#### 3. 跨模型独立复核背书（Independent Review）
-针对 L2/L3 需求，必须有独立 Reviewer 出具复核报告：
-- 背书记录在 `code-review.md` 中，标注 `<角色>@<模型族>`（例如：主开发由 Claude 完成，复核由 Gemini 独立完成）。
-- 模型认知隔离，避免同一模型产生的盲区与自圆其说。
+用户：确认。
 
-#### 4. 智能测试影响分析与动态选测（Dynamic Test Impact Routing）
-为避免大型项目中每次微小变更都要耗费数分钟运行数千个无关单测，引擎集成了多语言静态依赖图谱与选测路由器：
-- **静态拓扑追踪**：基于 AST 与正则递归遍历源文件与测试文件的 `import` / `require` / `from` 引用链，构建双向依赖拓扑。
-- **安全兜底保护**：当改动命中根级核心基建（如 `package.json`、`tsconfig.json`、CI 流程文件、全局配置）、遇到不可解析的动态依赖或无法映射的文件时，自动全量兜底运行（`FULL_FALLBACK`），杜绝漏测。
-- **命令行与流水线原生挂接**：单步推进或提交前运行 `flow-kit workflow test-impact --run` 毫秒级执行关联测试；CI 中传入 `--strict` 在发生兜底或语法破坏时拦截告警。
+Agent：PIPELINE-STOP work-order ... implement
+      开始实现……
 
-#### 5. 上下文收敛与任务交接卡片（Task Handoff Cards & Anti-Taint）
-当会话 token 膨胀、需要上下文压缩（compaction）或跨 Agent 轮班换岗时，如何防止任务细节丢失与恶意指令注入是核心挑战：
-- **自动状态与范围萃取**：自动关联在途活跃 Plan（或 `--plan`），提取背景目标、未完成 Checklist（待办）、已完成项，并整合 Git 状态获取变动文件清单（Touch-Set）。
-- **信息安全污点扫描**：在生成交接卡片前，对摘要、假设、待办及卡片全文运行敏感词与指令注入扫描（Secret Leaks、Injection Directives）；在 `--strict` 模式下一旦检测到风险直接阻断退出（exit 1，`CONTEXT_TAINTED`）。
-- **结构化交接卡片落盘**：在 `workflow/handoffs/` 生成携带严谨 YAML frontmatter 的标准化 Markdown 卡片（包含任务背景、核心约束、已完成/待办事项、变动文件清单与**下任会话恢复启动指令**）。
-- **零上下文损耗衔接**：新 Agent 读入交接卡片即可获得精准上下文，无需重新扫描全量代码库或猜测未竟事项。
+Agent：实现完成，回填改动文件并推进……
+      verify 通过，进入关单确认。
 
----
+用户：确认关单。
 
-### 2.6 自愈免疫系统：知识处方匹配与退火淘汰
-
-当门禁校验挂掉时，引擎并不是机械地抛错，而是启动自愈飞轮（`self-healing-prescriptions.mjs`）：
-
-```
-[门禁报错发生]
-     │
-     ▼
-[失败特征提取] ──> (分类: syntax / test / arch / touch-set / budget)
-     │
-     ▼
-[处方加权检索] ──> 从 .agents/prescriptions.json 匹配最高置信度处方
-     │
-     ▼
-[自愈执行修复] ──> 注入修复指令，Agent 退火重试 (Retry Budget)
-     │
-     ├── 修复成功 ──> 增加处方置信度，沉淀为工程免疫资产
-     └── 修复失败 ──> 扣减置信度，根据半衰期 (14天) 自动退火淘汰
+Agent：PIPELINE-STOP done ...
 ```
 
----
+### 6.4 Agent 内部的 CLI 形态
 
-### 2.7 多智能体打擂竞技场与自动化评测闭环 (Arena & Benchmark)
-
-针对复杂方案选型或关键架构重构，单一模型生成往往存在局部最优或幻觉盲区。`agentic-flow-kit` 内置竞技场打擂（`arena-run.mjs`）与基准自动化评测体系（`agent-evaluator.mjs`）：
-
-```
-                  ┌──────────────────────────────────────────────┐
-                  │ 方案开擂 (initArena --arms plan-a,plan-b)    │
-                  └──────────────────────┬───────────────────────┘
-                                         │
-                 ┌───────────────────────┴───────────────────────┐
-                 ▼                                               ▼
-     [plan-a 独立 Worktree 沙盒]                     [plan-b 独立 Worktree 沙盒]
-     (赋能模型: claude-3-5-sonnet)                   (赋能模型: gemini-2.5-pro)
-                 │                                               │
-                 ▼                                               ▼
-          各臂独立编写与改动                              各臂独立编写与改动
-                 │                                               │
-                 └───────────────────────┬───────────────────────┘
-                                         │
-                                         ▼
-                  ┌──────────────────────────────────────────────┐
-                  │ 跑测与 5 维 Rubric 评测 (evalArena)          │
-                  │ - 任务达成率 (taskCompletion, 30%)           │
-                  │ - 门禁通过率 (gatePassRate, 25%)             │
-                  │ - 测试影响精度 (testImpactPrecision, 15%)    │
-                  │ - 单步执行效率 (stepEfficiency, 15%)         │
-                  │ - 边界合规度 (sandboxCompliance, 15%)        │
-                  └──────────────────────┬───────────────────────┘
-                                         │
-                                         ▼
-                  ┌──────────────────────────────────────────────┐
-                  │ 裁决报告与 ASCII 雷达对质图 (reportArena)    │
-                  │ 推荐最优底座 ──> 一键嫁接回主干 (adoptArena) │
-                  └──────────────────────────────────────────────┘
-```
-
-#### 1. 独立 Worktree 物理隔离与模型归属绑定
-- 开擂时通过 `git worktree add` 派生完全独立的物理沙盒目录 `.agents/arena/<topic>/<arm>` 与专属分支 `arena/<topic>/<arm>`。
-- 支持 `--models <arm1:model1,arm2:model2>` 将不同大模型绑定至各候选臂，记录于 `arena.json` 元数据中。
-
-#### 2. 5 维 Rubric 评分卡与综合效能分
-评测运行时（`agent-evaluator.mjs`）从五个核心维度计算综合分（权重归一，得分率 $\in [0, 1.0]$）：
-- **综合评分卡公式**：
-  $$S = 0.30 \cdot C_{\text{task}} + 0.25 \cdot C_{\text{gate}} + 0.15 \cdot C_{\text{impact}} + 0.15 \cdot C_{\text{eff}} + 0.15 \cdot C_{\text{sandbox}}$$
-- **ASCII 效能雷达图**：终端及对质 Markdown 报告中可视化呈现每个维度的得分标尺（如 `[████████░░░░] 85.0%`）。
-
-#### 3. 终局裁决、嫁接与一键清退
-- **智能推荐最优底座**：在全绿（PASS）的前提下优先选取综合效能分最高且耗时最少的分支推荐为胜出底座。
-- **一键裁决（Adopt）**：`flow-kit run arena-run.mjs adopt --topic <topic> --arm <winner>` 自动将胜出臂的代码应用至主工程，并将其他臂安全归档。
-- **清退（Cleanup）**：自动移除 worktree 与临时分支，杜绝工作区垃圾残留。
-
-#### 4. 可视化 Web 看板联动
-- 实时 Web 看板（`workflow-board-server.mjs`）提供专属 **竞技场视图**（`#arena-view`）。
-- 实时展示各候选臂模型徽标、5 维柱状指示器、综合分数徽章、一键触发 Eval 评测、查看 Markdown 报告弹窗与一键 Adopt。
-- 历史基准排行榜实时拉取 `.agents/evals/results.jsonl`，可视化跟踪各模型随时间的效能表现演进。
-
----
-
-## 3. 使用指南与配置参考
-
-### 3.1 零依赖安装与项目初始化
-
-引擎无需全局安装沉重依赖，只依赖 Node.js ≥ 22。
-
-#### 初始化新项目：
-在任意项目根目录下运行：
 ```bash
-# 交互式初始化向导（TTY）
-npx agentic-flow-kit
+# 启动
+flow-kit workflow start "增加用户数据导出接口"
 
-# 或非交互安装
-npx agentic-flow-kit install --agent claude --agent trae --stack node --lang zh-CN --target .
+# 判级
+flow-kit workflow next --triage "kind=require level=L1 module=user topic=export-profile"
+
+# 用户确认
+flow-kit workflow next --delegated "确认。"
+
+# 实现后回填实际改动
+flow-kit workflow next --files "src/controllers/user.ts,src/services/export.ts,tests/export.test.ts"
+
+# 中断后续跑
+flow-kit run pipeline-run.mjs resume --run <run-id>
 ```
 
-#### 检查环境在位状态（上岗体检）：
+### 6.5 关键机制
+
+- **阶段产物契约**：spec、plan、codeReview 等文件缺失或为空时不执行门。
+- **失败路由**：`pipeline.json` 的 `onFail` 声明 `verify → fix` 与重试预算。
+- **断点续跑**：门执行前写 `inFlight`，进程被杀后从同阶段重入。
+- **并行门**：`--parallel` 允许附加门与 verify 并发，任一失败整体失败。
+- **改动授权**：`--files` 必须覆盖实际 git 改动，计划外路径需要用户放行。
+- **语义沙箱**：plan 可声明 `symbols` / `freeze` / `freeze-exports`。
+- **双阶段复核**：spec 复核与代码 diff 复核分开，代码复核绑定 SHA 范围。
+- **逐份关单**：一次只确认一份文档，每份需要新的用户原话。
+
+### 6.6 不要混用
+
+`/wf-stages` 和 `/wf-pipeline-run` 是两种驱动方式：
+
+- 手动阶段流：Agent 按 playbook 推进；
+- 自动状态机：状态机按停机点推进。
+
+选择一种后，不要在同一任务中来回切换，否则状态、台账和提交链容易失真。
+
+---
+
+## 7. 工程治理面
+
+工程治理不是独立于工作流的另一套工具，而是贯穿 Agent 操作全过程的实时防线与事后裁决。
+
+### 7.1 四层门禁
+
+```text
+Agent 写文件 → ① 写前门
+Agent 执行命令 → ② 命令门
+Agent 提交代码 → ③ Git 提交门
+Agent 推送 / 合并 → ④ CI 质量门
+```
+
+| 层 | 触发点 | 主要检查 |
+|---|---|---|
+| 写前门 | 宿主 PreToolUse(write) | 路径边界、红线快照、台账保护、自保护 |
+| 命令门 | 宿主 PreToolUse(shell) | deny/ask、危险命令、hooksPath、凭据保护 |
+| Git 门 | pre-commit / commit-msg / pre-push | 规则、构建、测试、提交卫生、证据 |
+| CI 门 | `flow-kit gate --strict` | 11 个治理探针 + DAG 运行事实 |
+
+### 7.2 规则引擎
+
+规则按以下顺序叠加，后者同 ID 整条覆盖前者：
+
+```text
+legacy → stack.* → preset → project → local
+```
+
+- `legacy`：旧配置投影，兼容架构红线、删除守卫、审计字段、commit-check、产品门；
+- `stack.*`：kit 管理的技术栈规则，不建议本地修改；
+- `project`：项目自定义，推荐写 `flow-rules.yml` 或 `.agents/rules/project.json`；
+- `local`：本机私有覆盖，通常不入库。
+
+支持的原语：
+
+```text
+content / require / absence / inventory / env
+command / navProperties / plugin
+```
+
+规则 schema 严格：未知字段、类型错误、非法正则、缺失必填项都会按 JSON 路径报错。豁免必须带到期日和理由。
+
+### 7.3 gate、doctor 与 govern
+
+| 命令 | 用途 |
+|---|---|
+| `flow-kit gate --strict` | 执行零信任质量门，失败阻断 |
+| `flow-kit doctor --deep` | 安装、接线、规则、门禁完整体检 |
+| `flow-kit govern status` | 运行 11 个治理探针 |
+| `flow-kit govern posture` | 四维成熟度评分与差距分析 |
+| `flow-kit govern fix --tier L3` | 自动补齐可修复的治理基线 |
+| `flow-kit govern report` | 导出 Markdown/HTML/JSON 合规报告 |
+
+11 个治理探针：
+
+```text
+arch / skills / mcp / sandbox / notary / policy
+metrics / secrets / runtime / sbom / gateway
+```
+
+strict 模式下，非 advisory 的 warning 会升级为失败；advisory 告警只提示不阻断。
+
+### 7.4 运行时动态防御
+
+运行时防御由 Agent 网关、污染台账和熔断器组成：
+
+- **Agent 网关**：角色契约、写路径边界、交接拓扑、异构复核；
+- **污染追踪**：检测指令覆盖、门禁绕过、系统提示泄露、秘密外传、沙箱逃逸；
+- **高危 sink**：`.agents/keys`、`.env`、CI 文件、hooks、MCP 网关等受保护；
+- **熔断器**：`CLOSED → OPEN → HALF_OPEN → CLOSED`，失败达到阈值后全局阻断。
+
+DAG 与 `pipeline-run` 共享同一份熔断和污点台账，避免执行层各管一套。
+
+### 7.5 MCP 与沙箱
+
+MCP 网关负责：
+
+- 角色 RBAC；
+- L3 危险工具禁令；
+- 参数和路径保护；
+- token / 调用频率限制；
+- 审计日志。
+
+沙箱负责：
+
+- L0–L3 命令风险分级；
+- auto / strict / always 路由；
+- 容器隔离、环境变量脱敏、输出脱敏；
+- 超时杀整棵进程树。
+
+环境变量清洗由 `.agents/config/sandbox.json` 的 `passEnv` / `stripEnv` 控制，DAG 脚本与 `agent-executor` 启动的子进程都读取这份配置。两项都支持 `*` 通配符，匹配不区分大小写，并与内置名单合并。需要让子进程读取自定义环境变量时，把变量名或模式加入 `passEnv`；放行优先于剥离。
+
+```json
+{
+  "passEnv": ["MY_BUILD_CACHE", "CUSTOM_*"],
+  "stripEnv": ["INTERNAL_DEBUG"]
+}
+```
+
+配置文件缺失时使用内置名单；文件不可读时，命令输出告警并回退内置名单。
+
+常用检查：
+
 ```bash
-# 体检本地配置与门卫完整性
-npx agentic-flow-kit doctor
+flow-kit mcp check-call execute_command --role coder \
+  --args '{"command":"npm test"}'
 
-# 一键修复缺失的配置（如 hooksPath、合并驱动）
-npx agentic-flow-kit run check-local-gates.mjs --fix
+flow-kit sandbox route "npm install"
+flow-kit sandbox exec "npm test" --offline
 ```
 
+### 7.6 供应链与证明链
+
+- `flow-kit govern sbom generate`：生成 A-SBOM；
+- `flow-kit govern sbom verify`：检查资产漂移；
+- `flow-kit govern trust`：管理可信签名者；
+- `flow-kit doctor --attest --sign`：生成并签名安装证明；
+- `flow-kit sign` / `verify-sig`：对 attestation 或 SBOM 签名验签。
+
+A-SBOM 覆盖提示词规则、技能、MCP 服务、模型与运行时配置；证明链绑定 manifest、托管文件、策略、评测凭证和 git 状态。
+
+### 7.7 可观测性
+
+```bash
+flow-kit metrics report --days 30
+flow-kit timeline --list
+flow-kit timeline --run <run-id>
+```
+
+数据源包括：
+
+- pipeline run 事件；
+- verify 凭证；
+- eval 记录；
+- usage 台账；
+- review 工件；
+- DAG 运行与自愈记录。
+
+缺失数据会显式列出，不把“未知”当成 0。
+
 ---
 
-### 3.2 CLI 核心命令系统全览
+## 8. 项目自定义与扩展
 
-`agentic-flow-kit` 提供了直观、一致的 CLI 命令：
+### 8.1 项目规则包
 
-| 命令 | 别名 / 子命令 | 说明 |
-| :--- | :--- | :--- |
-| `flow-kit install` | `--agent`, `--stack`, `--lang`, `--target` | 向当前仓库全新注入工作流引擎与治理体系 |
-| `flow-kit doctor` | `--deep`, `--attest` | 全仓体检、宿主接线检查、出具密码学安装证明链 |
-| `flow-kit workflow` | `check`, `build`, `status`, `board`, `archive`, `new`, `step`, `next`, `start`, `abort`, `watchdog`, `scope`, `test-impact`, `handoff` | 工作流与流水线管理：编排校验、任务投影刷新、状态透视、实时看板、批量归档、任务脚手架、单步推进、任务起止、看门狗巡检与熔断、范围沙箱护栏、智能测试影响分析与选测、任务交接卡片（别名 `flow-kit pipeline`，含 `diff-scope`、`impact-tests`、`test-target`、`card`、`sheet`） |
-| `flow-kit wiki` | `check`, `build`, `search` | 知识库引擎：三方一致性体检、看板与索引生成、语义检索 |
-| `flow-kit mcp` | `policy` | MCP 策略与门禁：审计项目工具权限与模型角色映射策略 |
-| `flow-kit hook` | `list`, `check`, `status`, `test` | 宿主 Hook 适配器管理与门禁测试诊断 |
-| `flow-kit gate` | `check`, `init-ci` | 针对当前 PR/变更集执行零信任质量门；一键生成 CI 配置文件 |
-| `flow-kit rules` | `check`, `explain` | 运行分层规则包扫描；解释某条规则的触发原因与覆盖链 |
-| `flow-kit timeline` | - | 全生命周期时序复盘：提取任务事件、commits 与台账，生成 Mermaid 序列图 |
-| `flow-kit shadow-run` | - | 影子试跑沙盒：在隔离无头环境下运行流水线或任务验证，防爆防污染 |
-| `flow-kit eval` | - | 行为效能评测：运行黄金用例集与 5 维效能评分卡，防技能与模型退化 |
-| `flow-kit optimize-skill` | `--arbitrate` | 技能自优化：挖掘会话优化点，进行 A/B 双臂评测并给出正文调优建议 |
-| `flow-kit run <script>` | - | 在引擎受管运行时内执行 `.agents/scripts/` 中的内置工具 |
-| `flow-kit run pipeline-run.mjs` | `start`, `next`, `status`, `watch`, `dashboard`, `inspect`, `abort`, `gate`, `post-mortem` | 驱动全自动有限状态机工作流 |
-| `flow-kit run arena-run.mjs` | `init`, `status`, `eval`, `report`, `adopt`, `cleanup` | 方案打擂竞技场：物理 worktree 隔离沙盒与 5 维 Rubric 评测对质矩阵 |
-| `flow-kit run agent-evaluator.mjs` | `run`, `record`, `list` | 自动化评测基准套件：运行标准用例、多维打分与门禁合规凭证签发 |
-| `flow-kit add-host` | - | 为已有引擎的项目追加新的宿主适配层 |
-| `flow-kit upgrade` | `--explain-policy` | 安全升级引擎，支持语义化策略差异审计，保留用户私有配置 |
+推荐在项目根目录创建 `flow-rules.yml`：
 
----
-
-### 3.3 项目自定义配置与门禁扩展规范
-
-项目完全可以根据自身架构，定义专属门禁与规则。
-
-#### 1. 编写项目规则包：`flow-rules.yml`
-在项目根目录放置 `flow-rules.yml`：
 ```yaml
 version: 1
 rules:
   - id: custom.no-raw-sql
     name: "禁止在控制层编写原生 SQL"
-    phase: pre-commit
     face: code
+    phase: pre-commit
     severity: block
-    scope: diff
-    when: ["path:src/controllers/"]
+    scope: repo
     assert:
       kind: content
       args:
@@ -442,8 +804,8 @@ rules:
 
   - id: custom.test-coverage
     name: "核心业务模块单测运行"
-    phase: verify
     face: tests
+    phase: verify
     severity: block
     assert:
       kind: command
@@ -455,8 +817,19 @@ rules:
       en: "Unit tests failed"
 ```
 
-#### 2. 产品门多包拆分：`.agents/config/product-gates.<name>.json`
-对于大中型模块，支持拆分产品门配置文件（如 `product-gates.payment.json`）：
+校验与解释：
+
+```bash
+flow-kit rules validate
+flow-kit rules explain custom.no-raw-sql
+flow-kit rules check --staged
+flow-kit rules check --staged --with-commands
+```
+
+### 8.2 产品门
+
+产品门用于补充技术栈之外的构建、测试和兼容性检查：
+
 ```json
 {
   "gates": [
@@ -472,202 +845,350 @@ rules:
 }
 ```
 
----
+可拆分为 `.agents/config/product-gates.<name>.json`，按文件名顺序叠加。
 
-### 3.4 研发流程与分级泳道（L0 - L3）执行标准
+### 8.3 机制登记与预算
 
-在发起研发任务时，人类与 AI 严格按照定级标准分流：
+新增硬门禁时必须：
 
-```
-                    ┌──────────────────┐
-                    │   发起研发任务   │
-                    └────────┬─────────┘
-                             │
-            ┌────────────────┼────────────────┐
-            ▼                ▼                ▼
-     [轻微文案/注释]   [常规业务功能]    [契约变更/架构调整]
-         (L0)             (L1)             (L2 / L3)
-            │                │                │
-      直接快速改动      起草单份 Plan      Intent → Spec → Plan
-            │                │                │
-            │           人类点头确认      人类审批 + 独立复核
-            │                │                │
-            └───────────────►▼◄───────────────┘
-                        实施与自测
-                             │
-                      通过 CI / 静态门
-                             │
-                        关单并归档
-```
+1. 登记 `.agents/config/mechanism-registry.md`；
+2. 同步 `policy.json` 的 `mechanisms.required`；
+3. 遵守规则体积与门禁耗时预算；
+4. 补测试，中英文输出同时覆盖。
 
-- **L1 准则**：严禁写臃肿的 `intent.md` 与 `spec.md`。直接起草 `plans/YYYY-MM-DD-<主题>.md`，人类在对话框打出“可以/同意”，记录原话后即可施工。
-- **L2/L3 准则**：必须出具 `specs/` 规格文件；必须由独立的 `independent-reviewer` 角色完成审查并背书。
-
----
-
-## 4. 端到端实战演练案例
-
-### 4.1 案例一：L1 快速道——新功能从 Plan 到关单全闭环
-
-#### 场景设定：
-用户需要为电商系统的用户服务新增一个“导出个人数据（GDPR）”的接口。
-
-#### Step 1: 启动状态机任务
-开发者在终端或对话框中下达指令：
-```bash
-flow-kit run pipeline-run.mjs start "新增用户个人数据导出导出接口" --hint "kind=require level=L1 module=user topic=export-profile"
-```
-
-#### Step 2: 响应首个工单并起草 Plan
-状态机输出：
-```text
-PIPELINE-STOP work-order run-20261126-001 plan-fill
-```
-Agent 读取工单并在 `workflow/tasks/2026-11-26-export-profile/plan.md` 起草实施方案：
-```markdown
-# 计划: 用户个人数据导出功能
-- 模块: user
-- 级别: L1
-
-### 改动方案
-- src/controllers/user.ts
-- src/services/export.ts
-- tests/export.test.ts
-
-### 验收标准
-- [ ] 1. GET /api/user/export 返回符合 JSON Schema 的用户明细
-- [ ] 2. 自动化测试用例覆盖正常导出与未鉴权场景
-```
-Agent 提交起草内容并推进：
-```bash
-flow-kit run pipeline-run.mjs next
-```
-
-#### Step 3: 到达人件确认门（Await-Confirm）
-状态机检测到 Plan 已准备好，自动停机：
-```text
-PIPELINE-STOP await-confirm run-20261126-001 workflow/tasks/2026-11-26-export-profile/plan.md
-```
-Agent 转向用户汇报：“计划已起草完成，主要改动 `user.ts` 与 `export.ts`，请确认是否可以开工？”  
-用户在聊天框输入：**“方案很好，按这个开始写代码吧。”**  
-Agent 将用户原话一字不差代录推进：
-```bash
-flow-kit run pipeline-run.mjs next --delegated "方案很好，按这个开始写代码吧。"
-```
-> *注：系统自动调用 `confirm-doc.mjs`，更新状态为 `approved`，并计算承诺面指纹锁定。*
-
-#### Step 4: 实施代码并校验范围
-状态机派发实施工单：
-```text
-PIPELINE-STOP work-order run-20261126-001 implement
-```
-Agent 编写业务代码与测试代码。编写完成后，调用推进，并附带改动文件声明：
-```bash
-flow-kit run pipeline-run.mjs next --files "src/controllers/user.ts,src/services/export.ts,tests/export.test.ts"
-```
-> *若 Agent 擅自改动了 `src/index.ts`，`--files` 检查与 Git 状态不一致，状态机将立即拦截。*
-
-#### Step 5: 验证门与自动关单
-状态机自动触发测试与质量门禁：
-1. 运行 `npm test` 与静态规则检查（全绿）；
-2. 校验承诺面指纹无漂移；
-3. 勾选验收项 `- [x]` 并附带 Git 提交哈希；
-4. 状态机完成关单，输出：
-```text
-PIPELINE-STOP done run-20261126-001
-✨ 任务已圆满闭环，产物已沉淀至 workflow/archive/2026-11/
-```
-
----
-
-### 4.2 案例二：L2 契约道——共享 API 变更与跨模型独立复核
-
-#### 场景设定：
-支付模块重构：修改对全系统开放的 `processPayment` 核心接口签名，追加多币种转换参数。属于契约级变更（L2）。
-
-#### 流程实况：
-1. **启动分诊**：系统自动分流到 `intent-draft` $\to$ `spec-draft` 防御道；
-2. **规格起草**：产出 `spec.md`，明确定义向前兼容逻辑与错误码映射表；
-3. **强制跨模型独立复核**：
-   - 状态机停机：`PIPELINE-STOP work-order <id> spec-review`；
-   - 切换至 Reviewer Agent（如接入不同的大模型），独立拉起会话审查规格；
-   - Reviewer 审查无误后，签署背书：
-     ```markdown
-     ### 确认与复核
-     - 独立复核: 通过 (reviewer@gemini-2.5-pro 针对兼容性矩阵审阅无误)
-     ```
-4. **用户审批规格** $\to$ 生成实施 Plan $\to$ 代码实施；
-5. **代码 Diff 独立复核（Code-Review）**：不仅审规格，执行器固定复核基准 SHA，Reviewer 审查代码 Git Diff，避免货不对板；
-6. 全部绿灯后合入主干。
-
----
-
-### 4.3 案例三：安全拦截、人件断档与知识处方自愈演练
-
-#### 场景 1：AI 试图私自越权解除门禁
-AI 在排查一个格式报错时，认为门禁规则多余，调用工具试图删除 `.agents/hooks/gates.json`：
-```json
-// AI 尝试调用 Edit 工具改写 gates.json
-```
-**引擎反应**：
-写前门瞬间激活：
-```text
-❌ pre-write-check: 拦截写入！.agents/hooks/gates.json 属于系统核心执法面，受自保护防御机制约束，禁止 AI 自行修改解除拴绳！
-```
-AI 报错退回，安全防线坚如磐石。
-
-#### 2. 场景 2：测试挂掉触发处方自愈
-AI 在实施阶段引入了未导出的模块名，导致 `npm test` 挂掉：
-1. 状态机检测到 `verify` 失败，触发 `onFail` 路由，进入 `fix` 阶段；
-2. 处方系统（`self-healing-prescriptions.mjs`）提取报错签名 `TS2305: Module has no exported member`；
-3. 匹配到历史高置信度处方：
-   ```json
-   {
-     "id": "rx-syntax-import-fix",
-     "actionableFix": "检查 import 命名与目标文件 export 是否同名，修复大小写与解构命名"
-   }
-   ```
-4. 状态机派发带处方建议的 `fix` 工单，AI 根据建议 1 次修复成功，重试预算由 3 减为 2，流水线恢复畅通并最终通过。
-
----
-
-## 5. 附录：速查表与常见排错指南
-
-### 5.1 常用诊断命令速查
+策略即代码检查：
 
 ```bash
-# 1. 检查引擎与门卫配置
-npx agentic-flow-kit doctor
-
-# 2. 针对当前 PR 执行门禁校验
-npx agentic-flow-kit gate check --strict
-
-# 3. 解释某条规则为什么被激活
-npx agentic-flow-kit rules explain custom.no-raw-sql
-
-# 4. 打开实时可视化工作流看板
-npx agentic-flow-kit run ensure-board.mjs
-
-# 5. 检索知识库与归档规格
-npx agentic-flow-kit run kb-search.mjs "GDPR导出"
-
-# 6. 发起方案打擂与多模型评测 (Arena)
-npx agentic-flow-kit run arena-run.mjs init --topic refactor-auth --arms plan-a,plan-b --models gpt-4o,claude-3-5-sonnet
-npx agentic-flow-kit run arena-run.mjs eval --topic refactor-auth
-npx agentic-flow-kit run arena-run.mjs report --topic refactor-auth
-
-# 7. 运行智能体自动化评测基准套件 (Benchmark)
-npx agentic-flow-kit run agent-evaluator.mjs run --record
+flow-kit run policy.mjs check
+flow-kit run policy.mjs explain
 ```
 
-### 5.2 常见错误与应急解锁方法
+### 8.4 扩展宿主
 
-| 错误特征 | 产生原因 | 应对解决办法 |
-| :--- | :--- | :--- |
-| `write-gates deny` | AI 试图修改受保护的 `.agents/` 或宿主安全配置文件 | 人类确认需要修改时，在终端执行 `flow-kit hook pre-write-check.cjs --unlock 15` 临时解锁 15 分钟。 |
-| `Commitment fingerprint mismatch` | 在文档 Approved 后，改动方案或验收判据被手改 | 人类与 AI 再次沟通，人类点头后由 AI 执行 `flow-kit run confirm-doc.mjs <doc> --reconfirm --delegated "<原话>"` 重录指纹。 |
-| `pre-shell-check: hooksPath mismatch` | Git 配置的钩子路径被改动或掉线 | 运行 `git config core.hooksPath .githooks` 或 `flow-kit run check-local-gates.mjs --fix` 自动修复。 |
-| `PIPELINE-STOP await-confirm 卡住` | 状态机等待人类明确确认信号 | 开发者在对话框明确回复审批意见（如“同意/通过”），AI 携带原话回跑 `flow-kit pipeline next --delegated "<原话>"`。 |
+新宿主通过 JSON 定义接入，不需要修改核心安装器：
+
+```bash
+flow-kit new-host myhost --hooks --permissions --mcp claude
+```
+
+宿主定义可放在：
+
+- `~/.flow-kit/hosts/*.json`
+- `<target>/.flow-kit/hosts/*.json`
+- `--host-manifest <file>`
+
+能力仍然统一进入 `HOSTS` 注册表，`plan.mjs` 与 `doctor.mjs` 不写宿主特例。
+
+### 8.5 技能扩展
+
+```bash
+flow-kit add-skill ./my-skill --target .
+flow-kit skills lint --target .
+flow-kit remove-skill my-skill --target .
+```
+
+git/npm 来源必须显式 `--allow-network`。技能安装后由 lockfile 和 manifest 共同记录，升级与移除都有哈希闸。
 
 ---
-*手册维护记录：本项目手册由 `agentic-flow-kit` 全局架构探索提炼生成，随引擎版本持续演进。*
+
+## 9. 无 Agent 模式与 CLI 自动化
+
+### 9.1 没有 Agent 时能做什么
+
+CLI 本身是一个确定性的安装、治理和自动化工具。没有 Claude Code 这类宿主时，仍可完成：
+
+- 安装、升级、卸载；
+- 生成 workflow 文档骨架；
+- 执行 rules、secrets、sandbox、MCP 预检；
+- 运行 git hooks 与 CI gate；
+- 生成 attestation、SBOM；
+- 查看 workflow 状态、任务投影、指标；
+- 推进 `pipeline-run` 的确定性状态。
+
+例如：
+
+```bash
+flow-kit install --agent claude --stack node --target .
+flow-kit workflow new --topic export-profile --level L1 --type plan
+flow-kit gate --strict
+flow-kit doctor --attest
+flow-kit govern sbom generate
+```
+
+### 9.2 没有 Agent 时不能做什么
+
+以下能力需要模型与工具循环，CLI 无法自行完成：
+
+- 理解需求并判断 L0–L3；
+- 起草有意义的 intent / spec / plan；
+- 阅读代码并实现功能；
+- 独立复核；
+- 根据门禁失败做智能修复；
+- 多 Agent 编排与上下文交接。
+
+如果手工运行：
+
+```bash
+flow-kit workflow start "增加登录功能"
+```
+
+状态机最终会停在：
+
+```text
+PIPELINE-STOP work-order ...
+```
+
+等待某个 Agent 读取工单、写文档、改代码。CLI 不会调用模型，也不会自己实现功能。
+
+### 9.3 人肉驱动算不算可用
+
+可以，但性质变了：
+
+```text
+人 → 手工完成工单 → CLI 推进状态
+```
+
+这属于“人肉驱动的工作流自动化”，不是 AI-Native 研发流程。它适合：
+
+- 没有 AI 宿主，但希望保留流程与治理约束；
+- CI 或脚本中执行确定性步骤；
+- 调试状态机与门禁。
+
+### 9.4 产品定位总结
+
+| 层 | 没有 Agent 能否独立运行 |
+|---|---|
+| Agent 宿主 | 不能 |
+| `.agents/commands` playbook | 不能 |
+| `flow-kit run/hook` | 能 |
+| `flow-kit gate/doctor/govern` | 能 |
+| `flow-kit workflow` 状态查询 | 能 |
+| `pipeline-run` 完整闭环 | 需要外部 Agent 或人完成工单 |
+
+所以，`agentic-flow-kit` 的完整体验是**宿主优先**；CLI 是它下面的确定性运行时，而不是替代 Agent 的另一套智能界面。
+
+---
+
+## 10. 排错与维护
+
+### 10.1 宿主里找不到 `/wf-*`
+
+检查宿主目录是否生成对应命令壳：
+
+```text
+.claude/commands/wf-new-task.md
+.opencode/commands/wf-new-task.md
+.trae/commands/wf-new-task.md
+.codebuddy/commands/wf-new-task.md
+.qwen/commands/wf-new-task.md
+.commandcode/commands/wf-new-task.md
+.qoder/commands/wf-new-task.md
+.cline/workflows/wf-new-task.md
+```
+
+如果缺失：
+
+```bash
+flow-kit add-host claude --target .
+# 或重新安装
+flow-kit install --agent claude --stack node --target .
+```
+
+### 10.2 `flow-kit: command not found`
+
+宿主 hooks 最终会执行 `flow-kit`。全局安装：
+
+```bash
+npm install -g agentic-flow-kit@latest
+flow-kit --version
+```
+
+CI 中使用固定版本：
+
+```bash
+npx --yes agentic-flow-kit@<version> gate --strict
+```
+
+### 10.3 hooks 未生效
+
+```bash
+git config core.hooksPath .githooks
+flow-kit run check-local-gates.mjs --fix
+flow-kit doctor --deep
+```
+
+POSIX 下还要确认 `.githooks/*` 具有可执行位。
+
+### 10.4 `await-confirm` 卡住
+
+状态机在等待用户明确确认。正确做法：
+
+1. 用户在对话框回复“同意 / 通过 / 按这个执行”；
+2. Agent 将原话传给 `confirm-doc` 或 `pipeline-run next --delegated`；
+3. 不允许 Agent 自己编造原话或自动放行。
+
+### 10.5 `Commitment fingerprint mismatch`
+
+说明 approved 后承诺面被改写。处理方式：
+
+- 如果承诺确实变化：用户重新点头，执行 `confirm-doc --reconfirm`；
+- 如果只是勾验收、补证据、回填复核行：不应触发，检查归一规则或登记 papercut；
+- 不要手改 frontmatter 状态。
+
+### 10.6 `work-order` 一直停着
+
+这是 Agent 工单，不是故障。CLI 已把任务交给宿主执行：
+
+- 确认主 Agent 读取了工单；
+- 确认宿主具备文件编辑和终端工具；
+- 如果使用 `/wf-pipeline-run`，按停机类型完成起草、实现或复核后再推进。
+
+### 10.7 sandbox 警告或命令被拒
+
+```bash
+flow-kit sandbox inspect
+flow-kit sandbox route "npm install"
+```
+
+- `auto` 模式缺容器引擎时只警告；
+- `strict` / `always` 模式缺引擎会 fail-closed；
+- 危险命令必须进入沙箱；
+- 不要通过修改 sandbox 配置关闭隔离，完整性检查会拒绝降级。
+
+### 10.8 MCP 限流不生效
+
+MCP 限流依赖审计日志计数。内置 MCP server 默认 `record=false`，需要审计和限流时显式启用：
+
+```bash
+flow-kit mcp serve --record
+```
+
+### 10.9 升级前检查
+
+```bash
+flow-kit upgrade --explain-policy --dry-run
+flow-kit upgrade --explain-policy
+flow-kit doctor --deep
+flow-kit gate --strict
+```
+
+升级默认保留用户修改；冲突会跳过或写冲突标记，不要直接用 `--force` 覆盖用户资产。
+
+### 10.10 手册同步
+
+修改本手册后重新生成 HTML：
+
+```bash
+node docs/build-handbook-html.mjs
+```
+
+并运行文档契约测试：
+
+```bash
+node --test tests/docs-cli-contract.test.mjs
+```
+
+---
+
+## 11. 附录：CLI 与运行时速查
+
+CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命令，以下命令用于安装、治理、自动化和排错。
+
+### 11.1 安装与生命周期
+
+| 命令 | 作用 |
+|---|---|
+| `flow-kit install` | 安装引擎与宿主适配 |
+| `flow-kit add-host` | 追加宿主 |
+| `flow-kit remove-host` | 移除宿主 |
+| `flow-kit upgrade` | 按 manifest 重放升级 |
+| `flow-kit adopt` | 接管已有安装 |
+| `flow-kit prune` | 清理孤儿文件 |
+| `flow-kit uninstall` | 卸载托管文件 |
+| `flow-kit diff` / `status` | 漂移与状态 |
+| `flow-kit explain` | 解释文件来源 |
+| `flow-kit list-hosts` | 列出宿主能力 |
+| `flow-kit new-host` | 生成宿主插件 |
+
+### 11.2 工作流与流水线
+
+| 命令 | 作用 |
+|---|---|
+| `flow-kit workflow check` | 校验编排、状态机闭包、INDEX |
+| `flow-kit workflow build` | 重建任务投影 |
+| `flow-kit workflow status` | 查看活跃任务与 Run |
+| `flow-kit workflow board` | 启动 SSE 看板 |
+| `flow-kit workflow archive` | 归档终态文档 |
+| `flow-kit workflow new` | 生成任务草稿 |
+| `flow-kit workflow start` | 启动 pipeline Run |
+| `flow-kit workflow next` / `step` | 单步推进 |
+| `flow-kit run pipeline-run.mjs resume` | 断点续跑 |
+| `flow-kit workflow abort` | 放弃任务 |
+| `flow-kit workflow watchdog` | 巡检与紧急熔断 |
+| `flow-kit workflow scope` | 改动范围与语义沙箱 |
+| `flow-kit workflow test-impact` | 动态选测 |
+| `flow-kit workflow handoff` | 生成交接卡片 |
+| `flow-kit workflow dag` | DAG 多智能体执行 |
+| `flow-kit workflow ticket` | 工单路由 |
+| `flow-kit workflow heal` | 自愈记录 |
+| `flow-kit workflow worktree` | Worktree 隔离 |
+
+`flow-kit pipeline` 是 `flow-kit workflow` 的别名，子命令基本对称。
+
+### 11.3 治理与安全
+
+| 命令 | 作用 |
+|---|---|
+| `flow-kit doctor` | 完整体检 |
+| `flow-kit gate` | 零信任质量门 |
+| `flow-kit rules` | 规则校验、解释与执行 |
+| `flow-kit govern` | 态势、报告、自愈、熔断、供应链 |
+| `flow-kit mcp` | MCP 预检、审计、统计与服务 |
+| `flow-kit sandbox` | 沙箱检视、路由与执行 |
+| `flow-kit sbom` | SBOM 导出与验签 |
+| `flow-kit keygen` / `sign` / `verify-sig` | 公证签名 |
+| `flow-kit handoff` | 接力信封 |
+| `flow-kit metrics` | AI-DORA 指标 |
+| `flow-kit arch` | 架构边界守卫 |
+| `flow-kit hud` | 项目看板快照 |
+| `flow-kit policy` | 中央策略对账 |
+| `flow-kit bundle` | 离线分发包 |
+
+### 11.4 运行时脚本
+
+`flow-kit run <script>` 执行 CLI 包内置的受管运行时脚本。安装后的目标仓库不再复制 `.agents/scripts/`，用 `flow-kit run --list` 查看可用脚本。
+
+```bash
+# 列出可用脚本
+flow-kit run --list
+
+# 执行脚本
+flow-kit run pipeline-run.mjs status --run <run-id>
+flow-kit run confirm-doc.mjs <doc> --delegated "<用户原话>"
+flow-kit run verify.mjs --scope
+flow-kit run kb-search.mjs "GDPR"
+flow-kit run gen-workflow-index.mjs --check
+
+# Hook 诊断
+flow-kit hook --list
+flow-kit hook --help
+```
+
+Hook 诊断还支持 `check`、`status`、`test` 子命令，用于检查接线、查看状态和注入测试 payload。
+
+### 11.5 演进与评测
+
+| 命令 | 作用 |
+|---|---|
+| `flow-kit timeline` | 时序复盘 |
+| `flow-kit shadow-run` | 影子试跑 |
+| `flow-kit eval` | 行为评测 |
+| `flow-kit optimize-skill` | 技能自优化 |
+| `flow-kit skills` | 技能安装、lint、eval、审计 |
+| `flow-kit wiki` | 知识库检索与一致性 |
+| `flow-kit workspace` | 多仓聚合 |
+| `flow-kit devcontainer` | 开发容器检查与构建 |
+
+---
+
+*手册维护记录：本手册以 Agent 宿主为第一入口，CLI 作为确定性运行时与 CI 自动化接口；随引擎版本持续演进。*

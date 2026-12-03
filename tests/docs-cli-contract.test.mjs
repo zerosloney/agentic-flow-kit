@@ -99,20 +99,89 @@ test('handbook HTML stays in sync with its Markdown source', () => {
   );
 });
 
+test('handbook internal anchor links stay in the current page', () => {
+  const tmp = makeTmp('flow-kit-docs-html-');
+  const docsDir = path.join(tmp, 'docs');
+  fs.mkdirSync(docsDir, { recursive: true });
+  fs.copyFileSync(path.join(KIT, 'docs', 'build-handbook-html.mjs'), path.join(docsDir, 'build-handbook-html.mjs'));
+  fs.copyFileSync(path.join(KIT, 'docs', 'AI_NATIVE_ENGINE_HANDBOOK.md'), path.join(docsDir, 'AI_NATIVE_ENGINE_HANDBOOK.md'));
+
+  const result = spawnSync(process.execPath, [path.join(docsDir, 'build-handbook-html.mjs')], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const html = fs.readFileSync(path.join(docsDir, 'AI_NATIVE_ENGINE_HANDBOOK.html'), 'utf8');
+  const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]));
+  const internalLinks = [...html.matchAll(/<a\s+href="#([^"]+)"[^>]*>/g)].map((match) => ({
+    href: match[1],
+    tag: match[0],
+  }));
+  assert.ok(internalLinks.length > 0, 'handbook should render internal anchor links');
+  for (const link of internalLinks) {
+    assert.doesNotMatch(link.tag, /target="_blank"/, `internal link should not open a new tab: ${link.tag}`);
+    assert.ok(ids.has(link.href), `internal anchor target does not exist: #${link.href}`);
+  }
+});
+
+test('handbook table of contents exposes nested navigation and focusable heading targets', () => {
+  const html = read('docs/AI_NATIVE_ENGINE_HANDBOOK.html');
+  assert.match(html, /<nav class="toc" aria-label="手册目录">/);
+  assert.match(html, /aria-current/, 'handbook table of contents should expose the current section');
+
+  const headingTags = [...html.matchAll(/<h[1-6]\b[^>]*class="heading-anchor"[^>]*>/g)].map((match) => match[0]);
+  assert.ok(headingTags.length > 0, 'handbook should render heading targets');
+  for (const tag of headingTags) {
+    assert.match(tag, /tabindex="-1"/, `heading target should be programmatically focusable: ${tag}`);
+  }
+
+  const tocLevels = new Set(
+    [...html.matchAll(/<li class="toc-item toc-h([1-4])">/g)].map((match) => match[1]),
+  );
+  assert.deepEqual([...tocLevels].sort(), ['1', '2', '3', '4']);
+  assert.ok(
+    (html.match(/<ul class="toc-list">/g) || []).length > 1,
+    'handbook table of contents should preserve heading nesting',
+  );
+});
+
+test('handbook Mermaid diagrams keep readable natural size in scrollable regions', () => {
+  const html = read('docs/AI_NATIVE_ENGINE_HANDBOOK.html');
+  assert.match(html, /flowchart:\s*\{\s*useMaxWidth:\s*false/);
+  assert.match(html, /class="mermaid-scroll"[^>]*role="region"[^>]*tabindex="0"/);
+  assert.match(html, /\.mermaid-scroll > svg,[\s\S]*?max-width:\s*none !important/);
+  assert.match(html, /<figcaption>横向滚动查看完整图/);
+});
+
+function documentedInstallCommand(text) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^\s*npx\s+agentic-flow-kit\s+install\b/.test(line));
+  assert.notEqual(start, -1, 'handbook should document a non-interactive npx install command');
+  const parts = [];
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    const continued = line.endsWith('\\');
+    parts.push(continued ? line.slice(0, -1).trim() : line);
+    if (!continued) break;
+  }
+  return parts.join(' ');
+}
+
+function splitCommand(command) {
+  return (command.match(/"[^"]*"|'[^']*'|\S+/g) || [])
+    .map((token) => token.replace(/^(['"])(.*)\1$/, '$2'));
+}
+
 test('the documented non-interactive install example is accepted by the CLI', () => {
+  const command = documentedInstallCommand(read('docs/AI_NATIVE_ENGINE_HANDBOOK.md'));
+  const args = splitCommand(command).slice(2);
+  assert.equal(args[0], 'install', `expected an install command, got: ${command}`);
+  const documentedAgents = args.filter((token, index) => index > 0 && args[index - 1] === '--agent');
+  assert.ok(documentedAgents.length > 0, 'install example should pass at least one --agent');
+
   const dir = makeTmp('flow-kit-docs-install-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
-  const result = spawnSync(process.execPath, [
-    BIN,
-    'install',
-    '--agent', 'claude',
-    '--agent', 'trae',
-    '--stack', 'node',
-    '--lang', 'zh-CN',
-    '--target', '.',
-    '--dry-run',
-    '--json',
-  ], {
+  const result = spawnSync(process.execPath, [BIN, ...args, '--dry-run', '--json'], {
     cwd: dir,
     encoding: 'utf8',
     env: { ...process.env, FLOW_KIT_TEST: '1' },
@@ -120,6 +189,6 @@ test('the documented non-interactive install example is accepted by the CLI', ()
   });
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
-  assert.deepEqual([...output.hosts].sort(), ['claude', 'trae']);
+  assert.deepEqual([...output.hosts].sort(), [...documentedAgents].sort());
   assert.equal(output.dryRun, true);
 });

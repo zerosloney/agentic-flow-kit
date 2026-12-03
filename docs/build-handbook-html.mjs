@@ -65,7 +65,12 @@ function renderMarkdown(content) {
     if (!inCode) return;
     const rawCode = codeLines.join('\n');
     if (codeLang === 'mermaid') {
-      out.push(`<div class="mermaid-box"><pre class="mermaid">${escapeHtml(rawCode)}</pre></div>`);
+      out.push(`<figure class="mermaid-box">
+  <div class="mermaid-scroll" role="region" aria-label="Mermaid 图表，可横向滚动" tabindex="0">
+    <pre class="mermaid">${escapeHtml(rawCode)}</pre>
+  </div>
+  <figcaption>横向滚动查看完整图；聚焦后可用方向键浏览。</figcaption>
+</figure>`);
     } else {
       const langClass = codeLang ? `language-${codeLang}` : '';
       const langLabel = codeLang ? codeLang.toUpperCase() : 'CODE';
@@ -145,7 +150,7 @@ function renderMarkdown(content) {
       const rawText = headingMatch[2].trim();
       const id = slugify(rawText);
       toc.push({ level, text: rawText, id });
-      out.push(`<h${level} id="${id}" class="heading-anchor"><a href="#${id}" class="anchor-link">#</a>${renderInline(rawText)}</h${level}>`);
+      out.push(`<h${level} id="${id}" class="heading-anchor" tabindex="-1"><a href="#${id}" class="anchor-link">#</a>${renderInline(rawText)}</h${level}>`);
       continue;
     }
 
@@ -197,9 +202,12 @@ function renderInline(text) {
     return placeholder;
   });
 
-  // 链接与图片
+  // 链接与图片：页内锚点留在当前页面，只有外部链接才新开标签页。
   s = s.replace(/!\[(.*?)\]\((.*?)\)/g, '<img alt="$1" src="$2" />');
-  s = s.replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\[(.*?)\]\((.*?)\)/g, (_match, label, href) => {
+    const externalAttrs = href.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"';
+    return `<a href="${href}"${externalAttrs}>${label}</a>`;
+  });
 
   // 加粗 & 斜体
   s = s.replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>');
@@ -216,18 +224,37 @@ function renderInline(text) {
 
 const { html, toc } = renderMarkdown(md);
 
-// 构建 TOC HTML 侧边栏
-let tocHtml = '<ul class="toc-list">';
-for (const item of toc) {
-  if (item.level === 1) {
-    tocHtml += `<li class="toc-item toc-h1"><a href="#${item.id}">${escapeHtml(item.text)}</a></li>`;
-  } else if (item.level === 2) {
-    tocHtml += `<li class="toc-item toc-h2"><a href="#${item.id}">${escapeHtml(item.text)}</a></li>`;
-  } else if (item.level === 3) {
-    tocHtml += `<li class="toc-item toc-h3"><a href="#${item.id}">${escapeHtml(item.text)}</a></li>`;
+// 按标题层级构建嵌套目录，保留完整的 H1–H4 阅读路径。
+function renderToc(items) {
+  const roots = [];
+  const stack = [];
+
+  for (const item of items) {
+    if (item.level > 4) continue;
+    const node = { ...item, children: [] };
+    while (stack.length && stack.at(-1).level >= node.level) stack.pop();
+    if (stack.length) {
+      stack.at(-1).children.push(node);
+    } else {
+      roots.push(node);
+    }
+    stack.push(node);
   }
+
+  function renderList(nodes) {
+    let listHtml = '<ul class="toc-list">';
+    for (const node of nodes) {
+      listHtml += `<li class="toc-item toc-h${node.level}"><a href="#${node.id}">${escapeHtml(node.text)}</a>`;
+      if (node.children.length) listHtml += renderList(node.children);
+      listHtml += '</li>';
+    }
+    return listHtml + '</ul>';
+  }
+
+  return renderList(roots);
 }
-tocHtml += '</ul>';
+
+const tocHtml = renderToc(toc);
 
 const template = `<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
@@ -279,6 +306,9 @@ const template = `<!DOCTYPE html>
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
 body {
   font-family: 'Inter', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
   background-color: var(--bg-primary);
@@ -358,46 +388,118 @@ body {
   background-color: var(--bg-sidebar);
   border-right: 1px solid var(--border-color);
   overflow-y: auto;
-  padding: 24px 16px 40px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+  padding: 20px 14px 32px;
   z-index: 90;
+}
+.sidebar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-left: 8px;
 }
 .sidebar-title {
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--text-muted);
-  margin-bottom: 12px;
-  padding-left: 8px;
+  color: var(--text-secondary);
   font-weight: 700;
+}
+.sidebar-close {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.sidebar-close:hover {
+  background: var(--accent-light);
+  color: var(--accent);
 }
 .toc-list {
   list-style: none;
 }
-.toc-item {
-  margin-bottom: 4px;
+.toc-list .toc-list {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-color);
 }
-.toc-item a {
+.toc-item {
+  margin-bottom: 2px;
+}
+.toc-item > a {
+  position: relative;
   display: block;
-  padding: 6px 10px;
+  min-block-size: 32px;
+  padding: 7px 10px 7px 14px;
   color: var(--text-secondary);
   text-decoration: none;
   font-size: 0.85rem;
   border-radius: 6px;
-  transition: all 0.15s;
+  transition: background-color 0.15s, color 0.15s;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
-.toc-item a:hover {
+.toc-item > a::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  inset-block-start: 50%;
+  block-size: 0;
+  inline-size: 3px;
+  border-radius: 999px;
+  background: currentColor;
+  transform: translateY(-50%);
+  transition: block-size 0.15s;
+}
+.toc-item > a:hover {
   background-color: var(--accent-light);
   color: var(--accent);
+  text-decoration: none;
 }
-.toc-item.active a {
+.toc-item > a:focus-visible,
+.sidebar-close:focus-visible,
+.menu-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.toc-item.active > a,
+.toc-item > a.is-active {
   background-color: var(--accent-light);
   color: var(--accent);
   font-weight: 600;
 }
-.toc-h1 { font-weight: 600; margin-top: 10px; }
-.toc-h2 { padding-left: 10px; }
-.toc-h3 { padding-left: 20px; font-size: 0.8rem; }
+.toc-item.active > a::before,
+.toc-item > a.is-active::before {
+  block-size: 1.1em;
+}
+.toc-item.in-current-path > a { color: var(--accent); }
+.toc-h1 { margin-top: 12px; }
+.toc-h1:first-child { margin-top: 0; }
+.toc-h1 > a { font-weight: 600; font-size: 0.9rem; }
+.toc-h2 > a { font-size: 0.84rem; }
+.toc-h3 > a,
+.toc-h4 > a { font-size: 0.79rem; }
+.sidebar-backdrop { display: none; }
+
+@media (pointer: coarse) {
+  .toc-item > a { min-block-size: 40px; }
+}
 
 /* 内容主体 */
 .main-wrapper {
@@ -418,6 +520,7 @@ h1, h2, h3, h4 {
   font-weight: 700;
   line-height: 1.3;
   position: relative;
+  scroll-margin-top: 84px;
 }
 h1 { font-size: 2.2rem; margin-bottom: 1.2rem; padding-bottom: 0.8rem; border-bottom: 2px solid var(--border-color); }
 h2 { font-size: 1.55rem; margin-top: 2.8rem; margin-bottom: 1rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--border-color); }
@@ -559,23 +662,67 @@ code {
   display: block;
 }
 
-/* Mermaid 容器 */
+/* Mermaid 容器：保留图表原始尺寸，宽图在容器内横向滚动。 */
 .mermaid-box {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  padding: 24px;
   margin: 1.8rem 0;
-  display: flex;
-  justify-content: center;
-  overflow-x: auto;
+  overflow: hidden;
   box-shadow: var(--shadow-sm);
+}
+.mermaid-scroll {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-muted) transparent;
+  padding: 24px;
+}
+.mermaid-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.mermaid-scroll .mermaid {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+.mermaid-scroll > svg,
+.mermaid-scroll .mermaid svg {
+  display: block;
+  max-width: none !important;
+  height: auto;
+  margin-inline: auto;
+}
+.mermaid-box figcaption {
+  padding: 8px 16px;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
 }
 
 /* 响应式适配 */
 @media (max-width: 1024px) {
-  .sidebar { transform: translateX(-100%); transition: transform 0.3s; }
-  .sidebar.open { transform: translateX(0); }
+  .sidebar {
+    width: min(var(--sidebar-width), calc(100vw - 48px));
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 0.25s ease, visibility 0.25s;
+    box-shadow: var(--shadow-lg);
+  }
+  .sidebar.open { transform: translateX(0); visibility: visible; }
+  .sidebar-close { display: inline-flex; }
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 60px 0 0;
+    border: 0;
+    background: rgb(15 23 42 / 0.45);
+    z-index: 80;
+  }
+  .sidebar-backdrop[hidden] { display: none; }
+  body.nav-open { overflow: hidden; }
   .main-wrapper { margin-left: 0; max-width: 100vw; padding: 32px 24px 80px; }
   .menu-toggle { display: flex !important; }
 }
@@ -585,7 +732,7 @@ code {
 }
 
 @media print {
-  .top-nav, .sidebar, .copy-btn { display: none !important; }
+  .top-nav, .sidebar, .sidebar-backdrop, .copy-btn { display: none !important; }
   .main-wrapper { margin-left: 0 !important; padding: 0 !important; }
 }
 </style>
@@ -594,7 +741,7 @@ code {
 
 <header class="top-nav">
   <div style="display:flex;align-items:center;gap:12px;">
-    <button class="btn-icon menu-toggle" onclick="toggleSidebar()" title="展开目录">☰ 目录</button>
+    <button class="btn-icon menu-toggle" id="menu-toggle" type="button" onclick="toggleSidebar()" aria-expanded="false" aria-controls="sidebar" title="展开目录">☰ 目录</button>
     <a href="#" class="brand">
       <span>🛡️ Agentic Flow Kit</span>
       <span class="brand-badge">Engine Handbook</span>
@@ -612,9 +759,14 @@ code {
   </div>
 </header>
 
-<aside class="sidebar" id="sidebar">
-  <div class="sidebar-title">手册目录导航 (TOC)</div>
-  ${tocHtml}
+<button class="sidebar-backdrop" id="sidebar-backdrop" type="button" tabindex="-1" aria-label="关闭目录" hidden onclick="closeSidebar()"></button>
+
+<aside class="sidebar" id="sidebar" aria-labelledby="sidebar-title" tabindex="0">
+  <div class="sidebar-header">
+    <div class="sidebar-title" id="sidebar-title">手册目录</div>
+    <button class="sidebar-close" id="sidebar-close" type="button" aria-label="关闭目录" onclick="closeSidebar()">×</button>
+  </div>
+  <nav class="toc" aria-label="手册目录">${tocHtml}</nav>
 </aside>
 
 <main class="main-wrapper">
@@ -628,7 +780,9 @@ code {
 mermaid.initialize({
   startOnLoad: true,
   theme: document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default',
-  securityLevel: 'loose'
+  securityLevel: 'loose',
+  flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'basis' },
+  themeVariables: { fontSize: '16px' }
 });
 
 // 主题切换
@@ -648,10 +802,96 @@ if (savedTheme) {
   document.getElementById('theme-text').textContent = savedTheme === 'dark' ? '亮色' : '暗色';
 }
 
-// 侧边栏展开
-function toggleSidebar() {
-  document.getElementById('sidebar').classList.toggle('open');
+// 侧边栏：桌面常驻，窄屏作为可关闭、可管理焦点的抽屉。
+const sidebar = document.getElementById('sidebar');
+const menuToggle = document.getElementById('menu-toggle');
+const sidebarClose = document.getElementById('sidebar-close');
+const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+const mobileSidebarQuery = window.matchMedia('(max-width: 1024px)');
+let sidebarOpen = false;
+
+function syncSidebarMode() {
+  if (!mobileSidebarQuery.matches) {
+    sidebarOpen = false;
+    sidebar.classList.remove('open');
+    sidebarBackdrop.hidden = true;
+    document.body.classList.remove('nav-open');
+    sidebar.removeAttribute('inert');
+    sidebar.removeAttribute('role');
+    sidebar.removeAttribute('aria-modal');
+    menuToggle.setAttribute('aria-expanded', 'false');
+    document.querySelector('.top-nav').inert = false;
+    document.querySelector('main').inert = false;
+    return;
+  }
+
+  if (!sidebarOpen) {
+    sidebar.setAttribute('inert', '');
+    sidebar.removeAttribute('role');
+    sidebar.removeAttribute('aria-modal');
+  }
 }
+
+function setSidebarOpen(open, restoreFocus = true) {
+  if (!mobileSidebarQuery.matches) open = false;
+  sidebarOpen = open;
+  sidebar.classList.toggle('open', open);
+  sidebarBackdrop.hidden = !open;
+  menuToggle.setAttribute('aria-expanded', String(open));
+  document.body.classList.toggle('nav-open', open);
+
+  const topNav = document.querySelector('.top-nav');
+  const main = document.querySelector('main');
+  if (open) {
+    sidebar.removeAttribute('inert');
+    sidebar.setAttribute('role', 'dialog');
+    sidebar.setAttribute('aria-modal', 'true');
+    topNav.inert = true;
+    main.inert = true;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => sidebarClose.focus({ preventScroll: true }));
+    });
+  } else {
+    sidebar.removeAttribute('role');
+    sidebar.removeAttribute('aria-modal');
+    topNav.inert = false;
+    main.inert = false;
+    if (mobileSidebarQuery.matches) sidebar.setAttribute('inert', '');
+    if (restoreFocus && mobileSidebarQuery.matches) menuToggle.focus({ preventScroll: true });
+  }
+}
+
+function toggleSidebar() {
+  setSidebarOpen(!sidebarOpen);
+}
+
+function closeSidebar() {
+  if (sidebarOpen) setSidebarOpen(false);
+}
+
+mobileSidebarQuery.addEventListener('change', syncSidebarMode);
+syncSidebarMode();
+
+document.addEventListener('keydown', (event) => {
+  if (!sidebarOpen) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeSidebar();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+
+  const focusable = [...sidebar.querySelectorAll('a[href], button:not([disabled])')];
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
 
 // 复制代码
 function copyCode(btn) {
@@ -668,28 +908,103 @@ function copyCode(btn) {
   });
 }
 
-// 目录滚动联动
-const headings = document.querySelectorAll('.heading-anchor');
-const tocLinks = document.querySelectorAll('.toc-item a');
+// 目录滚动联动：IntersectionObserver 处理连续滚动，scrollend 几何校正处理边界与跳转。
+const headings = [...document.querySelectorAll('.heading-anchor')];
+const tocLinks = [...document.querySelectorAll('.toc-item > a')];
+const tocItems = [...document.querySelectorAll('.toc-item')];
+let activeHeadingId = '';
 
-window.addEventListener('scroll', () => {
-  let currentId = '';
-  headings.forEach(h => {
-    const rect = h.getBoundingClientRect();
-    if (rect.top <= 120) {
-      currentId = h.id;
+function revealTocLink(link) {
+  if (mobileSidebarQuery.matches && !sidebarOpen) return;
+  const sidebarRect = sidebar.getBoundingClientRect();
+  const linkRect = link.getBoundingClientRect();
+  const topLimit = sidebarRect.top + 16;
+  const bottomLimit = sidebarRect.bottom - 16;
+  let delta = 0;
+  if (linkRect.top < topLimit) delta = linkRect.top - topLimit;
+  if (linkRect.bottom > bottomLimit) delta = linkRect.bottom - bottomLimit;
+  if (delta) sidebar.scrollTo({ top: sidebar.scrollTop + delta, behavior: 'auto' });
+}
+
+function setActiveHeading(id) {
+  const activeLink = tocLinks.find((link) => link.getAttribute('href') === '#' + id);
+  if (!activeLink || id === activeHeadingId) return;
+  activeHeadingId = id;
+
+  tocItems.forEach((item) => item.classList.remove('active', 'in-current-path'));
+  tocLinks.forEach((link) => {
+    const isActive = link === activeLink;
+    link.classList.toggle('is-active', isActive);
+    if (isActive) {
+      link.setAttribute('aria-current', 'true');
+    } else {
+      link.removeAttribute('aria-current');
     }
   });
 
-  tocLinks.forEach(link => {
-    const parent = link.closest('.toc-item');
-    if (link.getAttribute('href') === '#' + currentId) {
-      parent.classList.add('active');
-    } else {
-      parent.classList.remove('active');
-    }
+  activeLink.parentElement.classList.add('active');
+  let list = activeLink.parentElement.parentElement;
+  while (list?.classList.contains('toc-list')) {
+    const parentItem = list.parentElement;
+    if (!parentItem?.classList.contains('toc-item')) break;
+    parentItem.classList.add('in-current-path');
+    list = parentItem.parentElement;
+  }
+  revealTocLink(activeLink);
+}
+
+function syncFromGeometry() {
+  if (!headings.length) return;
+  const offset = Math.min(120, window.innerHeight * 0.2);
+  let current = headings[0];
+  for (const heading of headings) {
+    if (heading.getBoundingClientRect().top <= offset) current = heading;
+    else break;
+  }
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+    current = headings.at(-1);
+  }
+  setActiveHeading(current.id);
+}
+
+const headingObserver = new IntersectionObserver(() => {
+  syncFromGeometry();
+}, { rootMargin: '-96px 0px -55% 0px', threshold: 0 });
+headings.forEach((heading) => headingObserver.observe(heading));
+document.addEventListener('scrollend', syncFromGeometry, { passive: true });
+syncFromGeometry();
+
+tocLinks.forEach((link) => {
+  link.addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const id = link.getAttribute('href').slice(1);
+    const target = document.getElementById(id);
+    setActiveHeading(id);
+    if (target) requestAnimationFrame(() => target.focus({ preventScroll: true }));
+    closeSidebar();
   });
 });
+
+function headingIdFromHash() {
+  try {
+    return decodeURIComponent(window.location.hash.slice(1));
+  } catch {
+    return window.location.hash.slice(1);
+  }
+}
+
+window.addEventListener('hashchange', () => {
+  const id = headingIdFromHash();
+  if (document.getElementById(id)) setActiveHeading(id);
+});
+
+const initialHeadingId = headingIdFromHash();
+if (document.getElementById(initialHeadingId)) {
+  setActiveHeading(initialHeadingId);
+} else {
+  syncFromGeometry();
+}
+window.addEventListener('load', syncFromGeometry, { once: true });
 </script>
 
 </body>
