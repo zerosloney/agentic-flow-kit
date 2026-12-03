@@ -8,7 +8,13 @@ import { makeT } from '../src/i18n.mjs';
 import { runGateChecks, renderGateMarkdown } from '../src/ci/gate.mjs';
 import { DagEngine, NODE_STATUS, RUN_STATUS } from '../src/workflow/dag-engine.mjs';
 import { DEFAULT_AGENT_CONTRACTS } from '../src/governance/agent-gateway.mjs';
-import { recordCircuitFailure, readCircuitState } from '../src/governance/runtime-defense.mjs';
+import {
+  recordCircuitFailure,
+  readCircuitState,
+  resetCircuit,
+  recordTaintEvent,
+} from '../src/governance/runtime-defense.mjs';
+import { checkRuntimeDefenseGate } from '../templates/engine/.agents/scripts/pipeline-run.mjs';
 import { HANDOFF_SCHEMA, listHandoffFiles } from '../src/install/handoff.mjs';
 import { generateKeyPair } from '../src/install/notary.mjs';
 import {
@@ -440,4 +446,27 @@ test('dag-pipeline guard title resolves localized labels in zh-CN and en without
   assert.equal(enTitle, 'Multi-Agent DAG Pipeline Gate');
   assert.ok(!renderGateMarkdown(zhRes, { t: makeT('zh-CN') }).includes('gate.guardDagPipelineTitle'));
   assert.ok(!renderGateMarkdown(enRes, { t: makeT('en') }).includes('gate.guardDagPipelineTitle'));
+});
+
+test('pipeline-run runtime defense gate shares circuit breaker and taint ledger with governance', () => {
+  const dir = makeTmp('flow-kit-pipeline-rt-gate-');
+  assert.equal(checkRuntimeDefenseGate(dir).allowed, true);
+
+  recordCircuitFailure(dir, { reason: 'critical incident', forceTrip: true });
+  const openRes = checkRuntimeDefenseGate(dir);
+  assert.equal(openRes.allowed, false);
+  assert.equal(openRes.code, 'CIRCUIT_OPEN');
+
+  resetCircuit(dir);
+  assert.equal(checkRuntimeDefenseGate(dir).allowed, true);
+
+  recordTaintEvent(dir, {
+    source: 'tool',
+    taskId: 't-1',
+    findings: [{ name: 'prompt-injection', severity: 'critical' }],
+    action: 'blocked_injection',
+  });
+  const taintRes = checkRuntimeDefenseGate(dir);
+  assert.equal(taintRes.allowed, false);
+  assert.equal(taintRes.code, 'UNRESOLVED_CRITICAL_TAINT');
 });

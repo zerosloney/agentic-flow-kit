@@ -910,6 +910,61 @@ export function checkQueueBrake(ctx, opts = {}) {
   return { tripped: false, activeCount, maxActiveRuns, activeRunIds };
 }
 
+// ── 运行时防御熔断门禁（与治理层 .agents/runtime/ 状态共享） ──────────────────
+export function checkRuntimeDefenseGate(root) {
+  if (!root) return { allowed: true };
+  const circuitFile = path.join(root, '.agents', 'runtime', 'circuit-state.json');
+  if (fs.existsSync(circuitFile)) {
+    try {
+      const circuit = JSON.parse(fs.readFileSync(circuitFile, 'utf8'));
+      const cooldownUntil = circuit?.cooldownUntil ? Date.parse(circuit.cooldownUntil) : 0;
+      const inCooldown = !cooldownUntil || Number.isNaN(cooldownUntil) || Date.now() < cooldownUntil;
+      if (circuit?.state === 'OPEN' && inCooldown) {
+        return {
+          allowed: false,
+          code: 'CIRCUIT_OPEN',
+          message: `[runtime-defense] 运行时熔断器处于 OPEN 状态（${circuit.reason || 'quarantined'}），已阻断 pipeline 推进。请先排查安全事件后执行 flow-kit govern circuit reset。`,
+        };
+      }
+    } catch {
+      return {
+        allowed: false,
+        code: 'CIRCUIT_STATE_CORRUPT',
+        message: '[runtime-defense] .agents/runtime/circuit-state.json 损坏，fail-closed 阻断 pipeline 推进。',
+      };
+    }
+  }
+
+  const taintFile = path.join(root, '.agents', 'runtime', 'taint-ledger.json');
+  if (fs.existsSync(taintFile)) {
+    try {
+      const ledger = JSON.parse(fs.readFileSync(taintFile, 'utf8'));
+      const events = Array.isArray(ledger?.events) ? ledger.events : [];
+      const unresolvedCritical = events.filter(
+        (e) => e && !e.resolved && (
+          e.severity === 'critical'
+          || (Array.isArray(e.findings) && e.findings.some((f) => f?.severity === 'critical'))
+        ),
+      );
+      if (unresolvedCritical.length > 0) {
+        return {
+          allowed: false,
+          code: 'UNRESOLVED_CRITICAL_TAINT',
+          message: `[runtime-defense] 存在 ${unresolvedCritical.length} 条未解决的 critical 污点事件，已阻断 pipeline 推进。请先排查并清理污点台账。`,
+        };
+      }
+    } catch {
+      return {
+        allowed: false,
+        code: 'TAINT_LEDGER_CORRUPT',
+        message: '[runtime-defense] .agents/runtime/taint-ledger.json 损坏，fail-closed 阻断 pipeline 推进。',
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
 // ── 智能门禁失败归因分析（Smart Fix Attribution） ────────────────────────
 export function analyzeGateFailure(input, context = {}) {
   const parts = [];
@@ -3297,6 +3352,11 @@ if (isMain) {
   if (cmd === 'start') {
     const req = a.positional[0];
     if (!req) fail('start 必填需求原文：start "<需求>" [--hint "kind=… level=… module=…"]');
+    const rtGate = checkRuntimeDefenseGate(ctx.root);
+    if (!rtGate.allowed) {
+      console.error(`\n🚫 ${rtGate.message}\n`);
+      process.exit(2);
+    }
     const brake = checkQueueBrake(ctx, a);
     if (brake.tripped) {
       console.error(`\n🚫 ${brake.message}`);
@@ -3318,6 +3378,11 @@ if (isMain) {
     saveRun(ctx, run);
     await advance(ctx, run, { step: a.step === true }); // 首停机点 = triage 工单
   } else if (cmd === 'next' || cmd === 'resume') {
+    const rtGate = checkRuntimeDefenseGate(ctx.root);
+    if (!rtGate.allowed) {
+      console.error(`\n🚫 ${rtGate.message}\n`);
+      process.exit(2);
+    }
     const run = resolveRun(ctx, a);
     if (cmd === 'resume' && !run.inFlight) {
       console.log(`无断点可续：run ${run.runId} 未处于中断态（stage=${run.stage} stopType=${run.stopType}）`);
