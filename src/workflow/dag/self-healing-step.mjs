@@ -371,6 +371,18 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       });
     }
 
+    const beforeVerify = healWorktree?.path
+      ? new Set((await captureWorktreeSnapshot(engine, healWorktree.path))?.touchedFiles || [])
+      : null;
+    // 非 worktree 模式下默认 run-script 的 touchedFiles 是相对 run 基线的认领差集，
+    // 会包含本节点自身已完成边界校验的改动。只减去「本节点已拥有」的路径
+    // （原执行 state.touchedFiles + 修复步骤 fixTouched）；绝不能减去全局 _claimedFiles，
+    // 否则验证步骤改写其他节点先前认领的文件会被误放行。
+    const nodeOwnedFiles = new Set([
+      ...(Array.isArray(state.touchedFiles) ? state.touchedFiles.map(String) : []),
+      ...fixTouched.map(String),
+    ]);
+
     const verifyResult = await engine.executor(node, {
       ticket,
       runId: engine.runId,
@@ -380,6 +392,24 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       attempts: state.attempts + 1,
       isHealingVerification: true,
     });
+
+    // 验证步骤同样可能被注入污染或越界写：必须在合并/标记 healed 之前过防线。
+    const afterVerify = healWorktree?.path
+      ? await captureWorktreeSnapshot(engine, healWorktree.path)
+      : null;
+    let verifyTouched = diffNewPaths(beforeVerify, afterVerify, verifyResult?.touchedFiles);
+    if (!healWorktree?.path) {
+      // 验证步骤显式上报或本次新改的路径必须保留；只排除本节点已通过边界校验的旧路径。
+      verifyTouched = verifyTouched.filter((p) => !nodeOwnedFiles.has(String(p)));
+    }
+    const verifyPost = guardHealingSubnodePost(engine, node, verifyResult, verifyTouched);
+    if (!verifyPost.allowed) {
+      return finalizeBlockedHealing({
+        engine, node, state, ticket, plan, classification, currentAttempt,
+        block: verifyPost,
+        settlePrescription,
+      });
+    }
 
     if (verifyResult?.ok) {
       let merged = false;

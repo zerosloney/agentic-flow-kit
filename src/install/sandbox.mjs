@@ -11,6 +11,10 @@ import {
   safeExec,
   ExecutionSafetyError,
   killProcessTree,
+  DEFAULT_STRIP_ENV_PATTERNS,
+  DEFAULT_PASS_ENV_PATTERNS,
+  CREDENTIALED_PROXY_KEYS,
+  proxyUrlHasCredentials,
 } from './execution-guardrails.mjs';
 
 export {
@@ -21,43 +25,12 @@ export {
   safeExec,
   ExecutionSafetyError,
   killProcessTree,
+  // 环境变量脱敏黑白名单单源在 execution-guardrails.mjs，沙箱不再维护第二份副本。
+  DEFAULT_STRIP_ENV_PATTERNS,
+  DEFAULT_PASS_ENV_PATTERNS,
 };
 
 export const SANDBOX_CONFIG_REL = path.join('.agents', 'config', 'sandbox.json');
-
-export const DEFAULT_STRIP_ENV_PATTERNS = [
-  '*TOKEN*',
-  '*SECRET*',
-  '*KEY*',
-  '*PASSWORD*',
-  '*PASSWD*',
-  '*CREDENTIAL*',
-  '*AUTH*',
-  'AWS_*',
-  'GITHUB_*',
-  'GH_*',
-  'NPM_*',
-  'AZURE_*',
-  'SSH_*',
-  'DOCKER_*',
-  'KUBE_*',
-  'GCP_*',
-  'GOOGLE_*',
-];
-
-export const DEFAULT_PASS_ENV_PATTERNS = [
-  'PATH',
-  'TERM',
-  'LANG',
-  'LC_*',
-  'NODE_ENV',
-  'CI',
-  'HOME',
-  'USER',
-  'SHELL',
-  'PWD',
-  'FLOW_KIT_*',
-];
 
 export const DEFAULT_SANDBOX_CONFIG = {
   $schema: 'https://github.com/zerosloney/agentic-flow-kit/schemas/sandbox.schema.json',
@@ -634,6 +607,11 @@ export function sanitizeHostEnv(env = process.env, config = {}) {
 
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue;
+
+    // 代理 URL 凭据优先于任何放行标记：与 sanitizeExecEnv 同口径，防止秘密注入容器。
+    if (CREDENTIALED_PROXY_KEYS.has(key.toLowerCase()) && proxyUrlHasCredentials(value)) {
+      continue;
+    }
 
     // 命中脱敏过滤规则
     const isStripped = stripPatterns.some((p) => matchPattern(key, p));

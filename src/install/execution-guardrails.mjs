@@ -65,6 +65,38 @@ export const DEFAULT_PASS_ENV_PATTERNS = [
   'PWD',
   'EDITOR',
   'COLORTERM',
+  // 非敏感代理与 CA 信任链配置：保证子进程在受限网络下仍可访问包 registry。
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'ALL_PROXY',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+  'REQUESTS_CA_BUNDLE',
+  'CURL_CA_BUNDLE',
+  // 标准构建工具链定位变量：不含凭据，让子进程复用宿主安装。
+  // 注意：PYTHONPATH / LD_LIBRARY_PATH / DYLD_LIBRARY_PATH / GIT_SSH_COMMAND 可注入任意代码或命令，
+  // 默认不放行；确有需要的项目通过 sandbox.json#passEnv 显式 opt-in。
+  'JAVA_HOME',
+  'JDK_HOME',
+  'MAVEN_HOME',
+  'GRADLE_HOME',
+  'GOPATH',
+  'GOROOT',
+  'GOMODCACHE',
+  'CARGO_HOME',
+  'RUSTUP_HOME',
+  'VIRTUAL_ENV',
+  'CONDA_PREFIX',
+  'DOTNET_ROOT',
+  'PNPM_HOME',
+  'VOLTA_HOME',
+  'NVM_DIR',
+  'XDG_*',
+  'HOMEBREW_*',
+  'GIT_AUTHOR_*',
+  'GIT_COMMITTER_*',
 ];
 
 function matchPattern(key, pat) {
@@ -75,6 +107,28 @@ function matchPattern(key, pat) {
   return key.toLowerCase() === pat.toLowerCase();
 }
 
+// 代理变量若带 URL 凭据（scheme://user:pass@host 或 user@host），必须整项丢弃，
+// 避免 alice:s3cr3t 之类的秘密进入子进程；无凭据的代理 URL 原样放行。
+export const CREDENTIALED_PROXY_KEYS = new Set(['http_proxy', 'https_proxy', 'all_proxy']);
+
+export function proxyUrlHasCredentials(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return false;
+  // 先按 URL 解析判定 userinfo（直接解析无凭据时再补全 http:// 尝试），仅当两种解析都失败时才回退到保守的 @ 检测。
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password) return true;
+  } catch {
+    // 省略 scheme 的 user:pass@host 写法继续走补全解析。
+  }
+  try {
+    const url = new URL(`http://${raw}`);
+    return Boolean(url.username || url.password);
+  } catch {
+    return raw.includes('@');
+  }
+}
+
 /**
  * 净化环境变量对象，剔除可能包含敏感凭证的键，仅保留安全基准系统变量与明确放行的键。
  * @param {Record<string, string>} [env=process.env]
@@ -83,7 +137,15 @@ function matchPattern(key, pat) {
  */
 export function sanitizeExecEnv(env = process.env, options = {}) {
   if (options.allowAll) {
-    return { ...env };
+    // 全量放行仍不允许代理 URL 凭据外泄。
+    const passthrough = {};
+    for (const [key, value] of Object.entries(env)) {
+      if (CREDENTIALED_PROXY_KEYS.has(key.toLowerCase()) && proxyUrlHasCredentials(value)) {
+        continue;
+      }
+      passthrough[key] = value;
+    }
+    return passthrough;
   }
 
   const stripPatterns = options.stripEnv || [
@@ -99,6 +161,11 @@ export function sanitizeExecEnv(env = process.env, options = {}) {
 
   for (const [rawKey, rawValue] of Object.entries(env)) {
     if (rawValue === undefined) continue;
+
+    // 代理凭据优先于任何放行标记：即使项目显式 passEnv 也不得把 user:pass@host 传给子进程。
+    if (CREDENTIALED_PROXY_KEYS.has(rawKey.toLowerCase()) && proxyUrlHasCredentials(rawValue)) {
+      continue;
+    }
 
     // 优先判定是否被显式强制放行
     const isExplicitlyAllowed = (options.extraPass || []).some((p) => matchPattern(rawKey, p));

@@ -501,6 +501,52 @@ test('buildWorkflowChildEnv strips host secrets, honors sandbox allowlist and ex
   assert.equal(customEnv.CUSTOM_STRIP_TARGET, undefined);
 });
 
+test('buildWorkflowChildEnv rebinds stale FLOW_KIT_PROJECT_ROOT and keeps proxy/build env while stripping secrets', () => {
+  const dir = makeTmp('child-env-root-');
+  const staleRoot = makeTmp('child-env-stale-');
+  const baseEnv = {
+    PATH: process.env.PATH || '/usr/bin',
+    FLOW_KIT_PROJECT_ROOT: staleRoot,
+    HTTP_PROXY: 'http://proxy.example:8080',
+    HTTPS_PROXY: 'http://alice:s3cr3t@proxy.example:8080',
+    NO_PROXY: 'localhost,127.0.0.1',
+    SSL_CERT_FILE: '/etc/ssl/corp.pem',
+    JAVA_HOME: '/opt/jdk-21',
+    GOPATH: '/opt/go',
+    VIRTUAL_ENV: '/opt/venv',
+    PYTHONPATH: '/opt/python/lib',
+    LD_LIBRARY_PATH: '/opt/lib',
+    GIT_SSH_COMMAND: 'ssh -i /tmp/key',
+    GITHUB_TOKEN: 'fake-for-test',
+    AWS_SECRET_ACCESS_KEY: 'fake-for-test',
+    SSH_AUTH_SOCK: '/tmp/ssh.sock',
+  };
+
+  const env = buildWorkflowChildEnv({ target: dir, baseEnv, executorKind: 'script' });
+  assert.equal(env.FLOW_KIT_PROJECT_ROOT, path.resolve(dir));
+  assert.equal(env.HTTP_PROXY, baseEnv.HTTP_PROXY);
+  assert.equal(env.HTTPS_PROXY, undefined, 'credentialed proxy must be dropped');
+  assert.equal(env.NO_PROXY, baseEnv.NO_PROXY);
+  assert.equal(env.SSL_CERT_FILE, baseEnv.SSL_CERT_FILE);
+  assert.equal(env.JAVA_HOME, baseEnv.JAVA_HOME);
+  assert.equal(env.GOPATH, baseEnv.GOPATH);
+  assert.equal(env.VIRTUAL_ENV, baseEnv.VIRTUAL_ENV);
+  for (const key of ['PYTHONPATH', 'LD_LIBRARY_PATH', 'GIT_SSH_COMMAND']) {
+    assert.equal(env[key], undefined, `${key} must be stripped`);
+  }
+  assert.equal(env.GITHUB_TOKEN, undefined);
+  assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(env.SSH_AUTH_SOCK, undefined);
+
+  const overridden = buildWorkflowChildEnv({
+    target: dir,
+    baseEnv,
+    executorKind: 'script',
+    extraEnv: { FLOW_KIT_PROJECT_ROOT: '/explicit/root' },
+  });
+  assert.equal(overridden.FLOW_KIT_PROJECT_ROOT, '/explicit/root');
+});
+
 test('createAgentExecutorAdapter spawns child with sanitized env and project MCP policy injected', async () => {
   const dir = initGitRepo('agent-exec-env-');
   const projectPolicy = path.join(dir, MCP_PROJECT_REL);

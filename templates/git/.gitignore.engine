@@ -1,6 +1,7 @@
 # 引擎运行态（各机各自产生，不共享）
 tmp/
 .agents/cache/
+.agents/runtime/
 .agents/tmp/
 .agents/tools/
 .agents/verifications.jsonl

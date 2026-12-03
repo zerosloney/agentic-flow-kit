@@ -18,10 +18,17 @@ import {
   deriveRuleProbes,
   extractRegexAlternatives,
   sanitizeHostEnv,
+  sanitizeExecEnv as sharedSanitizeExecEnv,
   buildContainerRunArgs,
   routeCommand,
   executeSandbox,
+  DEFAULT_STRIP_ENV_PATTERNS,
+  DEFAULT_PASS_ENV_PATTERNS,
 } from '../src/install/sandbox.mjs';
+import {
+  DEFAULT_STRIP_ENV_PATTERNS as GUARDRAIL_STRIP_ENV_PATTERNS,
+  DEFAULT_PASS_ENV_PATTERNS as GUARDRAIL_PASS_ENV_PATTERNS,
+} from '../src/install/execution-guardrails.mjs';
 import { makeT } from '../src/i18n.mjs';
 import { runGovernanceProbes } from '../src/governance/probes.mjs';
 
@@ -255,6 +262,60 @@ test('sanitizeHostEnv strips sensitive credentials and retains safe variables', 
   assert.equal(sanitized.DATABASE_PASSWORD, undefined);
   assert.equal(sanitized.APP_API_KEY, undefined);
   assert.equal(sanitized.SSH_AUTH_SOCK, undefined);
+});
+
+test('sandbox env allow/strip lists mirror execution-guardrails single source and preserve proxy/toolchain vars', () => {
+  assert.deepEqual(DEFAULT_STRIP_ENV_PATTERNS, GUARDRAIL_STRIP_ENV_PATTERNS);
+  assert.deepEqual(DEFAULT_PASS_ENV_PATTERNS, GUARDRAIL_PASS_ENV_PATTERNS);
+
+  const sanitized = sanitizeHostEnv({
+    PATH: '/bin:/usr/bin',
+    HTTP_PROXY: 'http://proxy.example:8080',
+    HTTPS_PROXY: 'http://proxy.example:8080',
+    NO_PROXY: 'localhost',
+    SSL_CERT_FILE: '/etc/ssl/corp.pem',
+    JAVA_HOME: '/opt/jdk-21',
+    GOPATH: '/opt/go',
+    VIRTUAL_ENV: '/opt/venv',
+    PYTHONPATH: '/opt/python/lib',
+    LD_LIBRARY_PATH: '/opt/lib',
+    GIT_SSH_COMMAND: 'ssh -i /tmp/key',
+    GITHUB_TOKEN: 'fake-for-test',
+    AWS_SECRET_ACCESS_KEY: 'fake-for-test',
+    SSH_AUTH_SOCK: '/tmp/ssh.sock',
+  });
+
+  assert.equal(sanitized.HTTP_PROXY, 'http://proxy.example:8080');
+  assert.equal(sanitized.HTTPS_PROXY, 'http://proxy.example:8080');
+  assert.equal(sanitized.NO_PROXY, 'localhost');
+  assert.equal(sanitized.SSL_CERT_FILE, '/etc/ssl/corp.pem');
+  assert.equal(sanitized.JAVA_HOME, '/opt/jdk-21');
+  assert.equal(sanitized.GOPATH, '/opt/go');
+  assert.equal(sanitized.VIRTUAL_ENV, '/opt/venv');
+  for (const key of ['PYTHONPATH', 'LD_LIBRARY_PATH', 'GIT_SSH_COMMAND']) {
+    assert.equal(sanitized[key], undefined, `${key} must be stripped`);
+  }
+  assert.equal(sanitized.GITHUB_TOKEN, undefined);
+  assert.equal(sanitized.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(sanitized.SSH_AUTH_SOCK, undefined);
+
+  // 凭据型代理由共享 sanitizeExecEnv 统一丢弃；无凭据代理原样保留。
+  const sharedSanitize = sharedSanitizeExecEnv({
+    HTTP_PROXY: 'http://proxy.example:8080',
+    HTTPS_PROXY: 'http://alice:s3cr3t@proxy.example:8080',
+    ALL_PROXY: 'socks5://bob:hunter2@proxy.example:1080',
+  });
+  assert.equal(sharedSanitize.HTTP_PROXY, 'http://proxy.example:8080');
+  assert.equal(sharedSanitize.HTTPS_PROXY, undefined, 'credentialed proxy must be dropped');
+  assert.equal(sharedSanitize.ALL_PROXY, undefined, 'credentialed proxy must be dropped');
+
+  // sanitizeHostEnv（容器 -e 通道）与 sanitizeExecEnv 同口径：凭据型代理整项丢弃。
+  const hostSanitized = sanitizeHostEnv({
+    HTTP_PROXY: 'http://proxy.example:8080',
+    HTTPS_PROXY: 'http://alice:s3cr3t@proxy.example:8080',
+  });
+  assert.equal(hostSanitized.HTTP_PROXY, 'http://proxy.example:8080');
+  assert.equal(hostSanitized.HTTPS_PROXY, undefined, 'credentialed proxy must be dropped by sanitizeHostEnv');
 });
 
 test('buildContainerRunArgs generates proper container arguments', () => {

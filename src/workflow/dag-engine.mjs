@@ -29,6 +29,7 @@ import {
   recordTaintEvent,
   recordCircuitFailure,
   readRuntimeDefenseConfig,
+  TAINT_INJECTION_PATTERNS,
 } from '../governance/runtime-defense.mjs';
 import { writeWorkflowFactsSnapshot } from '../governance/workflow-fact.mjs';
 import { runGovernanceProbes, toGateVerdict } from '../governance/probes.mjs';
@@ -106,6 +107,46 @@ export {
   readDagRun,
   abortDagRun,
 };
+
+// 输出污点扫描窗口：覆盖完整输出（不设尺寸上限），64KiB 窗口且重叠 1536 字符，防止模式被窗口边界截断。
+const POST_OUTPUT_SCAN_WINDOW = 65536;
+const POST_OUTPUT_SCAN_STEP = 64000;
+const TAINT_REDACTION_TOKEN = '[REDACTED_TAINT]';
+// 失败脚本输出就地脱敏用的全局正则副本（仅替换命中片段，不保留原始注入文本）。
+const TAINT_REDACTION_PATTERNS = TAINT_INJECTION_PATTERNS.map(({ regex }) => {
+  const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`;
+  return new RegExp(regex.source, flags);
+});
+
+function redactTaintedOutput(text) {
+  let out = String(text);
+  for (const pattern of TAINT_REDACTION_PATTERNS) {
+    out = out.replace(pattern, TAINT_REDACTION_TOKEN);
+  }
+  return out;
+}
+
+function scanPostOutputForTaint(text) {
+  const findingsById = new Map();
+  const total = text.length;
+  for (let start = 0; start < total; start += POST_OUTPUT_SCAN_STEP) {
+    const windowText = text.slice(start, Math.min(start + POST_OUTPUT_SCAN_WINDOW, total));
+    const scan = scanContentForTaint(windowText);
+    for (const finding of scan.findings) {
+      if (!findingsById.has(finding.id)) {
+        findingsById.set(finding.id, finding);
+      }
+    }
+    if (findingsById.size >= TAINT_INJECTION_PATTERNS.length) break;
+    if (start + POST_OUTPUT_SCAN_WINDOW >= total) break;
+  }
+  const findings = [...findingsById.values()];
+  return {
+    hasTaint: findings.length > 0,
+    hasCritical: findings.some((f) => f.severity === 'critical'),
+    findings,
+  };
+}
 
 export class DagEngine {
   constructor({
@@ -386,19 +427,32 @@ export class DagEngine {
       };
     }
 
-    if (
-      node.action === 'gate'
-      && node.gate
-      && (node.gate.inProcess === true || Array.isArray(node.gate.probes) || Array.isArray(node.gate.rules))
-    ) {
+    if (node.action === 'gate' && node.gate && node.gate.inProcess === true) {
       const gateTarget = ctx?.worktree?.path || this.target;
-      const probeBatch = runGovernanceProbes({
-        target: gateTarget,
-        probes: node.gate.probes || null,
-        rules: node.gate.rules || null,
-        policy: { sync: false },
-      });
-      const verdict = toGateVerdict(probeBatch, { strict: Boolean(node.gate.strict) });
+      let verdict;
+      try {
+        const probeBatch = runGovernanceProbes({
+          target: gateTarget,
+          // git worktree 内的门禁需要读取主工作区的 .agents/runtime/ 运行时状态
+          runtimeRoot: this.target,
+          probes: node.gate.probes || null,
+          rules: node.gate.rules || null,
+          policy: { sync: false },
+        });
+        verdict = toGateVerdict(probeBatch, { strict: Boolean(node.gate.strict) });
+      } catch (err) {
+        if (err?.code === 'BAD_GATE_USAGE') {
+          return {
+            ok: false,
+            fatal: true,
+            exitCode: 1,
+            stderr: err.message,
+            code: err.code,
+            touchedFiles: [],
+          };
+        }
+        throw err;
+      }
       const failedGuards = (verdict.guards || []).filter(
         (g) => g.status === 'failed' || (node.gate.strict && g.status === 'warned' && !g.advisory),
       );
@@ -406,7 +460,7 @@ export class DagEngine {
         ? [
             `GOVERNANCE_GATE_VIOLATION: verdict=${verdict.verdict}`,
             ...failedGuards.map(
-              (g) => `  - [${g.name}] (${g.gapId || 'unknown-gap'}, fixable=${Boolean(g.fixable)}): ${g.reason}${g.command ? ` | remedy: ${g.command}` : ''}`,
+              (g) => `  - [${g.name}] (${g.gapId || 'unknown-gap'}, fixable=${Boolean(g.fixable)}): ${g.reason}${g.remedyCommand ? ` | remedy: ${g.remedyCommand}` : ''}`,
             ),
           ].join('\n')
         : '';
@@ -694,33 +748,58 @@ export class DagEngine {
       execResult?.output,
       execResult?.stdout,
       execResult?.stderr,
+      execResult?.diff,
       execResult?.deliverables?.summary,
     ].filter((v) => typeof v === 'string' && v.length > 0);
-    const postText = postParts.join('\n').slice(0, 65536);
+    const postText = postParts.join('\n');
+
+    // 非 AI 的 run-script 失败输出（单元测试断言、fixture diff 等）只是失败证据：
+    // 仍全量扫描，但命中注入样式时就地脱敏后再交给 retry / self-healing 提示词；
+    // 不写活跃污点台账、不熔断全局熔断器，普通测试失败不应锁死整个工作区。
+    // 成功的脚本与 AI 输出仍按传播污点处理（记录台账并按严重度熔断）。
+    const failedScript = execResult?.ok === false && node.action === 'run-script';
+    let sanitizedTaintFindings = null;
 
     if (postText) {
-      const taintScan = scanContentForTaint(postText);
+      const taintScan = scanPostOutputForTaint(postText);
       if (taintScan.hasTaint) {
-        recordTaintEvent(this.target, {
-          source: `dag-node:${node.role || node.id}`,
-          taskId: `${this.runId}:${node.id}`,
-          findings: taintScan.findings,
-          action: 'blocked_post_output',
-        });
-
-        const config = readRuntimeDefenseConfig(this.target);
-        if (taintScan.hasCritical && config.taintTracking?.autoQuarantineOnCriticalTaint !== false) {
-          const names = taintScan.findings.map((f) => f.name).join(', ');
-          recordCircuitFailure(this.target, {
-            reason: `Critical prompt injection detected in node '${node.id}' output: ${names}`,
-            forceTrip: true,
+        if (failedScript) {
+          const redactField = (value) => (typeof value === 'string' && value
+            ? redactTaintedOutput(value)
+            : value);
+          execResult.summary = redactField(execResult.summary);
+          execResult.output = redactField(execResult.output);
+          execResult.stdout = redactField(execResult.stdout);
+          execResult.stderr = redactField(execResult.stderr);
+          execResult.diff = redactField(execResult.diff);
+          if (execResult.deliverables && typeof execResult.deliverables === 'object') {
+            execResult.deliverables.summary = redactField(execResult.deliverables.summary);
+          }
+          execResult.taintSanitized = true;
+          execResult.taintRedactedFindings = taintScan.findings.map((f) => f.id);
+          sanitizedTaintFindings = taintScan.findings;
+        } else {
+          recordTaintEvent(this.target, {
+            source: `dag-node:${node.role || node.id}`,
+            taskId: `${this.runId}:${node.id}`,
+            findings: taintScan.findings,
+            action: 'blocked_post_output',
           });
-          return {
-            allowed: false,
-            code: 'CRITICAL_TAINT_OUTPUT',
-            reason: `Execution blocked & circuit breaker tripped: Critical prompt injection detected in node '${node.id}' output (${names})`,
-            rejectedByRole: 'runtime-defense',
-          };
+
+          const config = readRuntimeDefenseConfig(this.target);
+          if (taintScan.hasCritical && config.taintTracking?.autoQuarantineOnCriticalTaint !== false) {
+            const names = taintScan.findings.map((f) => f.name).join(', ');
+            recordCircuitFailure(this.target, {
+              reason: `Critical prompt injection detected in node '${node.id}' output: ${names}`,
+              forceTrip: true,
+            });
+            return {
+              allowed: false,
+              code: 'CRITICAL_TAINT_OUTPUT',
+              reason: `Execution blocked & circuit breaker tripped: Critical prompt injection detected in node '${node.id}' output (${names})`,
+              rejectedByRole: 'runtime-defense',
+            };
+          }
         }
       }
     }
@@ -742,7 +821,9 @@ export class DagEngine {
       }
     }
 
-    return { allowed: true };
+    return sanitizedTaintFindings
+      ? { allowed: true, sanitized: true, findings: sanitizedTaintFindings }
+      : { allowed: true };
   }
 
   /**
@@ -1066,6 +1147,16 @@ export class DagEngine {
         return;
       }
 
+      if (postRuntime.sanitized) {
+        // 失败脚本的注入片段已在进入 retry / self-healing 前脱敏；留下可审计标记但不产生活跃污点。
+        state.taintSanitized = true;
+        state.taintRedactedFindings = postRuntime.findings.map((f) => f.id);
+        this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.RUNNING, {
+          taintSanitized: true,
+          findings: state.taintRedactedFindings,
+        });
+      }
+
       if (execResult.rejected) {
         this.ticketRouter.rejectTicket(ticket, execResult.rejection || {});
         this.ticketRouter.saveTicket(this.target, this.runId, ticket);
@@ -1117,12 +1208,19 @@ export class DagEngine {
       }
 
       if (!execResult.ok) {
+        // 保留执行器返回的错误码（如 BAD_GATE_USAGE），CLI 需要据此映射退出码 2。
+        const failureCode = typeof execResult.code === 'string' && execResult.code ? execResult.code : null;
+        const failureText = execResult.stderr || execResult.stdout || 'Execution failed';
+        const failureError = failureCode && !failureText.includes(failureCode)
+          ? `${failureCode}: ${failureText}`
+          : failureText;
+
         ticket.status = TICKET_STATUS.REJECTED;
         ticket.rejection = {
           rejectedByRole: 'system',
           rejectedByNode: nodeId,
-          reason: execResult.stderr || execResult.stdout || 'Execution failed',
-          defectFingerprints: ['EXECUTION_FAILURE'],
+          reason: failureText,
+          defectFingerprints: failureCode ? [failureCode, 'EXECUTION_FAILURE'] : ['EXECUTION_FAILURE'],
           timestamp: new Date().toISOString(),
         };
         ticket.updatedAt = new Date().toISOString();
@@ -1165,9 +1263,12 @@ export class DagEngine {
         }
 
         state.status = NODE_STATUS.FAILED;
-        state.error = execResult.stderr || execResult.stdout || 'Execution failed';
+        state.error = failureError;
         state.finishedAt = new Date().toISOString();
-        this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.FAILED, { error: state.error });
+        this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.FAILED, {
+          error: state.error,
+          ...(failureCode ? { code: failureCode } : {}),
+        });
         return;
       }
 

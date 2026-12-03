@@ -96,6 +96,78 @@ test('exit code mapping covers every documented class', () => {
   assert.equal(exitCodeForError(null), EXIT.CONFLICT);
 });
 
+test('runtime defense and conflict error codes map to EXIT.CONFLICT', () => {
+  for (const code of [
+    'CIRCUIT_OPEN',
+    'CRITICAL_TAINT_OUTPUT',
+    'CRITICAL_TAINT_BLOCKED',
+    'RUNTIME_DEFENSE_BLOCKED',
+    'TAINT_LEDGER_CORRUPT',
+    'TAINTED_SINK_BLOCKED',
+    'UNRESOLVED_CRITICAL_TAINT',
+    'WORKTREE_MERGE_CONFLICT',
+  ]) {
+    assert.equal(exitCodeForError({ code }), EXIT.CONFLICT, code);
+  }
+});
+
+test('workflow dag run exits with CONFLICT when the runtime circuit breaker blocks nodes', () => {
+  const dir = tmpRepo();
+  const dagFile = path.join(dir, 'blocked-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'blocked-by-circuit',
+      version: '1.0.0',
+      nodes: [{ id: 'clean', role: 'coder', action: 'noop', dependsOn: [] }],
+    }),
+    'utf8',
+  );
+  const circuitState = path.join(dir, '.agents', 'runtime', 'circuit-state.json');
+  fs.mkdirSync(path.dirname(circuitState), { recursive: true });
+  fs.writeFileSync(circuitState, JSON.stringify({
+    state: 'OPEN',
+    failures: [{ timestamp: new Date().toISOString(), reason: 'test quarantine' }],
+    halfOpenSuccesses: 0,
+    lastTransition: new Date().toISOString(),
+    reason: 'test quarantine',
+  }), 'utf8');
+
+  const r = run(['workflow', 'dag', 'run', dagFile, '--json'], dir);
+  assert.equal(r.status, EXIT.CONFLICT, r.stderr);
+  const data = JSON.parse(r.stdout);
+  assert.equal(data.ok, false);
+  assert.equal(data.status, 'FAILED');
+  assert.match(data.nodes.clean.blockReason, /Circuit breaker is OPEN/i);
+});
+
+test('workflow dag run exits with USAGE when an in-process gate reports BAD_GATE_USAGE', () => {
+  const dir = tmpRepo();
+  const dagFile = path.join(dir, 'bad-gate-dag.json');
+  fs.writeFileSync(
+    dagFile,
+    JSON.stringify({
+      name: 'bad-gate-usage',
+      version: '1.0.0',
+      nodes: [{
+        id: 'bad-gate',
+        role: 'governor',
+        action: 'gate',
+        gate: { inProcess: true, strict: true, probes: ['definitely-not-a-probe'] },
+        dependsOn: [],
+      }],
+    }),
+    'utf8',
+  );
+
+  const r = run(['workflow', 'dag', 'run', dagFile, '--json'], dir);
+  assert.equal(r.status, EXIT.USAGE, r.stderr);
+  const data = JSON.parse(r.stdout);
+  assert.equal(data.ok, false);
+  assert.equal(data.status, 'FAILED');
+  assert.match(data.nodes['bad-gate'].error, /BAD_GATE_USAGE/);
+});
+
 test('every err.code referenced in src is registered in exit.mjs', () => {
   const SRC = path.join(KIT, 'src');
   const nativeIo = new Set(IO_ERROR_CODES);

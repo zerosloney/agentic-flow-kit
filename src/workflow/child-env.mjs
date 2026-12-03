@@ -76,9 +76,9 @@ export function buildWorkflowChildEnv({
     extraPass,
   });
 
-  if (!env.FLOW_KIT_PROJECT_ROOT) {
-    env.FLOW_KIT_PROJECT_ROOT = targetAbs;
-  }
+  // 项目根必须始终指向本次执行目标：父进程残留的 FLOW_KIT_PROJECT_ROOT 可能指向
+  // 另一个工作区，先无条件覆盖；随后 extraEnv 仍可做显式调用方覆盖。
+  env.FLOW_KIT_PROJECT_ROOT = targetAbs;
 
   const policyPath = resolveMcpToolPolicyPath(targetAbs, baseEnv);
   if (policyPath) {

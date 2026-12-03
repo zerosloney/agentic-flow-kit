@@ -26,36 +26,108 @@ export const FAILURE_CATEGORIES = Object.freeze({
   UNCLASSIFIABLE_FATAL: 'UNCLASSIFIABLE_FATAL',
 });
 
+// probes.mjs 实际会产出的官方 gap ID（权威定义在 src/governance/probes.mjs）。
+// 仅这些 ID 的裸文本命中才构成治理门禁上下文，避免把测试日志里的任意 gap-* 词误判为门禁缺口。
+const OFFICIAL_GOVERNANCE_GAP_IDS = new Set([
+  'gap-agent-boundary-breach',
+  'gap-agent-contracts',
+  'gap-agent-oscillation',
+  'gap-arch-config',
+  'gap-arch-violation',
+  'gap-circuit-break',
+  'gap-dag-conflict',
+  'gap-dag-failed',
+  'gap-dag-no-runs',
+  'gap-dag-ticket-budget',
+  'gap-mcp-audit',
+  'gap-mcp-config',
+  'gap-metrics-data',
+  'gap-notary-sign',
+  'gap-notary-tampered',
+  'gap-policy-config',
+  'gap-runtime-config',
+  'gap-sandbox-config',
+  'gap-sandbox-error',
+  'gap-sbom-drift',
+  'gap-secrets-leak',
+  'gap-skills-eval',
+  'gap-skills-regression',
+  'gap-supply-chain-poison',
+  'gap-taint-incident',
+  'gap-untrusted-skill',
+]);
+
+// 与 probes.mjs 的 remedy command 保持一致的自动可修复集合；
+// gap-secrets-config 并不由探针产出，gap-policy-config 在探针里明确 fixable=false。
 const AUTO_FIXABLE_GAP_IDS = new Set([
   'gap-arch-config',
   'gap-notary-sign',
-  'gap-secrets-config',
   'gap-mcp-config',
   'gap-sandbox-config',
   'gap-skills-eval',
-  'gap-policy-config',
   'gap-runtime-config',
   'gap-circuit-break',
   'gap-sbom-drift',
   'gap-agent-contracts',
 ]);
 
+// 高特异性运行时/语法错误模式：优先于「裸官方 gap ID」这类弱治理信号。
+const SYNTAX_OR_TYPE_ERROR_RE = /\b(SyntaxError|ReferenceError|TypeError|Cannot find module|is not exported from|ERR_MODULE_NOT_FOUND|TS\d{4}|Unexpected token|exports is not defined)\b/i;
+const TRANSIENT_ERROR_RE = /\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|SIGKILL|ENOMEM|timed out after|spawn.*ENOENT|EPIPE)\b/i;
+
+function canonicalGapRemedy(gapId) {
+  return `npx agentic-flow-kit govern fix --gap ${gapId}`;
+}
+
+// 只接受官方自动修复命令；失败文本中的任意 `| remedy:` 内容不得成为可执行命令（防注入）。
+const OFFICIAL_REMEDY_COMMAND_RE =
+  /^(?:npx\s+agentic-flow-kit|flow-kit)\s+govern\s+fix\s+--gap\s+(gap-[a-z0-9-]+)$/;
+
 function extractGovernanceGaps(cleanText) {
-  const matches = String(cleanText || '').match(/\bgap-[a-z0-9-]+\b/gi) || [];
-  const seen = new Set();
-  const gaps = [];
-  for (const raw of matches) {
+  const text = String(cleanText || '');
+  const gaps = new Map();
+
+  // 1) 结构化门禁摘要行是权威来源：`(gap-xxx, fixable=true|false)` 与 `| remedy: <cmd>`。
+  //    remedy 仅在其为官方命令且 gap 匹配时采用；否则回退到官方可自动修复集合的标准命令。
+  const structuredRe = /\((gap-[a-z0-9-]+),\s*fixable=(true|false)\)([^\n]*)/gi;
+  let match;
+  while ((match = structuredRe.exec(text)) !== null) {
+    const gapId = match[1].toLowerCase();
+    const fixable = match[2].toLowerCase() === 'true';
+    const tail = match[3] || '';
+    const remedyMatch = /\bremedy:\s*([^\n|]+)/i.exec(tail);
+    let command = null;
+    if (remedyMatch) {
+      const parsedRemedy = remedyMatch[1].trim();
+      const official = OFFICIAL_REMEDY_COMMAND_RE.exec(parsedRemedy);
+      if (official && official[1].toLowerCase() === gapId) {
+        command = parsedRemedy;
+      }
+    }
+    if (!command && fixable && AUTO_FIXABLE_GAP_IDS.has(gapId)) {
+      command = canonicalGapRemedy(gapId);
+    }
+    const existing = gaps.get(gapId);
+    if (!existing) {
+      gaps.set(gapId, { gapId, fixable, command });
+    } else if (!existing.command && command) {
+      existing.command = command;
+    }
+  }
+
+  // 2) 无结构化行时，仅认官方 gap ID；fixable 回退到默认自动修复集合。
+  for (const raw of text.match(/\bgap-[a-z0-9-]+\b/gi) || []) {
     const gapId = raw.toLowerCase();
-    if (seen.has(gapId)) continue;
-    seen.add(gapId);
+    if (gaps.has(gapId) || !OFFICIAL_GOVERNANCE_GAP_IDS.has(gapId)) continue;
     const fixable = AUTO_FIXABLE_GAP_IDS.has(gapId);
-    gaps.push({
+    gaps.set(gapId, {
       gapId,
       fixable,
-      command: fixable ? `npx agentic-flow-kit govern fix --gap ${gapId}` : null,
+      command: fixable ? canonicalGapRemedy(gapId) : null,
     });
   }
-  return gaps;
+
+  return [...gaps.values()];
 }
 
 /**
@@ -134,11 +206,22 @@ export class FailureClassifier {
     }
 
     // 1.5 治理门禁违例与缺口识别 (Governance Gate Violation / Gap)
+    // 仅真实门禁拒绝信号才归类：违规标记、REJECTED verdict、结构化 fixable 摘要行，
+    // 或「裸官方 gap ID 且不存在更高特异性的运行时/语法错误」。
+    // gate 节点本身的 ETIMEDOUT / SyntaxError 等失败必须回落到瞬时/语法分类。
     const governanceGaps = extractGovernanceGaps(cleanText);
+    const hasGovernanceMarker = /GOVERNANCE_GATE_VIOLATION/i.test(cleanText);
+    const hasGateVerdictRejection = /"verdict"\s*:\s*"REJECTED"|AI Gate.*REJECTED/i.test(cleanText);
+    const hasStructuredGateGap = /\(gap-[a-z0-9-]+,\s*fixable=(?:true|false)\)/i.test(cleanText);
+    const hasOfficialGapId = (cleanText.match(/\bgap-[a-z0-9-]+\b/gi) || [])
+      .some((gapId) => OFFICIAL_GOVERNANCE_GAP_IDS.has(gapId.toLowerCase()));
+    const hasHigherSpecificityRuntimeError =
+      SYNTAX_OR_TYPE_ERROR_RE.test(cleanText) || TRANSIENT_ERROR_RE.test(cleanText);
     if (
-      governanceGaps.length > 0
-      || /GOVERNANCE_GATE_VIOLATION/i.test(cleanText)
-      || (node?.action === 'gate' && /"verdict"\s*:\s*"REJECTED"|AI Gate.*REJECTED/i.test(cleanText))
+      hasGovernanceMarker
+      || hasGateVerdictRejection
+      || hasStructuredGateGap
+      || (hasOfficialGapId && !hasHigherSpecificityRuntimeError)
     ) {
       return {
         category: FAILURE_CATEGORIES.GOVERNANCE_GATE_VIOLATION,
@@ -157,7 +240,7 @@ export class FailureClassifier {
     }
 
     // 2. 语法错误或模块类型导入导出漂移 (Syntax or Type/Module Error)
-    const syntaxOrTypePattern = /\b(SyntaxError|ReferenceError|TypeError|Cannot find module|is not exported from|ERR_MODULE_NOT_FOUND|TS\d{4}|Unexpected token|exports is not defined)\b/i;
+    const syntaxOrTypePattern = SYNTAX_OR_TYPE_ERROR_RE;
     if (syntaxOrTypePattern.test(cleanText)) {
       return {
         category: FAILURE_CATEGORIES.SYNTAX_OR_TYPE_ERROR,
@@ -199,7 +282,7 @@ export class FailureClassifier {
     }
 
     // 5. 瞬时环境抖动或资源超时 (Transient or Environment Error)
-    const transientPattern = /\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|SIGKILL|ENOMEM|timed out after|spawn.*ENOENT|EPIPE)\b/i;
+    const transientPattern = TRANSIENT_ERROR_RE;
     if (transientPattern.test(cleanText)) {
       return {
         category: FAILURE_CATEGORIES.TRANSIENT_OR_ENVIRONMENT,

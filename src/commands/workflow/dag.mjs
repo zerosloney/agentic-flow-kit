@@ -21,6 +21,74 @@ import {
 } from '../../workflow/dag-ci-bridge.mjs';
 import { getWorkflowHelp } from './help.mjs';
 import { createAgentExecutorAdapter } from '../../workflow/agent-executor.mjs';
+import { exitCodeForError } from '../../cli/exit.mjs';
+
+// 运行时防御/冲突类失败应以 EXIT.CONFLICT 收口，而不是笼统的 1。
+const DAG_CONFLICT_ERROR_CODES = Object.freeze([
+  'CIRCUIT_OPEN',
+  'CRITICAL_TAINT_OUTPUT',
+  'CRITICAL_TAINT_BLOCKED',
+  'TAINTED_SINK_BLOCKED',
+  'UNRESOLVED_CRITICAL_TAINT',
+  'RUNTIME_DEFENSE_BLOCKED',
+  'TAINT_LEDGER_CORRUPT',
+  'WORKTREE_MERGE_CONFLICT',
+]);
+
+// 门禁定义/探针名等调用方用法错误必须以 EXIT.USAGE(2) 收口。
+const DAG_USAGE_ERROR_CODES = Object.freeze([
+  'BAD_GATE_USAGE',
+]);
+
+function collectDagFailureTexts(result) {
+  const texts = [];
+  const push = (value) => {
+    if (typeof value === 'string') {
+      if (value) texts.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) push(item);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      push(value.code);
+      push(value.reason);
+      push(value.error);
+      push(value.message);
+      push(value.defectFingerprints);
+    }
+  };
+
+  for (const node of Object.values(result?.nodes || {})) {
+    push(node?.error);
+    push(node?.blockReason);
+    push(node?.mergeOutcome);
+  }
+  for (const entry of result?.history || []) {
+    push(entry?.code);
+    push(entry?.reason);
+    push(entry?.error);
+    push(entry?.rejection);
+  }
+  return texts;
+}
+
+function dagRunExitCode(result) {
+  if (result?.status === RUN_STATUS.COMPLETED) return 0;
+  const texts = collectDagFailureTexts(result);
+  for (const code of DAG_USAGE_ERROR_CODES) {
+    if (texts.some((text) => text.includes(code))) {
+      return exitCodeForError({ code });
+    }
+  }
+  for (const code of DAG_CONFLICT_ERROR_CODES) {
+    if (texts.some((text) => text.includes(code))) {
+      return exitCodeForError({ code });
+    }
+  }
+  return 1;
+}
 
 // graph/渲染英文标签（键名单源 = dag-engine 的 DEFAULT_GRAPH_LABELS 键集）；中文走引擎缺省，不传 labels
 const EN_GRAPH_LABELS = {
@@ -198,12 +266,12 @@ export async function dagCommand(ctx) {
       const ok = result.status === RUN_STATUS.COMPLETED;
       if (isJson) {
         console.log(JSON.stringify({ ok, ...result }, null, 2));
-        return ok ? 0 : 1;
+        return dagRunExitCode(result);
       }
       printDagNodeStates(result.nodes);
       console.log(t('workflow.dagRunDone'));
       console.log(t('workflow.dagRunFinalStatus', { status: result.status }));
-      return ok ? 0 : 1;
+      return dagRunExitCode(result);
     }
 
     case 'status': {
@@ -265,12 +333,12 @@ export async function dagCommand(ctx) {
       const ok = result.status === RUN_STATUS.COMPLETED;
       if (isJson) {
         console.log(JSON.stringify({ ok, ...result }, null, 2));
-        return ok ? 0 : 1;
+        return dagRunExitCode(result);
       }
       printDagNodeStates(result.nodes);
       console.log(t('workflow.dagRunDone'));
       console.log(t('workflow.dagRunFinalStatus', { status: result.status }));
-      return ok ? 0 : 1;
+      return dagRunExitCode(result);
     }
 
     case 'inspect': {

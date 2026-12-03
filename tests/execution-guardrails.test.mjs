@@ -5,6 +5,7 @@ import {
   DEFAULT_STRIP_ENV_PATTERNS,
   DEFAULT_PASS_ENV_PATTERNS,
   sanitizeExecEnv,
+  proxyUrlHasCredentials,
   redactSensitiveText,
   validateExecutionSafety,
   checkPathTraversalEscape,
@@ -318,4 +319,60 @@ test('safeExecFileWithGuardrails enforces exact maxBuffer cap', async () => {
   );
   assert.equal(res.status, 0);
   assert.equal(res.stdout.length, 50);
+});
+
+test('default pass allowlist keeps proxy, CA bundle and build toolchain env while stripping credentials and code-injection vars', () => {
+  const env = {
+    HTTP_PROXY: 'http://proxy.example:8080',
+    HTTPS_PROXY: 'http://alice:s3cr3t@proxy.example:8080',
+    NO_PROXY: 'localhost,127.0.0.1',
+    SSL_CERT_FILE: '/etc/ssl/corp.pem',
+    JAVA_HOME: '/opt/jdk-21',
+    GOPATH: '/opt/go',
+    VIRTUAL_ENV: '/opt/venv',
+    PYTHONPATH: '/opt/python/lib',
+    LD_LIBRARY_PATH: '/opt/lib',
+    DYLD_LIBRARY_PATH: '/opt/dyld',
+    GIT_SSH_COMMAND: 'ssh -i /tmp/key',
+    GITHUB_TOKEN: 'fake-for-test',
+    AWS_SECRET_ACCESS_KEY: 'fake-for-test',
+    SSH_AUTH_SOCK: '/tmp/ssh.sock',
+  };
+
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'JAVA_HOME', 'GOPATH', 'VIRTUAL_ENV']) {
+    assert.ok(DEFAULT_PASS_ENV_PATTERNS.includes(key), `${key} must be allowlisted`);
+  }
+  for (const key of ['PYTHONPATH', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'GIT_SSH_COMMAND']) {
+    assert.ok(!DEFAULT_PASS_ENV_PATTERNS.includes(key), `${key} must not be allowlisted`);
+  }
+
+  const clean = sanitizeExecEnv(env);
+  assert.equal(clean.HTTP_PROXY, 'http://proxy.example:8080');
+  assert.equal(clean.HTTPS_PROXY, undefined, 'credentialed proxy must be dropped');
+  assert.equal(clean.NO_PROXY, env.NO_PROXY);
+  assert.equal(clean.SSL_CERT_FILE, env.SSL_CERT_FILE);
+  assert.equal(clean.JAVA_HOME, env.JAVA_HOME);
+  assert.equal(clean.GOPATH, env.GOPATH);
+  assert.equal(clean.VIRTUAL_ENV, env.VIRTUAL_ENV);
+  for (const key of ['PYTHONPATH', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'GIT_SSH_COMMAND']) {
+    assert.equal(clean[key], undefined, `${key} must be stripped`);
+  }
+  assert.equal(clean.GITHUB_TOKEN, undefined);
+  assert.equal(clean.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(clean.SSH_AUTH_SOCK, undefined);
+});
+
+test('proxyUrlHasCredentials only drops URLs whose userinfo carries credentials', () => {
+  assert.equal(proxyUrlHasCredentials('http://host?next=a@b'), false, 'query-string @ is not userinfo');
+  assert.equal(proxyUrlHasCredentials('http://host/path@x'), false, 'path @ is not userinfo');
+  assert.equal(proxyUrlHasCredentials('http://alice:s3cr3t@proxy:8080'), true);
+  assert.equal(proxyUrlHasCredentials('alice:s3cr3t@proxy:8080'), true, 'scheme-less userinfo must be detected');
+  assert.equal(proxyUrlHasCredentials('   '), false);
+
+  const clean = sanitizeExecEnv({
+    HTTP_PROXY: 'http://host?next=a@b',
+    HTTPS_PROXY: 'alice:s3cr3t@proxy:8080',
+  });
+  assert.equal(clean.HTTP_PROXY, 'http://host?next=a@b', 'benign @ in proxy URL must pass through');
+  assert.equal(clean.HTTPS_PROXY, undefined, 'credentialed proxy must be dropped');
 });
