@@ -462,3 +462,44 @@ test('cli: timeline --step requires --run and routes to replay snapshot', () => 
   assert.equal(typeof snapshot, 'object');
   assert.equal(snapshot.currentStage, 'plan');
 });
+
+test('cli: optimize-skill --list-proposals, --show-proposal, --approve-proposal, and --reject-proposal work end-to-end', () => {
+  const dir = makeTmp('flow-kit-opt-proposals-');
+  const skillDir = path.join(dir, '.agents', 'skills', 'demo-skill');
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# Demo Skill\n', 'utf8');
+
+  const propDir = path.join(dir, '.agents', 'cache', 'skill-proposals');
+  fs.mkdirSync(propDir, { recursive: true });
+  fs.writeFileSync(path.join(propDir, 'proposal-rx-cli-1.json'), JSON.stringify({
+    schema: 'flow-kit-skill-proposal/v1',
+    status: 'pending_review',
+    prescriptionId: 'rx-cli-1',
+    category: 'test-failure',
+    module: 'core',
+    rootCause: 'Missing null guard',
+    proposedGuidance: 'Validate payload before dereferencing fields',
+    generatedAt: '2026-12-03T10:00:00.000Z',
+  }), 'utf8');
+
+  const rList = runCli(['optimize-skill', '--list-proposals', '--target', dir, '--json']);
+  assert.equal(rList.status, 0, rList.stderr);
+  const listData = JSON.parse(rList.stdout);
+  assert.equal(listData.count, 1);
+
+  const rShow = runCli(['optimize-skill', '--show-proposal', 'rx-cli-1', '--target', dir, '--json']);
+  assert.equal(rShow.status, 0, rShow.stderr);
+  assert.equal(JSON.parse(rShow.stdout).proposal.prescriptionId, 'rx-cli-1');
+
+  const rApp = runCli([
+    'optimize-skill', '--approve-proposal', 'rx-cli-1',
+    '--skill', 'demo-skill', '--approver', 'qa-lead', '--target', dir, '--json',
+  ]);
+  assert.equal(rApp.status, 0, rApp.stderr);
+  const appData = JSON.parse(rApp.stdout);
+  assert.equal(appData.status, 'approved');
+  assert.match(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), /Validate payload before dereferencing fields/);
+
+  const rMissing = runCli(['optimize-skill', '--show-proposal', 'rx-missing', '--target', dir]);
+  assert.notEqual(rMissing.status, 0);
+});

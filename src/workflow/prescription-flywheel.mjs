@@ -636,7 +636,10 @@ export function syncDagRunsToPrescriptions(target, { runId = null } = {}) {
 /**
  * 基于高频且高置信度的历史自愈处方，在 .agents/cache/skill-proposals/ 沉淀待人工/Shadow-Run 评审的演进提案（不直接修改技能正文）。
  */
-export function generateEvolutionProposals(target, { minHits = 2, minConfidence = 0.65, now = Date.now() } = {}) {
+export function generateEvolutionProposals(
+  target,
+  { minHits = 2, minConfidence = 0.65, now = Date.now(), force = false } = {},
+) {
   const targetAbs = path.resolve(target || process.cwd());
   const store = loadPrescriptionStore(targetAbs);
   const proposalsDir = path.join(targetAbs, SKILL_PROPOSALS_DIR_REL);
@@ -647,6 +650,19 @@ export function generateEvolutionProposals(target, { minHits = 2, minConfidence 
     const hits = Number(rx.successCount || 0);
     const decayed = calculateDecayedConfidence(rx, { now });
     if (hits < minHits || decayed < minConfidence) continue;
+
+    const proposalPath = path.join(proposalsDir, `proposal-${rx.id}.json`);
+    if (!force && fs.existsSync(proposalPath)) {
+      try {
+        const existing = JSON.parse(fs.readFileSync(proposalPath, 'utf8'));
+        if (existing && (existing.status === 'approved' || existing.status === 'rejected')) {
+          proposals.push(existing);
+          continue;
+        }
+      } catch {
+        // 损坏文件按重新生成处理
+      }
+    }
 
     const proposal = {
       schema: 'flow-kit-skill-proposal/v1',
@@ -659,12 +675,12 @@ export function generateEvolutionProposals(target, { minHits = 2, minConfidence 
       rootCause: rx.rootCause || '',
       proposedGuidance: rx.actionableFix || '',
       targetFiles: Array.isArray(rx.targetFiles) ? rx.targetFiles : [],
-      recommendedCommand: 'flow-kit optimize-skill --dry-run',
+      recommendedCommand: `flow-kit optimize-skill --approve-proposal ${rx.id} --dry-run`,
       generatedAt: new Date(now).toISOString(),
     };
     fs.mkdirSync(proposalsDir, { recursive: true });
     writeAtomicSync(
-      path.join(proposalsDir, `proposal-${rx.id}.json`),
+      proposalPath,
       `${JSON.stringify(proposal, null, 2)}\n`,
     );
     proposals.push(proposal);
@@ -674,5 +690,220 @@ export function generateEvolutionProposals(target, { minHits = 2, minConfidence 
     proposalsDir,
     count: proposals.length,
     proposals,
+  };
+}
+
+function normalizeProposalId(rawId) {
+  const s = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!s) return null;
+  const rxId = s.startsWith('proposal-') ? s.slice('proposal-'.length) : s;
+  if (!rxId || !SAFE_ID_RE.test(rxId)) return null;
+  return rxId;
+}
+
+function resolveProposalFile(targetAbs, rawId) {
+  const rxId = normalizeProposalId(rawId);
+  if (!rxId) {
+    const err = new Error(`Invalid evolution proposal id '${rawId}'`);
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
+  const proposalsDir = path.join(targetAbs, SKILL_PROPOSALS_DIR_REL);
+  const filePath = path.resolve(proposalsDir, `proposal-${rxId}.json`);
+  const rel = path.relative(proposalsDir, filePath);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    const err = new Error(`Proposal path escapes proposals directory: '${rawId}'`);
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
+  return { rxId, filePath };
+}
+
+/**
+ * 列出工作区沉淀的 Skill 演化提案（可选按 status 过滤）。
+ */
+export function listEvolutionProposals(target, { status = null } = {}) {
+  const targetAbs = path.resolve(target || process.cwd());
+  const proposalsDir = path.join(targetAbs, SKILL_PROPOSALS_DIR_REL);
+  if (!fs.existsSync(proposalsDir)) return [];
+
+  let files = [];
+  try {
+    files = fs.readdirSync(proposalsDir).filter((f) => /^proposal-.+\.json$/i.test(f));
+  } catch {
+    return [];
+  }
+
+  const wantedStatus = status ? String(status).trim().toLowerCase() : null;
+  const proposals = [];
+  for (const file of files) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(proposalsDir, file), 'utf8'));
+      if (!parsed || typeof parsed !== 'object') continue;
+      if (wantedStatus && String(parsed.status || '').toLowerCase() !== wantedStatus) continue;
+      proposals.push(parsed);
+    } catch {
+      // 忽略损坏提案文件
+    }
+  }
+  proposals.sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')));
+  return proposals;
+}
+
+/**
+ * 读取指定 ID 的 Skill 演化提案详情。
+ */
+export function getEvolutionProposal(target, proposalId) {
+  const targetAbs = path.resolve(target || process.cwd());
+  const { filePath } = resolveProposalFile(targetAbs, proposalId);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildProposalSkillBlock(rxId, proposal) {
+  return [
+    `<!-- flow-kit:proposal:${rxId}:start -->`,
+    `### Evolution Guidance (${proposal.prescriptionId || rxId})`,
+    `- **Category**: ${proposal.category || 'general'}`,
+    `- **Root Cause**: ${proposal.rootCause || 'N/A'}`,
+    `- **Actionable Fix**: ${proposal.proposedGuidance || 'N/A'}`,
+    `<!-- flow-kit:proposal:${rxId}:end -->`,
+  ].join('\n');
+}
+
+/**
+ * 人工审阅（批准/驳回）处方演化提案；批准且指定 --skill 时带污点扫描与锚点幂等写入 .agents/skills/<skill>/SKILL.md。
+ */
+export function reviewEvolutionProposal(
+  target,
+  proposalId,
+  { decision, reviewer = 'user', comment = null, skill = null, dryRun = false, now = Date.now() } = {},
+) {
+  const normDecision = String(decision || '').trim().toLowerCase();
+  if (normDecision !== 'approve' && normDecision !== 'reject') {
+    const err = new Error(`Invalid proposal decision '${decision}' (expected: approve | reject)`);
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
+
+  const targetAbs = path.resolve(target || process.cwd());
+  const { rxId, filePath } = resolveProposalFile(targetAbs, proposalId);
+  if (!fs.existsSync(filePath)) {
+    const err = new Error(`Evolution proposal '${proposalId}' not found`);
+    err.code = 'PROPOSAL_NOT_FOUND';
+    throw err;
+  }
+
+  let proposal;
+  try {
+    proposal = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (cause) {
+    const err = new Error(`Failed to read evolution proposal '${proposalId}': ${cause.message}`);
+    err.code = 'INVALID_JSON';
+    throw err;
+  }
+
+  const cleanReviewer = reviewer ? String(reviewer).trim() : 'user';
+  const cleanComment = comment ? String(comment).trim() : null;
+  const nowIso = new Date(now).toISOString();
+
+  let skillFileRel = null;
+  let previewBlock = null;
+  let alreadyApplied = false;
+
+  if (normDecision === 'approve') {
+    const taint = scanPrescriptionTaint({
+      failurePattern: proposal.rootCause || '',
+      rootCause: proposal.rootCause || '',
+      actionableFix: proposal.proposedGuidance || '',
+      module: proposal.module || '',
+    });
+    if (taint.hasTaint) {
+      safeRecordPrescriptionTaint(targetAbs, {
+        taskId: `proposal:${rxId}`,
+        findings: taint.findings,
+        action: 'blocked_proposal_apply',
+      });
+      const err = new Error(`Proposal '${rxId}' failed prompt-injection taint check and cannot be approved`);
+      err.code = 'CONTEXT_TAINTED';
+      throw err;
+    }
+
+    if (skill !== undefined && skill !== null && String(skill).trim() !== '') {
+      const skillName = String(skill).trim();
+      if (!/^[a-zA-Z0-9._-]{1,64}$/.test(skillName) || skillName === '.' || skillName === '..') {
+        const err = new Error(`Invalid skill name '${skill}'`);
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+      const skillsBase = path.resolve(targetAbs, '.agents', 'skills');
+      const skillMdAbs = path.resolve(skillsBase, skillName, 'SKILL.md');
+      const relToSkills = path.relative(skillsBase, skillMdAbs);
+      if (!relToSkills || relToSkills.startsWith('..') || path.isAbsolute(relToSkills)) {
+        const err = new Error(`Skill path escapes .agents/skills: '${skill}'`);
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+      if (!fs.existsSync(skillMdAbs)) {
+        const err = new Error(`Skill file not found: .agents/skills/${skillName}/SKILL.md`);
+        err.code = 'FILE_NOT_FOUND';
+        throw err;
+      }
+
+      skillFileRel = path.posix.join('.agents', 'skills', skillName, 'SKILL.md');
+      previewBlock = buildProposalSkillBlock(rxId, proposal);
+      const existingText = fs.readFileSync(skillMdAbs, 'utf8');
+      const startMarker = `<!-- flow-kit:proposal:${rxId}:start -->`;
+      const endMarker = `<!-- flow-kit:proposal:${rxId}:end -->`;
+      const blockRe = new RegExp(`${escapeRegExp(startMarker)}[\\s\\S]*?${escapeRegExp(endMarker)}`);
+      alreadyApplied = blockRe.test(existingText);
+      const nextText = alreadyApplied
+        ? existingText.replace(blockRe, previewBlock)
+        : `${existingText.replace(/\s*$/, '')}\n\n${previewBlock}\n`;
+
+      if (!dryRun) {
+        writeAtomicSync(skillMdAbs, nextText);
+      }
+    }
+  }
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      proposalId: rxId,
+      decision: normDecision,
+      status: proposal.status,
+      proposal,
+      ...(skillFileRel ? { skillFile: skillFileRel, alreadyApplied, previewBlock } : {}),
+    };
+  }
+
+  const nextProposal = {
+    ...proposal,
+    status: normDecision === 'approve' ? 'approved' : 'rejected',
+    reviewedAt: nowIso,
+    reviewer: cleanReviewer,
+    ...(cleanComment ? { comment: cleanComment } : {}),
+    ...(normDecision === 'approve' && skillFileRel ? { appliedSkill: String(skill).trim(), appliedSkillFile: skillFileRel } : {}),
+  };
+  writeAtomicSync(filePath, `${JSON.stringify(nextProposal, null, 2)}\n`);
+
+  return {
+    ok: true,
+    dryRun: false,
+    proposalId: rxId,
+    decision: normDecision,
+    status: nextProposal.status,
+    proposal: nextProposal,
+    ...(skillFileRel ? { skillFile: skillFileRel, alreadyApplied, previewBlock } : {}),
   };
 }

@@ -11,6 +11,7 @@ import {
   loadDispatchConfig,
   resolveNodeDispatchMeta,
   extractJsonPayload,
+  extractProviderUsage,
   normalizeAgentReceipt,
   parseExecutorSpec,
   parseExecutorRouting,
@@ -784,4 +785,92 @@ test('createAgentExecutorAdapter degrades non-critical tier on budgetDegraded wh
   const resolverRes = await adapter({ id: 'res1', role: 'coder', action: 'resolve-conflict' }, { runId: 'r1', budgetDegraded: false });
   assert.equal(resolverRes.ok, true);
   assert.equal(resolverRes.outputs.kind, 'resolve-conflict');
+});
+
+test('extractProviderUsage and normalizeAgentReceipt extract real usage from claude/gemini/codex outer envelopes', async () => {
+  // 1. Claude outer envelope + snake_case usage + total_cost_usd
+  const claudeEnvelope = JSON.stringify({
+    type: 'result',
+    result: '```json\n{"ok":true,"summary":"implemented module","touchedFiles":[]}\n```',
+    usage: { input_tokens: 1200, cache_read_input_tokens: 300, output_tokens: 450 },
+    total_cost_usd: 0.042,
+  });
+  const claudeUsage = extractProviderUsage('claude', claudeEnvelope);
+  assert.deepEqual(claudeUsage, {
+    inputTokens: 1200,
+    outputTokens: 450,
+    totalTokens: 1950,
+    costUsd: 0.042,
+  });
+  const claudeOuter = JSON.parse(claudeEnvelope);
+  const claudeNorm = normalizeAgentReceipt(claudeOuter.result, { fallbackUsage: claudeUsage });
+  assert.equal(claudeNorm.ok, true);
+  assert.equal(claudeNorm.usage.totalTokens, 1950);
+  assert.equal(claudeNorm.usage.costUsd, 0.042);
+
+  // 2. Gemini stats.models multi-model token aggregation
+  const geminiEnvelope = JSON.stringify({
+    response: '{"ok":true,"summary":"reviewed","touchedFiles":[]}',
+    stats: {
+      models: {
+        'gemini-2.5-pro': { tokens: { prompt: 800, candidates: 200, total: 1000 } },
+        'gemini-2.5-flash': { tokens: { prompt: 100, candidates: 50, total: 150 } },
+      },
+      costUsd: 0.018,
+    },
+  });
+  const geminiUsage = extractProviderUsage('gemini', geminiEnvelope);
+  assert.deepEqual(geminiUsage, {
+    inputTokens: 900,
+    outputTokens: 250,
+    totalTokens: 1150,
+    costUsd: 0.018,
+  });
+
+  // 3. Codex JSONL stream (item.completed + turn.completed usage)
+  const codexJsonl = [
+    JSON.stringify({ type: 'thread.started', thread_id: 'th-1' }),
+    JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '{"ok":true,"summary":"codex done","touchedFiles":[]}' } }),
+    JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 500, cached_input_tokens: 100, output_tokens: 120 } }),
+  ].join('\n');
+  const codexUsage = extractProviderUsage('codex', codexJsonl);
+  assert.deepEqual(codexUsage, {
+    inputTokens: 600,
+    outputTokens: 120,
+    totalTokens: 720,
+  });
+
+  // 4. End-to-end: json-stdio / outer cost_usd flows into DagEngine budgetState and triggers hard budget stop
+  const dir = initGitRepo('agent-exec-usage-budget-');
+  const scriptPath = writeAgentScript(dir, '.agents/mock-provider-usage.mjs', `
+    import fs from 'node:fs';
+    fs.readFileSync(0, 'utf8');
+    console.log(JSON.stringify({
+      ok: true,
+      summary: 'step done',
+      touchedFiles: [],
+      usage: { input_tokens: 600, output_tokens: 500 },
+      total_cost_usd: 0.09,
+    }));
+  `);
+  const executor = createAgentExecutorAdapter(`cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`, { target: dir });
+  const engine = new DagEngine({
+    target: dir,
+    agentExecutor: executor,
+    budget: { maxTokens: 1000, degradeAtRatio: 0.8 },
+    dag: {
+      name: 'provider-usage-budget-e2e',
+      nodes: [
+        { id: 'n1', role: 'coder', action: 'work-order', dependsOn: [] },
+        { id: 'n2', role: 'reviewer', action: 'work-order', dependsOn: ['n1'] },
+      ],
+    },
+  });
+  const runRes = await engine.run();
+  assert.equal(runRes.status, RUN_STATUS.SUSPENDED);
+  assert.equal(runRes.budget.state.exceeded, true);
+  assert.equal(runRes.budget.state.tokensUsed, 1100);
+  assert.equal(runRes.budget.state.costUsd, 0.09);
+  assert.equal(runRes.nodes.n2.status, NODE_STATUS.READY);
+  assert.equal(runRes.nodes.n2.attempts, 0);
 });

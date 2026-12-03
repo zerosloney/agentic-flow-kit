@@ -7,6 +7,9 @@ import {
   parseWorkspaceDag,
   renderWorkspaceDagGraph,
   runWorkspaceDag,
+  resumeWorkspaceDag,
+  readWorkspaceDagRun,
+  listWorkspaceDagRuns,
 } from '../workflow/workspace-dag.mjs';
 
 // 多仓 Workspace：显式清单 + 各仓安装摘要。只读聚合，不隐式发现仓库，
@@ -150,11 +153,80 @@ function statusCommand({ t, asJson, root }) {
   return 0;
 }
 
+function parseBudgetOverrides(args) {
+  const override = {};
+  if (args['budget-tokens'] != null) override.maxTokens = Number(args['budget-tokens']);
+  if (args['budget-cost'] != null) override.maxCostUsd = Number(args['budget-cost']);
+  if (args['budget-ms'] != null) override.maxDurationMs = Number(args['budget-ms']);
+  return Object.keys(override).length > 0 ? override : null;
+}
+
 async function dagWorkspaceCommand({ args, t, asJson, root }) {
   const config = readWorkspace(root);
   if (!config) fail('NO_WORKSPACE', t('error.noWorkspace', { path: WORKSPACE_REL }));
 
   const subAction = String(args._[2] || 'run').toLowerCase();
+
+  if (subAction === 'status') {
+    const targetRunId = args._[3] || args.run || null;
+    if (targetRunId) {
+      const snap = readWorkspaceDagRun(root, String(targetRunId));
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, run: snap }, null, 2));
+      } else {
+        console.log(t('workspace.dagRunSummary', {
+          runId: snap.runId,
+          name: snap.name,
+          status: snap.status,
+          updatedAt: snap.updatedAt || snap.startedAt || '-',
+        }));
+        for (const st of Object.values(snap.steps || {})) {
+          console.log(t('workspace.dagStepRow', { id: st.id, repo: st.repo, status: st.status }));
+        }
+      }
+      return 0;
+    }
+
+    const runs = listWorkspaceDagRuns(root);
+    if (asJson) {
+      console.log(JSON.stringify({ ok: true, count: runs.length, runs }, null, 2));
+    } else if (runs.length === 0) {
+      console.log(t('workspace.dagNoRuns'));
+    } else {
+      for (const snap of runs) {
+        console.log(t('workspace.dagRunSummary', {
+          runId: snap.runId,
+          name: snap.name,
+          status: snap.status,
+          updatedAt: snap.updatedAt || snap.startedAt || '-',
+        }));
+      }
+    }
+    return 0;
+  }
+
+  if (subAction === 'resume') {
+    const targetRunId = args._[3] || args.run;
+    if (!targetRunId || typeof targetRunId !== 'string' || !targetRunId.trim()) {
+      fail('BAD_ARGS', t('workspace.dagMissingRunId'));
+    }
+    const result = await resumeWorkspaceDag({
+      root,
+      workspaceConfig: config,
+      runId: targetRunId.trim(),
+      budgetOverride: parseBudgetOverrides(args),
+    });
+    if (asJson) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(t('workspace.dagDone', { runId: result.runId, status: result.status }));
+      for (const st of Object.values(result.steps || {})) {
+        console.log(t('workspace.dagStepRow', { id: st.id, repo: st.repo, status: st.status }));
+      }
+    }
+    return result.ok ? 0 : 1;
+  }
+
   const rawFile = args._[3] || args.file;
   if (!rawFile || typeof rawFile !== 'string' || !rawFile.trim()) {
     fail('BAD_ARGS', t('workspace.dagMissingFile'));
@@ -199,6 +271,7 @@ async function dagWorkspaceCommand({ args, t, asJson, root }) {
       definition,
       dryRun,
       runId: args.run ? String(args.run) : null,
+      budgetOverride: parseBudgetOverrides(args),
     });
     if (asJson) {
       console.log(JSON.stringify(result, null, 2));

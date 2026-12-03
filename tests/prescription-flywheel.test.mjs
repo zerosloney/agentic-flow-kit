@@ -25,6 +25,9 @@ import {
   syncDagRunsToPrescriptions,
   SKILL_PROPOSALS_DIR_REL,
   generateEvolutionProposals,
+  listEvolutionProposals,
+  getEvolutionProposal,
+  reviewEvolutionProposal,
 } from '../src/workflow/prescription-flywheel.mjs';
 import * as engineRx from '../templates/engine/.agents/scripts/self-healing-prescriptions.mjs';
 import { extractDefectPatterns } from '../templates/engine/.agents/scripts/skill-optimizer.mjs';
@@ -631,4 +634,81 @@ test('generateEvolutionProposals emits pending_review proposals for high-confide
   const proposalFile = path.join(repo, SKILL_PROPOSALS_DIR_REL, `proposal-${highRx.id}.json`);
   assert.equal(fs.existsSync(proposalFile), true);
   assert.deepEqual(fs.readdirSync(skillsDir), [], 'evolution proposals must never auto-mutate .agents/skills');
+});
+
+test('listEvolutionProposals, getEvolutionProposal, and reviewEvolutionProposal complete the human-gated skill update loop', () => {
+  const repo = tmpRepo();
+  const skillDir = path.join(repo, '.agents', 'skills', 'auth-guard');
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# Auth Guard\n\nFollow safe token verification.\n', 'utf8');
+
+  const highRx = createPrescription({
+    category: 'test-failure',
+    module: 'auth',
+    failurePattern: 'Missing await on async token verifier',
+    rootCause: 'Unawaited promise returned truthy object',
+    actionableFix: 'Always await verifyToken() before boolean branching',
+    confidence: 0.9,
+    hitCount: 3,
+    successCount: 3,
+    lastAppliedAt: new Date().toISOString(),
+  });
+  const rejectRx = createPrescription({
+    category: 'syntax',
+    module: 'ui',
+    failurePattern: 'Minor style warning',
+    rootCause: 'Unused variable',
+    actionableFix: 'Drop unused binding',
+    confidence: 0.9,
+    hitCount: 3,
+    successCount: 3,
+    lastAppliedAt: new Date().toISOString(),
+  });
+  savePrescriptionStore(repo, [highRx, rejectRx]);
+  generateEvolutionProposals(repo);
+
+  const listAll = listEvolutionProposals(repo);
+  assert.equal(listAll.length, 2);
+  const fetched = getEvolutionProposal(repo, highRx.id);
+  assert.equal(fetched.prescriptionId, highRx.id);
+
+  // dry-run 不落盘 SKILL.md 也不改提案状态
+  const dryRes = reviewEvolutionProposal(repo, highRx.id, {
+    decision: 'approve',
+    skill: 'auth-guard',
+    dryRun: true,
+  });
+  assert.equal(dryRes.ok, true);
+  assert.equal(dryRes.dryRun, true);
+  assert.match(dryRes.previewBlock, /Always await verifyToken/);
+  assert.equal(getEvolutionProposal(repo, highRx.id).status, 'pending_review');
+  assert.doesNotMatch(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), /Evolution Guidance/);
+
+  // 正式批准并幂等写入 SKILL.md 锚点段
+  const appRes = reviewEvolutionProposal(repo, highRx.id, {
+    decision: 'approve',
+    reviewer: 'lead-dev',
+    skill: 'auth-guard',
+  });
+  assert.equal(appRes.ok, true);
+  assert.equal(appRes.status, 'approved');
+  const skillText1 = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+  assert.match(skillText1, /<!-- flow-kit:proposal:.*:start -->/);
+
+  // 重复批准同一个提案不重复追加
+  reviewEvolutionProposal(repo, highRx.id, { decision: 'approve', skill: 'auth-guard' });
+  const skillText2 = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+  assert.equal(skillText2, skillText1);
+
+  // 驳回第二个提案，后续再次 generateEvolutionProposals 不覆盖人类决策
+  const rejRes = reviewEvolutionProposal(repo, rejectRx.id, { decision: 'reject', comment: 'Not needed' });
+  assert.equal(rejRes.status, 'rejected');
+  generateEvolutionProposals(repo);
+  assert.equal(getEvolutionProposal(repo, rejectRx.id).status, 'rejected');
+
+  // 拒绝越权路径逃逸
+  assert.throws(
+    () => reviewEvolutionProposal(repo, highRx.id, { decision: 'approve', skill: '../evil' }),
+    (err) => err.code === 'BAD_ARGS',
+  );
 });

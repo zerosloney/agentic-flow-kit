@@ -2,6 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { flag } from '../cli/args.mjs';
 import { resolveRuntimeRoot, resolveRuntimeScript } from './runtime-helpers.mjs';
 import { KIT_ROOT, RUNTIME_ROOT } from '../install/runtime-paths.mjs';
+import {
+  listEvolutionProposals,
+  getEvolutionProposal,
+  reviewEvolutionProposal,
+} from '../workflow/prescription-flywheel.mjs';
 
 // 包装层帮助里的旗标，和脚本自己的位置子命令不是同一套。
 // 这里把帮助承诺的旗标译成脚本 argv。脚本已经认识的位置子命令原样通过。
@@ -365,26 +370,107 @@ export function optimizeSkillCommand({ args, rawArgv = process.argv.slice(3), t,
   const isEn = lang === 'en';
   const helpText = isEn ? `
 Usage: flow-kit optimize-skill [--skill <name>] [--extract] [--arbitrate] [--apply] [--rollback] [--min-delta <0..1>] [--json]
+       flow-kit optimize-skill --list-proposals [--json]
+       flow-kit optimize-skill --show-proposal <id> [--json]
+       flow-kit optimize-skill --approve-proposal <id> [--skill <name>] [--dry-run] [--approver <name>] [--comment <text>] [--json]
+       flow-kit optimize-skill --reject-proposal <id> [--approver <name>] [--comment <text>] [--json]
 
 Options:
-  --skill <name>      Target skill name
-  --extract           Extract defect patterns and suggestions from historical prescriptions
-  --arbitrate         Run A/B two-arm adversarial arbitration in shadow sandbox
-  --apply             Safely apply winning version with zero regressions
-  --rollback          One-click rollback of latest skill optimization
-  --min-delta <n>     Minimum pass rate gain required to win (default 0.10)
-  --json              Output in JSON format
+  --skill <name>           Target skill name
+  --extract                Extract defect patterns and suggestions from historical prescriptions
+  --arbitrate              Run A/B two-arm adversarial arbitration in shadow sandbox
+  --apply                  Safely apply winning version with zero regressions
+  --rollback               One-click rollback of latest skill optimization
+  --min-delta <n>          Minimum pass rate gain required to win (default 0.10)
+  --list-proposals         List evolution proposals generated from high-confidence prescriptions
+  --show-proposal <id>     Inspect a specific evolution proposal
+  --approve-proposal <id>  Approve an evolution proposal (writes anchor block if --skill is passed)
+  --reject-proposal <id>   Reject an evolution proposal and freeze overwrite
+  --json                   Output in JSON format
 ` : `
 用法：flow-kit optimize-skill [--skill <name>] [--extract] [--arbitrate] [--apply] [--rollback] [--min-delta <0..1>] [--json]
+      flow-kit optimize-skill --list-proposals [--json]
+      flow-kit optimize-skill --show-proposal <id> [--json]
+      flow-kit optimize-skill --approve-proposal <id> [--skill <name>] [--dry-run] [--approver <name>] [--comment <text>] [--json]
+      flow-kit optimize-skill --reject-proposal <id> [--approver <name>] [--comment <text>] [--json]
 
 参数：
-  --skill <name>      目标技能名称
-  --extract           从历史处方提取缺陷模式与优化建议
-  --arbitrate         在影子沙箱执行 A/B 双臂对抗裁决
-  --apply             零回归安全应用胜出版本
-  --rollback          一键回滚最近一次技能优化
-  --min-delta <n>     胜出所需的最小通过率提升门槛（默认 0.10）
-  --json              输出 JSON 格式
+  --skill <name>           目标技能名称
+  --extract                从历史处方提取缺陷模式与优化建议
+  --arbitrate              在影子沙箱执行 A/B 双臂对抗裁决
+  --apply                  零回归安全应用胜出版本
+  --rollback               一键回滚最近一次技能优化
+  --min-delta <n>          胜出所需的最小通过率提升门槛（默认 0.10）
+  --list-proposals         列出高置信度处方沉淀的演化提案
+  --show-proposal <id>     查看指定演化提案详情
+  --approve-proposal <id>  批准演化提案（配合 --skill 时幂等写入 SKILL.md 锚点段）
+  --reject-proposal <id>   驳回演化提案并保留人工决策
+  --json                   输出 JSON 格式
 `;
+
+  if (args._[1] === 'help' || flag(args, 'help') || flag(args, 'h')) {
+    console.log(helpText.trim());
+    return 0;
+  }
+
+  const isListProposals = flag(args, 'list-proposals');
+  const showId = args['show-proposal'];
+  const approveId = args['approve-proposal'];
+  const rejectId = args['reject-proposal'];
+
+  if (isListProposals || showId || approveId || rejectId) {
+    const root = resolveRuntimeRoot({ root: args.root || args.target });
+    const asJson = flag(args, 'json');
+
+    if (isListProposals) {
+      const proposals = listEvolutionProposals(root);
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, count: proposals.length, proposals }, null, 2));
+      } else if (proposals.length === 0) {
+        console.log(isEn ? 'No evolution proposals found.' : '当前项目暂无待审阅的演化提案。');
+      } else {
+        for (const p of proposals) {
+          console.log(`[${p.status}] ${p.prescriptionId} (${p.category}) -> ${p.proposedGuidance}`);
+        }
+      }
+      return 0;
+    }
+
+    if (showId) {
+      const proposal = getEvolutionProposal(root, String(showId));
+      if (!proposal) {
+        const err = new Error(`Evolution proposal '${showId}' not found`);
+        err.code = 'PROPOSAL_NOT_FOUND';
+        throw err;
+      }
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, proposal }, null, 2));
+      } else {
+        console.log(JSON.stringify(proposal, null, 2));
+      }
+      return 0;
+    }
+
+    const decision = approveId ? 'approve' : 'reject';
+    const targetId = String(approveId || rejectId);
+    const result = reviewEvolutionProposal(root, targetId, {
+      decision,
+      reviewer: args.approver ? String(args.approver) : 'user',
+      comment: args.comment ? String(args.comment) : null,
+      skill: args.skill ? String(args.skill) : null,
+      dryRun: flag(args, 'dry-run'),
+    });
+    if (asJson) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(
+        isEn
+          ? `Proposal '${result.proposalId}' ${result.dryRun ? '(dry-run) ' : ''}${result.decision}ed -> status=${result.status}${result.skillFile ? ` (${result.skillFile})` : ''}`
+          : `演化提案 '${result.proposalId}' ${result.dryRun ? '(预演) ' : ''}已${result.decision === 'approve' ? '批准' : '驳回'} -> status=${result.status}${result.skillFile ? ` (${result.skillFile})` : ''}`,
+      );
+    }
+    return 0;
+  }
+
   return forwardToScript('skill-optimizer', { args, helpText, translate: translateOptimizeArgs, rawArgv });
 }

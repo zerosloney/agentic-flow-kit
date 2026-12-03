@@ -4,7 +4,7 @@ export const EVOLUTION_COMMAND_FLAGS = Object.freeze({
   timeline: ['list'],
   'shadow-run': ['clean', 'status', 'keep'],
   eval: ['benchmark', 'rubric', 'record'],
-  'optimize-skill': ['extract', 'arbitrate', 'apply', 'dry-run', 'rollback'],
+  'optimize-skill': ['extract', 'arbitrate', 'apply', 'dry-run', 'rollback', 'list-proposals'],
 });
 
 // 已知纯布尔开关闭集：紧邻位置参数（如 `remove-host --dry-run claude`、`gate --strict check`）时不吞后继 token。
@@ -69,6 +69,7 @@ export const VALUE_FLAGS = new Set([
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event',
   'todos', 'summary', 'node', 'approver', 'comment', 'budget-tokens', 'budget-cost', 'budget-ms',
+  'show-proposal', 'approve-proposal', 'reject-proposal',
   'write-matcher', 'shell-matcher', 'shell-tool', 'model-field', 'root-memory',
   'badge-out', 'badge-format', 'max-cfr', 'max-mttr', 'max-rework', 'min-pass-rate',
 ]);

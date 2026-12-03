@@ -159,3 +159,110 @@ test('workspace dag runs cross-repo pipelines in topological order, renders grap
   const rBad = run(['workspace', 'dag', 'run', badDagPath, '--target', '.'], root);
   assert.equal(rBad.status, 2);
 });
+
+test('workspace dag passes upstreamOutputs, enforces joint budget, and supports CLI status & resume', () => {
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  const web = gitRepo(root, 'web');
+
+  // api 输出 JSON outputs + artifacts
+  fs.writeFileSync(path.join(api, 'emit.mjs'), `
+    console.log(JSON.stringify({ outputs: { apiVersion: 'v2' }, artifacts: ['dist/schema.json'] }));
+  `);
+  // web 读取 FLOW_KIT_WORKSPACE_UPSTREAM_JSON，并可通过 toggle 文件控制首次失败、续跑成功
+  fs.writeFileSync(path.join(web, 'consume.mjs'), `
+    import fs from 'node:fs';
+    if (fs.existsSync('fail-once.flag')) {
+      fs.unlinkSync('fail-once.flag');
+      process.exit(1);
+    }
+    const up = JSON.parse(process.env.FLOW_KIT_WORKSPACE_UPSTREAM_JSON || '{}');
+    fs.writeFileSync('web-upstream.json', JSON.stringify(up), 'utf8');
+  `);
+  fs.writeFileSync(path.join(web, 'fail-once.flag'), '1');
+
+  assert.equal(run(['workspace', 'init', '--repos', 'api', 'web', '--target', '.', '--json'], root).status, 0);
+
+  const wsDagPath = path.join(root, 'ws-resume.json');
+  fs.writeFileSync(wsDagPath, JSON.stringify({
+    name: 'ws-artifact-resume',
+    maxConcurrency: 1,
+    budget: { maxDurationMs: 60000 },
+    repos: [
+      { id: 'build-api', repo: 'api', command: `${JSON.stringify(process.execPath)} emit.mjs`, dependsOn: [] },
+      { id: 'build-web', repo: 'web', command: `${JSON.stringify(process.execPath)} consume.mjs`, dependsOn: ['build-api'] },
+    ],
+  }, null, 2));
+
+  // 1. 首次执行：api 完成并产出 outputs，web 失败
+  const rFirst = run(['workspace', 'dag', 'run', wsDagPath, '--run', 'ws-resume-1', '--target', '.', '--json'], root);
+  assert.equal(rFirst.status, 1);
+  const firstJson = json(rFirst);
+  assert.equal(firstJson.status, 'FAILED');
+  assert.equal(firstJson.steps['build-api'].status, 'COMPLETED');
+  assert.equal(firstJson.steps['build-api'].outputs.apiVersion, 'v2');
+  assert.equal(firstJson.steps['build-web'].status, 'FAILED');
+
+  // 2. status 查询
+  const rStatus = run(['workspace', 'dag', 'status', 'ws-resume-1', '--target', '.', '--json'], root);
+  assert.equal(rStatus.status, 0, rStatus.stderr);
+  assert.equal(json(rStatus).run.runId, 'ws-resume-1');
+
+  // 3. 断点续跑：跳过已完成 api，重试 web 并通过环境变量收到 api 的上游产出
+  const rResume = run(['workspace', 'dag', 'resume', 'ws-resume-1', '--target', '.', '--json'], root);
+  assert.equal(rResume.status, 0, rResume.stderr + rResume.stdout);
+  const resumeJson = json(rResume);
+  assert.equal(resumeJson.ok, true);
+  assert.equal(resumeJson.status, 'COMPLETED');
+  const capturedUp = JSON.parse(fs.readFileSync(path.join(web, 'web-upstream.json'), 'utf8'));
+  assert.equal(capturedUp['build-api'].outputs.apiVersion, 'v2');
+  assert.deepEqual(capturedUp['build-api'].artifacts, ['dist/schema.json']);
+});
+
+test('workspace dag enforces joint token budget suspension and resumes with budgetOverride', async () => {
+  const { runWorkspaceDag, resumeWorkspaceDag } = await import('../src/workflow/workspace-dag.mjs');
+  const root = tmpWorkspace();
+  gitRepo(root, 'svc-a');
+  gitRepo(root, 'svc-b');
+  const wsConfig = { repos: [{ path: 'svc-a' }, { path: 'svc-b' }] };
+  const def = {
+    name: 'ws-budget-test',
+    maxConcurrency: 1,
+    budget: { maxTokens: 100 },
+    repos: [
+      { id: 'step-a', repo: 'svc-a', dependsOn: [] },
+      { id: 'step-b', repo: 'svc-b', dependsOn: ['step-a'] },
+    ],
+  };
+
+  let calls = 0;
+  const first = await runWorkspaceDag({
+    root,
+    workspaceConfig: wsConfig,
+    definition: def,
+    runId: 'ws-budget-1',
+    stepExecutor: async (step) => {
+      calls += 1;
+      return { ok: true, outputs: { step: step.id }, usage: { totalTokens: 150, costUsd: 0.02 } };
+    },
+  });
+  assert.equal(first.status, 'SUSPENDED');
+  assert.equal(first.budget.state.exceeded, true);
+  assert.equal(calls, 1);
+
+  const resumed = await resumeWorkspaceDag({
+    root,
+    workspaceConfig: wsConfig,
+    runId: 'ws-budget-1',
+    budgetOverride: { maxTokens: 500 },
+    stepExecutor: async (step, ctx) => {
+      calls += 1;
+      assert.equal(ctx.upstreamOutputs['step-a'].outputs.step, 'step-a');
+      return { ok: true, outputs: { step: step.id }, usage: { totalTokens: 120, costUsd: 0.01 } };
+    },
+  });
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.status, 'COMPLETED');
+  assert.equal(calls, 2);
+  assert.equal(resumed.budget.state.tokensUsed, 270);
+});

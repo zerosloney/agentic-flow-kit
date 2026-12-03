@@ -3,8 +3,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { isObject } from '../kernel/is-object.mjs';
 import { writeAtomicSync } from '../install/atomic.mjs';
+import { scrubSecrets } from './ticket-router.mjs';
 import { buildWorkflowChildEnv } from './child-env.mjs';
 import { runCommandAsync } from './dag/exec.mjs';
+import { validateRunId } from './dag/definition.mjs';
+import {
+  normalizeBudgetConfig,
+  createBudgetState,
+  recordNodeBudgetUsage,
+  evaluateBudget,
+} from './dag/budget.mjs';
 import {
   parseDag,
   renderAsciiGraph,
@@ -15,6 +23,7 @@ import {
 } from './dag-engine.mjs';
 
 export const WORKSPACE_RUNS_DIR_REL = path.join('.flow-kit', 'workspace-runs');
+const MAX_UPSTREAM_ENV_BYTES = 16 * 1024;
 
 function makeErr(code, message) {
   const err = new Error(message);
@@ -49,6 +58,7 @@ export function parseWorkspaceDag(definition, workspaceConfig, root) {
 
   const steps = new Map();
   const dagNodes = [];
+  const normalizedRepos = [];
 
   for (const raw of rawSteps) {
     if (!isObject(raw)) {
@@ -81,6 +91,10 @@ export function parseWorkspaceDag(definition, workspaceConfig, root) {
     const dependsOn = Array.isArray(raw.dependsOn)
       ? [...new Set(raw.dependsOn.map((d) => String(d || '').trim()).filter(Boolean))]
       : [];
+    const exportsList = Array.isArray(raw.exports)
+      ? raw.exports.map((e) => String(e || '').trim()).filter(Boolean)
+      : [];
+    const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : `${id} (${normRepo})`;
 
     steps.set(id, {
       id,
@@ -89,7 +103,17 @@ export function parseWorkspaceDag(definition, workspaceConfig, root) {
       pipeline,
       command,
       dependsOn,
-      title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : `${id} (${normRepo})`,
+      exports: exportsList,
+      title,
+    });
+    normalizedRepos.push({
+      id,
+      repo: normRepo,
+      ...(pipeline ? { pipeline } : {}),
+      ...(command ? { command } : {}),
+      ...(exportsList.length ? { exports: exportsList } : {}),
+      title,
+      dependsOn,
     });
 
     dagNodes.push({
@@ -103,12 +127,14 @@ export function parseWorkspaceDag(definition, workspaceConfig, root) {
     });
   }
 
+  const budget = normalizeBudgetConfig(definition.budget);
   const dag = parseDag({
     name: definition.name || 'workspace-dag',
     version: definition.version || '1.0.0',
     description: definition.description || '',
     maxConcurrency: definition.maxConcurrency || 2,
     defaultRole: 'orchestrator',
+    ...(budget ? { budget } : {}),
     nodes: dagNodes,
   });
 
@@ -116,6 +142,15 @@ export function parseWorkspaceDag(definition, workspaceConfig, root) {
     name: dag.name,
     version: dag.version,
     maxConcurrency: dag.maxConcurrency,
+    budget,
+    definition: {
+      name: dag.name,
+      version: dag.version,
+      description: dag.description || '',
+      maxConcurrency: dag.maxConcurrency,
+      ...(budget ? { budget } : {}),
+      repos: normalizedRepos,
+    },
     dag,
     steps,
   };
@@ -127,63 +162,105 @@ export function renderWorkspaceDagGraph(parsed, { format = 'ascii', labels } = {
     : renderAsciiGraph(parsed.dag, labels);
 }
 
-/**
- * 按拓扑序并发编排多仓 Workspace DAG，支持子仓 DAG 流水线或命令执行并持久化跨仓运行快照。
- */
-export async function runWorkspaceDag({
-  root,
-  workspaceConfig,
-  definition,
-  dryRun = false,
-  runId = null,
-  stepExecutor = null,
-} = {}) {
-  const rootAbs = path.resolve(root || process.cwd());
-  const parsed = parseWorkspaceDag(definition, workspaceConfig, rootAbs);
-
-  if (dryRun) {
-    return {
-      ok: true,
-      dryRun: true,
-      name: parsed.name,
-      topologicalOrder: parsed.dag.topologicalOrder,
-      steps: parsed.dag.topologicalOrder.map((id) => {
-        const s = parsed.steps.get(id);
-        return { id: s.id, repo: s.repo, pipeline: s.pipeline, command: s.command, dependsOn: s.dependsOn };
-      }),
-    };
+function resolveWorkspaceRunFile(rootAbs, runId) {
+  validateRunId(runId);
+  const runsDir = path.join(rootAbs, WORKSPACE_RUNS_DIR_REL);
+  const fileAbs = path.resolve(runsDir, `${runId}.json`);
+  const rel = path.relative(runsDir, fileAbs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw makeErr('INVALID_RUN_ID', `Workspace runId '${runId}' escapes workspace-runs directory`);
   }
+  return { runsDir, fileAbs, runId };
+}
 
-  const effectiveRunId = runId || `ws-dag-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const startedAt = new Date().toISOString();
-  const stepStates = new Map();
-  for (const id of parsed.dag.topologicalOrder) {
-    const s = parsed.steps.get(id);
-    stepStates.set(id, {
-      id,
-      repo: s.repo,
-      status: NODE_STATUS.PENDING,
-      startedAt: null,
-      finishedAt: null,
-      error: null,
-      subRunId: null,
-    });
+function saveWorkspaceSnapshot(rootAbs, snapshot) {
+  const { runsDir, fileAbs } = resolveWorkspaceRunFile(rootAbs, snapshot.runId);
+  fs.mkdirSync(runsDir, { recursive: true });
+  writeAtomicSync(fileAbs, `${JSON.stringify(snapshot, null, 2)}\n`);
+}
+
+function serializeUpstreamEnv(upstreamOutputs) {
+  const json = scrubSecrets(JSON.stringify(upstreamOutputs || {}));
+  if (Buffer.byteLength(json, 'utf8') <= MAX_UPSTREAM_ENV_BYTES) return json;
+  return JSON.stringify({ truncated: true, keys: Object.keys(upstreamOutputs || {}) });
+}
+
+function collectCommandOutputs(stdout) {
+  const trimmed = String(stdout || '').trim();
+  if (!trimmed) return { outputs: {}, artifacts: [] };
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return {
+        outputs: parsed.outputs && typeof parsed.outputs === 'object' ? parsed.outputs : parsed,
+        artifacts: Array.isArray(parsed.artifacts) ? parsed.artifacts : [],
+      };
+    }
+  } catch {
+    // 非 JSON 标准输出保留摘要文本
   }
+  return { outputs: { stdout: scrubSecrets(trimmed.slice(0, 2000)) }, artifacts: [] };
+}
 
+async function executeWorkspaceLoop({
+  rootAbs,
+  parsed,
+  effectiveRunId,
+  startedAt,
+  stepStates,
+  budgetConfig,
+  budgetState,
+  stepExecutor,
+}) {
   const active = new Set();
   const inFlight = new Map();
+  let pausedByBudget = null;
+  let pausedByApproval = false;
+
+  const buildSnapshot = (status, finishedAt = null) => ({
+    runId: effectiveRunId,
+    name: parsed.name,
+    status,
+    startedAt,
+    updatedAt: new Date().toISOString(),
+    finishedAt,
+    definition: parsed.definition,
+    topologicalOrder: parsed.dag.topologicalOrder,
+    budget: {
+      config: budgetConfig,
+      state: budgetState,
+    },
+    steps: Object.fromEntries(stepStates.entries()),
+  });
+
+  saveWorkspaceSnapshot(rootAbs, buildSnapshot(RUN_STATUS.RUNNING, null));
 
   const executeOne = async (stepId) => {
     const step = parsed.steps.get(stepId);
     const st = stepStates.get(stepId);
     st.status = NODE_STATUS.RUNNING;
-    st.startedAt = new Date().toISOString();
+    st.startedAt = st.startedAt || new Date().toISOString();
+    st.error = null;
     active.add(stepId);
 
+    const upstreamOutputs = {};
+    for (const depId of step.dependsOn || []) {
+      const depSt = stepStates.get(depId);
+      if (!depSt) continue;
+      upstreamOutputs[depId] = {
+        repo: depSt.repo,
+        status: depSt.status,
+        subRunId: depSt.subRunId || null,
+        outputs: depSt.outputs || {},
+        artifacts: Array.isArray(depSt.artifacts) ? depSt.artifacts : [],
+      };
+    }
+
+    const startMs = Date.now();
     try {
       let res;
       if (typeof stepExecutor === 'function') {
-        res = await stepExecutor(step, { runId: effectiveRunId, root: rootAbs });
+        res = await stepExecutor(step, { runId: effectiveRunId, root: rootAbs, upstreamOutputs });
       } else if (step.pipeline) {
         const pipeAbs = path.resolve(step.repoAbs, step.pipeline);
         const relPipe = path.relative(step.repoAbs, pipeAbs);
@@ -193,13 +270,37 @@ export async function runWorkspaceDag({
         if (!fs.existsSync(pipeAbs)) {
           throw makeErr('FILE_NOT_FOUND', `Repo pipeline not found: ${step.repo}/${step.pipeline}`);
         }
-        const subDef = JSON.parse(fs.readFileSync(pipeAbs, 'utf8'));
-        const engine = new DagEngine({ target: step.repoAbs, dag: subDef });
-        const subRes = await engine.run();
-        st.subRunId = subRes.runId;
+        let subRes;
+        if (st.subRunId) {
+          const loaded = DagEngine.load(step.repoAbs, st.subRunId);
+          subRes = await loaded.resume();
+        } else {
+          const subDef = JSON.parse(fs.readFileSync(pipeAbs, 'utf8'));
+          const engine = new DagEngine({ target: step.repoAbs, dag: subDef });
+          subRes = await engine.run();
+          st.subRunId = subRes.runId;
+        }
+        const subNodes = subRes.nodes || {};
+        const stepOut = {};
+        const stepArtifacts = new Set();
+        for (const [nid, nst] of Object.entries(subNodes)) {
+          if (nst?.outputs && Object.keys(nst.outputs).length > 0) stepOut[nid] = nst.outputs;
+          for (const f of nst?.touchedFiles || []) stepArtifacts.add(`${step.repo}/${f}`);
+        }
+        const subBudget = subRes.budget?.state || null;
+        const usage = subBudget
+          ? {
+              totalTokens: Number(subBudget.tokensUsed || 0),
+              costUsd: Number(subBudget.costUsd || 0),
+            }
+          : null;
         res = {
           ok: subRes.status === RUN_STATUS.COMPLETED,
+          awaitingApproval: subRes.status === RUN_STATUS.SUSPENDED,
           error: subRes.status === RUN_STATUS.COMPLETED ? null : `Sub-pipeline ended with ${subRes.status}`,
+          outputs: stepOut,
+          artifacts: [...stepArtifacts],
+          usage,
         };
       } else if (step.command) {
         const cmdRes = await runCommandAsync(step.command, {
@@ -210,27 +311,52 @@ export async function runWorkspaceDag({
             extraEnv: {
               FLOW_KIT_WORKSPACE_RUN: effectiveRunId,
               FLOW_KIT_WORKSPACE_STEP: stepId,
+              FLOW_KIT_WORKSPACE_UPSTREAM_JSON: serializeUpstreamEnv(upstreamOutputs),
             },
           }),
         });
-        res = { ok: cmdRes.ok, error: cmdRes.ok ? null : (cmdRes.stderr || cmdRes.stdout || `exit ${cmdRes.exitCode}`) };
+        const parsedOut = collectCommandOutputs(cmdRes.stdout);
+        res = {
+          ok: cmdRes.ok,
+          error: cmdRes.ok ? null : (cmdRes.stderr || cmdRes.stdout || `exit ${cmdRes.exitCode}`),
+          outputs: parsedOut.outputs,
+          artifacts: parsedOut.artifacts,
+        };
       } else {
-        res = { ok: true };
+        res = { ok: true, outputs: {}, artifacts: [] };
       }
 
-      st.finishedAt = new Date().toISOString();
-      if (res?.ok) {
+      recordNodeBudgetUsage(budgetState, stepId, {
+        durationMs: Date.now() - startMs,
+        usage: res?.usage || null,
+      });
+
+      st.outputs = res?.outputs && typeof res.outputs === 'object' ? res.outputs : {};
+      st.artifacts = Array.isArray(res?.artifacts) ? res.artifacts : [];
+
+      if (res?.awaitingApproval) {
+        st.status = NODE_STATUS.AWAITING_APPROVAL;
+        st.error = res?.error || 'Awaiting sub-pipeline human approval';
+        pausedByApproval = true;
+      } else if (res?.ok) {
+        st.finishedAt = new Date().toISOString();
         st.status = NODE_STATUS.COMPLETED;
       } else {
+        st.finishedAt = new Date().toISOString();
         st.status = NODE_STATUS.FAILED;
         st.error = res?.error || 'Step failed';
       }
     } catch (err) {
+      recordNodeBudgetUsage(budgetState, stepId, {
+        durationMs: Date.now() - startMs,
+        usage: null,
+      });
       st.finishedAt = new Date().toISOString();
       st.status = NODE_STATUS.FAILED;
       st.error = err?.message || String(err);
     } finally {
       active.delete(stepId);
+      saveWorkspaceSnapshot(rootAbs, buildSnapshot(RUN_STATUS.RUNNING, null));
     }
   };
 
@@ -260,17 +386,33 @@ export async function runWorkspaceDag({
       }
     }
 
-    const readyIds = parsed.dag.topologicalOrder.filter((id) => stepStates.get(id).status === NODE_STATUS.READY);
+    const budgetEval = evaluateBudget(budgetConfig, budgetState, { startedAt });
+    if (budgetEval.exceeded) {
+      budgetState.exceeded = true;
+      budgetState.exceededReasons = budgetEval.reasons;
+      pausedByBudget = budgetEval;
+      if (inFlight.size > 0) {
+        await Promise.allSettled(inFlight.values());
+      }
+      break;
+    }
+    if (budgetEval.shouldDegrade) {
+      budgetState.degraded = true;
+    }
+
+    const readyIds = pausedByApproval
+      ? []
+      : parsed.dag.topologicalOrder.filter((id) => stepStates.get(id).status === NODE_STATUS.READY);
     const slots = Math.max(0, parsed.maxConcurrency - active.size);
     for (const id of readyIds.slice(0, slots)) {
       const p = executeOne(id).finally(() => inFlight.delete(id));
       inFlight.set(id, p);
     }
 
-    const anyLive = [...stepStates.values()].some(
+    const anyLive = !pausedByApproval && [...stepStates.values()].some(
       (s) => s.status === NODE_STATUS.PENDING || s.status === NODE_STATUS.READY || s.status === NODE_STATUS.RUNNING,
     );
-    if (!anyLive && active.size === 0) break;
+    if ((!anyLive && active.size === 0) || (pausedByApproval && active.size === 0)) break;
 
     if (inFlight.size > 0) {
       await Promise.race(inFlight.values());
@@ -279,25 +421,212 @@ export async function runWorkspaceDag({
     }
   }
 
+  const anyAwaiting = [...stepStates.values()].some((s) => s.status === NODE_STATUS.AWAITING_APPROVAL);
   const anyFailed = [...stepStates.values()].some((s) => s.status === NODE_STATUS.FAILED);
-  const status = anyFailed ? RUN_STATUS.FAILED : RUN_STATUS.COMPLETED;
-  const finishedAt = new Date().toISOString();
-  const snapshot = {
-    runId: effectiveRunId,
-    name: parsed.name,
-    status,
-    startedAt,
-    finishedAt,
-    topologicalOrder: parsed.dag.topologicalOrder,
-    steps: Object.fromEntries(stepStates.entries()),
-  };
+  let finalStatus;
+  let finishedAt = null;
+  if (pausedByBudget || anyAwaiting) {
+    finalStatus = RUN_STATUS.SUSPENDED;
+  } else if (anyFailed) {
+    finalStatus = RUN_STATUS.FAILED;
+    finishedAt = new Date().toISOString();
+  } else {
+    finalStatus = RUN_STATUS.COMPLETED;
+    finishedAt = new Date().toISOString();
+  }
 
-  const runsDir = path.join(rootAbs, WORKSPACE_RUNS_DIR_REL);
-  fs.mkdirSync(runsDir, { recursive: true });
-  writeAtomicSync(path.join(runsDir, `${effectiveRunId}.json`), JSON.stringify(snapshot, null, 2) + '\n');
+  const snapshot = buildSnapshot(finalStatus, finishedAt);
+  saveWorkspaceSnapshot(rootAbs, snapshot);
 
   return {
-    ok: status === RUN_STATUS.COMPLETED,
+    ok: finalStatus === RUN_STATUS.COMPLETED,
+    ...(pausedByBudget ? { budgetExceeded: pausedByBudget } : {}),
     ...snapshot,
   };
+}
+
+/**
+ * 读取指定 runId 的跨仓 Workspace DAG 运行快照。
+ */
+export function readWorkspaceDagRun(root, runId) {
+  const rootAbs = path.resolve(root || process.cwd());
+  const { fileAbs } = resolveWorkspaceRunFile(rootAbs, runId);
+  if (!fs.existsSync(fileAbs)) {
+    throw makeErr('WORKSPACE_RUN_NOT_FOUND', `Workspace DAG run '${runId}' not found`);
+  }
+  return JSON.parse(fs.readFileSync(fileAbs, 'utf8'));
+}
+
+/**
+ * 列出所有跨仓 Workspace DAG 运行快照（按更新时间倒序）。
+ */
+export function listWorkspaceDagRuns(root) {
+  const rootAbs = path.resolve(root || process.cwd());
+  const runsDir = path.join(rootAbs, WORKSPACE_RUNS_DIR_REL);
+  if (!fs.existsSync(runsDir)) return [];
+  let files = [];
+  try {
+    files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  const items = [];
+  for (const f of files) {
+    try {
+      const snap = JSON.parse(fs.readFileSync(path.join(runsDir, f), 'utf8'));
+      if (snap && typeof snap.runId === 'string') items.push(snap);
+    } catch {
+      // ignore corrupt file
+    }
+  }
+  items.sort((a, b) => String(b.updatedAt || b.startedAt || '').localeCompare(String(a.updatedAt || a.startedAt || '')));
+  return items;
+}
+
+/**
+ * 按拓扑序并发编排多仓 Workspace DAG，支持跨仓产物传递、联合硬预算、子仓 DAG 或命令执行与持久化快照。
+ */
+export async function runWorkspaceDag({
+  root,
+  workspaceConfig,
+  definition,
+  dryRun = false,
+  runId = null,
+  stepExecutor = null,
+  budgetOverride = null,
+} = {}) {
+  const rootAbs = path.resolve(root || process.cwd());
+  const effectiveDef = budgetOverride
+    ? { ...definition, budget: { ...(definition?.budget || {}), ...budgetOverride } }
+    : definition;
+  const parsed = parseWorkspaceDag(effectiveDef, workspaceConfig, rootAbs);
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      name: parsed.name,
+      ...(parsed.budget ? { budget: parsed.budget } : {}),
+      topologicalOrder: parsed.dag.topologicalOrder,
+      steps: parsed.dag.topologicalOrder.map((id) => {
+        const s = parsed.steps.get(id);
+        return { id: s.id, repo: s.repo, pipeline: s.pipeline, command: s.command, dependsOn: s.dependsOn };
+      }),
+    };
+  }
+
+  let effectiveRunId;
+  if (runId) {
+    validateRunId(runId);
+    effectiveRunId = runId;
+  } else {
+    effectiveRunId = `ws-dag-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  }
+  const startedAt = new Date().toISOString();
+  const stepStates = new Map();
+  for (const id of parsed.dag.topologicalOrder) {
+    const s = parsed.steps.get(id);
+    stepStates.set(id, {
+      id,
+      repo: s.repo,
+      status: NODE_STATUS.PENDING,
+      startedAt: null,
+      finishedAt: null,
+      error: null,
+      subRunId: null,
+      outputs: {},
+      artifacts: [],
+    });
+  }
+
+  return executeWorkspaceLoop({
+    rootAbs,
+    parsed,
+    effectiveRunId,
+    startedAt,
+    stepStates,
+    budgetConfig: parsed.budget || null,
+    budgetState: createBudgetState(),
+    stepExecutor,
+  });
+}
+
+/**
+ * 从持久化快照断点续跑跨仓 Workspace DAG：跳过已完成步骤，恢复挂起/失败步骤并支持预算调整。
+ */
+export async function resumeWorkspaceDag({
+  root,
+  workspaceConfig,
+  runId,
+  stepExecutor = null,
+  budgetOverride = null,
+} = {}) {
+  const rootAbs = path.resolve(root || process.cwd());
+  const snapshot = readWorkspaceDagRun(rootAbs, runId);
+  if (snapshot.status === RUN_STATUS.COMPLETED) {
+    return {
+      ok: true,
+      alreadyCompleted: true,
+      ...snapshot,
+    };
+  }
+  if (!snapshot.definition) {
+    throw makeErr('INVALID_DAG_DEFINITION', `Workspace DAG snapshot '${runId}' does not contain a resumable definition`);
+  }
+
+  const parsed = parseWorkspaceDag(snapshot.definition, workspaceConfig, rootAbs);
+  let budgetConfig = snapshot.budget?.config ? normalizeBudgetConfig(snapshot.budget.config) : parsed.budget;
+  const budgetState = createBudgetState({
+    ...(snapshot.budget?.state || {}),
+    exceeded: false,
+    exceededReasons: [],
+  });
+
+  if (budgetOverride && typeof budgetOverride === 'object') {
+    budgetConfig = normalizeBudgetConfig({ ...(budgetConfig || {}), ...budgetOverride });
+  }
+
+  const startedAt = snapshot.startedAt || new Date().toISOString();
+  const initialEval = evaluateBudget(budgetConfig, budgetState, { startedAt });
+  if (initialEval.exceeded) {
+    budgetState.exceeded = true;
+    budgetState.exceededReasons = initialEval.reasons;
+    return {
+      ok: false,
+      budgetExceeded: initialEval,
+      ...snapshot,
+      status: RUN_STATUS.SUSPENDED,
+      budget: { config: budgetConfig, state: budgetState },
+    };
+  }
+
+  const stepStates = new Map();
+  for (const id of parsed.dag.topologicalOrder) {
+    const s = parsed.steps.get(id);
+    const prev = snapshot.steps?.[id] || {};
+    const prevStatus = String(prev.status || NODE_STATUS.PENDING).toUpperCase();
+    const shouldKeepDone = prevStatus === NODE_STATUS.COMPLETED;
+    stepStates.set(id, {
+      id,
+      repo: s.repo,
+      status: shouldKeepDone ? NODE_STATUS.COMPLETED : NODE_STATUS.PENDING,
+      startedAt: prev.startedAt || null,
+      finishedAt: shouldKeepDone ? (prev.finishedAt || null) : null,
+      error: shouldKeepDone ? null : null,
+      subRunId: prev.subRunId || null,
+      outputs: shouldKeepDone && prev.outputs ? prev.outputs : {},
+      artifacts: shouldKeepDone && Array.isArray(prev.artifacts) ? prev.artifacts : [],
+    });
+  }
+
+  return executeWorkspaceLoop({
+    rootAbs,
+    parsed,
+    effectiveRunId: snapshot.runId,
+    startedAt,
+    stepStates,
+    budgetConfig,
+    budgetState,
+    stepExecutor,
+  });
 }
