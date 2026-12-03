@@ -457,6 +457,13 @@ test('pipeline-run runtime defense gate shares circuit breaker and taint ledger 
   assert.equal(openRes.allowed, false);
   assert.equal(openRes.code, 'CIRCUIT_OPEN');
 
+  // 冷却期过后与 readCircuitState 一致放行试探
+  const circuitFile = path.join(dir, '.agents', 'runtime', 'circuit-state.json');
+  const expired = JSON.parse(fs.readFileSync(circuitFile, 'utf8'));
+  expired.lastTransition = new Date(Date.now() - 15 * 60_000).toISOString();
+  fs.writeFileSync(circuitFile, JSON.stringify(expired, null, 2), 'utf8');
+  assert.equal(checkRuntimeDefenseGate(dir).allowed, true);
+
   resetCircuit(dir);
   assert.equal(checkRuntimeDefenseGate(dir).allowed, true);
 

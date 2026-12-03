@@ -917,8 +917,19 @@ export function checkRuntimeDefenseGate(root) {
   if (fs.existsSync(circuitFile)) {
     try {
       const circuit = JSON.parse(fs.readFileSync(circuitFile, 'utf8'));
-      const cooldownUntil = circuit?.cooldownUntil ? Date.parse(circuit.cooldownUntil) : 0;
-      const inCooldown = !cooldownUntil || Number.isNaN(cooldownUntil) || Date.now() < cooldownUntil;
+      let cooldownMinutes = 10;
+      const cfgFile = path.join(root, '.agents', 'config', 'runtime-defense.json');
+      if (fs.existsSync(cfgFile)) {
+        try {
+          const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+          const m = Number(cfg?.circuitBreaker?.cooldownMinutes);
+          if (Number.isFinite(m) && m > 0) cooldownMinutes = m;
+        } catch {
+          /* 配置损坏时沿用默认 10 分钟冷却期 */
+        }
+      }
+      const openedAt = circuit?.lastTransition ? Date.parse(circuit.lastTransition) : NaN;
+      const inCooldown = Number.isNaN(openedAt) || (Date.now() - openedAt < cooldownMinutes * 60_000);
       if (circuit?.state === 'OPEN' && inCooldown) {
         return {
           allowed: false,
