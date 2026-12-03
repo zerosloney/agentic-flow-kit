@@ -7,6 +7,9 @@ import { readKitVersion } from '../install/version.mjs';
 import { runGovernanceProbes, toGateVerdict } from '../governance/probes.mjs';
 import { validateRunId } from './dag/definition.mjs';
 import { readDagRun, listDagRunSummaries, summarizeNodes } from './dag/run-store.mjs';
+import { parseDag, DagEngine, detectWriteScopeConflicts } from './dag-engine.mjs';
+import { createHandoffEnvelope, writeHandoffFile } from '../install/handoff.mjs';
+import { resolvePrivateKeyPath } from '../install/notary.mjs';
 import { evaluateDagRunForCi } from './dag-ci-bridge.mjs';
 import {
   TicketRouter,
@@ -111,6 +114,59 @@ export const WORKFLOW_MCP_TOOLS = Object.freeze([
         },
         runId: { type: 'string', description: 'Optional DAG run ID for CI bridge evaluation.' },
       },
+    },
+  },
+  {
+    name: 'dag_plan_preview',
+    description: 'Validate a DAG definition and preview topological order, writeScope conflicts, budget, and special nodes (read-only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        definition: { type: 'object', description: 'Inline DAG pipeline definition JSON object.' },
+        file: { type: 'string', description: 'Workspace-relative path to a DAG pipeline JSON file.' },
+      },
+    },
+  },
+  {
+    name: 'dag_approve',
+    description: 'Approve a pending human-approval node in a suspended DAG run (governor / orchestrator only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string', description: 'Suspended DAG run ID.' },
+        nodeId: { type: 'string', description: 'Optional approval node ID (auto-selected when exactly one is pending).' },
+        approver: { type: 'string', description: 'Optional approver identity override.' },
+        comment: { type: 'string', description: 'Optional approval rationale.' },
+      },
+      required: ['runId'],
+    },
+  },
+  {
+    name: 'dag_reject',
+    description: 'Reject a pending human-approval node in a suspended DAG run and mark it REJECTED (governor / orchestrator only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string', description: 'Suspended DAG run ID.' },
+        nodeId: { type: 'string', description: 'Optional approval node ID (auto-selected when exactly one is pending).' },
+        approver: { type: 'string', description: 'Optional approver identity override.' },
+        comment: { type: 'string', description: 'Optional rejection rationale.' },
+      },
+      required: ['runId'],
+    },
+  },
+  {
+    name: 'handoff_create',
+    description: 'Create and optionally sign a multi-agent handoff envelope (for non-readonly roles).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        toRole: { type: 'string', description: 'Downstream target role.' },
+        task: { type: 'string', description: 'Task identifier or short label.' },
+        summary: { type: 'string', description: 'Concise summary of deliverables and constraints.' },
+        artifacts: { type: 'array', items: { type: 'string' }, description: 'Optional workspace-relative artifact file paths.' },
+      },
+      required: ['toRole', 'task', 'summary'],
     },
   },
 ]);
@@ -381,6 +437,108 @@ export function createWorkflowMcpServer({
           guards: verdict.guards,
           remediation: verdict.remediation,
           dagCi,
+        };
+      }
+
+      case 'dag_plan_preview': {
+        let def = safeArgs.definition;
+        if (!def && typeof safeArgs.file === 'string' && safeArgs.file.trim()) {
+          const fileAbs = path.resolve(targetAbs, safeArgs.file.trim());
+          const rel = path.relative(targetAbs, fileAbs);
+          if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+            failToolArg(`Path '${safeArgs.file}' escapes workspace root`, 'INVALID_PATH');
+          }
+          if (!fs.existsSync(fileAbs)) {
+            failToolArg(`DAG file not found: ${safeArgs.file}`, 'FILE_NOT_FOUND');
+          }
+          def = JSON.parse(fs.readFileSync(fileAbs, 'utf8'));
+        }
+        if (!def || typeof def !== 'object') {
+          failToolArg('dag_plan_preview requires either definition object or workspace-relative file');
+        }
+        const dag = parseDag(def);
+        const writeScopeConflicts = detectWriteScopeConflicts(dag);
+        return {
+          name: dag.name,
+          version: dag.version,
+          maxConcurrency: dag.maxConcurrency,
+          topologicalOrder: dag.topologicalOrder,
+          budget: dag.budget || null,
+          writeScopeConflicts,
+          approvalNodes: dag.nodes.filter((n) => n.action === 'human-approval').map((n) => n.id),
+          fanOutNodes: dag.nodes.filter((n) => Boolean(n.fanOut)).map((n) => n.id),
+          conditionalNodes: dag.nodes.filter((n) => Boolean(n.when)).map((n) => n.id),
+        };
+      }
+
+      case 'dag_approve':
+      case 'dag_reject': {
+        const runId = typeof safeArgs.runId === 'string' ? safeArgs.runId.trim() : '';
+        if (!runId) failToolArg(`${toolName} requires a non-empty string runId`);
+        const engine = DagEngine.load(targetAbs, runId);
+        const pending = engine.getPendingApprovals();
+        let targetNodeId = typeof safeArgs.nodeId === 'string' && safeArgs.nodeId.trim()
+          ? safeArgs.nodeId.trim()
+          : null;
+        if (!targetNodeId) {
+          if (pending.length === 1) {
+            targetNodeId = pending[0].nodeId;
+          } else if (pending.length === 0) {
+            failToolArg(`DAG run '${runId}' has no node awaiting human approval`);
+          } else {
+            failToolArg(`DAG run '${runId}' has multiple pending approval nodes (${pending.map((p) => p.nodeId).join(', ')}); specify nodeId`);
+          }
+        }
+        const approver = typeof safeArgs.approver === 'string' && safeArgs.approver.trim()
+          ? safeArgs.approver.trim()
+          : activeRole;
+        const comment = typeof safeArgs.comment === 'string' ? safeArgs.comment : null;
+        const outcome = toolName === 'dag_approve'
+          ? engine.approveNode(targetNodeId, { approver, comment })
+          : engine.rejectNode(targetNodeId, { approver, comment });
+        return {
+          ...outcome,
+          status: engine.status,
+        };
+      }
+
+      case 'handoff_create': {
+        const toRole = typeof safeArgs.toRole === 'string' ? safeArgs.toRole.trim() : '';
+        const task = typeof safeArgs.task === 'string' ? safeArgs.task.trim() : '';
+        const summary = typeof safeArgs.summary === 'string' ? safeArgs.summary.trim() : '';
+        if (!toRole || !task || !summary) {
+          failToolArg('handoff_create requires non-empty toRole, task, and summary');
+        }
+        const artifacts = Array.isArray(safeArgs.artifacts)
+          ? safeArgs.artifacts.map((a) => String(a || '').trim()).filter(Boolean)
+          : [];
+        const privKeyPath = resolvePrivateKeyPath(targetAbs);
+        let signWithKey = null;
+        if (fs.existsSync(privKeyPath)) {
+          try {
+            signWithKey = fs.readFileSync(privKeyPath, 'utf8');
+          } catch {
+            signWithKey = null;
+          }
+        }
+        const envelope = createHandoffEnvelope({
+          target: targetAbs,
+          fromRole: activeRole,
+          toRole,
+          task,
+          summary,
+          artifacts,
+          signWithKey,
+        });
+        const outFile = path.join(targetAbs, '.agents', 'handoffs', `${envelope.id}.json`);
+        writeHandoffFile(outFile, envelope);
+        return {
+          id: envelope.id,
+          file: `.agents/handoffs/${envelope.id}.json`,
+          fromRole: activeRole,
+          toRole,
+          signed: Boolean(signWithKey),
+          warnings: envelope.warnings || [],
         };
       }
 

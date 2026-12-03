@@ -272,3 +272,91 @@ test('Scenario 4: explicit theirs strategy resolves conflict and cleanup never r
   const kept = await listManagedWorktrees(repo, { runId: res.runId });
   assert.equal(kept.length, 2);
 });
+
+test('Scenario 5: resolver strategy invokes conflict resolver node for content conflicts and fails closed on leftover markers', async () => {
+  const repo = makeGitRepo({ 'src/port.mjs': 'export const PORT = 3000;\n' });
+
+  const dag = {
+    name: 'conflict-resolver-strategy',
+    maxConcurrency: 2,
+    nodes: [
+      { id: 'coder-1', role: 'coder', action: 'noop', isolation: 'worktree', dependsOn: [] },
+      { id: 'coder-2', role: 'coder', action: 'noop', isolation: 'worktree', dependsOn: [] },
+    ],
+  };
+
+  let resolverCalled = false;
+  const engine = new DagEngine({
+    target: repo,
+    dag,
+    contracts: TEST_CONTRACTS,
+    isolation: {
+      enabled: true,
+      strategy: MERGE_STRATEGY.RESOLVER,
+      cleanup: CLEANUP_POLICY.ON_SUCCESS,
+    },
+    executor: async (node, ctx) => {
+      if (node.action === 'resolve-conflict') {
+        resolverCalled = true;
+        assert.equal(ctx.conflicts.length, 1);
+        assert.equal(ctx.conflicts[0].file, 'src/port.mjs');
+        return {
+          ok: true,
+          outputs: {
+            resolvedFiles: {
+              'src/port.mjs': 'export const PORT = 4500;\nexport const SECONDARY_PORT = 5500;\n',
+            },
+          },
+        };
+      }
+      if (node.id === 'coder-1') {
+        fs.writeFileSync(path.join(ctx.cwd, 'src/port.mjs'), 'export const PORT = 4500;\n', 'utf8');
+        return { ok: true };
+      }
+      await new Promise((r) => setTimeout(r, 80));
+      fs.writeFileSync(path.join(ctx.cwd, 'src/port.mjs'), 'export const PORT = 5500;\n', 'utf8');
+      return { ok: true };
+    },
+  });
+
+  const res = await engine.run();
+  assert.equal(resolverCalled, true);
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.equal(res.nodes['coder-2'].mergeOutcome, MERGE_OUTCOME.RESOLVED_SEMANTIC);
+  assert.equal(
+    fs.readFileSync(path.join(repo, 'src/port.mjs'), 'utf8'),
+    'export const PORT = 4500;\nexport const SECONDARY_PORT = 5500;\n',
+  );
+
+  // Resolver leaving conflict markers must fail closed to BLOCKED
+  const repoBad = makeGitRepo({ 'src/port.mjs': 'export const PORT = 3000;\n' });
+  const badEngine = new DagEngine({
+    target: repoBad,
+    dag,
+    contracts: TEST_CONTRACTS,
+    isolation: { enabled: true, strategy: MERGE_STRATEGY.RESOLVER, cleanup: CLEANUP_POLICY.ON_SUCCESS },
+    executor: async (node, ctx) => {
+      if (node.action === 'resolve-conflict') {
+        return {
+          ok: true,
+          outputs: {
+            resolvedFiles: {
+              'src/port.mjs': '<<<<<<< HEAD\nexport const PORT = 4500;\n=======\nexport const PORT = 5500;\n>>>>>>> theirs\n',
+            },
+          },
+        };
+      }
+      if (node.id === 'coder-1') {
+        fs.writeFileSync(path.join(ctx.cwd, 'src/port.mjs'), 'export const PORT = 4500;\n', 'utf8');
+        return { ok: true };
+      }
+      await new Promise((r) => setTimeout(r, 80));
+      fs.writeFileSync(path.join(ctx.cwd, 'src/port.mjs'), 'export const PORT = 5500;\n', 'utf8');
+      return { ok: true };
+    },
+  });
+  const badRes = await badEngine.run();
+  assert.equal(badRes.status, RUN_STATUS.FAILED);
+  assert.equal(badRes.nodes['coder-2'].status, NODE_STATUS.BLOCKED);
+  assert.match(badRes.nodes['coder-2'].blockReason, /WORKTREE_MERGE_CONFLICT/);
+});

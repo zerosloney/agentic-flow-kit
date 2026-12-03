@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { flag } from '../cli/args.mjs';
 import { readManifest } from '../install/manifest.mjs';
 import { readKitVersion } from '../install/version.mjs';
+import {
+  parseWorkspaceDag,
+  renderWorkspaceDagGraph,
+  runWorkspaceDag,
+} from '../workflow/workspace-dag.mjs';
 
 // 多仓 Workspace：显式清单 + 各仓安装摘要。只读聚合，不隐式发现仓库，
 // 也不把 workspace 配置混入单仓的 install-manifest。
@@ -144,12 +150,85 @@ function statusCommand({ t, asJson, root }) {
   return 0;
 }
 
-export function workspaceCommand({ args, t }) {
+async function dagWorkspaceCommand({ args, t, asJson, root }) {
+  const config = readWorkspace(root);
+  if (!config) fail('NO_WORKSPACE', t('error.noWorkspace', { path: WORKSPACE_REL }));
+
+  const subAction = String(args._[2] || 'run').toLowerCase();
+  const rawFile = args._[3] || args.file;
+  if (!rawFile || typeof rawFile !== 'string' || !rawFile.trim()) {
+    fail('BAD_ARGS', t('workspace.dagMissingFile'));
+  }
+
+  let fileAbs = path.resolve(rawFile.trim());
+  if (!fs.existsSync(fileAbs)) {
+    const alt = path.resolve(root, rawFile.trim());
+    if (fs.existsSync(alt)) fileAbs = alt;
+  }
+  if (!fs.existsSync(fileAbs)) {
+    fail('FILE_NOT_FOUND', t('error.fileNotFound', { file: rawFile }));
+  }
+
+  let definition;
+  try {
+    definition = JSON.parse(fs.readFileSync(fileAbs, 'utf8'));
+  } catch (cause) {
+    fail('INVALID_JSON', `Invalid workspace DAG JSON (${fileAbs}): ${cause.message}`);
+  }
+
+  if (subAction === 'graph') {
+    const format = String(args.format || 'ascii').toLowerCase();
+    if (format !== 'ascii' && format !== 'mermaid') {
+      fail('BAD_ARGS', t('workflow.dagInvalidFormat', { format }));
+    }
+    const parsed = parseWorkspaceDag(definition, config, root);
+    const content = renderWorkspaceDagGraph(parsed, { format });
+    if (asJson) {
+      console.log(JSON.stringify({ ok: true, format, content }, null, 2));
+    } else {
+      console.log(content);
+    }
+    return 0;
+  }
+
+  if (subAction === 'run') {
+    const dryRun = flag(args, 'dry-run');
+    const result = await runWorkspaceDag({
+      root,
+      workspaceConfig: config,
+      definition,
+      dryRun,
+      runId: args.run ? String(args.run) : null,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(result, null, 2));
+      return result.ok ? 0 : 1;
+    }
+    if (dryRun) {
+      console.log(t('workspace.dagDryRunOk', {
+        name: result.name,
+        order: result.topologicalOrder.join(' -> '),
+      }));
+      return 0;
+    }
+    console.log(t('workspace.dagDone', { runId: result.runId, status: result.status }));
+    for (const st of Object.values(result.steps || {})) {
+      console.log(t('workspace.dagStepRow', { id: st.id, repo: st.repo, status: st.status }));
+    }
+    return result.ok ? 0 : 1;
+  }
+
+  fail('BAD_COMMAND', t('error.workspaceUsage'));
+  return 2;
+}
+
+export async function workspaceCommand({ args, t }) {
   const root = resolveRoot(args, t);
   const asJson = args.flags.has('json');
   const sub = args._[1] || 'status';
   if (sub === 'init') return initCommand({ args, t, asJson, root });
   if (sub === 'status') return statusCommand({ t, asJson, root });
+  if (sub === 'dag') return dagWorkspaceCommand({ args, t, asJson, root });
   fail('BAD_COMMAND', t('error.workspaceUsage'));
   return 2;
 }

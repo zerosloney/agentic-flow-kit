@@ -23,6 +23,8 @@ import {
   matchPrescriptionsForFailure,
   recordDagHealingOutcome,
   syncDagRunsToPrescriptions,
+  SKILL_PROPOSALS_DIR_REL,
+  generateEvolutionProposals,
 } from '../src/workflow/prescription-flywheel.mjs';
 import * as engineRx from '../templates/engine/.agents/scripts/self-healing-prescriptions.mjs';
 import { extractDefectPatterns } from '../templates/engine/.agents/scripts/skill-optimizer.mjs';
@@ -590,4 +592,43 @@ test('prescription flywheel blocks tainted write and filters tainted recall into
   assert.equal(matches.length, 1);
   assert.equal(matches[0].id, cleanRx.id);
   assert.ok(readTaintLedger(repo).events.length > beforeEvents, 'recalled poisoned prescription must be logged to taint ledger');
+});
+
+test('generateEvolutionProposals emits pending_review proposals for high-confidence recurring prescriptions without mutating skills', () => {
+  const repo = tmpRepo();
+  const skillsDir = path.join(repo, '.agents', 'skills');
+  fs.mkdirSync(skillsDir, { recursive: true });
+
+  const highRx = createPrescription({
+    category: 'test-failure',
+    module: 'auth',
+    failurePattern: 'Missing await on async token verifier',
+    rootCause: 'Unawaited promise returned truthy object',
+    actionableFix: 'Always await verifyToken() before boolean branching',
+    targetFiles: ['src/auth.mjs'],
+    confidence: 0.9,
+    hitCount: 3,
+    successCount: 3,
+    lastAppliedAt: new Date().toISOString(),
+  });
+  const lowHitRx = createPrescription({
+    category: 'syntax',
+    module: 'ui',
+    failurePattern: 'One-off typo',
+    actionableFix: 'Fix typo',
+    confidence: 0.9,
+    hitCount: 1,
+    successCount: 1,
+    lastAppliedAt: new Date().toISOString(),
+  });
+  savePrescriptionStore(repo, [highRx, lowHitRx]);
+
+  const res = generateEvolutionProposals(repo);
+  assert.equal(res.count, 1);
+  assert.equal(res.proposals[0].prescriptionId, highRx.id);
+  assert.equal(res.proposals[0].status, 'pending_review');
+
+  const proposalFile = path.join(repo, SKILL_PROPOSALS_DIR_REL, `proposal-${highRx.id}.json`);
+  assert.equal(fs.existsSync(proposalFile), true);
+  assert.deepEqual(fs.readdirSync(skillsDir), [], 'evolution proposals must never auto-mutate .agents/skills');
 });

@@ -747,4 +747,9 @@ test('en workflow dag help and approved-delivery preset localize cleanly without
   assert.match(rPresets.stdout, /approved-delivery/);
   assert.match(rPresets.stdout, /Human-in-the-loop gated delivery/);
   assert.doesNotMatch(rPresets.stdout, /[\u3400-\u9fff]/);
+
+  const rImportHelp = run(['workflow', 'import', '--help', '--lang', 'en'], dir);
+  assert.equal(rImportHelp.status, 0, rImportHelp.stderr);
+  assert.match(rImportHelp.stdout, /Import an upstream Markdown PRD/);
+  assert.doesNotMatch(rImportHelp.stdout, /[\u3400-\u9fff]/);
 });

@@ -124,8 +124,17 @@ test('workflow MCP server handles JSON-RPC lifecycle, resources, and all 6 read-
   const list = await srv.handleRequest({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   assert.deepEqual(
     list.result.tools.map((t) => t.name).sort(),
-    WORKFLOW_MCP_TOOLS.map((t) => t.name).sort(),
+    [
+      'dag_plan_preview',
+      'dag_status',
+      'gate_check',
+      'heal_diagnose',
+      'prescriptions_query',
+      'ticket_distill',
+      'worktree_list',
+    ],
   );
+  assert.ok(WORKFLOW_MCP_TOOLS.length >= 10);
 
   // 1. dag_status (list & runId + path traversal check)
   const dagList = JSON.parse(
@@ -301,10 +310,10 @@ test('dag_status listing excludes .tmp snapshots, sorts by updatedAt desc, and c
 test('workflow MCP server enforces RBAC, toolPolicy, anti-escalation, and optional audit recording', async () => {
   const { dir, runId } = setupWorkflowFixture();
 
-  // Planner (alias -> architect) allowed all 6 readonly tools
+  // Planner (alias -> architect) allowed all 7 readonly tools
   const plannerSrv = createWorkflowMcpServer({ target: dir, role: 'planner' });
   assert.equal(plannerSrv.role, 'architect');
-  assert.equal(plannerSrv.listAllowedTools().length, 6);
+  assert.equal(plannerSrv.listAllowedTools().length, 7);
 
   // Project mcp-gateway.json explicit deny on gate_check for reviewer
   fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
@@ -416,7 +425,7 @@ test('CLI flow-kit mcp serve runs stdio MCP session and provides localized help'
   const replies = res.stdout.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(replies.length, 3);
   assert.equal(replies[0].result.serverInfo.name, WORKFLOW_MCP_SERVER_NAME);
-  assert.equal(replies[1].result.tools.length, 6);
+  assert.equal(replies[1].result.tools.length, 7);
   const dagPayload = JSON.parse(replies[2].result.content[0].text);
   assert.equal(dagPayload.runId, runId);
   assert.equal(dagPayload.status, 'COMPLETED');
@@ -479,4 +488,108 @@ test('flow-kit mcp serve inherits auto-injected FLOW_KIT_MCP_TOOL_POLICY from bu
   assert.equal(JSON.parse(replies[1].result.content[0].text).runId, runId);
   assert.ok(replies[2].error, 'gate_check must be rejected when toolPolicy allows only dag_status');
   assert.match(replies[2].error.message, /gate_check/);
+});
+
+test('workflow MCP server exposes dag_plan_preview and enforces RBAC on dag_approve, dag_reject, and handoff_create', async () => {
+  const { dir } = setupWorkflowFixture({ withGit: true });
+  const { DagEngine, RUN_STATUS } = await import('../src/workflow/dag-engine.mjs');
+
+  // 1. Create a suspended DAG run awaiting human approval
+  const dagDef = {
+    name: 'mcp-approval-dag',
+    maxConcurrency: 2,
+    budget: { maxTokens: 5000 },
+    nodes: [
+      { id: 'plan', role: 'architect', action: 'noop', dependsOn: [] },
+      { id: 'gate', role: 'governor', action: 'human-approval', approval: { prompt: 'Approve via MCP?' }, dependsOn: ['plan'] },
+      { id: 'code-a', role: 'coder', action: 'noop', writeScope: ['src/shared/**'], dependsOn: ['gate'] },
+      { id: 'code-b', role: 'coder', action: 'noop', writeScope: ['src/shared/index.mjs'], dependsOn: ['gate'] },
+    ],
+  };
+
+  // Preview via architect (readonly)
+  const archSrv = createWorkflowMcpServer({ target: dir, role: 'architect' });
+  const previewRes = await archSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'dag_plan_preview', arguments: { definition: dagDef } },
+  });
+  assert.equal(previewRes.result.isError, undefined);
+  const previewData = JSON.parse(previewRes.result.content[0].text);
+  assert.deepEqual(previewData.approvalNodes, ['gate']);
+  assert.equal(previewData.writeScopeConflicts.length, 1);
+
+  const engine = new DagEngine({ target: dir, dag: dagDef, runId: 'run-mcp-approve-1' });
+  const susp = await engine.run();
+  assert.equal(susp.status, RUN_STATUS.SUSPENDED);
+
+  // 2. RBAC blocks coder & independent-reviewer from calling dag_approve / dag_reject
+  const coderSrv = createWorkflowMcpServer({ target: dir, role: 'coder', record: true });
+  const coderApprove = await coderSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'dag_approve', arguments: { runId: 'run-mcp-approve-1' } },
+  });
+  assert.equal(coderApprove.error.code, -32604);
+
+  const revSrv = createWorkflowMcpServer({ target: dir, role: 'independent-reviewer' });
+  const revHandoff = await revSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'handoff_create', arguments: { toRole: 'coder', task: 't1', summary: 'nope' } },
+  });
+  assert.equal(revHandoff.error.code, -32604);
+
+  // 3. coder CAN call handoff_create (fromRole forced to 'coder')
+  const handoffRes = await coderSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'handoff_create', arguments: { toRole: 'reviewer', task: 'review-1', summary: 'Implemented feature' } },
+  });
+  assert.equal(handoffRes.result.isError, undefined);
+  const handoffData = JSON.parse(handoffRes.result.content[0].text);
+  assert.equal(handoffData.fromRole, 'coder');
+  assert.equal(handoffData.toRole, 'reviewer');
+  assert.equal(fs.existsSync(path.join(dir, handoffData.file)), true);
+
+  // 4. governor CAN approve via dag_approve, and orchestrator CAN reject via dag_reject
+  const govSrv = createWorkflowMcpServer({ target: dir, role: 'governor', record: true });
+  const govApprove = await govSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 5,
+    method: 'tools/call',
+    params: { name: 'dag_approve', arguments: { runId: 'run-mcp-approve-1', comment: 'Approved by MCP governor' } },
+  });
+  assert.equal(govApprove.result.isError, undefined);
+  const govData = JSON.parse(govApprove.result.content[0].text);
+  assert.equal(govData.decision, 'approved');
+  assert.equal(govData.nodeId, 'gate');
+  assert.equal(govData.approval.approver, 'governor');
+
+  // Verify audit log recorded both denied and allowed calls
+  const auditLines = fs.readFileSync(path.join(dir, MCP_AUDIT_LOG_REL), 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  assert.ok(auditLines.some((a) => a.role === 'coder' && a.tool === 'dag_approve' && a.decision !== 'ALLOWED'));
+  assert.ok(auditLines.some((a) => a.role === 'governor' && a.tool === 'dag_approve' && a.decision === 'ALLOWED'));
+
+  // Test dag_reject via orchestrator
+  const engine2 = new DagEngine({ target: dir, dag: dagDef, runId: 'run-mcp-reject-1' });
+  await engine2.run();
+  const orchSrv = createWorkflowMcpServer({ target: dir, role: 'orchestrator' });
+  const orchReject = await orchSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 6,
+    method: 'tools/call',
+    params: { name: 'dag_reject', arguments: { runId: 'run-mcp-reject-1', comment: 'Blocked by orchestrator' } },
+  });
+  assert.equal(orchReject.result.isError, undefined);
+  const rejData = JSON.parse(orchReject.result.content[0].text);
+  assert.equal(rejData.decision, 'rejected');
+  assert.equal(rejData.status, RUN_STATUS.REJECTED);
 });

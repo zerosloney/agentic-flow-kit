@@ -753,3 +753,35 @@ test('DagEngine run-script node runs with sanitized env and auto-injected MCP po
     else process.env.FLOW_KIT_MCP_TOOL_POLICY = prevPolicy;
   }
 });
+
+test('createAgentExecutorAdapter degrades non-critical tier on budgetDegraded while preserving reviewer tier and usage metrics', async () => {
+  const dir = initGitRepo('agent-exec-budget-degrade-');
+  const scriptPath = writeAgentScript(dir, '.agents/capture-tier.mjs', `
+    import fs from 'node:fs';
+    const env = JSON.parse(fs.readFileSync(0, 'utf8'));
+    console.log(JSON.stringify({
+      ok: true,
+      summary: 'tier=' + env.dispatch.tier,
+      usage: { totalTokens: 120, costUsd: 0.01 },
+      outputs: { tier: env.dispatch.tier, degraded: env.dispatch.budgetDegraded, kind: env.kind },
+      touchedFiles: [],
+    }));
+  `);
+  const adapter = createAgentExecutorAdapter(`cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`, { target: dir });
+
+  const coderRes = await adapter({ id: 'c1', role: 'coder', action: 'work-order' }, { runId: 'r1', budgetDegraded: true });
+  assert.equal(coderRes.ok, true);
+  assert.equal(coderRes.outputs.tier, 'fast'); // standard -> fast
+  assert.equal(coderRes.outputs.degraded, true);
+  assert.equal(coderRes.executorMeta.budgetDegraded, true);
+  assert.equal(coderRes.usage.totalTokens, 120);
+
+  const reviewerRes = await adapter({ id: 'rev1', role: 'reviewer', action: 'work-order' }, { runId: 'r1', budgetDegraded: true });
+  assert.equal(reviewerRes.ok, true);
+  assert.equal(reviewerRes.outputs.tier, 'pro'); // reviewer stays pro
+  assert.equal(reviewerRes.outputs.degraded, false);
+
+  const resolverRes = await adapter({ id: 'res1', role: 'coder', action: 'resolve-conflict' }, { runId: 'r1', budgetDegraded: false });
+  assert.equal(resolverRes.ok, true);
+  assert.equal(resolverRes.outputs.kind, 'resolve-conflict');
+});

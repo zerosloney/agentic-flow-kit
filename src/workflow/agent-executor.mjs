@@ -10,6 +10,7 @@ import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
 import { buildWorkflowChildEnv, resolveMcpToolPolicyPath } from './child-env.mjs';
 import { normalizeModelFamily } from '../governance/agent-gateway.mjs';
+import { degradeTier } from './dag/budget.mjs';
 
 export { buildWorkflowChildEnv, resolveMcpToolPolicyPath };
 
@@ -266,6 +267,14 @@ export function normalizeAgentReceipt(
   const outputs = parsed.outputs && typeof parsed.outputs === 'object' && !Array.isArray(parsed.outputs)
     ? deepScrubSecrets(parsed.outputs)
     : {};
+  const usage = parsed.usage && typeof parsed.usage === 'object' && !Array.isArray(parsed.usage)
+    ? {
+        ...(Number.isFinite(Number(parsed.usage.totalTokens)) ? { totalTokens: Number(parsed.usage.totalTokens) } : {}),
+        ...(Number.isFinite(Number(parsed.usage.inputTokens)) ? { inputTokens: Number(parsed.usage.inputTokens) } : {}),
+        ...(Number.isFinite(Number(parsed.usage.outputTokens)) ? { outputTokens: Number(parsed.usage.outputTokens) } : {}),
+        ...(Number.isFinite(Number(parsed.usage.costUsd)) ? { costUsd: Number(parsed.usage.costUsd) } : {}),
+      }
+    : null;
 
   const ok = typeof parsed.ok === 'boolean'
     ? (exitCode === 0 && parsed.ok && !parsed.rejected && !parsed.suspended)
@@ -286,6 +295,7 @@ export function normalizeAgentReceipt(
     principleReceipts,
     ...(diff !== null ? { diff } : {}),
     outputs,
+    ...(usage ? { usage } : {}),
     rejected: Boolean(parsed.rejected),
     ...(parsed.rejection ? { rejection: deepScrubSecrets(parsed.rejection) } : {}),
     suspended: Boolean(parsed.suspended),
@@ -705,6 +715,7 @@ export function runProcessWithStdin({
 
 function resolveEnvelopeKind(node, ctx) {
   if (ctx?.isHealingVerification) return 'verify';
+  if (node?.action === 'resolve-conflict' || node?.meta?.conflictResolver) return 'resolve-conflict';
   if (node?.action === 'diagnose' || node?.meta?.healingPhase === 'DIAGNOSE') return 'diagnose';
   if (node?.action === 'patch' || node?.meta?.healingPhase === 'FIX') return 'patch';
   return 'work-order';
@@ -735,6 +746,12 @@ export function createAgentExecutorAdapter(
   return async function agentExecutor(node, ctx = {}) {
     const cwd = path.resolve(ctx.cwd || ctx.worktree?.path || absTarget);
     const dispatchMeta = resolveNodeDispatchMeta(node, effectiveDispatch);
+    if (ctx.budgetDegraded && !['reviewer', 'independent-reviewer', 'governor'].includes(dispatchMeta.canonicalRole)) {
+      dispatchMeta.tier = degradeTier(dispatchMeta.tier);
+      dispatchMeta.budgetDegraded = true;
+    } else {
+      dispatchMeta.budgetDegraded = false;
+    }
     const route = resolveNodeExecutor(node, routing, dispatchMeta);
 
     if (!route.ok) {
@@ -866,6 +883,7 @@ export function createAgentExecutorAdapter(
       matchedBy: route.matchedBy,
       modelFamily: route.modelFamily,
       model: node?.model || null,
+      budgetDegraded: Boolean(dispatchMeta.budgetDegraded),
     };
 
     if (beforeGit.ok) {

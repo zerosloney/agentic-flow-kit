@@ -6,6 +6,8 @@ import roleRegistry from '../kernel/role-registry.cjs';
 
 const {
   WORKFLOW_READONLY_MCP_TOOLS,
+  WORKFLOW_APPROVAL_MCP_TOOLS,
+  WORKFLOW_WRITE_MCP_TOOLS,
   buildDefaultMcpGatewayRoles,
   resolveCanonicalRole,
 } = roleRegistry;
@@ -18,7 +20,7 @@ export const DEFAULT_GATEWAY_POLICY = {
   roles: buildDefaultMcpGatewayRoles(),
   levels: {
     L0: ['wiki_search', 'read_file', 'list_dir', 'git_diff', 'read_resource', ...WORKFLOW_READONLY_MCP_TOOLS],
-    L1: ['write_file', 'edit_file', 'create_dir', 'delete_file'],
+    L1: ['write_file', 'edit_file', 'create_dir', 'delete_file', ...WORKFLOW_APPROVAL_MCP_TOOLS, ...WORKFLOW_WRITE_MCP_TOOLS],
     L2: ['execute_command', 'shell', 'bash', 'run_script'],
     L3: ['format_disk', 'drop_database', 'curl_pipe_sh'],
   },

@@ -189,7 +189,31 @@ export async function dagCommand(ctx) {
     return String(runs[runs.length - 1].runId || '');
   };
 
+  const parseBudgetOverride = () => {
+    const out = {};
+    let hasAny = false;
+    const parsePos = (raw, flagName) => {
+      if (raw === undefined || raw === null) return null;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num <= 0) {
+        const err = new Error(t('workflow.dagBadBudgetOption', { flag: flagName, value: String(raw) }));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+      hasAny = true;
+      return num;
+    };
+    const tokens = parsePos(args['budget-tokens'], '--budget-tokens');
+    const cost = parsePos(args['budget-cost'], '--budget-cost');
+    const ms = parsePos(args['budget-ms'], '--budget-ms');
+    if (tokens !== null) out.maxTokens = tokens;
+    if (cost !== null) out.maxCostUsd = cost;
+    if (ms !== null) out.maxDurationMs = ms;
+    return hasAny ? out : null;
+  };
+
   const executeResume = async (runId, approvalOpt = null) => {
+    const budgetOverride = parseBudgetOverride();
     readDagRun(target, runId);
     const agentExecutor = args.executor
       ? createAgentExecutorAdapter(String(args.executor), { target })
@@ -198,7 +222,10 @@ export async function dagCommand(ctx) {
     const resolvedApprovalNodeId = approvalOpt?.decision
       ? (approvalOpt.nodeId || (engine.getPendingApprovals().length === 1 ? engine.getPendingApprovals()[0].nodeId : '-'))
       : null;
-    const result = await engine.resume(approvalOpt ? { approval: approvalOpt } : {});
+    const result = await engine.resume({
+      ...(approvalOpt ? { approval: approvalOpt } : {}),
+      ...(budgetOverride ? { budgetOverride } : {}),
+    });
     const ok = result.status === RUN_STATUS.COMPLETED || result.status === RUN_STATUS.SUSPENDED;
     if (isJson) {
       console.log(JSON.stringify({ ok: result.status === RUN_STATUS.COMPLETED, ...result }, null, 2));
@@ -294,6 +321,7 @@ export async function dagCommand(ctx) {
         err.code = 'BAD_ARGS';
         throw err;
       }
+      const budgetOverride = parseBudgetOverride();
       const keepWorktrees = Boolean(flag(args, 'keep-worktrees'));
       const allowDirty = Boolean(flag(args, 'allow-dirty'));
       const agentExecutor = args.executor
@@ -305,6 +333,7 @@ export async function dagCommand(ctx) {
         dag,
         runId: args.run ? String(args.run) : null,
         ...(agentExecutor ? { agentExecutor } : {}),
+        ...(budgetOverride ? { budget: { ...(dag.budget || {}), ...budgetOverride } } : {}),
         selfHeal: selfHealEnabled ? {
           enabled: true,
           maxDepth: maxHealingDepth,

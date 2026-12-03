@@ -367,4 +367,11 @@ test('CLI workflow dag approve, reject, and multi-family --executor routing end-
   assert.equal(rejectJson.status, 'REJECTED');
   assert.equal(rejectJson.nodes['gate-1'].status, 'REJECTED');
   assert.equal(rejectJson.nodes.impl.status, 'SKIPPED');
+
+  // 5. --budget-tokens validation & --merge-strategy resolver dry-run acceptance
+  const rBadBudget = run(['workflow', 'dag', 'run', dagFile, '--budget-tokens', '0', '--target', tmp], tmp);
+  assert.equal(rBadBudget.status, 2);
+
+  const rResolverDry = run(['workflow', 'dag', 'run', dagFile, '--isolate', '--merge-strategy', 'resolver', '--dry-run', '--target', tmp], tmp);
+  assert.equal(rResolverDry.status, 0);
 });

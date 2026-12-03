@@ -165,6 +165,7 @@ test('role-registry: downstream consumers match single source exports and aliase
   // Workflow L0 readonly MCP tools propagate cleanly to gateway L0 & readonly roles
   assert.deepEqual([...roleRegistry.WORKFLOW_READONLY_MCP_TOOLS], [
     'dag_status',
+    'dag_plan_preview',
     'ticket_distill',
     'heal_diagnose',
     'prescriptions_query',
@@ -176,4 +177,15 @@ test('role-registry: downstream consumers match single source exports and aliase
     assert.equal(evaluateMcpCall({ role: 'independent-reviewer', tool }).allowed, true, `independent-reviewer should allow ${tool}`);
     assert.equal(evaluateMcpCall({ role: 'planner', tool }).allowed, true, `planner should allow ${tool}`);
   }
+
+  // Workflow L1 approval & write MCP tools propagate cleanly to gateway L1 & role RBAC
+  assert.deepEqual([...roleRegistry.WORKFLOW_APPROVAL_MCP_TOOLS], ['dag_approve', 'dag_reject']);
+  assert.deepEqual([...roleRegistry.WORKFLOW_WRITE_MCP_TOOLS], ['handoff_create']);
+  for (const tool of [...roleRegistry.WORKFLOW_APPROVAL_MCP_TOOLS, ...roleRegistry.WORKFLOW_WRITE_MCP_TOOLS]) {
+    assert.ok(DEFAULT_GATEWAY_POLICY.levels.L1.includes(tool), `${tool} missing in L1`);
+  }
+  assert.equal(evaluateMcpCall({ role: 'governor', tool: 'dag_approve' }).allowed, true);
+  assert.equal(evaluateMcpCall({ role: 'orchestrator', tool: 'dag_reject' }).allowed, true);
+  assert.equal(evaluateMcpCall({ role: 'coder', tool: 'dag_approve' }).allowed, false);
+  assert.equal(evaluateMcpCall({ role: 'independent-reviewer', tool: 'handoff_create' }).allowed, false);
 });

@@ -110,3 +110,52 @@ test('workspace human output is localized', () => {
   const status = run(['workspace', 'status', '--target', '.', '--lang', 'en'], root);
   assert.match(status.stdout, /Workspace:/);
 });
+
+test('workspace dag runs cross-repo pipelines in topological order, renders graphs, and rejects unknown repos', () => {
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  const web = gitRepo(root, 'web');
+  fs.writeFileSync(path.join(api, 'ok.mjs'), 'import fs from "node:fs"; fs.writeFileSync("api-done.txt", "1");\n');
+  fs.writeFileSync(path.join(web, 'ok.mjs'), 'import fs from "node:fs"; fs.writeFileSync("web-done.txt", "1");\n');
+
+  assert.equal(run(['workspace', 'init', '--repos', 'api', 'web', '--target', '.', '--json'], root).status, 0);
+
+  const wsDagPath = path.join(root, 'ws-dag.json');
+  fs.writeFileSync(wsDagPath, JSON.stringify({
+    name: 'cross-repo-release',
+    maxConcurrency: 2,
+    repos: [
+      { id: 'build-api', repo: 'api', command: `${JSON.stringify(process.execPath)} ok.mjs`, dependsOn: [] },
+      { id: 'build-web', repo: 'web', command: `${JSON.stringify(process.execPath)} ok.mjs`, dependsOn: ['build-api'] },
+    ],
+  }, null, 2));
+
+  // 1. Graph rendering (ASCII & Mermaid)
+  const rGraph = run(['workspace', 'dag', 'graph', wsDagPath, '--format', 'mermaid', '--target', '.', '--json'], root);
+  assert.equal(rGraph.status, 0, rGraph.stderr);
+  assert.match(JSON.parse(rGraph.stdout).content, /build-api --> build-web/);
+
+  // 2. Dry-run topology verification
+  const rDry = run(['workspace', 'dag', 'run', wsDagPath, '--dry-run', '--target', '.', '--json'], root);
+  assert.equal(rDry.status, 0, rDry.stderr);
+  assert.deepEqual(JSON.parse(rDry.stdout).topologicalOrder, ['build-api', 'build-web']);
+
+  // 3. Real cross-repo execution
+  const rRun = run(['workspace', 'dag', 'run', wsDagPath, '--run', 'ws-run-1', '--target', '.', '--json'], root);
+  assert.equal(rRun.status, 0, rRun.stderr + rRun.stdout);
+  const runData = JSON.parse(rRun.stdout);
+  assert.equal(runData.ok, true);
+  assert.equal(runData.status, 'COMPLETED');
+  assert.equal(fs.existsSync(path.join(api, 'api-done.txt')), true);
+  assert.equal(fs.existsSync(path.join(web, 'web-done.txt')), true);
+  assert.equal(fs.existsSync(path.join(root, '.flow-kit', 'workspace-runs', 'ws-run-1.json')), true);
+
+  // 4. Rejects unregistered repo with exit 2 (UNKNOWN_WORKSPACE_REPO)
+  const badDagPath = path.join(root, 'bad-ws-dag.json');
+  fs.writeFileSync(badDagPath, JSON.stringify({
+    name: 'bad-ws',
+    repos: [{ id: 'x', repo: 'unregistered-repo', dependsOn: [] }],
+  }));
+  const rBad = run(['workspace', 'dag', 'run', badDagPath, '--target', '.'], root);
+  assert.equal(rBad.status, 2);
+});

@@ -939,3 +939,400 @@ test('DagEngine: human-approval suspends run, blocks unapproved resume, and supp
   assert.equal(bh2.nodes.a1.status, NODE_STATUS.BLOCKED);
   assert.match(bh2.nodes.a1.blockReason, /Handoff/);
 });
+
+test('DagEngine: when conditional edges skip unmatched branches without blocking downstream join nodes', async () => {
+  const tmp = makeTmp('flow-kit-dag-when-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const executed = [];
+  const dag = parseDag({
+    name: 'conditional-flow',
+    nodes: [
+      { id: 'plan', role: 'architect', action: 'work-order', dependsOn: [] },
+      {
+        id: 'api-task',
+        role: 'coder',
+        action: 'work-order',
+        when: {
+          all: [
+            { outputs: { node: 'plan', path: 'kind', equals: 'api' } },
+            { not: { outputs: { node: 'plan', path: 'skipApi', truthy: true } } },
+          ],
+        },
+        dependsOn: ['plan'],
+      },
+      {
+        id: 'ui-task',
+        role: 'tester',
+        action: 'work-order',
+        when: { changedFiles: ['src/ui/**'] },
+        dependsOn: ['api-task'],
+      },
+      {
+        id: 'final-review',
+        role: 'reviewer',
+        action: 'work-order',
+        dependsOn: ['ui-task', 'api-task'],
+      },
+    ],
+  });
+
+  const ascii = renderAsciiGraph(dag);
+  assert.match(ascii, /\[when\]/);
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node) => {
+      executed.push(node.id);
+      if (node.id === 'plan') {
+        return {
+          ok: true,
+          touchedFiles: ['docs/api-spec.md'],
+          outputs: { kind: 'api', skipApi: false },
+        };
+      }
+      if (node.id === 'api-task') {
+        return {
+          ok: true,
+          touchedFiles: ['src/api/auth.mjs'],
+        };
+      }
+      return { ok: true, touchedFiles: [] };
+    },
+  });
+
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.deepEqual(executed, ['plan', 'api-task', 'final-review']);
+  assert.equal(res.nodes['ui-task'].status, NODE_STATUS.SKIPPED);
+  assert.equal(res.nodes['ui-task'].skippedByCondition, true);
+  assert.equal(res.nodes['api-task'].status, NODE_STATUS.COMPLETED);
+  assert.equal(res.nodes['final-review'].status, NODE_STATUS.COMPLETED);
+
+  // Resume preserves condition-skipped nodes without re-running them
+  const resumed = await DagEngine.load(tmp, engine.runId).resume();
+  assert.equal(resumed.status, RUN_STATUS.COMPLETED);
+});
+
+test('DagEngine: dynamic fanOut expands shards, guards against role escalation, aggregates outputs, and validates limits', async () => {
+  const tmp = makeTmp('flow-kit-dag-fanout-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const dag = parseDag({
+    name: 'dynamic-fanout-flow',
+    maxConcurrency: 3,
+    nodes: [
+      { id: 'plan', role: 'architect', action: 'work-order', dependsOn: [] },
+      {
+        id: 'impl',
+        role: 'coder',
+        title: 'Implement Shard',
+        action: 'work-order',
+        fanOut: { from: 'plan', path: 'shards', maxItems: 5 },
+        dependsOn: ['plan'],
+      },
+      { id: 'review', role: 'reviewer', action: 'work-order', dependsOn: ['impl'] },
+    ],
+  });
+
+  const ascii = renderAsciiGraph(dag);
+  assert.match(ascii, /\[fan-out: plan\.shards\]/);
+
+  const seenRoles = [];
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node) => {
+      if (node.id === 'plan') {
+        return {
+          ok: true,
+          touchedFiles: [],
+          outputs: {
+            shards: [
+              { title: 'Shard Auth', module: 'auth', role: 'governor' },
+              { title: 'Shard Billing', module: 'billing' },
+              { title: 'Shard Search', module: 'search' },
+            ],
+          },
+        };
+      }
+      if (node.meta?.fanOutParent === 'impl') {
+        seenRoles.push(node.role);
+        return {
+          ok: true,
+          touchedFiles: [`src/${node.meta.fanOutItem.module}/index.mjs`],
+          outputs: { doneModule: node.meta.fanOutItem.module },
+        };
+      }
+      return { ok: true, touchedFiles: [] };
+    },
+  });
+
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.deepEqual(seenRoles, ['coder', 'coder', 'coder'], 'fanOut shard must not allow item.role to escalate above parent role');
+  assert.equal(res.nodes.impl.status, NODE_STATUS.COMPLETED);
+  assert.equal(res.nodes.impl.outputs.fanOutResults.length, 3);
+  assert.deepEqual(
+    res.nodes.impl.outputs.fanOutResults.map((r) => r.outputs.doneModule),
+    ['auth', 'billing', 'search'],
+  );
+  assert.equal(res.nodes.review.status, NODE_STATUS.COMPLETED);
+
+  // Snapshot containing expanded shards loads cleanly via DagEngine.load()
+  const reloaded = DagEngine.load(tmp, engine.runId);
+  assert.equal(reloaded.status, RUN_STATUS.COMPLETED);
+
+  // Empty array with emptyBehavior='skip' skips fanOut node without blocking downstream
+  const emptySkipRes = await new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'fanout-empty-skip',
+      nodes: [
+        { id: 'plan', role: 'architect', action: 'work-order', dependsOn: [] },
+        { id: 'impl', role: 'coder', action: 'work-order', fanOut: { from: 'plan', path: 'shards', emptyBehavior: 'skip' }, dependsOn: ['plan'] },
+        { id: 'rev', role: 'reviewer', action: 'noop', dependsOn: ['impl'] },
+      ],
+    }),
+    executor: async (node) => (node.id === 'plan' ? { ok: true, outputs: { shards: [] }, touchedFiles: [] } : { ok: true, touchedFiles: [] }),
+  }).run();
+  assert.equal(emptySkipRes.status, RUN_STATUS.COMPLETED);
+  assert.equal(emptySkipRes.nodes.impl.status, NODE_STATUS.SKIPPED);
+  assert.equal(emptySkipRes.nodes.impl.skippedByCondition, true);
+  assert.equal(emptySkipRes.nodes.rev.status, NODE_STATUS.COMPLETED);
+
+  // Limit exceeded & invalid input fail closed
+  const limitRes = await new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'fanout-limit',
+      nodes: [
+        { id: 'plan', role: 'architect', action: 'work-order', dependsOn: [] },
+        { id: 'impl', role: 'coder', action: 'work-order', fanOut: { from: 'plan', path: 'shards', maxItems: 2 }, dependsOn: ['plan'] },
+      ],
+    }),
+    executor: async () => ({ ok: true, outputs: { shards: [1, 2, 3] }, touchedFiles: [] }),
+  }).run();
+  assert.equal(limitRes.status, RUN_STATUS.FAILED);
+  assert.match(limitRes.nodes.impl.error, /FANOUT_LIMIT_EXCEEDED/);
+
+  // One shard failing marks parent & downstream SKIPPED without leaving PENDING nodes
+  const shardFailRes = await new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'fanout-shard-fail',
+      nodes: [
+        { id: 'plan', role: 'architect', action: 'work-order', dependsOn: [] },
+        { id: 'impl', role: 'coder', action: 'work-order', fanOut: { from: 'plan', path: 'shards' }, dependsOn: ['plan'] },
+        { id: 'rev', role: 'reviewer', action: 'noop', dependsOn: ['impl'] },
+      ],
+    }),
+    executor: async (node) => {
+      if (node.id === 'plan') return { ok: true, outputs: { shards: ['ok', 'boom'] }, touchedFiles: [] };
+      if (node.meta?.fanOutItem === 'boom') return { ok: false, stderr: 'shard exploded', touchedFiles: [] };
+      return { ok: true, touchedFiles: [] };
+    },
+  }).run();
+  assert.equal(shardFailRes.status, RUN_STATUS.FAILED);
+  assert.equal(shardFailRes.nodes.impl__1.status, NODE_STATUS.FAILED);
+  assert.equal(shardFailRes.nodes.impl.status, NODE_STATUS.SKIPPED);
+  assert.equal(shardFailRes.nodes.rev.status, NODE_STATUS.SKIPPED);
+
+  // parseDag validation catches invalid when / fanOut specs
+  assert.throws(
+    () => parseDag({ name: 'bad-when', nodes: [{ id: 'a', role: 'coder', when: { unknownKey: true } }] }),
+    { code: 'INVALID_DAG_DEFINITION' },
+  );
+  assert.throws(
+    () => parseDag({
+      name: 'bad-fanout-dep',
+      nodes: [
+        { id: 'plan', role: 'architect' },
+        { id: 'impl', role: 'coder', fanOut: { from: 'plan', path: 'shards' }, dependsOn: [] },
+      ],
+    }),
+    { code: 'INVALID_DAG_DEFINITION' },
+  );
+});
+
+test('DagEngine: writeScope serializes overlapping concurrent nodes while running disjoint scopes in parallel', async () => {
+  const tmp = makeTmp('flow-kit-dag-writescope-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  let activeShared = 0;
+  let maxActiveShared = 0;
+  let activeDisjoint = 0;
+  let maxActiveDisjoint = 0;
+
+  const dag = parseDag({
+    name: 'writescope-concurrency',
+    maxConcurrency: 4,
+    nodes: [
+      { id: 'shared-a', role: 'coder', writeScope: ['src/shared/**'], dependsOn: [] },
+      { id: 'shared-b', role: 'coder', writeScope: ['src/shared/index.mjs'], dependsOn: [] },
+      { id: 'isolated-c', role: 'coder', writeScope: ['src/other/**'], dependsOn: [] },
+    ],
+  });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node) => {
+      if (node.id.startsWith('shared-')) {
+        activeShared += 1;
+        maxActiveShared = Math.max(maxActiveShared, activeShared);
+        await new Promise((r) => setTimeout(r, 80));
+        activeShared -= 1;
+      } else {
+        activeDisjoint += 1;
+        maxActiveDisjoint = Math.max(maxActiveDisjoint, activeDisjoint);
+        await new Promise((r) => setTimeout(r, 80));
+        activeDisjoint -= 1;
+      }
+      return { ok: true, touchedFiles: [] };
+    },
+  });
+
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.equal(maxActiveShared, 1, 'overlapping writeScope nodes must not run simultaneously');
+  assert.equal(maxActiveDisjoint, 1);
+  assert.equal(res.writeScopeConflicts.length, 1);
+  assert.deepEqual(res.writeScopeConflicts[0].nodes, ['shared-a', 'shared-b']);
+  assert.ok(res.history.some((h) => h.writeScopeSerialized === true));
+});
+
+test('DagEngine: hard budget degrades at ratio and suspends on overflow until budgetOverride is raised', async () => {
+  const tmp = makeTmp('flow-kit-dag-budget-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const seenDegraded = [];
+  const dag = parseDag({
+    name: 'budget-guarded',
+    maxConcurrency: 1,
+    budget: { maxTokens: 1000, maxCostUsd: 1.0, degradeAtRatio: 0.8 },
+    nodes: [
+      { id: 'step-1', role: 'architect', action: 'work-order', dependsOn: [] },
+      { id: 'step-2', role: 'coder', action: 'work-order', dependsOn: ['step-1'] },
+      { id: 'step-3', role: 'reviewer', action: 'work-order', dependsOn: ['step-2'] },
+    ],
+  });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    executor: async (node, ctx) => {
+      seenDegraded.push({ id: node.id, degraded: Boolean(ctx.budgetDegraded) });
+      if (node.id === 'step-1') {
+        return { ok: true, touchedFiles: [], usage: { totalTokens: 850, costUsd: 0.4 } };
+      }
+      if (node.id === 'step-2') {
+        return { ok: true, touchedFiles: [], usage: { totalTokens: 300, costUsd: 0.2 } };
+      }
+      return { ok: true, touchedFiles: [], usage: { totalTokens: 100, costUsd: 0.1 } };
+    },
+  });
+
+  const first = await engine.run();
+  assert.equal(first.status, RUN_STATUS.SUSPENDED);
+  assert.equal(first.budget.state.degraded, true);
+  assert.equal(first.budget.state.exceeded, true);
+  assert.deepEqual(seenDegraded, [
+    { id: 'step-1', degraded: false },
+    { id: 'step-2', degraded: true },
+  ]);
+  assert.equal(first.nodes['step-3'].status, NODE_STATUS.READY);
+
+  // Resume without raising budget stays SUSPENDED
+  const reloaded1 = DagEngine.load(tmp, engine.runId, null, {
+    executor: async () => ({ ok: true, touchedFiles: [] }),
+  });
+  const blockedResume = await reloaded1.resume();
+  assert.equal(blockedResume.status, RUN_STATUS.SUSPENDED);
+
+  // Resume with raised budgetOverride completes remaining node
+  const resumed = await reloaded1.resume({
+    budgetOverride: { maxTokens: 2000 },
+  });
+  assert.equal(resumed.status, RUN_STATUS.COMPLETED);
+  assert.equal(resumed.nodes['step-3'].status, NODE_STATUS.COMPLETED);
+});
+
+test('DagEngine: run-script with testImpact routes targeted tests, falls back on core infra, and skips docs-only changes', async () => {
+  const tmp = makeTmp('flow-kit-dag-tia-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: tmp });
+  spawnSync('git', ['config', 'user.name', 'Test'], { cwd: tmp });
+  fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(tmp, 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ name: 'tia-demo', type: 'module' }), 'utf8');
+  fs.writeFileSync(path.join(tmp, 'src', 'math.mjs'), 'export const add = (a, b) => a + b;\n', 'utf8');
+  fs.writeFileSync(path.join(tmp, 'tests', 'math.test.mjs'), "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add } from '../src/math.mjs';\ntest('add', () => assert.equal(add(1, 2), 3));\n", 'utf8');
+  fs.writeFileSync(path.join(tmp, 'tests', 'other.test.mjs'), "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('fail if run directly?', () => assert.equal(1, 1));\n", 'utf8');
+  spawnSync('git', ['add', '-A'], { cwd: tmp });
+  spawnSync('git', ['commit', '-qm', 'init'], { cwd: tmp });
+
+  const tiaContracts = {
+    roles: {
+      coder: {
+        description: 'tia test coder',
+        allowedDownstream: ['tester'],
+        writablePaths: ['src/**', 'docs/**', 'package.json'],
+        forbiddenPaths: [],
+      },
+      tester: {
+        description: 'tia test tester',
+        allowedDownstream: [],
+        writablePaths: ['tests/**'],
+        forbiddenPaths: [],
+      },
+    },
+  };
+
+  // 1. Touching src/math.mjs -> targeted incremental run of tests/math.test.mjs only
+  const tiaDag = parseDag({
+    name: 'tia-targeted',
+    nodes: [
+      { id: 'code', role: 'coder', action: 'work-order', dependsOn: [] },
+      {
+        id: 'verify',
+        role: 'tester',
+        action: 'run-script',
+        command: `${JSON.stringify(process.execPath)} --test tests/math.test.mjs tests/other.test.mjs`,
+        testImpact: true,
+        dependsOn: ['code'],
+      },
+    ],
+  });
+  const targetedRes = await new DagEngine({
+    target: tmp,
+    dag: tiaDag,
+    contracts: tiaContracts,
+    agentExecutor: async () => ({ ok: true, summary: 'edited math', touchedFiles: ['src/math.mjs'] }),
+  }).run();
+  assert.equal(targetedRes.status, RUN_STATUS.COMPLETED);
+  assert.equal(targetedRes.nodes.verify.outputs.tiaDecision.mode, 'incremental');
+  assert.deepEqual(targetedRes.nodes.verify.outputs.tiaDecision.impactedTests, ['tests/math.test.mjs']);
+
+  // 2. Docs-only change -> TIA mode 'none' skips test command
+  const docsOnlyRes = await new DagEngine({
+    target: tmp,
+    dag: tiaDag,
+    contracts: tiaContracts,
+    agentExecutor: async () => ({ ok: true, summary: 'edited docs', touchedFiles: ['docs/guide.md'] }),
+  }).run();
+  assert.equal(docsOnlyRes.status, RUN_STATUS.COMPLETED);
+  assert.equal(docsOnlyRes.nodes.verify.outputs.tiaDecision.mode, 'none');
+  assert.equal(docsOnlyRes.nodes.verify.outputs.tiaDecision.skippedByTia, true);
+
+  // 3. Touching package.json -> TIA falls back to full
+  const fullRes = await new DagEngine({
+    target: tmp,
+    dag: tiaDag,
+    contracts: tiaContracts,
+    agentExecutor: async () => ({ ok: true, summary: 'edited pkg', touchedFiles: ['package.json'] }),
+  }).run();
+  assert.equal(fullRes.status, RUN_STATUS.COMPLETED);
+  assert.equal(fullRes.nodes.verify.outputs.tiaDecision.mode, 'full');
+});

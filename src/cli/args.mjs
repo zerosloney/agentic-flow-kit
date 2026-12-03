@@ -68,7 +68,7 @@ export const VALUE_FLAGS = new Set([
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event',
-  'todos', 'summary', 'node', 'approver', 'comment',
+  'todos', 'summary', 'node', 'approver', 'comment', 'budget-tokens', 'budget-cost', 'budget-ms',
   'write-matcher', 'shell-matcher', 'shell-tool', 'model-field', 'root-memory',
   'badge-out', 'badge-format', 'max-cfr', 'max-mttr', 'max-rework', 'min-pass-rate',
 ]);

@@ -1,5 +1,6 @@
 import { readDagRun, resolveRunFile } from './run-store.mjs';
 import { parseDag } from './definition.mjs';
+import { createBudgetState, normalizeBudgetConfig } from './budget.mjs';
 
 /**
  * 从磁盘快照加载恢复 Run（DagEngine.load 的实现；EngineCtor 由调用方注入以避免循环依赖）
@@ -36,6 +37,7 @@ export function loadDagEngine(target, runId, dagDefinition = null, opts = {}, En
     ticketRouter,
     selfHeal,
     isolation,
+    budget,
   } = opts || {};
   const restoredIsolation = isolation !== undefined
     ? isolation
@@ -58,6 +60,7 @@ export function loadDagEngine(target, runId, dagDefinition = null, opts = {}, En
     ...(ticketRouter !== undefined ? { ticketRouter } : {}),
     ...(selfHeal !== undefined ? { selfHeal } : {}),
     ...(restoredIsolation ? { isolation: restoredIsolation } : {}),
+    ...(budget !== undefined ? { budget } : (data.budget?.config ? { budget: data.budget.config } : {})),
   });
   engine.status = data.status;
   engine.startedAt = data.startedAt;
@@ -65,6 +68,12 @@ export function loadDagEngine(target, runId, dagDefinition = null, opts = {}, En
   engine.finishedAt = data.finishedAt;
   engine.history = data.history || [];
   engine.roleHandoffHistory = data.roleHandoffHistory || [];
+  if (data.budget?.state) {
+    engine.budgetState = createBudgetState(data.budget.state);
+  }
+  if (budget !== undefined && budget !== null) {
+    engine.budgetConfig = normalizeBudgetConfig(budget);
+  }
 
   for (const [id, state] of Object.entries(data.nodes || {})) {
     if (engine.nodeStates.has(id)) {

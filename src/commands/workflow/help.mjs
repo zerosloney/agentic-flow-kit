@@ -489,7 +489,10 @@ Options:
   --max-healing-budget <n> Max total self-healing attempts across pipeline (default: 3)
   --executor <spec>       External agent executor or multi-family routing: claude | codex | gemini | auto | claude=claude,openai=codex,gemini=gemini | cmd:<command> (used by run/resume/approve)
   --isolate               Run concurrent nodes in isolated git worktrees with merge arbitration (alias: --worktree)
-  --merge-strategy <mode> Merge conflict strategy: fail-fast (default), ours, theirs
+  --merge-strategy <mode> Merge conflict strategy: fail-fast (default), ours, theirs, resolver
+  --budget-tokens <n>     Override run-level maxTokens budget cap (used by run/resume/approve)
+  --budget-cost <usd>     Override run-level maxCostUsd budget cap (used by run/resume/approve)
+  --budget-ms <ms>        Override run-level maxDurationMs budget cap (used by run/resume/approve)
   --keep-worktrees        Retain all node worktrees after run for inspection
   --allow-dirty           Allow starting isolated run on a dirty workspace (branches from HEAD)
   --target <dir>    Target project root (default: current directory)
@@ -547,7 +550,10 @@ Examples:
   --max-healing-budget <n> 整条流水线总自愈预算上限（缺省：3）
   --executor <spec>       子智能体外部执行器或跨模型族路由表：claude | codex | gemini | auto | claude=claude,openai=codex,gemini=gemini | cmd:<command>（run/resume/approve 使用）
   --isolate               启用节点级 Git worktree 并发沙箱隔离与合并仲裁（别名：--worktree）
-  --merge-strategy <策略> 并发文件合并冲突仲裁策略：fail-fast（缺省）、ours、theirs
+  --merge-strategy <策略> 并发文件合并冲突仲裁策略：fail-fast（缺省）、ours、theirs、resolver
+  --budget-tokens <n>     覆盖 Run 级最大 Token 硬预算上限（run/resume/approve 使用）
+  --budget-cost <usd>     覆盖 Run 级最大费用（美元）硬预算上限（run/resume/approve 使用）
+  --budget-ms <ms>        覆盖 Run 级最大耗时（毫秒）硬预算上限（run/resume/approve 使用）
   --keep-worktrees        运行结束后保留全部节点 worktree 目录供事后排查
   --allow-dirty           允许在存在未提交改动的主工作区上基于 HEAD 启动隔离运行
   --target <dir>    目标项目根目录（缺省为当前目录）
@@ -725,10 +731,46 @@ Examples:
   }
 
 
+  if (sub === 'import' || sub === 'ingest') {
+    return isEn
+      ? `Usage: flow-kit workflow import <file.md|issue.json> [--topic <kebab-case>] [--level <L0|L1|L2|L3>] [--type <plan|intent>] [--module <name>] [--format <auto|markdown|json>] [--target <dir>] [--dry-run] [--force] [--json]
+
+Import an upstream Markdown PRD, GitHub Issue JSON, or Azure DevOps Work Item JSON into a standardized workflow intent/plan draft.
+
+Options:
+  <file>            Source Markdown PRD or Issue/WorkItem JSON path (required)
+  --topic <name>    Override generated English kebab-case topic
+  --level <level>   Override risk level (L0, L1, L2, L3)
+  --type <type>     Override document type (plan or intent)
+  --module <name>   Override target module name
+  --format <fmt>    Source parser format: auto (default), markdown, json
+  --target <dir>    Target project root (default: current directory)
+  --dry-run         Preview generated document without writing to disk
+  --force           Overwrite existing document if present
+  --json            Output result as structured JSON
+  -h, --help        Show help for import subcommand`
+      : `用法：flow-kit workflow import <file.md|issue.json> [--topic <kebab-case>] [--level <L0|L1|L2|L3>] [--type <plan|intent>] [--module <name>] [--format <auto|markdown|json>] [--target <dir>] [--dry-run] [--force] [--json]
+
+从上游 Markdown PRD、GitHub Issue JSON 或 Azure DevOps Work Item JSON 解析需求并生成标准化 workflow intent/plan 草稿。
+
+选项：
+  <file>            上游需求文件或 Issue JSON 路径（必填）
+  --topic <name>    覆盖自动生成的英文 kebab-case 主题名
+  --level <level>   覆盖风险级别（L0、L1、L2、L3）
+  --type <type>     覆盖文档类型（plan 或 intent）
+  --module <name>   覆盖所属模块名
+  --format <fmt>    输入格式：auto（缺省）、markdown、json
+  --target <dir>    目标项目根目录（缺省为当前目录）
+  --dry-run         仅预览生成结果，不写盘
+  --force           若目标文件已存在则覆盖
+  --json            以结构化 JSON 格式输出结果
+  -h, --help        显示 import 子命令帮助`;
+  }
+
   return isEn
     ? `Usage:
-  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
-  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
+  flow-kit workflow <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
+  flow-kit pipeline <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
 
 Subcommands:
   check        Verify orchestration specs, state machine closure, and index consistency (default)
@@ -737,6 +779,7 @@ Subcommands:
   board        Launch or connect to the workflow live visual dashboard (web board)
   archive      Batch archive closed workflow document families into archive directories
   new          Scaffold a new workflow task document with automated frontmatter (alias: init-task, create)
+  import       Import Markdown PRD, GitHub Issue, or Azure DevOps Work Item JSON into intent/plan (alias: ingest)
   step         Advance pipeline state machine to next phase boundary (alias: next)
   start        Start a new pipeline run for a requirement
   abort        Safely abort an active pipeline run
@@ -781,8 +824,8 @@ Examples:
   flow-kit workflow handoff show
   flow-kit workflow help step`
     : `用法：
-  flow-kit workflow <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
-  flow-kit pipeline <check|build|status|board|archive|new|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
+  flow-kit workflow <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
+  flow-kit pipeline <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
 
 子命令：
   check        校验编排脚本规范、状态机闭包契约与索引一致性（缺省）
@@ -791,6 +834,7 @@ Examples:
   board        启动或接入本地可视化工作流看板（Web 只读面板）
   archive      按同名家族批量归档已关单终态文档至 workflow/archive/
   new          脚手架创建标准化 workflow 任务文档（别名：init-task、create）
+  import       从 Markdown PRD / GitHub Issue / Azure DevOps JSON 导入生成 intent/plan（别名：ingest）
   step         单步推进流水线状态机至下一边界或恢复断点（别名：next）
   start        针对需求原文创建并启动新的流水线 Run
   abort        安全放弃活跃中的流水线任务并将文档归档至放弃态

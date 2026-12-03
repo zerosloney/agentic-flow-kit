@@ -37,7 +37,10 @@ export function renderAsciiGraph(dag, labels = {}) {
     const approverStr = node.action === 'human-approval' && node.approval?.requiredApprover
       ? ` [approver: ${node.approval.requiredApprover}]`
       : '';
-    const actionStr = `(${L.action}: ${node.action})${approverStr}`;
+    const whenStr = node.when ? ' [when]' : '';
+    const fanOutStr = node.fanOut ? ` [fan-out: ${node.fanOut.from}.${node.fanOut.path}]` : '';
+    const scopeStr = node.writeScope?.length ? ` [writeScope: ${node.writeScope.join(', ')}]` : '';
+    const actionStr = `(${L.action}: ${node.action})${approverStr}${whenStr}${fanOutStr}${scopeStr}`;
 
     lines.push(`│   • [${node.id}] ${node.title} ${roleStr} ${actionStr}`);
     lines.push(`│     ├── ${depStr}`);
@@ -60,7 +63,12 @@ export function renderMermaidGraph(dag, labels = {}) {
     const title = escapeLabel(node.title);
     const role = escapeLabel(node.role);
     const model = node.model ? escapeLabel(node.model) : null;
-    const label = `${title}<br/><i>${role}${model ? ` (${model})` : ''}</i>`;
+    const extras = [
+      node.when ? 'when' : null,
+      node.fanOut ? `fan-out:${escapeLabel(node.fanOut.path)}` : null,
+    ].filter(Boolean);
+    const extraLine = extras.length > 0 ? `<br/><small>[${extras.join(' | ')}]</small>` : '';
+    const label = `${title}<br/><i>${role}${model ? ` (${model})` : ''}</i>${extraLine}`;
     if (node.action === 'human-approval') {
       lines.push(`        ${node.id}{{"${label}"}}`);
     } else {

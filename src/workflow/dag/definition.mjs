@@ -1,6 +1,9 @@
 // 声明式 DAG 图拓扑解析、完整性校验、Kahn 拓扑排序与循环依赖检测
 
 import { SAFE_ID_RE } from './constants.mjs';
+import { validateWhenSpec } from './conditions.mjs';
+import { validateFanOutSpec } from './fan-out.mjs';
+import { normalizeBudgetConfig } from './budget.mjs';
 
 export function validateRunId(runId) {
   if (typeof runId !== 'string' || !SAFE_ID_RE.test(runId)) {
@@ -63,6 +66,7 @@ export function parseDag(definition) {
   const description = String(definition.description || '').trim();
   const maxConcurrency = Math.max(1, Number(definition.maxConcurrency) || 4);
   const defaultRole = String(definition.defaultRole || 'orchestrator').trim();
+  const budget = normalizeBudgetConfig(definition.budget);
 
   const rawNodes = Array.isArray(definition.nodes) ? definition.nodes : [];
   if (rawNodes.length === 0) {
@@ -129,6 +133,31 @@ export function parseDag(definition) {
       }
     }
 
+    if (raw.writeScope !== undefined && raw.writeScope !== null) {
+      if (!Array.isArray(raw.writeScope) || raw.writeScope.some((s) => typeof s !== 'string' || !s.trim())) {
+        const err = new Error(`DAG node '${id}' writeScope must be an array of non-empty strings`);
+        err.code = 'INVALID_DAG_DEFINITION';
+        throw err;
+      }
+    }
+    let normalizedTestImpact = null;
+    if (raw.testImpact !== undefined && raw.testImpact !== null && raw.testImpact !== false) {
+      if (raw.testImpact === true) {
+        normalizedTestImpact = { enabled: true, fallbackCommand: null };
+      } else if (typeof raw.testImpact === 'object' && !Array.isArray(raw.testImpact)) {
+        normalizedTestImpact = {
+          enabled: raw.testImpact.enabled !== false,
+          fallbackCommand: typeof raw.testImpact.fallbackCommand === 'string' && raw.testImpact.fallbackCommand.trim()
+            ? raw.testImpact.fallbackCommand.trim()
+            : null,
+        };
+      } else {
+        const err = new Error(`DAG node '${id}' testImpact must be a boolean or object`);
+        err.code = 'INVALID_DAG_DEFINITION';
+        throw err;
+      }
+    }
+
     const title = String(raw.title || id).trim();
     const description = raw.description ? String(raw.description).trim() : null;
     const normalizedApproval = raw.approval
@@ -153,6 +182,13 @@ export function parseDag(definition) {
       model: raw.model ? String(raw.model).trim() : null,
       executor: raw.executor ? String(raw.executor).trim() : null,
       approval: normalizedApproval,
+      when: raw.when ?? null,
+      fanOut: raw.fanOut ?? null,
+      writeScope: Array.isArray(raw.writeScope)
+        ? raw.writeScope.map((s) => String(s).trim().replace(/\\/g, '/').replace(/^\.\//, ''))
+        : null,
+      testImpact: normalizedTestImpact,
+      meta: raw.meta && typeof raw.meta === 'object' && !Array.isArray(raw.meta) ? { ...raw.meta } : null,
       isolation: raw.isolation ? String(raw.isolation).toLowerCase().trim() : null,
       gate: raw.gate && typeof raw.gate === 'object' && !Array.isArray(raw.gate)
         ? {
@@ -187,6 +223,15 @@ export function parseDag(definition) {
         throw err;
       }
       adjacencyList.get(depId).add(id);
+    }
+  }
+
+  for (const node of nodeMap.values()) {
+    if (node.when !== null && node.when !== undefined) {
+      validateWhenSpec(node.when, node.id, nodeMap);
+    }
+    if (node.fanOut !== null && node.fanOut !== undefined) {
+      node.fanOut = validateFanOutSpec(node.fanOut, node.id, nodeMap, node.dependsOn);
     }
   }
 
@@ -226,6 +271,7 @@ export function parseDag(definition) {
     description,
     maxConcurrency,
     defaultRole,
+    budget,
     nodes: Array.from(nodeMap.values()),
     nodeMap,
     inDegreeMap,

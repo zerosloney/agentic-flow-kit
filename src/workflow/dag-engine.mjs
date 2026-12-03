@@ -74,6 +74,16 @@ import {
 } from './dag/run-store.mjs';
 import { getGitStatusPaths, symmetricDiffPaths, runCommandAsync } from './dag/exec.mjs';
 import { loadDagEngine } from './dag/engine-load.mjs';
+import { evaluateNodeCondition } from './dag/conditions.mjs';
+import { resolveFanOutItems, buildFanOutShardNode } from './dag/fan-out.mjs';
+import { scopesMayOverlap, detectWriteScopeConflicts } from './dag/write-scope.mjs';
+import { resolveTiaCommand } from './dag/test-impact.mjs';
+import {
+  normalizeBudgetConfig,
+  createBudgetState,
+  recordNodeBudgetUsage,
+  evaluateBudget,
+} from './dag/budget.mjs';
 import { attemptSelfHealing } from './dag/self-healing-step.mjs';
 
 export {
@@ -106,6 +116,8 @@ export {
   renderMermaidGraph,
   readDagRun,
   abortDagRun,
+  scopesMayOverlap,
+  detectWriteScopeConflicts,
 };
 
 // 输出污点扫描窗口：覆盖完整输出（不设尺寸上限），64KiB 窗口且重叠 1536 字符，防止模式被窗口边界截断。
@@ -162,6 +174,7 @@ export class DagEngine {
     ticketRouter = null,
     selfHeal = null,
     isolation = null,
+    budget = null,
   }) {
     this.target = target;
     this.dag = dag && typeof dag.nodeMap !== 'undefined' ? dag : parseDag(dag);
@@ -201,6 +214,11 @@ export class DagEngine {
     this.worktreeBaseCommit = null;
     this.worktreeWarnings = [];
 
+    this.budgetConfig = budget ? normalizeBudgetConfig(budget) : (this.dag.budget || null);
+    this.budgetState = createBudgetState();
+    this.writeScopeConflicts = detectWriteScopeConflicts(this.dag);
+    this._deferredScopePairs = new Set();
+
     this.status = RUN_STATUS.PENDING;
     this.startedAt = null;
     this.updatedAt = null;
@@ -233,6 +251,11 @@ export class DagEngine {
         blockReason: null,
         approval: null,
         executorMeta: null,
+        skippedByCondition: false,
+        skipReason: null,
+        conditionEval: null,
+        fanOutExpanded: false,
+        fanOutChildren: null,
         healed: false,
         healingPlanId: null,
         worktreePath: null,
@@ -281,6 +304,7 @@ export class DagEngine {
           description: this.dag.description,
           defaultRole: this.dag.defaultRole,
           maxConcurrency: this.dag.maxConcurrency,
+          ...(this.budgetConfig ? { budget: this.budgetConfig } : {}),
           nodes: this.dag.nodes.map((n) => ({
             id: n.id,
             role: n.role,
@@ -291,6 +315,11 @@ export class DagEngine {
             model: n.model,
             ...(n.executor ? { executor: n.executor } : {}),
             ...(n.approval ? { approval: n.approval } : {}),
+            ...(n.when ? { when: n.when } : {}),
+            ...(n.fanOut ? { fanOut: n.fanOut } : {}),
+            ...(n.writeScope ? { writeScope: n.writeScope } : {}),
+            ...(n.testImpact ? { testImpact: n.testImpact } : {}),
+            ...(n.meta ? { meta: n.meta } : {}),
             ...(n.isolation ? { isolation: n.isolation } : {}),
             ...(n.gate ? { gate: n.gate } : {}),
             retry: {
@@ -304,6 +333,11 @@ export class DagEngine {
         ticketIds: Object.fromEntries(
           [...this.tickets.entries()].map(([nid, t]) => [nid, t?.ticketId || null])
         ),
+        budget: {
+          config: this.budgetConfig,
+          state: this.budgetState,
+        },
+        writeScopeConflicts: this.writeScopeConflicts,
         selfHealing: this.getSelfHealingSummary(),
         isolation: this.getIsolationSummary(),
         history: this.history,
@@ -498,7 +532,42 @@ export class DagEngine {
     }
 
     if (node.action === 'run-script' || node.action === 'gate') {
-      if (!node.command) {
+      let effectiveCommand = node.command;
+      let tiaDecision = null;
+      if (node.action === 'run-script' && node.testImpact?.enabled) {
+        const touchedSet = new Set();
+        for (const depId of node.dependsOn || []) {
+          const depState = this.nodeStates.get(depId);
+          for (const f of depState?.touchedFiles || []) touchedSet.add(f);
+        }
+        if (touchedSet.size === 0) {
+          for (const st of this.nodeStates.values()) {
+            if (st?.status === NODE_STATUS.COMPLETED) {
+              for (const f of st.touchedFiles || []) touchedSet.add(f);
+            }
+          }
+        }
+        tiaDecision = resolveTiaCommand({
+          cwd: ctx?.worktree?.path || this.target,
+          touchedFiles: [...touchedSet],
+          fallbackCommand: node.testImpact.fallbackCommand || node.command,
+        });
+        if (tiaDecision.mode === 'none' && tiaDecision.skippedByTia) {
+          return {
+            ok: true,
+            exitCode: 0,
+            stdout: 'TIA: no tests impacted',
+            stderr: '',
+            outputs: { tiaDecision },
+            touchedFiles: [],
+          };
+        }
+        if (tiaDecision.command) {
+          effectiveCommand = tiaDecision.command;
+        }
+      }
+
+      if (!effectiveCommand) {
         return {
           ok: false,
           fatal: true,
@@ -510,7 +579,7 @@ export class DagEngine {
 
       // Worktree 隔离模式：在节点独立 worktree 目录内运行，变更由外部 worktreeManager 精确捕获
       if (ctx?.worktree?.path) {
-        const res = await runCommandAsync(node.command, {
+        const res = await runCommandAsync(effectiveCommand, {
           cwd: ctx.worktree.path,
           timeoutMs: this.commandTimeoutMs,
           env: buildWorkflowChildEnv({
@@ -531,6 +600,7 @@ export class DagEngine {
           exitCode: res.exitCode,
           stdout: res.stdout,
           stderr: res.stderr,
+          ...(tiaDecision ? { outputs: { tiaDecision } } : {}),
           touchedFiles: [],
         };
       }
@@ -546,7 +616,7 @@ export class DagEngine {
         };
       }
 
-      const res = await runCommandAsync(node.command, {
+      const res = await runCommandAsync(effectiveCommand, {
         cwd: this.target,
         timeoutMs: this.commandTimeoutMs,
         env: buildWorkflowChildEnv({
@@ -581,6 +651,7 @@ export class DagEngine {
         exitCode: res.exitCode,
         stdout: res.stdout,
         stderr: res.stderr,
+        ...(tiaDecision ? { outputs: { tiaDecision } } : {}),
         touchedFiles: this._claimTouchedPaths(baselineStatus.paths, afterStatus.paths, priorClaimed),
       };
     }
@@ -626,19 +697,21 @@ export class DagEngine {
       return { allowed: true, handoffIds: [] };
     }
 
-    // 若直接前驱是 human-approval，穿透回溯其最近的非审批 AI 前驱节点，保留 AI-to-AI 边界校验
+    // 若直接前驱是 human-approval 或条件跳过节点，穿透回溯最近实际执行的 AI 前驱节点，保留 AI-to-AI 边界校验
     const collectEffectivePreds = (startIds) => {
       const resolved = [];
       const seen = new Set();
-      const visitedApproval = new Set();
+      const visitedBypass = new Set();
       const stack = [...startIds];
       while (stack.length > 0) {
         const pid = stack.shift();
         const pNode = this.dag.nodeMap.get(pid);
         if (!pNode) continue;
-        if (pNode.action === 'human-approval') {
-          if (visitedApproval.has(pid)) continue;
-          visitedApproval.add(pid);
+        const pState = this.nodeStates.get(pid);
+        const isCondSkipped = pState?.status === NODE_STATUS.SKIPPED && pState?.skippedByCondition === true;
+        if (pNode.action === 'human-approval' || isCondSkipped) {
+          if (visitedBypass.has(pid)) continue;
+          visitedBypass.add(pid);
           const upIds = this.dag.predecessorsMap.get(pid) || [];
           stack.push(...upIds);
         } else if (!seen.has(pid)) {
@@ -912,44 +985,209 @@ export class DagEngine {
     return { allowed: true };
   }
 
+  _expandFanOutNode(parentNode, parentState, items) {
+    const total = items.length;
+    const shardNodes = items.map((item, idx) => buildFanOutShardNode(parentNode, item, idx, total));
+    const shardIds = shardNodes.map((s) => s.id);
+
+    const parentIdx = this.dag.topologicalOrder.indexOf(parentNode.id);
+    if (parentIdx >= 0) {
+      this.dag.topologicalOrder.splice(parentIdx, 0, ...shardIds);
+    } else {
+      this.dag.topologicalOrder.push(...shardIds);
+    }
+
+    for (const origDep of parentNode.dependsOn || []) {
+      const childrenSet = this.dag.adjacencyList.get(origDep);
+      if (childrenSet) {
+        for (const sid of shardIds) childrenSet.add(sid);
+      }
+    }
+
+    for (const shard of shardNodes) {
+      this.dag.nodes.push(shard);
+      this.dag.nodeMap.set(shard.id, shard);
+      this.dag.predecessorsMap.set(shard.id, [...shard.dependsOn]);
+      this.dag.adjacencyList.set(shard.id, new Set([parentNode.id]));
+      this.nodeStates.set(shard.id, {
+        id: shard.id,
+        role: shard.role,
+        status: NODE_STATUS.READY,
+        attempts: 0,
+        startedAt: null,
+        finishedAt: null,
+        error: null,
+        blockReason: null,
+        approval: null,
+        executorMeta: null,
+        skippedByCondition: false,
+        skipReason: null,
+        conditionEval: null,
+        fanOutExpanded: false,
+        fanOutChildren: null,
+        healed: false,
+        healingPlanId: null,
+        worktreePath: null,
+        mergeOutcome: null,
+        touchedFiles: [],
+        outputs: {},
+      });
+    }
+
+    parentNode.dependsOn = [...new Set([...(parentNode.dependsOn || []), ...shardIds])];
+    this.dag.predecessorsMap.set(parentNode.id, [...parentNode.dependsOn]);
+    parentState.fanOutExpanded = true;
+    parentState.fanOutChildren = shardIds;
+
+    this._recordTransition(parentNode.id, NODE_STATUS.PENDING, NODE_STATUS.PENDING, {
+      fanOutExpanded: true,
+      children: shardIds,
+    });
+    for (const sid of shardIds) {
+      this._recordTransition(sid, NODE_STATUS.PENDING, NODE_STATUS.READY, {
+        fanOutParent: parentNode.id,
+      });
+    }
+  }
+
   /**
-   * 调度单步推进（按拓扑序单趟传播，确保失败/跳过沿链完整传递）
+   * 调度单步推进（按拓扑序循环传播，确保条件跳过、动态 Fan-out 与失败沿链完整传递）
    */
   _step() {
-    for (const id of this.dag.topologicalOrder) {
-      const state = this.nodeStates.get(id);
-      if (!state || state.status !== NODE_STATUS.PENDING) continue;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const orderSnapshot = [...this.dag.topologicalOrder];
+      for (const id of orderSnapshot) {
+        const state = this.nodeStates.get(id);
+        if (!state || state.status !== NODE_STATUS.PENDING) continue;
+        const node = this.dag.nodeMap.get(id);
 
-      const preds = this.dag.predecessorsMap.get(id) || [];
-      let allCompleted = true;
-      let hasFailed = false;
+        const preds = this.dag.predecessorsMap.get(id) || [];
+        let allSatisfied = true;
+        let hasFailed = false;
 
-      for (const predId of preds) {
-        const predState = this.nodeStates.get(predId);
-        if (!predState || predState.status !== NODE_STATUS.COMPLETED) {
-          allCompleted = false;
+        for (const predId of preds) {
+          const predState = this.nodeStates.get(predId);
+          const predCondSkipped = predState?.status === NODE_STATUS.SKIPPED && predState?.skippedByCondition === true;
+          if (!predState || (predState.status !== NODE_STATUS.COMPLETED && !predCondSkipped)) {
+            allSatisfied = false;
+          }
+          if (
+            predState
+            && (
+              predState.status === NODE_STATUS.FAILED
+              || predState.status === NODE_STATUS.REJECTED
+              || predState.status === NODE_STATUS.BLOCKED
+              || (predState.status === NODE_STATUS.SKIPPED && !predState.skippedByCondition)
+            )
+          ) {
+            hasFailed = predState.status === NODE_STATUS.REJECTED ? 'rejected' : true;
+          }
         }
-        if (
-          predState
-          && (
-            predState.status === NODE_STATUS.FAILED
-            || predState.status === NODE_STATUS.REJECTED
-            || predState.status === NODE_STATUS.BLOCKED
-            || predState.status === NODE_STATUS.SKIPPED
-          )
-        ) {
-          hasFailed = predState.status === NODE_STATUS.REJECTED ? 'rejected' : true;
-        }
-      }
 
-      if (hasFailed) {
-        state.status = NODE_STATUS.SKIPPED;
-        this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.SKIPPED, {
-          reason: hasFailed === 'rejected' ? 'Upstream approval rejected' : 'Upstream dependency failed',
-        });
-      } else if (allCompleted) {
+        if (hasFailed) {
+          state.status = NODE_STATUS.SKIPPED;
+          state.skippedByCondition = false;
+          this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.SKIPPED, {
+            reason: hasFailed === 'rejected' ? 'Upstream approval rejected' : 'Upstream dependency failed',
+          });
+          changed = true;
+          continue;
+        }
+
+        if (!allSatisfied) continue;
+
+        // 1. 已展开的 Fan-out 父节点在所有分片完成后自动汇聚产出并置 COMPLETED
+        if (node?.fanOut && state.fanOutExpanded) {
+          const childrenIds = Array.isArray(state.fanOutChildren) ? state.fanOutChildren : [];
+          const touchedSet = new Set();
+          const fanOutResults = childrenIds.map((cid, index) => {
+            const cNode = this.dag.nodeMap.get(cid);
+            const cState = this.nodeStates.get(cid);
+            for (const f of cState?.touchedFiles || []) touchedSet.add(f);
+            return {
+              nodeId: cid,
+              index: cNode?.meta?.fanOutIndex ?? index,
+              item: cNode?.meta?.fanOutItem ?? null,
+              status: cState?.status || null,
+              outputs: cState?.outputs || {},
+              touchedFiles: cState?.touchedFiles || [],
+            };
+          });
+          const now = new Date().toISOString();
+          state.status = NODE_STATUS.COMPLETED;
+          state.finishedAt = now;
+          state.touchedFiles = [...touchedSet];
+          state.outputs = {
+            ...(state.outputs || {}),
+            fanOutResults,
+          };
+          this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.COMPLETED, {
+            fanOutAggregated: true,
+            shardCount: childrenIds.length,
+          });
+          changed = true;
+          continue;
+        }
+
+        // 2. 条件边求值（不满足条件仅跳过当前节点，不阻断下游汇聚节点）
+        if (node?.when) {
+          const evalRes = evaluateNodeCondition(node.when, {
+            nodeStates: this.nodeStates,
+            dag: this.dag,
+            node,
+          });
+          state.conditionEval = evalRes;
+          if (!evalRes.matched) {
+            state.status = NODE_STATUS.SKIPPED;
+            state.skippedByCondition = true;
+            state.skipReason = evalRes.reason;
+            state.finishedAt = new Date().toISOString();
+            this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.SKIPPED, {
+              skippedByCondition: true,
+              reason: evalRes.reason,
+            });
+            changed = true;
+            continue;
+          }
+        }
+
+        // 3. 动态 Fan-out 展开
+        if (node?.fanOut && !state.fanOutExpanded) {
+          const fanRes = resolveFanOutItems(node.fanOut, this.nodeStates);
+          if (!fanRes.ok) {
+            state.status = NODE_STATUS.FAILED;
+            state.error = `${fanRes.code}: ${fanRes.reason}`;
+            state.finishedAt = new Date().toISOString();
+            this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.FAILED, {
+              code: fanRes.code,
+              error: state.error,
+            });
+            changed = true;
+            continue;
+          }
+          if (fanRes.items.length === 0) {
+            state.status = NODE_STATUS.SKIPPED;
+            state.skippedByCondition = true;
+            state.skipReason = 'Fan-out source array is empty';
+            state.outputs = { ...(state.outputs || {}), fanOutResults: [] };
+            state.finishedAt = new Date().toISOString();
+            this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.SKIPPED, {
+              skippedByCondition: true,
+              fanOutEmpty: true,
+            });
+            changed = true;
+            continue;
+          }
+          this._expandFanOutNode(node, state, fanRes.items);
+          changed = true;
+          continue;
+        }
+
         state.status = NODE_STATUS.READY;
         this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.READY);
+        changed = true;
       }
     }
   }
@@ -1114,11 +1352,17 @@ export class DagEngine {
         cwd: sandbox ? sandbox.worktreePath : this.target,
         worktree: sandbox ? { path: sandbox.worktreePath, baseCommit: this.worktreeBaseCommit } : null,
         attempts: state.attempts,
+        budgetDegraded: Boolean(this.budgetState?.degraded),
       };
+      const nodeExecStartMs = Date.now();
       // 人工审批节点始终由引擎内核确定性挂起，不允许任何自定义 executor 旁路自动放行
       const execResult = node.action === 'human-approval'
         ? await this._defaultExecutor(node, execCtx)
         : await this.executor(node, execCtx);
+      recordNodeBudgetUsage(this.budgetState, nodeId, {
+        durationMs: Date.now() - nodeExecStartMs,
+        usage: execResult?.usage || null,
+      });
 
       if (this.status === RUN_STATUS.ABORTED) {
         return;
@@ -1365,29 +1609,83 @@ export class DagEngine {
         mergeOutcome = mergeResult.outcome;
         state.mergeOutcome = mergeOutcome;
         if (!mergeResult.ok) {
-          mergeConflicted = true;
-          state.status = NODE_STATUS.BLOCKED;
-          state.blockReason = mergeResult.reason;
-          state.finishedAt = new Date().toISOString();
-          ticket.status = TICKET_STATUS.REJECTED;
-          ticket.rejection = {
-            rejectedByRole: 'arbiter',
-            rejectedByNode: nodeId,
-            reason: mergeResult.reason,
-            defectFingerprints: [mergeResult.code || 'WORKTREE_MERGE_CONFLICT'],
-            conflicts: mergeResult.conflicts || [],
-            timestamp: new Date().toISOString(),
-          };
-          ticket.updatedAt = new Date().toISOString();
-          this.ticketRouter.saveTicket(this.target, this.runId, ticket);
-          this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
-            code: mergeResult.code || 'WORKTREE_MERGE_CONFLICT',
-            reason: mergeResult.reason,
-            conflicts: mergeResult.conflicts || [],
-          });
-          return;
+          let semanticResolved = false;
+          if (
+            this.isolation.strategy === MERGE_STRATEGY.RESOLVER
+            && Array.isArray(mergeResult.conflicts)
+            && mergeResult.conflicts.length > 0
+            && mergeResult.conflicts.every((c) => c?.type === 'content_conflict')
+          ) {
+            const resolverNode = {
+              id: `${nodeId}__resolve`,
+              role: node.role,
+              title: `Resolve merge conflict for ${nodeId}`,
+              action: 'resolve-conflict',
+              command: null,
+              model: node.model || null,
+              executor: node.executor || null,
+              dependsOn: [],
+              meta: {
+                conflictResolver: true,
+                sourceNodeId: nodeId,
+                conflicts: mergeResult.conflicts,
+              },
+            };
+            try {
+              const resolveRes = await this.executor(resolverNode, {
+                ...execCtx,
+                conflicts: mergeResult.conflicts,
+              });
+              const resolvedMap = resolveRes?.ok ? resolveRes?.outputs?.resolvedFiles : null;
+              if (resolvedMap && typeof resolvedMap === 'object' && !Array.isArray(resolvedMap)) {
+                const boundaryCheck = this._enforcePostBoundary(node, Object.keys(resolvedMap));
+                if (boundaryCheck.allowed) {
+                  const applied = this.mergeArbiter.applyResolvedFiles({
+                    nodeId,
+                    role: node.role,
+                    worktreePath: sandbox.worktreePath,
+                    resolvedFilesMap: resolvedMap,
+                    conflicts: mergeResult.conflicts,
+                  });
+                  if (applied.ok) {
+                    mergeOutcome = applied.outcome;
+                    state.mergeOutcome = mergeOutcome;
+                    mergedSuccessfully = true;
+                    semanticResolved = true;
+                  }
+                }
+              }
+            } catch {
+              // 消解异常回退至标准冲突阻断（fail-closed）
+            }
+          }
+
+          if (!semanticResolved) {
+            mergeConflicted = true;
+            state.status = NODE_STATUS.BLOCKED;
+            state.blockReason = mergeResult.reason;
+            state.finishedAt = new Date().toISOString();
+            ticket.status = TICKET_STATUS.REJECTED;
+            ticket.rejection = {
+              rejectedByRole: 'arbiter',
+              rejectedByNode: nodeId,
+              reason: mergeResult.reason,
+              defectFingerprints: [mergeResult.code || 'WORKTREE_MERGE_CONFLICT'],
+              conflicts: mergeResult.conflicts || [],
+              timestamp: new Date().toISOString(),
+            };
+            ticket.updatedAt = new Date().toISOString();
+            this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+            this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
+              code: mergeResult.code || 'WORKTREE_MERGE_CONFLICT',
+              reason: mergeResult.reason,
+              conflicts: mergeResult.conflicts || [],
+            });
+            return;
+          }
+        } else {
+          mergedSuccessfully = true;
         }
-        mergedSuccessfully = true;
       }
 
       state.status = NODE_STATUS.COMPLETED;
@@ -1597,6 +1895,26 @@ export class DagEngine {
     while (this.status === RUN_STATUS.RUNNING) {
       this._step();
 
+      const budgetEval = evaluateBudget(this.budgetConfig, this.budgetState, { startedAt: this.startedAt });
+      if (budgetEval.exceeded) {
+        this.budgetState.exceeded = true;
+        this.budgetState.exceededReasons = budgetEval.reasons;
+        this.status = RUN_STATUS.SUSPENDED;
+        this._recordTransition(null, RUN_STATUS.RUNNING, RUN_STATUS.SUSPENDED, {
+          code: 'BUDGET_EXCEEDED',
+          reasons: budgetEval.reasons,
+          budget: budgetEval,
+        });
+        break;
+      }
+      if (budgetEval.shouldDegrade && !this.budgetState.degraded) {
+        this.budgetState.degraded = true;
+        this._recordTransition(null, RUN_STATUS.RUNNING, RUN_STATUS.RUNNING, {
+          budgetDegraded: true,
+          maxRatio: budgetEval.maxRatio,
+        });
+      }
+
       const readyNodes = [];
       for (const [id, state] of this.nodeStates.entries()) {
         if (state.status === NODE_STATUS.READY) {
@@ -1604,8 +1922,35 @@ export class DagEngine {
         }
       }
 
-      const availableSlots = this.maxConcurrency - this.activeRunners.size;
-      const toDispatch = readyNodes.slice(0, Math.max(0, availableSlots));
+      const availableSlots = Math.max(0, this.maxConcurrency - this.activeRunners.size);
+      const toDispatch = [];
+      const runningIds = [...this.activeRunners];
+      for (const candidateId of readyNodes) {
+        if (toDispatch.length >= availableSlots) break;
+        const candScope = this.dag.nodeMap.get(candidateId)?.writeScope;
+        let blockedBy = null;
+        if (Array.isArray(candScope) && candScope.length > 0) {
+          for (const activeId of [...runningIds, ...toDispatch]) {
+            const activeScope = this.dag.nodeMap.get(activeId)?.writeScope;
+            if (scopesMayOverlap(candScope, activeScope)) {
+              blockedBy = activeId;
+              break;
+            }
+          }
+        }
+        if (blockedBy) {
+          const pairKey = `${candidateId}<-${blockedBy}`;
+          if (!this._deferredScopePairs.has(pairKey)) {
+            this._deferredScopePairs.add(pairKey);
+            this._recordTransition(candidateId, NODE_STATUS.READY, NODE_STATUS.READY, {
+              writeScopeSerialized: true,
+              blockedBy,
+            });
+          }
+          continue;
+        }
+        toDispatch.push(candidateId);
+      }
 
       for (const nodeId of toDispatch) {
         if (this.status !== RUN_STATUS.RUNNING) break;
@@ -1675,6 +2020,11 @@ export class DagEngine {
       finishedAt: this.finishedAt,
       nodes: Object.fromEntries(this.nodeStates.entries()),
       isolation: this.getIsolationSummary(),
+      budget: {
+        config: this.budgetConfig,
+        state: this.budgetState,
+      },
+      writeScopeConflicts: this.writeScopeConflicts,
       history: this.history,
       persistError: this.persistError,
     };
@@ -1929,10 +2279,40 @@ export class DagEngine {
         state.status = NODE_STATUS.PENDING;
         state.error = null;
         state.blockReason = null;
-      } else if (state.status === NODE_STATUS.SKIPPED) {
+      } else if (state.status === NODE_STATUS.SKIPPED && !state.skippedByCondition) {
         state.status = NODE_STATUS.PENDING;
         state.error = null;
       }
+    }
+
+    if (opts?.budgetOverride && typeof opts.budgetOverride === 'object') {
+      const mergedBudget = { ...(this.budgetConfig || {}), ...opts.budgetOverride };
+      this.budgetConfig = normalizeBudgetConfig(mergedBudget);
+      this.budgetState.exceeded = false;
+      this.budgetState.exceededReasons = [];
+    }
+
+    const budgetCheck = evaluateBudget(this.budgetConfig, this.budgetState, { startedAt: this.startedAt });
+    if (budgetCheck.exceeded) {
+      this.budgetState.exceeded = true;
+      this.budgetState.exceededReasons = budgetCheck.reasons;
+      this.status = RUN_STATUS.SUSPENDED;
+      this._persist();
+      return {
+        runId: this.runId,
+        status: this.status,
+        budgetExceeded: budgetCheck,
+        startedAt: this.startedAt,
+        finishedAt: this.finishedAt,
+        nodes: Object.fromEntries(this.nodeStates.entries()),
+        isolation: this.getIsolationSummary(),
+        budget: {
+          config: this.budgetConfig,
+          state: this.budgetState,
+        },
+        history: this.history,
+        persistError: this.persistError,
+      };
     }
 
     this.status = RUN_STATUS.RUNNING;

@@ -12,6 +12,7 @@ import { scanContentForTaint, recordTaintEvent } from '../governance/runtime-def
 
 export const PRESCRIPTION_STORE_REL = path.join('.agents', 'notes', 'prescriptions.json');
 export const LEGACY_PRESCRIPTION_STORE_REL = path.join('.agents', 'prescriptions.jsonl');
+export const SKILL_PROPOSALS_DIR_REL = path.join('.agents', 'cache', 'skill-proposals');
 const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
 // 与 dag-engine SAFE_ID_RE 同口径；本地定义避免 dag-engine <-> prescription-flywheel 循环导入
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -616,9 +617,62 @@ export function syncDagRunsToPrescriptions(target, { runId = null } = {}) {
     }
   }
 
+  let proposalsGenerated = 0;
+  try {
+    const proposalSummary = generateEvolutionProposals(targetAbs);
+    proposalsGenerated = proposalSummary.count;
+  } catch {
+    // 进化提案生成失败不影响主处方同步
+  }
+
   return {
     syncedCount,
     totalPrescriptions: loadPrescriptionStore(targetAbs).length,
     updatedIds: [...updatedSet],
+    proposalsGenerated,
+  };
+}
+
+/**
+ * 基于高频且高置信度的历史自愈处方，在 .agents/cache/skill-proposals/ 沉淀待人工/Shadow-Run 评审的演进提案（不直接修改技能正文）。
+ */
+export function generateEvolutionProposals(target, { minHits = 2, minConfidence = 0.65, now = Date.now() } = {}) {
+  const targetAbs = path.resolve(target || process.cwd());
+  const store = loadPrescriptionStore(targetAbs);
+  const proposalsDir = path.join(targetAbs, SKILL_PROPOSALS_DIR_REL);
+  const proposals = [];
+
+  for (const rx of store) {
+    if (!rx || typeof rx !== 'object' || !rx.id || !SAFE_ID_RE.test(rx.id)) continue;
+    const hits = Number(rx.successCount || 0);
+    const decayed = calculateDecayedConfidence(rx, { now });
+    if (hits < minHits || decayed < minConfidence) continue;
+
+    const proposal = {
+      schema: 'flow-kit-skill-proposal/v1',
+      status: 'pending_review',
+      prescriptionId: rx.id,
+      category: rx.category || 'general',
+      module: rx.module || 'general',
+      decayedConfidence: decayed,
+      successCount: hits,
+      rootCause: rx.rootCause || '',
+      proposedGuidance: rx.actionableFix || '',
+      targetFiles: Array.isArray(rx.targetFiles) ? rx.targetFiles : [],
+      recommendedCommand: 'flow-kit optimize-skill --dry-run',
+      generatedAt: new Date(now).toISOString(),
+    };
+    fs.mkdirSync(proposalsDir, { recursive: true });
+    writeAtomicSync(
+      path.join(proposalsDir, `proposal-${rx.id}.json`),
+      `${JSON.stringify(proposal, null, 2)}\n`,
+    );
+    proposals.push(proposal);
+  }
+
+  return {
+    proposalsDir,
+    count: proposals.length,
+    proposals,
   };
 }

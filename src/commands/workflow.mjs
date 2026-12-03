@@ -33,6 +33,7 @@ import { dagCommand } from './workflow/dag.mjs';
 import { ticketCommand } from './workflow/ticket.mjs';
 import { healCommand } from './workflow/heal.mjs';
 import { worktreeCommand } from './workflow/worktree.mjs';
+import { importCommand } from './workflow/import.mjs';
 
 export { scanWorkflowDocs, scanPipelineRuns, loadPipelineRuns, findActivePlan, getWorkflowHelp };
 
@@ -52,6 +53,8 @@ const SUBCOMMANDS = {
   new: newCommand,
   'init-task': newCommand,
   create: newCommand,
+  import: importCommand,
+  ingest: importCommand,
   step: stepCommand,
   next: stepCommand,
   start: startCommand,

@@ -13,6 +13,7 @@ export const MERGE_STRATEGY = Object.freeze({
   FAIL_FAST: 'fail-fast',
   OURS: 'ours',
   THEIRS: 'theirs',
+  RESOLVER: 'resolver',
 });
 
 export const MERGE_OUTCOME = Object.freeze({
@@ -21,6 +22,7 @@ export const MERGE_OUTCOME = Object.freeze({
   THREE_WAY_MERGED: 'three_way_merged',
   RESOLVED_OURS: 'resolved_ours',
   RESOLVED_THEIRS: 'resolved_theirs',
+  RESOLVED_SEMANTIC: 'resolved_semantic',
   CONFLICT: 'conflict',
 });
 
@@ -861,6 +863,72 @@ export class MergeArbiter {
       touchedFiles,
       autoMergedFiles,
       resolvedFiles,
+      conflicts: [],
+      timestamp: new Date().toISOString(),
+    };
+    this._appendRecord(record);
+    return { ok: true, ...record };
+  }
+
+  /**
+   * 语义冲突消解回写：校验 Resolver 返回的完整干净文本并原子覆盖主工作区冲突文件。
+   */
+  applyResolvedFiles({ nodeId, role, worktreePath, resolvedFilesMap, conflicts = [] } = {}) {
+    if (!resolvedFilesMap || typeof resolvedFilesMap !== 'object' || Array.isArray(resolvedFilesMap)) {
+      return { ok: false, reason: 'Resolver did not return a resolvedFiles map' };
+    }
+    const conflictFiles = new Set(
+      (Array.isArray(conflicts) ? conflicts : []).map((c) => normalizePosixPath(c?.file)).filter(Boolean),
+    );
+    if (conflictFiles.size === 0) {
+      return { ok: false, reason: 'No conflicts provided for semantic resolution' };
+    }
+
+    const plannedWrites = [];
+    for (const relPosix of conflictFiles) {
+      if (!Object.prototype.hasOwnProperty.call(resolvedFilesMap, relPosix)) {
+        return { ok: false, reason: `Resolver output missing conflicted file '${relPosix}'` };
+      }
+      const content = resolvedFilesMap[relPosix];
+      if (typeof content !== 'string') {
+        return { ok: false, reason: `Resolver content for '${relPosix}' must be a string` };
+      }
+      if (/^(?:<{7}|={7}$|>{7})/m.test(content)) {
+        return { ok: false, reason: `Resolver output for '${relPosix}' still contains conflict markers` };
+      }
+      const targetAbs = resolveContainedPath(this.target, relPosix);
+      plannedWrites.push({ relPosix, targetAbs, buffer: Buffer.from(content, 'utf8') });
+    }
+
+    for (const key of Object.keys(resolvedFilesMap)) {
+      const normKey = normalizePosixPath(key);
+      if (!conflictFiles.has(normKey)) {
+        return { ok: false, reason: `Resolver attempted out-of-scope write to non-conflicted file '${key}'` };
+      }
+    }
+
+    const resolvedList = [];
+    for (const w of plannedWrites) {
+      fs.mkdirSync(path.dirname(w.targetAbs), { recursive: true });
+      fs.writeFileSync(w.targetAbs, w.buffer);
+      this.fileOwners.set(w.relPosix, {
+        nodeId,
+        role,
+        action: 'write',
+        sha256: sha256Buffer(w.buffer),
+      });
+      resolvedList.push({ file: w.relPosix, resolution: 'semantic', reason: 'content_conflict' });
+    }
+
+    const record = {
+      nodeId,
+      role,
+      worktreePath,
+      outcome: MERGE_OUTCOME.RESOLVED_SEMANTIC,
+      strategy: this.strategy,
+      touchedFiles: [...conflictFiles],
+      autoMergedFiles: [],
+      resolvedFiles: resolvedList,
       conflicts: [],
       timestamp: new Date().toISOString(),
     };
