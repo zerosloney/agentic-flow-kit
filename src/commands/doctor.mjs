@@ -23,7 +23,7 @@ import { parseJsonc } from '../rules/jsonc.mjs';
 import { splitWaivers } from '../rules/model.mjs';
 import { loadModel } from '../rules/load.mjs';
 import { readPluginStatus } from '../rules/plugin-status.mjs';
-import { signPayload, writeSignatureFile } from '../install/notary.mjs';
+import { signPayload, writeSignatureFile, resolvePrivateKeyPath } from '../install/notary.mjs';
 import { runGovernanceProbes } from '../governance/probes.mjs';
 import { RUNTIME_SCRIPTS, RUNTIME_HOOKS, KIT_ROOT } from '../install/runtime-paths.mjs';
 import { buildDiff } from './diff.mjs';
@@ -787,7 +787,7 @@ export function doctorCommand({ args, t }) {
       }
     }
     if (flag(args, 'sign')) {
-      const keyPath = args.key ? path.resolve(args.key) : path.join(target, '.agents', 'keys', 'flow-kit-key.pem');
+      const keyPath = args.key ? path.resolve(args.key) : resolvePrivateKeyPath(target);
       if (!fs.existsSync(keyPath)) {
         add(false, 'attestation-signature', t('error.keyNotFound', { path: keyPath }));
       } else {

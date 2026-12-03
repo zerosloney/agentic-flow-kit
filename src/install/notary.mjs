@@ -26,6 +26,15 @@ export function resolvePublicKeyPath(target) {
   return primary;
 }
 
+// 默认私钥位置（keygen/sign 的约定路径），兼容 govern fix 生成的 .agents/notary/private.pem
+export function resolvePrivateKeyPath(target) {
+  const primary = path.join(target, '.agents', 'keys', `${DEFAULT_KEY_NAME}.pem`);
+  const legacy = path.join(target, '.agents', 'notary', 'private.pem');
+  if (fs.existsSync(primary)) return primary;
+  if (fs.existsSync(legacy)) return legacy;
+  return primary;
+}
+
 export function sha256(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }

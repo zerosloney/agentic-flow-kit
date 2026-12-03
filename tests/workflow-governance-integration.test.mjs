@@ -17,6 +17,7 @@ import {
 import { checkRuntimeDefenseGate } from '../templates/engine/.agents/scripts/pipeline-run.mjs';
 import { HANDOFF_SCHEMA, listHandoffFiles } from '../src/install/handoff.mjs';
 import { generateKeyPair } from '../src/install/notary.mjs';
+import { GAP_FIXERS } from '../src/governance/fixer.mjs';
 import {
   WORKFLOW_FACT_SCHEMA,
   createWorkflowFact,
@@ -476,4 +477,37 @@ test('pipeline-run runtime defense gate shares circuit breaker and taint ledger 
   const taintRes = checkRuntimeDefenseGate(dir);
   assert.equal(taintRes.allowed, false);
   assert.equal(taintRes.code, 'UNRESOLVED_CRITICAL_TAINT');
+});
+
+test('cross-role DAG handoff signs envelope using legacy notary keypair initialized by gap-notary-sign', async () => {
+  const dir = makeTmp('flow-kit-dag-fixer-notary-');
+  const fixRes = await GAP_FIXERS['gap-notary-sign'].fix(dir, { force: false, t });
+  assert.equal(fixRes.applied, true);
+  assert.equal(fs.existsSync(path.join(dir, '.agents', 'notary', 'private.pem')), true);
+  assert.equal(fs.existsSync(path.join(dir, '.agents', 'notary', 'public.pem')), true);
+
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'app.mjs'), 'export const app = 1;\n', 'utf8');
+
+  const engine = new DagEngine({
+    target: dir,
+    contracts: DEFAULT_AGENT_CONTRACTS,
+    dag: {
+      name: 'fixer-signed-handoff',
+      nodes: [
+        { id: 'code', role: 'coder', action: 'noop', dependsOn: [], artifacts: ['src/app.mjs'] },
+        { id: 'verify', role: 'tester', action: 'noop', dependsOn: ['code'], artifacts: ['src/app.mjs'] },
+      ],
+    },
+  });
+  const run = await engine.run();
+  assert.equal(run.status, RUN_STATUS.COMPLETED);
+
+  const handoffs = listHandoffFiles(dir);
+  assert.equal(handoffs.length, 1);
+  assert.ok(handoffs[0].envelope.signature, 'DAG handoff envelope must be signed via legacy notary private key');
+
+  const gate = runGateChecks({ target: dir, strict: false, rules: ['notary'], t });
+  assert.equal(gate.passed, true);
+  assert.equal(gate.guards.find((g) => g.name === 'notary')?.status, 'passed');
 });

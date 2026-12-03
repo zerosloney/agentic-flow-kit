@@ -7,6 +7,7 @@ import {
   readSignatureFile,
   writeSignatureFile,
   resolvePublicKeyPath,
+  resolvePrivateKeyPath,
 } from '../install/notary.mjs';
 import { buildAttestation } from '../install/attest.mjs';
 import { resolveTarget } from '../install/target.mjs';
@@ -73,7 +74,7 @@ export function signCommand({ args, t }) {
   const targetType = String(args._[1] || 'attestation').toLowerCase();
   const target = resolveTarget(args);
 
-  const keyPath = args.key ? path.resolve(args.key) : path.join(target, '.agents', 'keys', 'flow-kit-key.pem');
+  const keyPath = args.key ? path.resolve(args.key) : resolvePrivateKeyPath(target);
   if (!fs.existsSync(keyPath)) {
     fail('KEY_NOT_FOUND', t('error.keyNotFound', { path: keyPath }));
   }

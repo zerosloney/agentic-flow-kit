@@ -7,6 +7,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { writeAtomicSync } from '../install/atomic.mjs';
 import { HEALING_STATUS } from './self-healing.mjs';
+import { scrubSecrets } from './ticket-router.mjs';
+import { scanContentForTaint, recordTaintEvent } from '../governance/runtime-defense.mjs';
 
 export const PRESCRIPTION_STORE_REL = path.join('.agents', 'notes', 'prescriptions.json');
 export const LEGACY_PRESCRIPTION_STORE_REL = path.join('.agents', 'prescriptions.jsonl');
@@ -31,6 +33,40 @@ const VALID_CATEGORIES = new Set(PRESCRIPTION_CATEGORIES);
 
 function normalizePosix(p) {
   return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function sanitizePrescriptionText(value) {
+  return typeof value === 'string' ? scrubSecrets(value).trim() : '';
+}
+
+export function scanPrescriptionTaint(rx) {
+  const parts = [
+    rx?.failurePattern,
+    rx?.rootCause,
+    rx?.actionableFix,
+    rx?.summary,
+    ...(Array.isArray(rx?.prescriptions) ? rx.prescriptions : []),
+    ...(Array.isArray(rx?.problems) ? rx.problems : []),
+  ]
+    .filter((v) => typeof v === 'string' && v.trim().length > 0);
+  if (parts.length === 0) {
+    return { hasTaint: false, hasCritical: false, findings: [] };
+  }
+  return scanContentForTaint(parts.join('\n'));
+}
+
+function safeRecordPrescriptionTaint(target, { taskId = null, findings = [], action = 'blocked_prescription' } = {}) {
+  if (!target || !Array.isArray(findings) || findings.length === 0) return;
+  try {
+    recordTaintEvent(target, {
+      source: 'prescription-flywheel',
+      taskId,
+      findings,
+      action,
+    });
+  } catch {
+    // 污点台账写入异常不阻断主过滤流程
+  }
 }
 
 /**
@@ -66,7 +102,9 @@ export function createPrescription(opts = {}, defaultModule = 'workflow') {
   const now = new Date().toISOString();
   const rawCat = opts.category || (Array.isArray(opts.categories) && opts.categories[0]) || 'general';
   const category = VALID_CATEGORIES.has(rawCat) ? rawCat : 'general';
-  const signature = String(opts.failurePattern || opts.signature || opts.rootCause || '').trim();
+  const signature = sanitizePrescriptionText(
+    opts.failurePattern || opts.signature || opts.rootCause || '',
+  );
   const id = opts.id || generatePrescriptionId(category, signature);
 
   const confidence = typeof opts.confidence === 'number'
@@ -78,15 +116,18 @@ export function createPrescription(opts = {}, defaultModule = 'workflow') {
     ? [...new Set(rawFiles.map(normalizePosix).filter(Boolean))]
     : [];
 
-  const actionableFix = String(
-    opts.actionableFix || (Array.isArray(opts.prescriptions) && opts.prescriptions[0]) || '',
-  ).trim();
+  const sanitizedPrescriptions = Array.isArray(opts.prescriptions)
+    ? opts.prescriptions.map(sanitizePrescriptionText).filter(Boolean)
+    : null;
+  const actionableFix = sanitizePrescriptionText(
+    opts.actionableFix || (sanitizedPrescriptions && sanitizedPrescriptions[0]) || '',
+  );
 
   const item = {
     id,
     category,
     failurePattern: signature,
-    rootCause: String(opts.rootCause || opts.summary || '').trim(),
+    rootCause: sanitizePrescriptionText(opts.rootCause || opts.summary || ''),
     actionableFix,
     targetFiles,
     affectedFiles: targetFiles,
@@ -101,8 +142,8 @@ export function createPrescription(opts = {}, defaultModule = 'workflow') {
   };
 
   if (opts.runId) item.runId = opts.runId;
-  if (Array.isArray(opts.prescriptions) && opts.prescriptions.length > 0) {
-    item.prescriptions = opts.prescriptions;
+  if (sanitizedPrescriptions && sanitizedPrescriptions.length > 0) {
+    item.prescriptions = sanitizedPrescriptions;
   } else if (actionableFix) {
     item.prescriptions = [actionableFix];
   } else {
@@ -111,8 +152,10 @@ export function createPrescription(opts = {}, defaultModule = 'workflow') {
 
   if (Array.isArray(opts.occurredGates)) item.occurredGates = opts.occurredGates;
   if (Array.isArray(opts.categories)) item.categories = opts.categories;
-  if (Array.isArray(opts.problems)) item.problems = opts.problems;
-  if (opts.summary) item.summary = opts.summary;
+  if (Array.isArray(opts.problems)) {
+    item.problems = opts.problems.map((p) => (typeof p === 'string' ? sanitizePrescriptionText(p) : p));
+  }
+  if (opts.summary) item.summary = sanitizePrescriptionText(String(opts.summary));
   if (Array.isArray(opts.syncedFrom) && opts.syncedFrom.length > 0) item.syncedFrom = opts.syncedFrom;
 
   return item;
@@ -261,8 +304,21 @@ export function savePrescriptionStore(target, list) {
   if (!target) return false;
   const canonical = path.resolve(target, PRESCRIPTION_STORE_REL);
   const pruned = prunePrescriptions(list);
+  const safeList = [];
+  for (const rx of pruned) {
+    const taint = scanPrescriptionTaint(rx);
+    if (taint.hasTaint) {
+      safeRecordPrescriptionTaint(target, {
+        taskId: rx.runId || null,
+        findings: taint.findings,
+        action: 'blocked_prescription_store',
+      });
+      continue;
+    }
+    safeList.push(rx);
+  }
   fs.mkdirSync(path.dirname(canonical), { recursive: true });
-  writeAtomicSync(canonical, JSON.stringify(pruned, null, 2) + '\n');
+  writeAtomicSync(canonical, JSON.stringify(safeList, null, 2) + '\n');
   return true;
 }
 
@@ -287,6 +343,8 @@ export function matchPrescriptionsForFailure(
     threshold = 0.25,
     topK = 3,
     now = Date.now(),
+    target = null,
+    runId = null,
   } = {},
 ) {
   const list = normalizePrescriptionsList(prescriptions);
@@ -305,6 +363,17 @@ export function matchPrescriptionsForFailure(
 
   const scored = [];
   for (const rx of list) {
+    const taint = scanPrescriptionTaint(rx);
+    if (taint.hasTaint) {
+      if (target) {
+        safeRecordPrescriptionTaint(target, {
+          taskId: runId || null,
+          findings: taint.findings,
+          action: 'blocked_prescription_recall',
+        });
+      }
+      continue;
+    }
     const decayedConfidence = calculateDecayedConfidence(rx, { now });
     if (decayedConfidence < 0.2) continue;
 
@@ -397,6 +466,8 @@ export function recordDagHealingOutcome(
 
   // 2. 自愈成功时：沉淀或合并一条新经验处方，供后续运行与 evolution/optimize-skill 使用
   let createdId = null;
+  let blockedTaint = false;
+  let taintFindings = [];
   if (succeeded) {
     const primarySig = (classification.signatures && classification.signatures[0])
       || classification.summary
@@ -419,7 +490,16 @@ export function recordDagHealingOutcome(
       lastAppliedAt: now,
     });
 
-    if (byId.has(candidate.id)) {
+    const taint = scanPrescriptionTaint(candidate);
+    if (taint.hasTaint) {
+      blockedTaint = true;
+      taintFindings = taint.findings;
+      safeRecordPrescriptionTaint(target, {
+        taskId: runId || null,
+        findings: taint.findings,
+        action: 'blocked_prescription_write',
+      });
+    } else if (byId.has(candidate.id)) {
       const existing = byId.get(candidate.id);
       if (!updatedIds.includes(existing.id)) {
         existing.hitCount = (existing.hitCount || 0) + 1;
@@ -446,6 +526,7 @@ export function recordDagHealingOutcome(
     updated: updatedIds.length > 0 || Boolean(createdId),
     createdId,
     updatedIds,
+    ...(blockedTaint ? { blockedTaint: true, taintFindings } : {}),
   };
 }
 

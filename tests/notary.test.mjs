@@ -13,6 +13,7 @@ import {
   readSignatureFile,
   writeSignatureFile,
   resolvePublicKeyPath,
+  resolvePrivateKeyPath,
   ALGORITHMS,
 } from '../src/install/notary.mjs';
 
@@ -47,6 +48,25 @@ test('resolvePublicKeyPath prefers default path and falls back to legacy', () =>
   const empty = makeTmp('notary-resolve-empty-');
   assert.equal(resolvePublicKeyPath(empty), defaultPath(empty));
   assert.equal(fs.existsSync(resolvePublicKeyPath(empty)), false);
+});
+
+test('resolvePrivateKeyPath prefers default path and falls back to legacy', () => {
+  const defaultPath = (dir) => path.join(dir, '.agents', 'keys', 'flow-kit-key.pem');
+  const legacyPath = (dir) => path.join(dir, '.agents', 'notary', 'private.pem');
+
+  const withDefault = makeTmp('notary-priv-default-');
+  fs.mkdirSync(path.dirname(defaultPath(withDefault)), { recursive: true });
+  fs.writeFileSync(defaultPath(withDefault), 'PRIVATE', 'utf8');
+  assert.equal(resolvePrivateKeyPath(withDefault), defaultPath(withDefault));
+
+  const withLegacy = makeTmp('notary-priv-legacy-');
+  fs.mkdirSync(path.dirname(legacyPath(withLegacy)), { recursive: true });
+  fs.writeFileSync(legacyPath(withLegacy), 'PRIVATE', 'utf8');
+  assert.equal(resolvePrivateKeyPath(withLegacy), legacyPath(withLegacy));
+
+  const empty = makeTmp('notary-priv-empty-');
+  assert.equal(resolvePrivateKeyPath(empty), defaultPath(empty));
+  assert.equal(fs.existsSync(resolvePrivateKeyPath(empty)), false);
 });
 
 test('generateKeyPair supports Ed25519, P-256, and RSA-SHA256 with consistent fingerprints', () => {

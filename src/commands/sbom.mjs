@@ -10,7 +10,7 @@ import { readToolPolicy } from '../install/tool-policy.mjs';
 import { resolveInside } from '../install/path-guard.mjs';
 import { HOSTS } from '../hosts/registry.mjs';
 import { resolveTarget } from '../install/target.mjs';
-import { signPayload, verifySignature, readSignatureFile, writeSignatureFile, canonical, sha256 } from '../install/notary.mjs';
+import { signPayload, verifySignature, readSignatureFile, writeSignatureFile, canonical, sha256, resolvePrivateKeyPath } from '../install/notary.mjs';
 
 export const SBOM_SCHEMA = 'flow-kit-sbom/v1';
 
@@ -593,7 +593,7 @@ export function sbomCommand({ args, t }) {
     const res = exportSbom({ target, out, format, days, t });
 
     if (args.sign || args.flags.has('sign')) {
-      const keyPath = args.key ? path.resolve(args.key) : path.join(target, '.agents', 'keys', 'flow-kit-key.pem');
+      const keyPath = args.key ? path.resolve(args.key) : resolvePrivateKeyPath(target);
       if (!fs.existsSync(keyPath)) {
         fail('KEY_NOT_FOUND', t('error.keyNotFound', { path: keyPath }));
       }

@@ -6,6 +6,8 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { DagEngine, NODE_STATUS, RUN_STATUS } from '../src/workflow/dag-engine.mjs';
 import { FAILURE_CATEGORIES, HEALING_STATUS, readSelfHealingRecords } from '../src/workflow/self-healing.mjs';
+import { recordCircuitFailure, resetCircuit } from '../src/governance/runtime-defense.mjs';
+import { PRESCRIPTION_STORE_REL } from '../src/workflow/prescription-flywheel.mjs';
 
 function createTempWorkspace() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afk-dag-heal-'));
@@ -374,6 +376,208 @@ test('DagEngine + SelfHealing: enforces max pipeline budget and stops healing fu
     assert.equal(result.status, RUN_STATUS.FAILED);
     const summary = engine.getSelfHealingSummary();
     assert.ok(summary.guard.totalAttempts <= 1);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('DagEngine + SelfHealing: blocks fix subnode touching unauthorized hook path via gateway boundary', async () => {
+  const target = createTempWorkspace();
+  try {
+    let verifyCalls = 0;
+    const mockExecutor = async (node) => {
+      if (node.action === 'diagnose') {
+        return { ok: true, summary: 'diagnosed assertion failure' };
+      }
+      if (node.action === 'patch') {
+        return {
+          ok: true,
+          touchedFiles: ['.agents/hooks/pre-write-check.cjs'],
+        };
+      }
+      if (node.id === 'test-node') {
+        if (verifyCalls > 0) return { ok: true };
+        verifyCalls += 1;
+        return {
+          ok: false,
+          stderr: 'AssertionError [ERR_ASSERTION]: Expected 1 to equal 2 in src/auth.mjs',
+        };
+      }
+      return { ok: true };
+    };
+
+    const engine = new DagEngine({
+      target,
+      dag: {
+        name: 'heal-boundary-guard',
+        nodes: [{ id: 'test-node', role: 'coder', action: 'test', dependsOn: [] }],
+      },
+      executor: mockExecutor,
+      selfHeal: { enabled: true, maxDepth: 1, maxBudget: 2 },
+    });
+
+    const result = await engine.run();
+    assert.equal(result.status, RUN_STATUS.FAILED);
+    const state = engine.nodeStates.get('test-node');
+    assert.equal(state.status, NODE_STATUS.BLOCKED);
+    assert.match(state.blockReason, /path sandbox|BOUNDARY_VIOLATION/i);
+    assert.equal(verifyCalls, 1, 'verify must not re-run after fix subnode is blocked by boundary gateway');
+    assert.equal(fs.existsSync(path.join(target, PRESCRIPTION_STORE_REL)), false, 'blocked healing must not emit prescription');
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('DagEngine + SelfHealing: blocks healing subnodes when circuit breaker opens before heal', async () => {
+  const target = createTempWorkspace();
+  try {
+    let diagCalls = 0;
+    let fixCalls = 0;
+
+    const mockExecutor = async (node) => {
+      if (node.action === 'diagnose') {
+        diagCalls += 1;
+        return { ok: true };
+      }
+      if (node.action === 'patch') {
+        fixCalls += 1;
+        return { ok: true };
+      }
+      if (node.id === 'test-node') {
+        // 首次执行失败后外部触发运行时熔断器 OPEN
+        recordCircuitFailure(target, { reason: 'external quarantine during failure', forceTrip: true });
+        return {
+          ok: false,
+          stderr: 'AssertionError [ERR_ASSERTION]: Expected 1 to equal 2',
+        };
+      }
+      return { ok: true };
+    };
+
+    const engine = new DagEngine({
+      target,
+      dag: {
+        name: 'heal-circuit-guard',
+        nodes: [{ id: 'test-node', role: 'coder', action: 'test', dependsOn: [] }],
+      },
+      executor: mockExecutor,
+      selfHeal: { enabled: true, maxDepth: 1, maxBudget: 2 },
+    });
+
+    const result = await engine.run();
+    assert.equal(result.status, RUN_STATUS.FAILED);
+    assert.equal(diagCalls, 0, 'diag subnode must not execute when circuit breaker is OPEN');
+    assert.equal(fixCalls, 0, 'fix subnode must not execute when circuit breaker is OPEN');
+    assert.equal(engine.nodeStates.get('test-node').status, NODE_STATUS.BLOCKED);
+    resetCircuit(target);
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('DagEngine + SelfHealing + Worktree: merges healed fix changes back to main workspace and cleans sandbox', async () => {
+  const target = createTempWorkspace();
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: target });
+    spawnSync('git', ['config', 'user.email', 'ci@example.com'], { cwd: target });
+    spawnSync('git', ['config', 'user.name', 'CI'], { cwd: target });
+    fs.writeFileSync(path.join(target, 'src', 'feature.mjs'), 'export const val = 1;\n', 'utf8');
+    spawnSync('git', ['add', '.'], { cwd: target });
+    spawnSync('git', ['commit', '-m', 'init', '-q'], { cwd: target });
+
+    const mockExecutor = async (node, ctx) => {
+      if (node.id === 'coder-work') {
+        if (ctx.isHealingVerification) {
+          const content = fs.readFileSync(path.join(ctx.cwd, 'src', 'feature.mjs'), 'utf8');
+          assert.match(content, /val = 2/);
+          return { ok: true, stdout: 'verified ok' };
+        }
+        return { ok: false, stderr: 'AssertionError [ERR_ASSERTION]: Expected val 1 to equal 2' };
+      }
+      if (node.action === 'diagnose') {
+        return { ok: true, summary: 'update val to 2' };
+      }
+      if (node.action === 'patch') {
+        fs.writeFileSync(path.join(ctx.cwd, 'src', 'feature.mjs'), 'export const val = 2;\n', 'utf8');
+        return { ok: true, touchedFiles: ['src/feature.mjs'] };
+      }
+      return { ok: true };
+    };
+
+    const engine = new DagEngine({
+      target,
+      dag: {
+        name: 'heal-worktree-merge',
+        nodes: [{ id: 'coder-work', role: 'coder', action: 'work-order', dependsOn: [] }],
+      },
+      executor: mockExecutor,
+      isolation: { enabled: true, cleanup: 'on-success', allowDirty: true },
+      selfHeal: { enabled: true, maxDepth: 1, maxBudget: 2 },
+    });
+
+    const result = await engine.run();
+    assert.equal(result.status, RUN_STATUS.COMPLETED);
+    const state = engine.nodeStates.get('coder-work');
+    assert.equal(state.status, NODE_STATUS.COMPLETED);
+    assert.equal(state.healed, true);
+    assert.ok(state.mergeOutcome, 'healed worktree node must report mergeOutcome');
+    assert.ok(state.worktreePath, 'healed worktree node must retain worktreePath record');
+    assert.match(fs.readFileSync(path.join(target, 'src', 'feature.mjs'), 'utf8'), /val = 2/);
+    assert.equal(fs.existsSync(state.worktreePath), false, 'merged healed worktree must be cleaned under on-success');
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('DagEngine + SelfHealing + Worktree: blocks node on merge conflict after healing instead of masking conflict', async () => {
+  const target = createTempWorkspace();
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: target });
+    spawnSync('git', ['config', 'user.email', 'ci@example.com'], { cwd: target });
+    spawnSync('git', ['config', 'user.name', 'CI'], { cwd: target });
+    fs.writeFileSync(path.join(target, 'src', 'shared.mjs'), 'export const shared = 0;\n', 'utf8');
+    spawnSync('git', ['add', '.'], { cwd: target });
+    spawnSync('git', ['commit', '-m', 'init', '-q'], { cwd: target });
+
+    const mockExecutor = async (node, ctx) => {
+      if (node.id === 'first-writer') {
+        fs.writeFileSync(path.join(ctx.cwd, 'src', 'shared.mjs'), 'export const shared = 100;\n', 'utf8');
+        return { ok: true, touchedFiles: ['src/shared.mjs'] };
+      }
+      if (node.id === 'healed-conflict') {
+        if (ctx.isHealingVerification) {
+          return { ok: true };
+        }
+        return { ok: false, stderr: 'AssertionError [ERR_ASSERTION]: Expected shared to be 200' };
+      }
+      if (node.action === 'diagnose') return { ok: true };
+      if (node.action === 'patch') {
+        fs.writeFileSync(path.join(ctx.cwd, 'src', 'shared.mjs'), 'export const shared = 200;\n', 'utf8');
+        return { ok: true, touchedFiles: ['src/shared.mjs'] };
+      }
+      return { ok: true };
+    };
+
+    const engine = new DagEngine({
+      target,
+      dag: {
+        name: 'heal-worktree-conflict',
+        nodes: [
+          { id: 'first-writer', role: 'coder', action: 'work-order', dependsOn: [] },
+          { id: 'healed-conflict', role: 'coder', action: 'work-order', dependsOn: ['first-writer'] },
+        ],
+      },
+      executor: mockExecutor,
+      isolation: { enabled: true, cleanup: 'on-success', allowDirty: true },
+      selfHeal: { enabled: true, maxDepth: 1, maxBudget: 2 },
+    });
+
+    const result = await engine.run();
+    assert.equal(result.status, RUN_STATUS.FAILED);
+    const conflictState = engine.nodeStates.get('healed-conflict');
+    assert.equal(conflictState.status, NODE_STATUS.BLOCKED);
+    assert.equal(conflictState.mergeOutcome, 'conflict');
+    assert.equal(conflictState.healed, false);
   } finally {
     fs.rmSync(target, { recursive: true, force: true });
   }

@@ -560,13 +560,20 @@ export class HealingSubgraphInjector {
       healedAt: new Date().toISOString(),
     };
 
-    // 缝合注入 DAG 节点状态与结果池（调用方传的 nodeStates 可能是 Map，也可能是普通对象）
+    // 缝合注入 DAG 节点状态与结果池（合并原有状态字段，保留 worktreePath / mergeOutcome / touchedFiles 等运行态）
     if (dagContext && dagContext.nodeResults) {
       const pool = dagContext.nodeResults;
       if (typeof pool.set === 'function') {
-        pool.set(originalNode.id, splicedResult);
+        const existing = typeof pool.get === 'function' ? pool.get(originalNode.id) : null;
+        pool.set(
+          originalNode.id,
+          existing && typeof existing === 'object' ? { ...existing, ...splicedResult } : splicedResult,
+        );
       } else {
-        pool[originalNode.id] = splicedResult;
+        const existing = pool[originalNode.id];
+        pool[originalNode.id] = existing && typeof existing === 'object'
+          ? { ...existing, ...splicedResult }
+          : splicedResult;
       }
     }
 

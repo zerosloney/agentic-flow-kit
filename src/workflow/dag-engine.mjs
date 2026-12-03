@@ -14,6 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { writeAtomicSync } from '../install/atomic.mjs';
 import { createHandoffEnvelope, writeHandoffFile } from '../install/handoff.mjs';
+import { resolvePrivateKeyPath } from '../install/notary.mjs';
 import {
   enforceAgentBoundary,
   verifyAgentHandoff,
@@ -539,7 +540,7 @@ export class DagEngine {
         }
 
         // 若项目已配置公证私钥，自动签名信封以满足 notary 探针验签要求
-        const privKeyPath = path.join(this.target, '.agents', 'keys', 'flow-kit-key.pem');
+        const privKeyPath = resolvePrivateKeyPath(this.target);
         let signWithKey = null;
         if (fs.existsSync(privKeyPath)) {
           try {
@@ -939,13 +940,21 @@ export class DagEngine {
         }
 
         if (this.selfHeal.enabled) {
-          const healed = await this._attemptSelfHealing(node, state, ticket, {
+          const healOutcome = await this._attemptSelfHealing(node, state, ticket, {
             stdout: execResult.stdout,
             stderr: execResult.stderr,
             rejectReasons: ticket.rejection?.reason ? [ticket.rejection.reason] : [],
             diff: execResult.diff,
+            sandbox,
           });
-          if (healed) return;
+          if (healOutcome === true || healOutcome?.healed) {
+            if (healOutcome?.merged) mergedSuccessfully = true;
+            return;
+          }
+          if (healOutcome?.blocked) {
+            if (healOutcome?.mergeConflicted) mergeConflicted = true;
+            return;
+          }
         }
 
         state.status = NODE_STATUS.FAILED;
@@ -989,13 +998,21 @@ export class DagEngine {
         }
 
         if (this.selfHeal.enabled) {
-          const healed = await this._attemptSelfHealing(node, state, ticket, {
+          const healOutcome = await this._attemptSelfHealing(node, state, ticket, {
             stdout: execResult.stdout,
             stderr: execResult.stderr,
             rejectReasons: ticket.rejection?.reason ? [ticket.rejection.reason] : [],
             diff: execResult.diff,
+            sandbox,
           });
-          if (healed) return;
+          if (healOutcome === true || healOutcome?.healed) {
+            if (healOutcome?.merged) mergedSuccessfully = true;
+            return;
+          }
+          if (healOutcome?.blocked) {
+            if (healOutcome?.mergeConflicted) mergeConflicted = true;
+            return;
+          }
         }
 
         state.status = NODE_STATUS.FAILED;
@@ -1087,10 +1104,18 @@ export class DagEngine {
       }
       if (this.selfHeal.enabled) {
         const ticket = this.tickets.get(nodeId);
-        const healed = await this._attemptSelfHealing(node, state, ticket, {
+        const healOutcome = await this._attemptSelfHealing(node, state, ticket, {
           error: err,
+          sandbox,
         });
-        if (healed) return;
+        if (healOutcome === true || healOutcome?.healed) {
+          if (healOutcome?.merged) mergedSuccessfully = true;
+          return;
+        }
+        if (healOutcome?.blocked) {
+          if (healOutcome?.mergeConflicted) mergeConflicted = true;
+          return;
+        }
       }
       state.status = NODE_STATUS.FAILED;
       state.error = err.message;

@@ -8,7 +8,7 @@ import {
   writeHandoffFile,
   listHandoffFiles,
 } from '../install/handoff.mjs';
-import { resolvePublicKeyPath } from '../install/notary.mjs';
+import { resolvePublicKeyPath, resolvePrivateKeyPath } from '../install/notary.mjs';
 import { resolveTarget } from '../install/target.mjs';
 
 function fail(code, message) {
@@ -77,7 +77,7 @@ export function handoffCommand({ args, t }) {
 
     let signWithKey = null;
     if (args.sign || args.flags.has('sign')) {
-      const keyPath = args.key ? path.resolve(args.key) : path.join(target, '.agents', 'keys', 'flow-kit-key.pem');
+      const keyPath = args.key ? path.resolve(args.key) : resolvePrivateKeyPath(target);
       if (!fs.existsSync(keyPath)) {
         fail('KEY_NOT_FOUND', t('error.keyNotFound', { path: keyPath }));
       }

@@ -12,6 +12,120 @@ import {
 } from '../prescription-flywheel.mjs';
 import { TICKET_STATUS } from '../ticket-router.mjs';
 import { NODE_STATUS } from './constants.mjs';
+import { evaluateExecutionAllowed } from '../../governance/runtime-defense.mjs';
+
+function guardHealingSubnodePre(engine, subNode, content) {
+  const runtimeCheck = evaluateExecutionAllowed(engine.target, {
+    taskId: `${engine.runId}:${subNode.id}`,
+    tool: `dag-node:${subNode.role || subNode.id}`,
+    content: content || null,
+  });
+  if (!runtimeCheck.allowed) {
+    return {
+      allowed: false,
+      code: runtimeCheck.decision || 'RUNTIME_DEFENSE_BLOCKED',
+      reason: runtimeCheck.reason,
+      rejectedByRole: 'runtime-defense',
+    };
+  }
+  const contractCheck = engine._verifyNodeContract(subNode);
+  if (!contractCheck.allowed) {
+    return {
+      allowed: false,
+      code: contractCheck.code || 'CONTRACT_INVALID',
+      reason: contractCheck.reason,
+      rejectedByRole: 'system',
+    };
+  }
+  return { allowed: true };
+}
+
+async function captureWorktreeSnapshot(engine, worktreePath) {
+  if (!worktreePath || !engine.worktreeManager) return null;
+  return engine.worktreeManager.captureChanges({
+    worktreePath,
+    baseCommit: engine.worktreeBaseCommit,
+  });
+}
+
+function diffNewPaths(beforeSet, afterCaptured, explicitTouched = []) {
+  const out = new Set();
+  for (const p of Array.isArray(explicitTouched) ? explicitTouched : []) {
+    if (p) out.add(String(p));
+  }
+  for (const p of afterCaptured?.touchedFiles || []) {
+    if (p && !beforeSet?.has(p)) {
+      out.add(p);
+    }
+  }
+  return [...out];
+}
+
+function finalizeBlockedHealing({
+  engine,
+  node,
+  state,
+  ticket,
+  plan,
+  classification,
+  currentAttempt,
+  block,
+  mergeConflicted = false,
+  conflicts = null,
+  settlePrescription,
+}) {
+  state.status = NODE_STATUS.BLOCKED;
+  state.blockReason = block.reason;
+  state.finishedAt = new Date().toISOString();
+
+  if (ticket) {
+    ticket.status = TICKET_STATUS.REJECTED;
+    ticket.rejection = {
+      rejectedByRole: block.rejectedByRole,
+      rejectedByNode: node.id,
+      reason: block.reason,
+      defectFingerprints: [block.code],
+      ...(conflicts ? { conflicts } : {}),
+      timestamp: new Date().toISOString(),
+    };
+    ticket.updatedAt = new Date().toISOString();
+    engine.ticketRouter.saveTicket(engine.target, engine.runId, ticket);
+  }
+
+  const healingRecord = {
+    targetNodeId: node.id,
+    attempt: currentAttempt,
+    planId: plan.planId,
+    category: classification.category,
+    status: HEALING_STATUS.FAILED,
+    blockCode: block.code,
+    reason: block.reason,
+    signatures: classification.signatures,
+    failingFiles: classification.failingFiles || [],
+    summary: classification.summary || '',
+    remediationIntent: plan.remediationIntent || '',
+    appliedPrescriptionIds: [],
+    createdAt: new Date().toISOString(),
+  };
+  engine.healingRecords.push(healingRecord);
+  saveHealingRecord(engine.target, engine.runId, healingRecord);
+
+  settlePrescription(false);
+  engine._recordTransition(node.id, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
+    selfHealingBlocked: true,
+    code: block.code,
+    reason: block.reason,
+    ...(conflicts ? { conflicts } : {}),
+  });
+
+  return {
+    healed: false,
+    blocked: true,
+    mergeConflicted,
+    code: block.code,
+    reason: block.reason,
+  };
+}
 
 /**
  * 尝试对失败的节点执行自动化诊断与动态重规划自愈（DagEngine._attemptSelfHealing 的实现）
@@ -78,6 +192,8 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
   const matchedPrescriptions = matchPrescriptionsForFailure(store, {
     classification,
     failingFiles: classification.failingFiles || [],
+    target: engine.target,
+    runId: engine.runId,
   });
   const matchedPrescriptionIds = matchedPrescriptions.map((rx) => rx.id);
 
@@ -127,13 +243,26 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
     }
   };
 
-  const healCwd = state.worktreePath || engine.target;
-  const healWorktree = state.worktreePath
-    ? { path: state.worktreePath, baseCommit: engine.worktreeBaseCommit }
+  const sandbox = errorContext.sandbox || null;
+  const healCwd = sandbox?.worktreePath || state.worktreePath || engine.target;
+  const healWorktree = (sandbox?.worktreePath || state.worktreePath)
+    ? { path: sandbox?.worktreePath || state.worktreePath, baseCommit: engine.worktreeBaseCommit }
     : null;
 
   try {
-    // 执行诊断子节点
+    // 执行诊断子节点（经过运行时防线与角色契约守卫）
+    const diagPre = guardHealingSubnodePre(engine, diagNode, plan.remediationPrompt);
+    if (!diagPre.allowed) {
+      return finalizeBlockedHealing({
+        engine, node, state, ticket, plan, classification, currentAttempt,
+        block: diagPre, settlePrescription,
+      });
+    }
+
+    const beforeDiag = healWorktree?.path
+      ? new Set((await captureWorktreeSnapshot(engine, healWorktree.path))?.touchedFiles || [])
+      : null;
+
     const diagResult = await engine.executor(diagNode, {
       ticket,
       runId: engine.runId,
@@ -144,12 +273,46 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       healingPlan: plan,
     });
 
+    const afterDiag = healWorktree?.path
+      ? await captureWorktreeSnapshot(engine, healWorktree.path)
+      : null;
+    const diagTouched = diffNewPaths(beforeDiag, afterDiag, diagResult?.touchedFiles);
+    if (diagTouched.length > 0) {
+      const diagBoundary = engine._enforcePostBoundary(diagNode, diagTouched);
+      if (!diagBoundary.allowed) {
+        return finalizeBlockedHealing({
+          engine, node, state, ticket, plan, classification, currentAttempt,
+          block: {
+            code: diagBoundary.code || 'PATH_BOUNDARY_VIOLATION',
+            reason: diagBoundary.reason,
+            rejectedByRole: 'gateway',
+          },
+          settlePrescription,
+        });
+      }
+    }
+
     if (!diagResult?.ok) {
       settlePrescription(false);
       return false;
     }
 
-    // 执行修复子节点
+    // 执行修复子节点（经过运行时防线、角色契约与后置路径边界守卫）
+    const fixContent = [plan.remediationPrompt, diagResult?.summary, diagResult?.output]
+      .filter(Boolean)
+      .join('\n');
+    const fixPre = guardHealingSubnodePre(engine, fixNode, fixContent);
+    if (!fixPre.allowed) {
+      return finalizeBlockedHealing({
+        engine, node, state, ticket, plan, classification, currentAttempt,
+        block: fixPre, settlePrescription,
+      });
+    }
+
+    const beforeFix = healWorktree?.path
+      ? new Set((await captureWorktreeSnapshot(engine, healWorktree.path))?.touchedFiles || [])
+      : null;
+
     const fixResult = await engine.executor(fixNode, {
       ticket,
       runId: engine.runId,
@@ -161,12 +324,43 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       diagResult,
     });
 
+    const afterFix = healWorktree?.path
+      ? await captureWorktreeSnapshot(engine, healWorktree.path)
+      : null;
+    const fixTouched = diffNewPaths(beforeFix, afterFix, fixResult?.touchedFiles);
+    if (fixTouched.length > 0) {
+      const fixBoundary = engine._enforcePostBoundary(fixNode, fixTouched);
+      if (!fixBoundary.allowed) {
+        return finalizeBlockedHealing({
+          engine, node, state, ticket, plan, classification, currentAttempt,
+          block: {
+            code: fixBoundary.code || 'PATH_BOUNDARY_VIOLATION',
+            reason: fixBoundary.reason,
+            rejectedByRole: 'gateway',
+          },
+          settlePrescription,
+        });
+      }
+    }
+
     if (!fixResult?.ok) {
       settlePrescription(false);
       return false;
     }
 
     // 6. 执行修复后重新验证（Re-verification）
+    const verifyPre = guardHealingSubnodePre(
+      engine,
+      node,
+      [node.description, node.command].filter(Boolean).join('\n'),
+    );
+    if (!verifyPre.allowed) {
+      return finalizeBlockedHealing({
+        engine, node, state, ticket, plan, classification, currentAttempt,
+        block: verifyPre, settlePrescription,
+      });
+    }
+
     const verifyResult = await engine.executor(node, {
       ticket,
       runId: engine.runId,
@@ -178,6 +372,48 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
     });
 
     if (verifyResult?.ok) {
+      let merged = false;
+      let finalTouched = [];
+
+      if (healWorktree?.path && engine.mergeArbiter) {
+        const finalChanges = (await captureWorktreeSnapshot(engine, healWorktree.path)) || {
+          added: [],
+          modified: [],
+          deleted: [],
+          touchedFiles: fixTouched,
+        };
+        const mergeResult = await engine.mergeArbiter.enqueueMerge({
+          nodeId: node.id,
+          role: fixNode.role || node.role,
+          worktreePath: healWorktree.path,
+          changes: finalChanges,
+        });
+        state.mergeOutcome = mergeResult.outcome;
+        if (!mergeResult.ok) {
+          return finalizeBlockedHealing({
+            engine, node, state, ticket, plan, classification, currentAttempt,
+            block: {
+              code: mergeResult.code || 'WORKTREE_MERGE_CONFLICT',
+              reason: mergeResult.reason,
+              rejectedByRole: 'arbiter',
+            },
+            mergeConflicted: true,
+            conflicts: mergeResult.conflicts || [],
+            settlePrescription,
+          });
+        }
+        merged = true;
+        finalTouched = finalChanges.touchedFiles || fixTouched;
+      } else {
+        finalTouched = [...new Set([
+          ...(state.touchedFiles || []),
+          ...fixTouched,
+          ...(Array.isArray(verifyResult.touchedFiles) ? verifyResult.touchedFiles : []),
+        ])];
+      }
+
+      state.touchedFiles = finalTouched;
+
       const spliced = HealingSubgraphInjector.spliceResults({
         originalNode: node,
         healingResult: {
@@ -189,17 +425,21 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
         dagContext: { nodeResults: engine.nodeStates },
       });
 
+      Object.assign(state, spliced);
       state.status = NODE_STATUS.COMPLETED;
       state.healed = true;
       state.healingPlanId = plan.planId;
       state.finishedAt = new Date().toISOString();
+      if (engine.nodeStates && typeof engine.nodeStates.set === 'function') {
+        engine.nodeStates.set(node.id, state);
+      }
       if (ticket) {
         ticket.status = TICKET_STATUS.COMPLETED;
         ticket.deliverables = {
           summary: `Node ${node.id} healed successfully via plan ${plan.planId}`,
           artifacts: spliced.artifacts,
           evidence: { healed: true, testPassed: true },
-          touchedFiles: fixResult.touchedFiles || [],
+          touchedFiles: finalTouched,
         };
         engine.ticketRouter.saveTicket(engine.target, engine.runId, ticket);
       }
@@ -215,6 +455,7 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
         summary: classification.summary || '',
         remediationIntent: plan.remediationIntent || '',
         appliedPrescriptionIds: matchedPrescriptionIds,
+        ...(state.mergeOutcome ? { mergeOutcome: state.mergeOutcome } : {}),
         createdAt: new Date().toISOString(),
       };
       engine.healingRecords.push(healingRecord);
@@ -227,9 +468,10 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
         healed: true,
         planId: plan.planId,
         attempt: currentAttempt,
+        ...(state.mergeOutcome ? { mergeOutcome: state.mergeOutcome } : {}),
       });
 
-      return true;
+      return { healed: true, merged };
     }
 
     settlePrescription(false);
