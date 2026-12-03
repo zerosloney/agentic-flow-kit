@@ -1,6 +1,6 @@
 # AI-Native 软件工程工作流与治理引擎完全手册
 > **面向人和智能体（Human & AI Agent）的双向权威指南**  
-> 引擎版本：`agentic-flow-kit v1.x` ｜ 运行环境：`Node.js ≥ 22`（ESM、零运行时依赖）
+> 引擎版本：与发布包同步（见 `package.json`） ｜ 运行环境：`Node.js ≥ 22`（ESM、零运行时依赖）
 
 ---
 
@@ -167,7 +167,7 @@ graph LR
 
 #### 1. 写前门（`PreToolUse(write)` / `pre-write-check.cjs`）
 在磁盘文件被改写的**前一毫秒**前置拦截：
-- **自保护机制**：AI 尝试修改 `.agents/hooks/gates.json` 或宿主安全设置解开拴绳？**直接 Deny 拒绝**。如需放行，需人类在终端显式执行 `flow-kit run pre-write-check.cjs --unlock 10`。
+- **自保护机制**：AI 尝试修改 `.agents/hooks/gates.json` 或宿主安全设置解开拴绳？**直接 Deny 拒绝**。如需放行，需人类在终端显式执行 `flow-kit hook pre-write-check.cjs --unlock 10`。
 - **台账 Append-only 保护**：确认台账（`confirmations.jsonl`）严禁被重置或改写历史，只允许逐字节向后追加。
 - **快照换入扫描**：将 AI 提议的内容写入内存快照，临时换入运行架构红线扫描，违规立即中断并恢复现场。
 
@@ -369,11 +369,11 @@ AI 在实施阶段汇报改动文件时，必须与 Plan 声明完全一致：
 #### 初始化新项目：
 在任意项目根目录下运行：
 ```bash
-# 交互式初始化向导
-npx agentic-flow-kit init
+# 交互式初始化向导（TTY）
+npx agentic-flow-kit
 
-# 或非交互静默初始化
-npx agentic-flow-kit init --stack node --host claude,trae --lang zh-CN --yes
+# 或非交互安装
+npx agentic-flow-kit install --agent claude --agent trae --stack node --lang zh-CN --target .
 ```
 
 #### 检查环境在位状态（上岗体检）：
@@ -393,7 +393,7 @@ npx agentic-flow-kit run check-local-gates.mjs --fix
 
 | 命令 | 别名 / 子命令 | 说明 |
 | :--- | :--- | :--- |
-| `flow-kit init` | - | 向当前仓库全新注入工作流引擎与治理体系 |
+| `flow-kit install` | `--agent`, `--stack`, `--lang`, `--target` | 向当前仓库全新注入工作流引擎与治理体系 |
 | `flow-kit doctor` | `--deep`, `--attest` | 全仓体检、宿主接线检查、出具密码学安装证明链 |
 | `flow-kit workflow` | `check`, `build`, `status`, `board`, `archive`, `new`, `step`, `next`, `start`, `abort`, `watchdog`, `scope`, `test-impact`, `handoff` | 工作流与流水线管理：编排校验、任务投影刷新、状态透视、实时看板、批量归档、任务脚手架、单步推进、任务起止、看门狗巡检与熔断、范围沙箱护栏、智能测试影响分析与选测、任务交接卡片（别名 `flow-kit pipeline`，含 `diff-scope`、`impact-tests`、`test-target`、`card`、`sheet`） |
 | `flow-kit wiki` | `check`, `build`, `search` | 知识库引擎：三方一致性体检、看板与索引生成、语义检索 |
@@ -406,7 +406,7 @@ npx agentic-flow-kit run check-local-gates.mjs --fix
 | `flow-kit eval` | - | 行为效能评测：运行黄金用例集与 5 维效能评分卡，防技能与模型退化 |
 | `flow-kit optimize-skill` | `--arbitrate` | 技能自优化：挖掘会话优化点，进行 A/B 双臂评测并给出正文调优建议 |
 | `flow-kit run <script>` | - | 在引擎受管运行时内执行 `.agents/scripts/` 中的内置工具 |
-| `flow-kit pipeline-run` | `start`, `next`, `status`, `watch` | 驱动全自动有限状态机工作流 |
+| `flow-kit run pipeline-run.mjs` | `start`, `next`, `status`, `watch`, `dashboard`, `inspect`, `abort`, `gate`, `post-mortem` | 驱动全自动有限状态机工作流 |
 | `flow-kit run arena-run.mjs` | `init`, `status`, `eval`, `report`, `adopt`, `cleanup` | 方案打擂竞技场：物理 worktree 隔离沙盒与 5 维 Rubric 评测对质矩阵 |
 | `flow-kit run agent-evaluator.mjs` | `run`, `record`, `list` | 自动化评测基准套件：运行标准用例、多维打分与门禁合规凭证签发 |
 | `flow-kit add-host` | - | 为已有引擎的项目追加新的宿主适配层 |
@@ -664,10 +664,10 @@ npx agentic-flow-kit run agent-evaluator.mjs run --record
 
 | 错误特征 | 产生原因 | 应对解决办法 |
 | :--- | :--- | :--- |
-| `write-gates deny` | AI 试图修改受保护的 `.agents/` 或宿主安全配置文件 | 人类确认需要修改时，在终端执行 `flow-kit run pre-write-check.cjs --unlock 15` 临时解锁 15 分钟。 |
-| `Commitment fingerprint mismatch` | 在文档 Approved 后，改动方案或验收判据被手改 | 人类与 AI 再次沟通，人类点头后由 AI 执行 `confirm-doc <doc> --reconfirm --delegated "<原话>"` 重录指纹。 |
+| `write-gates deny` | AI 试图修改受保护的 `.agents/` 或宿主安全配置文件 | 人类确认需要修改时，在终端执行 `flow-kit hook pre-write-check.cjs --unlock 15` 临时解锁 15 分钟。 |
+| `Commitment fingerprint mismatch` | 在文档 Approved 后，改动方案或验收判据被手改 | 人类与 AI 再次沟通，人类点头后由 AI 执行 `flow-kit run confirm-doc.mjs <doc> --reconfirm --delegated "<原话>"` 重录指纹。 |
 | `pre-shell-check: hooksPath mismatch` | Git 配置的钩子路径被改动或掉线 | 运行 `git config core.hooksPath .githooks` 或 `flow-kit run check-local-gates.mjs --fix` 自动修复。 |
-| `PIPELINE-STOP await-confirm 卡住` | 状态机等待人类明确确认信号 | 开发者在对话框明确回复审批意见（如“同意/通过”），AI 携带原话回跑 `next --delegated "<原话>"`。 |
+| `PIPELINE-STOP await-confirm 卡住` | 状态机等待人类明确确认信号 | 开发者在对话框明确回复审批意见（如“同意/通过”），AI 携带原话回跑 `flow-kit pipeline next --delegated "<原话>"`。 |
 
 ---
 *手册维护记录：本项目手册由 `agentic-flow-kit` 全局架构探索提炼生成，随引擎版本持续演进。*

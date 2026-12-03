@@ -390,7 +390,7 @@ code {
   <article class="article-content">
     <h1 id="ai-native-软件工程工作流与治理引擎完全手册" class="heading-anchor"><a href="#ai-native-软件工程工作流与治理引擎完全手册" class="anchor-link">#</a>AI-Native 软件工程工作流与治理引擎完全手册</h1>
 <blockquote><p><strong>面向人和智能体（Human & AI Agent）的双向权威指南</strong>  </p></blockquote>
-<blockquote><p>引擎版本：<code>agentic-flow-kit v1.x</code> ｜ 运行环境：<code>Node.js ≥ 22</code>（ESM、零运行时依赖）</p></blockquote>
+<blockquote><p>引擎版本：与发布包同步（见 <code>package.json</code>） ｜ 运行环境：<code>Node.js ≥ 22</code>（ESM、零运行时依赖）</p></blockquote>
 
 <hr />
 
@@ -582,7 +582,7 @@ code {
 
 <h4 id="1-写前门-pretooluse-write-pre-write-check-cjs" class="heading-anchor"><a href="#1-写前门-pretooluse-write-pre-write-check-cjs" class="anchor-link">#</a>1. 写前门（<code>PreToolUse(write)</code> / <code>pre-write-check.cjs</code>）</h4>
 <p>在磁盘文件被改写的<strong>前一毫秒</strong>前置拦截：</p>
-<li class="indent-0"><strong>自保护机制</strong>：AI 尝试修改 <code>.agents/hooks/gates.json</code> 或宿主安全设置解开拴绳？<strong>直接 Deny 拒绝</strong>。如需放行，需人类在终端显式执行 <code>flow-kit run pre-write-check.cjs --unlock 10</code>。</li>
+<li class="indent-0"><strong>自保护机制</strong>：AI 尝试修改 <code>.agents/hooks/gates.json</code> 或宿主安全设置解开拴绳？<strong>直接 Deny 拒绝</strong>。如需放行，需人类在终端显式执行 <code>flow-kit hook pre-write-check.cjs --unlock 10</code>。</li>
 <li class="indent-0"><strong>台账 Append-only 保护</strong>：确认台账（<code>confirmations.jsonl</code>）严禁被重置或改写历史，只允许逐字节向后追加。</li>
 <li class="indent-0"><strong>快照换入扫描</strong>：将 AI 提议的内容写入内存快照，临时换入运行架构红线扫描，违规立即中断并恢复现场。</li>
 
@@ -814,11 +814,11 @@ code {
       <span>复制</span>
     </button>
   </div>
-  <pre><code class="language-bash"># 交互式初始化向导
-npx agentic-flow-kit init
+  <pre><code class="language-bash"># 交互式初始化向导（TTY）
+npx agentic-flow-kit
 
-# 或非交互静默初始化
-npx agentic-flow-kit init --stack node --host claude,trae --lang zh-CN --yes</code></pre>
+# 或非交互安装
+npx agentic-flow-kit install --agent claude --agent trae --stack node --lang zh-CN --target .</code></pre>
 </div>
 
 <h4 id="检查环境在位状态-上岗体检" class="heading-anchor"><a href="#检查环境在位状态-上岗体检" class="anchor-link">#</a>检查环境在位状态（上岗体检）：</h4>
@@ -847,7 +847,7 @@ npx agentic-flow-kit run check-local-gates.mjs --fix</code></pre>
 <div class="table-container"><table>
 <thead><tr><th>命令</th><th>别名 / 子命令</th><th>说明</th></tr></thead>
 <tbody>
-<tr><td><code>flow-kit init</code></td><td>-</td><td>向当前仓库全新注入工作流引擎与治理体系</td></tr>
+<tr><td><code>flow-kit install</code></td><td><code>--agent</code>, <code>--stack</code>, <code>--lang</code>, <code>--target</code></td><td>向当前仓库全新注入工作流引擎与治理体系</td></tr>
 <tr><td><code>flow-kit doctor</code></td><td><code>--deep</code>, <code>--attest</code></td><td>全仓体检、宿主接线检查、出具密码学安装证明链</td></tr>
 <tr><td><code>flow-kit workflow</code></td><td><code>check</code>, <code>build</code>, <code>status</code>, <code>board</code>, <code>archive</code>, <code>new</code>, <code>step</code>, <code>next</code>, <code>start</code>, <code>abort</code>, <code>watchdog</code>, <code>scope</code>, <code>test-impact</code>, <code>handoff</code></td><td>工作流与流水线管理：编排校验、任务投影刷新、状态透视、实时看板、批量归档、任务脚手架、单步推进、任务起止、看门狗巡检与熔断、范围沙箱护栏、智能测试影响分析与选测、任务交接卡片（别名 <code>flow-kit pipeline</code>，含 <code>diff-scope</code>、<code>impact-tests</code>、<code>test-target</code>、<code>card</code>、<code>sheet</code>）</td></tr>
 <tr><td><code>flow-kit wiki</code></td><td><code>check</code>, <code>build</code>, <code>search</code></td><td>知识库引擎：三方一致性体检、看板与索引生成、语义检索</td></tr>
@@ -860,7 +860,7 @@ npx agentic-flow-kit run check-local-gates.mjs --fix</code></pre>
 <tr><td><code>flow-kit eval</code></td><td>-</td><td>行为效能评测：运行黄金用例集与 5 维效能评分卡，防技能与模型退化</td></tr>
 <tr><td><code>flow-kit optimize-skill</code></td><td><code>--arbitrate</code></td><td>技能自优化：挖掘会话优化点，进行 A/B 双臂评测并给出正文调优建议</td></tr>
 <tr><td><code>flow-kit run &lt;script&gt;</code></td><td>-</td><td>在引擎受管运行时内执行 <code>.agents/scripts/</code> 中的内置工具</td></tr>
-<tr><td><code>flow-kit pipeline-run</code></td><td><code>start</code>, <code>next</code>, <code>status</code>, <code>watch</code></td><td>驱动全自动有限状态机工作流</td></tr>
+<tr><td><code>flow-kit run pipeline-run.mjs</code></td><td><code>start</code>, <code>next</code>, <code>status</code>, <code>watch</code>, <code>dashboard</code>, <code>inspect</code>, <code>abort</code>, <code>gate</code>, <code>post-mortem</code></td><td>驱动全自动有限状态机工作流</td></tr>
 <tr><td><code>flow-kit run arena-run.mjs</code></td><td><code>init</code>, <code>status</code>, <code>eval</code>, <code>report</code>, <code>adopt</code>, <code>cleanup</code></td><td>方案打擂竞技场：物理 worktree 隔离沙盒与 5 维 Rubric 评测对质矩阵</td></tr>
 <tr><td><code>flow-kit run agent-evaluator.mjs</code></td><td><code>run</code>, <code>record</code>, <code>list</code></td><td>自动化评测基准套件：运行标准用例、多维打分与门禁合规凭证签发</td></tr>
 <tr><td><code>flow-kit add-host</code></td><td>-</td><td>为已有引擎的项目追加新的宿主适配层</td></tr>
@@ -1241,10 +1241,10 @@ npx agentic-flow-kit run agent-evaluator.mjs run --record</code></pre>
 <div class="table-container"><table>
 <thead><tr><th>错误特征</th><th>产生原因</th><th>应对解决办法</th></tr></thead>
 <tbody>
-<tr><td><code>write-gates deny</code></td><td>AI 试图修改受保护的 <code>.agents/</code> 或宿主安全配置文件</td><td>人类确认需要修改时，在终端执行 <code>flow-kit run pre-write-check.cjs --unlock 15</code> 临时解锁 15 分钟。</td></tr>
-<tr><td><code>Commitment fingerprint mismatch</code></td><td>在文档 Approved 后，改动方案或验收判据被手改</td><td>人类与 AI 再次沟通，人类点头后由 AI 执行 <code>confirm-doc &lt;doc&gt; --reconfirm --delegated &quot;&lt;原话&gt;&quot;</code> 重录指纹。</td></tr>
+<tr><td><code>write-gates deny</code></td><td>AI 试图修改受保护的 <code>.agents/</code> 或宿主安全配置文件</td><td>人类确认需要修改时，在终端执行 <code>flow-kit hook pre-write-check.cjs --unlock 15</code> 临时解锁 15 分钟。</td></tr>
+<tr><td><code>Commitment fingerprint mismatch</code></td><td>在文档 Approved 后，改动方案或验收判据被手改</td><td>人类与 AI 再次沟通，人类点头后由 AI 执行 <code>flow-kit run confirm-doc.mjs &lt;doc&gt; --reconfirm --delegated &quot;&lt;原话&gt;&quot;</code> 重录指纹。</td></tr>
 <tr><td><code>pre-shell-check: hooksPath mismatch</code></td><td>Git 配置的钩子路径被改动或掉线</td><td>运行 <code>git config core.hooksPath .githooks</code> 或 <code>flow-kit run check-local-gates.mjs --fix</code> 自动修复。</td></tr>
-<tr><td><code>PIPELINE-STOP await-confirm 卡住</code></td><td>状态机等待人类明确确认信号</td><td>开发者在对话框明确回复审批意见（如“同意/通过”），AI 携带原话回跑 <code>next --delegated &quot;&lt;原话&gt;&quot;</code>。</td></tr>
+<tr><td><code>PIPELINE-STOP await-confirm 卡住</code></td><td>状态机等待人类明确确认信号</td><td>开发者在对话框明确回复审批意见（如“同意/通过”），AI 携带原话回跑 <code>flow-kit pipeline next --delegated &quot;&lt;原话&gt;&quot;</code>。</td></tr>
 </tbody></table></div>
 
 
