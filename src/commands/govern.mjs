@@ -108,6 +108,17 @@ function renderTerminalPosture(posture, t) {
     }
   }
 
+  if (posture.workflow) {
+    const wf = posture.workflow;
+    const s = wf.summary || {};
+    lines.push(dim('─'.repeat(68)));
+    lines.push(
+      `${bold(t('govern.workflowSummaryTitle') || '工作流事实')}: `
+      + `${wf.runId} [${wf.status}] ${s.completed || 0}/${s.totalNodes || 0} `
+      + `(failed=${s.failed || 0}, blocked=${s.blocked || 0}, conflicts=${s.worktreeConflicts || 0})`,
+    );
+  }
+
   return box(cyan(bold(` flow-kit govern posture `)), lines).join('\n');
 }
 

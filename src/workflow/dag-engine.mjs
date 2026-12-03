@@ -30,6 +30,8 @@ import {
   recordCircuitFailure,
   readRuntimeDefenseConfig,
 } from '../governance/runtime-defense.mjs';
+import { writeWorkflowFactsSnapshot } from '../governance/workflow-fact.mjs';
+import { runGovernanceProbes, toGateVerdict } from '../governance/probes.mjs';
 import { TicketRouter, TICKET_STATUS } from './ticket-router.mjs';
 import { loadDispatchConfig } from './agent-executor.mjs';
 import { buildWorkflowChildEnv } from './child-env.mjs';
@@ -245,6 +247,7 @@ export class DagEngine {
             command: n.command,
             model: n.model,
             ...(n.isolation ? { isolation: n.isolation } : {}),
+            ...(n.gate ? { gate: n.gate } : {}),
             retry: {
               maxAttempts: n.retry.maxAttempts,
               backoffMs: n.retry.backoffMs,
@@ -263,6 +266,11 @@ export class DagEngine {
       };
 
       writeAtomicSync(this.runFile, JSON.stringify(snapshot, null, 2));
+      try {
+        writeWorkflowFactsSnapshot(this.target, snapshot);
+      } catch {
+        // 事实投影落盘失败不得覆盖主状态持久化信号
+      }
       this.persistError = null;
       // 记录本次写盘后的 mtime 基线：跨进程中止检测只 re-read 比该基线新的快照
       try {
@@ -375,6 +383,43 @@ export class DagEngine {
         ok: false,
         suspended: true,
         reason: 'Awaiting agent work-order completion',
+      };
+    }
+
+    if (
+      node.action === 'gate'
+      && node.gate
+      && (node.gate.inProcess === true || Array.isArray(node.gate.probes) || Array.isArray(node.gate.rules))
+    ) {
+      const gateTarget = ctx?.worktree?.path || this.target;
+      const probeBatch = runGovernanceProbes({
+        target: gateTarget,
+        probes: node.gate.probes || null,
+        rules: node.gate.rules || null,
+        policy: { sync: false },
+      });
+      const verdict = toGateVerdict(probeBatch, { strict: Boolean(node.gate.strict) });
+      const failedGuards = (verdict.guards || []).filter(
+        (g) => g.status === 'failed' || (node.gate.strict && g.status === 'warned' && !g.advisory),
+      );
+      const failSummary = failedGuards.length > 0
+        ? [
+            `GOVERNANCE_GATE_VIOLATION: verdict=${verdict.verdict}`,
+            ...failedGuards.map(
+              (g) => `  - [${g.name}] (${g.gapId || 'unknown-gap'}, fixable=${Boolean(g.fixable)}): ${g.reason}${g.command ? ` | remedy: ${g.command}` : ''}`,
+            ),
+          ].join('\n')
+        : '';
+      return {
+        ok: Boolean(verdict.passed),
+        exitCode: verdict.passed ? 0 : 1,
+        stdout: JSON.stringify(verdict),
+        stderr: verdict.passed ? '' : failSummary,
+        outputs: {
+          gateVerdict: verdict,
+          remediation: verdict.remediation || null,
+        },
+        touchedFiles: [],
       };
     }
 

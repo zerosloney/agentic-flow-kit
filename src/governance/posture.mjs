@@ -9,6 +9,7 @@ import { SANDBOX_CONFIG_REL } from '../install/sandbox.mjs';
 import { RUNTIME_CONFIG_REL } from './runtime-defense.mjs';
 import { ASBOM_REL } from './sbom.mjs';
 import { AGENT_CONTRACTS_REL } from './agent-gateway.mjs';
+import { readWorkflowFactsSnapshot } from './workflow-fact.mjs';
 
 /**
  * 治理成熟度等级定义
@@ -345,6 +346,43 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
 
   const tierMeta = MATURITY_TIERS[tierKey];
 
+  const workflowSnapshot = readWorkflowFactsSnapshot(absTarget);
+  let workflow = null;
+  if (workflowSnapshot) {
+    workflow = {
+      runId: workflowSnapshot.runId,
+      pipeline: workflowSnapshot.pipeline,
+      status: workflowSnapshot.status,
+      updatedAt: workflowSnapshot.updatedAt,
+      summary: workflowSnapshot.summary,
+      factsCount: workflowSnapshot.facts.length,
+    };
+    if (workflowSnapshot.summary.worktreeConflicts > 0) {
+      gaps.push({
+        id: 'gap-dag-conflict',
+        dimension: 'evolution',
+        probe: 'dag-pipeline',
+        severity: 'high',
+        message: `最近一次 DAG 运行 (${workflowSnapshot.runId}) 存在 ${workflowSnapshot.summary.worktreeConflicts} 处 Worktree 合流冲突`,
+        fixable: false,
+      });
+    } else if (
+      workflowSnapshot.status === 'FAILED'
+      || workflowSnapshot.status === 'SUSPENDED'
+      || workflowSnapshot.summary.failed > 0
+      || workflowSnapshot.summary.blocked > 0
+    ) {
+      gaps.push({
+        id: 'gap-dag-failed',
+        dimension: 'evolution',
+        probe: 'dag-pipeline',
+        severity: 'high',
+        message: `最近一次 DAG 运行 (${workflowSnapshot.runId}) 状态异常 (${workflowSnapshot.status}，failed=${workflowSnapshot.summary.failed}, blocked=${workflowSnapshot.summary.blocked})`,
+        fixable: false,
+      });
+    }
+  }
+
   return {
     target: absTarget,
     projectName: actualManifest.projectName || path.basename(absTarget),
@@ -376,7 +414,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
         title: t('govern.dimConfinementTitle') || '网关与沙箱隔离 (Confinement & RBAC)',
         weight: 0.25,
         score: dim3Score,
-        probes: ['mcp', 'sandbox', 'runtime'],
+        probes: ['mcp', 'sandbox', 'runtime', 'gateway'],
       },
       {
         id: 'evolution',
@@ -388,6 +426,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
     ],
     probesSummary: probeBatch.summary || {},
     gaps,
+    workflow,
   };
 }
 
@@ -451,6 +490,18 @@ export function renderMarkdownReport({ posture, probeBatch, t = (k) => k, date =
     }
   }
   lines.push(``);
+
+  if (posture.workflow) {
+    const wf = posture.workflow;
+    const s = wf.summary || {};
+    lines.push(`---`);
+    lines.push(``);
+    lines.push(`## 四、 工作流运行事实摘要 (Workflow Facts)`);
+    lines.push(``);
+    lines.push(`- **最近运行**: \`${wf.runId}\` (\`${wf.pipeline}\`) — 状态 **${wf.status}**`);
+    lines.push(`- **节点统计**: 完成 ${s.completed || 0}/${s.totalNodes || 0}，失败 ${s.failed || 0}，阻断 ${s.blocked || 0}，自愈 ${s.healed || 0}，Worktree 冲突 ${s.worktreeConflicts || 0}`);
+    lines.push(``);
+  }
 
   return lines.join('\n');
 }

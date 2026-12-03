@@ -122,6 +122,18 @@ export function parseDag(definition) {
       command: raw.command ? String(raw.command).trim() : null,
       model: raw.model ? String(raw.model).trim() : null,
       isolation: raw.isolation ? String(raw.isolation).toLowerCase().trim() : null,
+      gate: raw.gate && typeof raw.gate === 'object' && !Array.isArray(raw.gate)
+        ? {
+            inProcess: raw.gate.inProcess !== false,
+            strict: Boolean(raw.gate.strict),
+            ...(Array.isArray(raw.gate.probes)
+              ? { probes: raw.gate.probes.map((p) => String(p).trim()).filter(Boolean) }
+              : {}),
+            ...(Array.isArray(raw.gate.rules)
+              ? { rules: raw.gate.rules.map((r) => String(r).trim()).filter(Boolean) }
+              : {}),
+          }
+        : null,
       retry: {
         maxAttempts: Number.isFinite(parsedMaxAttempts) ? Math.max(0, Math.floor(parsedMaxAttempts)) : 0,
         backoffMs: Number.isFinite(parsedBackoffMs) ? Math.max(0, parsedBackoffMs) : 500,

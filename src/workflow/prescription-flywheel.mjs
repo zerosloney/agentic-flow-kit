@@ -82,6 +82,8 @@ export function mapFailureCategoryToPrescription(failureCategory) {
       return 'template-lint';
     case 'GATEWAY_OR_BOUNDARY_VIOLATION':
       return 'touch-set';
+    case 'GOVERNANCE_GATE_VIOLATION':
+      return 'policy-drift';
     case 'TRANSIENT_OR_ENVIRONMENT':
       return null;
     default:

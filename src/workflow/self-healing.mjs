@@ -21,9 +21,42 @@ export const FAILURE_CATEGORIES = Object.freeze({
   ASSERTION_OR_TEST_FAILURE: 'ASSERTION_OR_TEST_FAILURE',
   LINT_OR_STYLE_VIOLATION: 'LINT_OR_STYLE_VIOLATION',
   GATEWAY_OR_BOUNDARY_VIOLATION: 'GATEWAY_OR_BOUNDARY_VIOLATION',
+  GOVERNANCE_GATE_VIOLATION: 'GOVERNANCE_GATE_VIOLATION',
   TRANSIENT_OR_ENVIRONMENT: 'TRANSIENT_OR_ENVIRONMENT',
   UNCLASSIFIABLE_FATAL: 'UNCLASSIFIABLE_FATAL',
 });
+
+const AUTO_FIXABLE_GAP_IDS = new Set([
+  'gap-arch-config',
+  'gap-notary-sign',
+  'gap-secrets-config',
+  'gap-mcp-config',
+  'gap-sandbox-config',
+  'gap-skills-eval',
+  'gap-policy-config',
+  'gap-runtime-config',
+  'gap-circuit-break',
+  'gap-sbom-drift',
+  'gap-agent-contracts',
+]);
+
+function extractGovernanceGaps(cleanText) {
+  const matches = String(cleanText || '').match(/\bgap-[a-z0-9-]+\b/gi) || [];
+  const seen = new Set();
+  const gaps = [];
+  for (const raw of matches) {
+    const gapId = raw.toLowerCase();
+    if (seen.has(gapId)) continue;
+    seen.add(gapId);
+    const fixable = AUTO_FIXABLE_GAP_IDS.has(gapId);
+    gaps.push({
+      gapId,
+      fixable,
+      command: fixable ? `npx agentic-flow-kit govern fix --gap ${gapId}` : null,
+    });
+  }
+  return gaps;
+}
 
 /**
  * 自愈执行状态
@@ -97,6 +130,29 @@ export class FailureClassifier {
         failingFiles,
         rootCauses: this._extractRootCauses(cleanText, 'GATEWAY'),
         summary: 'Detected agent drift, boundary violation, or missing required artifacts.',
+      };
+    }
+
+    // 1.5 治理门禁违例与缺口识别 (Governance Gate Violation / Gap)
+    const governanceGaps = extractGovernanceGaps(cleanText);
+    if (
+      governanceGaps.length > 0
+      || /GOVERNANCE_GATE_VIOLATION/i.test(cleanText)
+      || (node?.action === 'gate' && /"verdict"\s*:\s*"REJECTED"|AI Gate.*REJECTED/i.test(cleanText))
+    ) {
+      return {
+        category: FAILURE_CATEGORIES.GOVERNANCE_GATE_VIOLATION,
+        confidence: 0.93,
+        isHealable: true,
+        signatures,
+        failingFiles,
+        governanceGaps,
+        rootCauses: governanceGaps.length > 0
+          ? governanceGaps.map((g) => `Governance gap ${g.gapId} (fixable=${g.fixable})`)
+          : this._extractRootCauses(cleanText, 'GATEWAY'),
+        summary: governanceGaps.length > 0
+          ? `Detected governance gate violation(s): ${governanceGaps.map((g) => g.gapId).join(', ')}`
+          : 'Detected governance gate rejection.',
       };
     }
 
@@ -435,6 +491,20 @@ export class HealingPlanGenerator {
         prescribedRole = 'governor';
         remediationIntent = `收缩节点 '${node.id}' 的越界修改范围，补充遗漏的必需交接工件，使代码与治理契约对齐`;
         break;
+      case FAILURE_CATEGORIES.GOVERNANCE_GATE_VIOLATION: {
+        const gaps = Array.isArray(classification.governanceGaps) ? classification.governanceGaps : [];
+        const allAutoFixable = gaps.length > 0 && gaps.every((g) => g.fixable);
+        if (allAutoFixable) {
+          prescribedRole = 'governor';
+          const cmds = gaps.map((g) => g.command).filter(Boolean).join(' && ');
+          remediationIntent = `执行治理基线自动修复以补齐门禁缺口 (${gaps.map((g) => g.gapId).join(', ')})：运行 ${cmds}`;
+        } else {
+          prescribedRole = 'coder';
+          const gapList = gaps.map((g) => g.gapId).join(', ') || 'governance-gate';
+          remediationIntent = `针对节点 '${node.id}' 触发的治理门禁违规 (${gapList}) 修复对应代码或安全缺陷并满足门禁基线`;
+        }
+        break;
+      }
       default:
         prescribedRole = 'coder';
         remediationIntent = `针对节点 '${node.id}' 的执行失败进行定向修复分析`;
@@ -453,6 +523,9 @@ export class HealingPlanGenerator {
       prescribedRole,
       signatures,
       failingFiles,
+      ...(Array.isArray(classification.governanceGaps) && classification.governanceGaps.length > 0
+        ? { governanceGaps: classification.governanceGaps }
+        : {}),
       matchedPrescriptions: normalizedMatches,
       appliedPrescriptionIds,
       remediationIntent,

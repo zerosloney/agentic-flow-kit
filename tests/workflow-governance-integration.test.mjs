@@ -23,9 +23,25 @@ import { generateKeyPair } from '../src/install/notary.mjs';
 import { GAP_FIXERS } from '../src/governance/fixer.mjs';
 import {
   WORKFLOW_FACT_SCHEMA,
+  WORKFLOW_FACTS_CACHE_REL,
   createWorkflowFact,
   validateWorkflowFact,
+  readWorkflowFactsSnapshot,
 } from '../src/governance/workflow-fact.mjs';
+import {
+  evaluateGovernancePosture,
+  renderMarkdownReport,
+} from '../src/governance/posture.mjs';
+import {
+  runGovernanceProbes,
+  resolveGuardRemediation,
+} from '../src/governance/probes.mjs';
+import {
+  FAILURE_CATEGORIES,
+  FailureClassifier,
+  HealingPlanGenerator,
+} from '../src/workflow/self-healing.mjs';
+import { mapFailureCategoryToPrescription } from '../src/workflow/prescription-flywheel.mjs';
 
 const t = makeT('zh-CN');
 
@@ -644,4 +660,171 @@ test('repeated boundary violations accumulate in sliding window and trip circuit
   assert.equal(thirdCalls, 0);
   assert.equal(thirdRun.nodes.next.status, NODE_STATUS.BLOCKED);
   assert.match(thirdRun.nodes.next.blockReason, /Circuit breaker is OPEN/i);
+});
+
+test('WorkflowFact persistence links DAG execution to evaluateGovernancePosture & markdown report', async () => {
+  const dir = makeTmp('flow-kit-posture-wf-');
+
+  // 无工作流事实时：posture.workflow 为 null，且维度 3 完整列出 4 个探针含 gateway
+  const baseline = evaluateGovernancePosture(dir, { t });
+  assert.equal(baseline.workflow, null);
+  assert.deepEqual(baseline.dimensions[2].probes, ['mcp', 'sandbox', 'runtime', 'gateway']);
+
+  // 运行一个失败的 DAG：应写盘 .agents/cache/workflow-facts.json 并进入态势差距
+  const failedRun = await runDag(dir, 'node -e "process.exit(1)"');
+  assert.equal(failedRun.status, RUN_STATUS.FAILED);
+  assert.equal(fs.existsSync(path.join(dir, WORKFLOW_FACTS_CACHE_REL)), true);
+
+  const wfSnapshot = readWorkflowFactsSnapshot(dir);
+  assert.ok(wfSnapshot);
+  assert.equal(wfSnapshot.runId, failedRun.runId);
+  assert.equal(wfSnapshot.status, 'FAILED');
+  assert.equal(wfSnapshot.summary.failed, 1);
+
+  const probeBatch = runGovernanceProbes({ target: dir, policy: { sync: false }, t });
+  const postureFailed = evaluateGovernancePosture(dir, { probesResult: probeBatch, t });
+  assert.ok(postureFailed.workflow);
+  assert.equal(postureFailed.workflow.runId, failedRun.runId);
+  assert.equal(postureFailed.workflow.status, 'FAILED');
+  assert.ok(postureFailed.gaps.some((g) => g.id === 'gap-dag-failed' && g.probe === 'dag-pipeline'));
+
+  const md = renderMarkdownReport({ posture: postureFailed, probeBatch, t });
+  assert.match(md, /工作流运行事实摘要 \(Workflow Facts\)/);
+  assert.match(md, new RegExp(failedRun.runId));
+
+  // 运行一次成功的 DAG 后，gap-dag-failed 自动消除
+  await runDag(dir, null);
+  const posturePassed = evaluateGovernancePosture(dir, { t });
+  assert.equal(posturePassed.workflow.status, 'COMPLETED');
+  assert.equal(posturePassed.gaps.some((g) => g.probe === 'dag-pipeline'), false);
+});
+
+test('resolveGuardRemediation maps dag-pipeline conflict, missing runs, truncation, and failure', () => {
+  const cRes = resolveGuardRemediation({
+    name: 'dag-pipeline',
+    reason: 'Merge conflict WORKTREE_MERGE_CONFLICT on src/a.mjs',
+  }, { t });
+  assert.equal(cRes.gapId, 'gap-dag-conflict');
+  assert.equal(cRes.fixable, false);
+  assert.match(cRes.command, /workflow worktree list/);
+
+  const noRunRes = resolveGuardRemediation({
+    name: 'dag-pipeline',
+    reason: 'No DAG pipeline runs found (--require-dag)',
+  }, { t });
+  assert.equal(noRunRes.gapId, 'gap-dag-no-runs');
+  assert.match(noRunRes.command, /workflow dag run/);
+
+  const truncRes = resolveGuardRemediation({
+    name: 'dag-pipeline',
+    reason: '2 agent ticket(s) exceeded token budget and were truncated',
+  }, { t });
+  assert.equal(truncRes.gapId, 'gap-dag-ticket-budget');
+
+  const failRes = resolveGuardRemediation({
+    name: 'dag-pipeline',
+    reason: "Node 'test' (tester) FAILED: exit 1",
+    hint: 'flow-kit workflow dag inspect run-42',
+  }, { t });
+  assert.equal(failRes.gapId, 'gap-dag-failed');
+  assert.equal(failRes.command, 'npx agentic-flow-kit workflow dag inspect run-42');
+});
+
+test('DagEngine executes structured in-process action:gate nodes and returns remediation verdict', async () => {
+  const dir = makeTmp('flow-kit-inproc-gate-');
+
+  // 1. 干净目录执行只读 secrets 探针 → 通过并返回 gateVerdict
+  const cleanEngine = new DagEngine({
+    target: dir,
+    contracts: DEFAULT_AGENT_CONTRACTS,
+    dag: {
+      name: 'inproc-gate-pass',
+      nodes: [{
+        id: 'gov-gate',
+        role: 'governor',
+        action: 'gate',
+        gate: { inProcess: true, strict: false, probes: ['secrets'] },
+      }],
+    },
+  });
+  const passRun = await cleanEngine.run();
+  assert.equal(passRun.status, RUN_STATUS.COMPLETED);
+  assert.equal(passRun.nodes['gov-gate'].outputs.gateVerdict.passed, true);
+
+  // 2. 写入硬编码 AWS Key → 进程内 gate 失败并产出 gap-secrets-leak 结构化差距
+  const fakeAwsKey = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'leak.mjs'), `export const k = "${fakeAwsKey}";\n`, 'utf8');
+
+  const leakEngine = new DagEngine({
+    target: dir,
+    contracts: DEFAULT_AGENT_CONTRACTS,
+    dag: {
+      name: 'inproc-gate-leak',
+      nodes: [{
+        id: 'gov-gate',
+        role: 'governor',
+        action: 'gate',
+        gate: { inProcess: true, strict: true, probes: ['secrets'] },
+      }],
+    },
+  });
+  const failRun = await leakEngine.run();
+  assert.equal(failRun.status, RUN_STATUS.FAILED);
+  assert.equal(failRun.nodes['gov-gate'].status, NODE_STATUS.FAILED);
+  assert.match(failRun.nodes['gov-gate'].error, /GOVERNANCE_GATE_VIOLATION/);
+  assert.match(failRun.nodes['gov-gate'].error, /gap-secrets-leak/);
+});
+
+test('FailureClassifier & HealingPlanGenerator route governance gate gaps to governor or coder and flywheel policy-drift', async () => {
+  const dir = makeTmp('flow-kit-gate-heal-cls-');
+  // 创建 .agents/pipelines 目录但不创建 agent-contracts.json → 触发 gateway failed (gap-agent-contracts, fixable=true)
+  fs.mkdirSync(path.join(dir, '.agents', 'pipelines'), { recursive: true });
+
+  const cfgGateEngine = new DagEngine({
+    target: dir,
+    contracts: DEFAULT_AGENT_CONTRACTS,
+    dag: {
+      name: 'inproc-gate-config-gap',
+      nodes: [{
+        id: 'gov-gate',
+        role: 'governor',
+        action: 'gate',
+        gate: { inProcess: true, strict: false, probes: ['gateway'] },
+      }],
+    },
+  });
+  const gapRun = await cfgGateEngine.run();
+  assert.equal(gapRun.status, RUN_STATUS.FAILED);
+  const gapErr = gapRun.nodes['gov-gate'].error;
+  assert.match(gapErr, /gap-agent-contracts/);
+
+  const cfgCls = FailureClassifier.classify({
+    stderr: gapErr,
+    node: { id: 'gov-gate', action: 'gate', role: 'governor' },
+  });
+  assert.equal(cfgCls.category, FAILURE_CATEGORIES.GOVERNANCE_GATE_VIOLATION);
+  assert.equal(cfgCls.isHealable, true);
+  assert.equal(mapFailureCategoryToPrescription(cfgCls.category), 'policy-drift');
+
+  const govPlan = HealingPlanGenerator.generatePlan({
+    runId: gapRun.runId,
+    node: { id: 'gov-gate', action: 'gate', role: 'governor' },
+    classification: cfgCls,
+  });
+  assert.equal(govPlan.prescribedRole, 'governor');
+  assert.match(govPlan.remediationIntent, /govern fix --gap gap-agent-contracts/);
+
+  // 代码/凭证类不可自动修复缺口 → 路由至 coder 修复源码
+  const leakCls = FailureClassifier.classify({
+    stderr: 'GOVERNANCE_GATE_VIOLATION: [secrets] (gap-secrets-leak, fixable=false): hardcoded secret in src/leak.mjs',
+    node: { id: 'gov-gate', action: 'gate', role: 'governor' },
+  });
+  assert.equal(leakCls.category, FAILURE_CATEGORIES.GOVERNANCE_GATE_VIOLATION);
+  const codePlan = HealingPlanGenerator.generatePlan({
+    runId: 'run-leak',
+    node: { id: 'gov-gate', action: 'gate', role: 'governor' },
+    classification: leakCls,
+  });
+  assert.equal(codePlan.prescribedRole, 'coder');
 });

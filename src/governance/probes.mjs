@@ -397,6 +397,41 @@ export function resolveGuardRemediation(guard, { t = (k) => k } = {}) {
         instruction: t('gate.remedyGatewayContracts') || 'Initialize multi-agent contract and boundary sandbox configuration (.agents/config/agent-contracts.json)',
       };
     }
+    case 'dag-pipeline': {
+      if (/conflict|冲突|WORKTREE_MERGE_CONFLICT/i.test(reason)) {
+        return {
+          gapId: 'gap-dag-conflict',
+          fixable: false,
+          command: 'npx agentic-flow-kit workflow worktree list',
+          instruction: t('gate.remedyDagConflict') || 'Inspect and resolve conflicted worktree merges via flow-kit workflow worktree list',
+        };
+      }
+      if (/no\s+dag\s+pipeline\s+runs|DAG_NO_RUNS/i.test(reason)) {
+        return {
+          gapId: 'gap-dag-no-runs',
+          fixable: false,
+          command: 'npx agentic-flow-kit workflow dag run <pipeline.json>',
+          instruction: t('gate.remedyDagNoRuns') || 'Run a DAG pipeline before strict CI gate verification',
+        };
+      }
+      if (/truncated|token\s+budget|TICKET_CONTEXT_TRUNCATED/i.test(reason)) {
+        return {
+          gapId: 'gap-dag-ticket-budget',
+          fixable: false,
+          command: null,
+          instruction: t('gate.remedyDagTicketBudget') || 'Reduce ticket payload size or increase --token-budget to avoid truncated handoffs',
+        };
+      }
+      const cmdHint = typeof guard.hint === 'string' && guard.hint.startsWith('flow-kit ')
+        ? `npx agentic-flow-kit ${guard.hint.slice('flow-kit '.length)}`
+        : null;
+      return {
+        gapId: 'gap-dag-failed',
+        fixable: false,
+        command: cmdHint,
+        instruction: t('gate.remedyDagFailed') || 'Inspect failed or blocked DAG nodes and resolve before merge',
+      };
+    }
     default:
       return {
         gapId: null,

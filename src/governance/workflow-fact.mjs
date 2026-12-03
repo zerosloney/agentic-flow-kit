@@ -2,7 +2,13 @@
 // 核心职责：
 //   定义工作流生产、治理/CI 消费的单一稳定事实结构，保持 governance -> workflow 零反向依赖。
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { writeAtomicSync } from '../install/atomic.mjs';
+
 export const WORKFLOW_FACT_SCHEMA = 'agentic-flow-kit/workflow-fact/v1';
+export const WORKFLOW_FACTS_SNAPSHOT_SCHEMA = 'agentic-flow-kit/workflow-facts-snapshot/v1';
+export const WORKFLOW_FACTS_CACHE_REL = path.join('.agents', 'cache', 'workflow-facts.json');
 
 export const GATE_VERDICTS = Object.freeze({
   ALLOW: 'ALLOW',
@@ -132,4 +138,81 @@ export function extractWorkflowFactsFromDagRun(runSnapshot) {
     }));
   }
   return facts;
+}
+
+/**
+ * 构造可落盘的工作流事实摘要快照（供治理态势、报告与只读 MCP 零反向依赖消费）
+ */
+export function buildWorkflowFactsSnapshot(runSnapshot) {
+  const facts = extractWorkflowFactsFromDagRun(runSnapshot);
+  const rawNodes = runSnapshot?.nodes && typeof runSnapshot.nodes === 'object'
+    ? Object.values(runSnapshot.nodes)
+    : [];
+  const summary = {
+    totalNodes: facts.length,
+    completed: facts.filter((f) => f.status === 'COMPLETED').length,
+    failed: facts.filter((f) => f.status === 'FAILED').length,
+    blocked: facts.filter((f) => f.status === 'BLOCKED').length,
+    skipped: facts.filter((f) => f.status === 'SKIPPED').length,
+    healed: rawNodes.filter((n) => Boolean(n?.healed)).length,
+    worktreeConflicts: Number(runSnapshot?.isolation?.conflictsCount || 0),
+  };
+  return {
+    schema: WORKFLOW_FACTS_SNAPSHOT_SCHEMA,
+    runId: String(runSnapshot?.runId || ''),
+    pipeline: String(runSnapshot?.pipeline || runSnapshot?.pipelineDefinition?.name || runSnapshot?.runId || ''),
+    status: String(runSnapshot?.status || 'UNKNOWN').toUpperCase(),
+    updatedAt: runSnapshot?.updatedAt || new Date().toISOString(),
+    summary,
+    facts,
+  };
+}
+
+/**
+ * 原子写入工作区最新 WorkflowFact 快照（.agents/cache/workflow-facts.json）
+ */
+export function writeWorkflowFactsSnapshot(target, runSnapshot) {
+  if (!target || !runSnapshot?.runId) return null;
+  const snapshot = buildWorkflowFactsSnapshot(runSnapshot);
+  const filePath = path.join(path.resolve(target), WORKFLOW_FACTS_CACHE_REL);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  writeAtomicSync(filePath, JSON.stringify(snapshot, null, 2) + '\n');
+  return snapshot;
+}
+
+/**
+ * 只读读取并校验工作区最新 WorkflowFact 快照；缺失或格式非法返回 null
+ */
+export function readWorkflowFactsSnapshot(target) {
+  if (!target) return null;
+  const filePath = path.join(path.resolve(target), WORKFLOW_FACTS_CACHE_REL);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || parsed.schema !== WORKFLOW_FACTS_SNAPSHOT_SCHEMA) {
+      return null;
+    }
+    const rawFacts = Array.isArray(parsed.facts) ? parsed.facts : [];
+    const facts = rawFacts.filter((f) => validateWorkflowFact(f).ok);
+    const s = parsed.summary && typeof parsed.summary === 'object' ? parsed.summary : {};
+    return {
+      schema: WORKFLOW_FACTS_SNAPSHOT_SCHEMA,
+      runId: String(parsed.runId || ''),
+      pipeline: String(parsed.pipeline || parsed.runId || ''),
+      status: String(parsed.status || 'UNKNOWN').toUpperCase(),
+      updatedAt: parsed.updatedAt || null,
+      summary: {
+        totalNodes: Number(s.totalNodes ?? facts.length),
+        completed: Number(s.completed ?? facts.filter((f) => f.status === 'COMPLETED').length),
+        failed: Number(s.failed ?? facts.filter((f) => f.status === 'FAILED').length),
+        blocked: Number(s.blocked ?? facts.filter((f) => f.status === 'BLOCKED').length),
+        skipped: Number(s.skipped ?? facts.filter((f) => f.status === 'SKIPPED').length),
+        healed: Number(s.healed ?? 0),
+        worktreeConflicts: Number(s.worktreeConflicts ?? 0),
+      },
+      facts,
+    };
+  } catch {
+    return null;
+  }
 }
