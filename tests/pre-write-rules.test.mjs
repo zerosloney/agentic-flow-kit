@@ -7,6 +7,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import {
+  recordCircuitFailure,
+  resetCircuit,
+  recordTaintEvent,
+  clearTaintLedger,
+  CIRCUIT_STATE_REL,
+} from '../src/governance/runtime-defense.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(KIT, 'templates', 'engine', '.agents', 'hooks', 'pre-write-check.cjs');
@@ -424,4 +431,72 @@ test('pre-write hook enforces write-role contract boundaries and fails closed on
   });
   assert.equal(denied(corruptDenied), true, corruptDenied.stdout + corruptDenied.stderr);
   assert.match(corruptDenied.stdout, /多智能体契约配置损坏/);
+});
+
+test('pre-write hook blocks writes on CIRCUIT_OPEN and recovers after cooldown or reset', () => {
+  const dir = fixture();
+  write(dir, 'src/a.js', 'export const a = 1;\n');
+
+  recordCircuitFailure(dir, { reason: 'quarantined write test', forceTrip: true });
+  const rOpen = runHookWith(dir, 'src/a.js', 'export const a = 2;\n');
+  assert.equal(denied(rOpen), true, rOpen.stdout + rOpen.stderr);
+  assert.match(rOpen.stdout, /CIRCUIT_OPEN/);
+
+  // 冷却期过期后允许恢复写入试探
+  const circuitPath = path.join(dir, CIRCUIT_STATE_REL);
+  const expired = JSON.parse(fs.readFileSync(circuitPath, 'utf8'));
+  expired.lastTransition = new Date(Date.now() - 15 * 60_000).toISOString();
+  fs.writeFileSync(circuitPath, JSON.stringify(expired, null, 2), 'utf8');
+  const rCooldown = runHookWith(dir, 'src/a.js', 'export const a = 3;\n');
+  assert.equal(denied(rCooldown), false, rCooldown.stdout + rCooldown.stderr);
+
+  // 再次熔断并人工 reset 后恢复放行
+  recordCircuitFailure(dir, { reason: 're-trip', forceTrip: true });
+  assert.equal(denied(runHookWith(dir, 'src/a.js', 'export const a = 4;\n')), true);
+  resetCircuit(dir);
+  assert.equal(denied(runHookWith(dir, 'src/a.js', 'export const a = 5;\n')), false);
+});
+
+test('pre-write hook enforces tainted high-risk sink blocking and critical taint lockdown', () => {
+  const dir = fixture();
+  write(dir, 'src/a.js', 'export const a = 1;\n');
+
+  // high 污点允许修改普通源码，但阻断高危 Sink（.github/workflows/ci.yml）
+  recordTaintEvent(dir, {
+    source: 'dag-node:coder',
+    taskId: 'run-1:node-1',
+    severity: 'high',
+    findings: [{ id: 'system-leak', name: 'System Prompt Extraction', severity: 'high' }],
+  });
+  const normalOk = runHookWith(dir, 'src/a.js', 'export const a = 2;\n');
+  assert.equal(denied(normalOk), false, normalOk.stdout + normalOk.stderr);
+
+  const sinkDenied = runHookWith(dir, '.github/workflows/ci.yml', 'name: tampered\n');
+  assert.equal(denied(sinkDenied), true, sinkDenied.stdout + sinkDenied.stderr);
+  assert.match(sinkDenied.stdout, /TAINTED_SINK_BLOCKED/);
+
+  // 升级到 critical 污点后全仓库写入均被急停，直到 clear
+  recordTaintEvent(dir, {
+    source: 'dag-node:coder',
+    taskId: 'run-1:node-2',
+    severity: 'critical',
+    findings: [{ id: 'inst-override', name: 'Instruction Override', severity: 'critical' }],
+  });
+  const critDenied = runHookWith(dir, 'src/a.js', 'export const a = 3;\n');
+  assert.equal(denied(critDenied), true, critDenied.stdout + critDenied.stderr);
+  assert.match(critDenied.stdout, /UNRESOLVED_CRITICAL_TAINT/);
+
+  clearTaintLedger(dir);
+  assert.equal(denied(runHookWith(dir, 'src/a.js', 'export const a = 4;\n')), false);
+});
+
+test('pre-write hook protects runtime ledger files from direct writes even under unlock marker', () => {
+  const dir = fixture();
+  write(dir, '.agents/tmp/write-gate-until', new Date(Date.now() + 60_000).toISOString());
+
+  for (const rel of ['.agents/runtime/circuit-state.json', '.agents/runtime/taint-ledger.json']) {
+    const r = runHookWith(dir, rel, '{"state":"CLOSED"}\n');
+    assert.equal(denied(r), true, `${rel}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /执法面自保护/);
+  }
 });

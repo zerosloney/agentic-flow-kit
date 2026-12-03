@@ -12,7 +12,10 @@ import {
 } from '../prescription-flywheel.mjs';
 import { TICKET_STATUS } from '../ticket-router.mjs';
 import { NODE_STATUS } from './constants.mjs';
-import { evaluateExecutionAllowed } from '../../governance/runtime-defense.mjs';
+import {
+  evaluateExecutionAllowed,
+  recordCircuitFailure,
+} from '../../governance/runtime-defense.mjs';
 
 function guardHealingSubnodePre(engine, subNode, content) {
   const runtimeCheck = evaluateExecutionAllowed(engine.target, {
@@ -38,6 +41,25 @@ function guardHealingSubnodePre(engine, subNode, content) {
     };
   }
   return { allowed: true };
+}
+
+function guardHealingSubnodePost(engine, subNode, subResult, touchedFiles = []) {
+  if (Array.isArray(touchedFiles) && touchedFiles.length > 0) {
+    const boundary = engine._enforcePostBoundary(subNode, touchedFiles);
+    if (!boundary.allowed) {
+      recordCircuitFailure(engine.target, {
+        reason: boundary.reason,
+        details: { runId: engine.runId, nodeId: subNode.id, role: subNode.role, touchedFiles },
+      });
+      return {
+        allowed: false,
+        code: boundary.code || 'PATH_BOUNDARY_VIOLATION',
+        reason: boundary.reason,
+        rejectedByRole: 'gateway',
+      };
+    }
+  }
+  return engine._enforcePostRuntimeDefense(subNode, subResult, touchedFiles);
 }
 
 async function captureWorktreeSnapshot(engine, worktreePath) {
@@ -277,19 +299,13 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       ? await captureWorktreeSnapshot(engine, healWorktree.path)
       : null;
     const diagTouched = diffNewPaths(beforeDiag, afterDiag, diagResult?.touchedFiles);
-    if (diagTouched.length > 0) {
-      const diagBoundary = engine._enforcePostBoundary(diagNode, diagTouched);
-      if (!diagBoundary.allowed) {
-        return finalizeBlockedHealing({
-          engine, node, state, ticket, plan, classification, currentAttempt,
-          block: {
-            code: diagBoundary.code || 'PATH_BOUNDARY_VIOLATION',
-            reason: diagBoundary.reason,
-            rejectedByRole: 'gateway',
-          },
-          settlePrescription,
-        });
-      }
+    const diagPost = guardHealingSubnodePost(engine, diagNode, diagResult, diagTouched);
+    if (!diagPost.allowed) {
+      return finalizeBlockedHealing({
+        engine, node, state, ticket, plan, classification, currentAttempt,
+        block: diagPost,
+        settlePrescription,
+      });
     }
 
     if (!diagResult?.ok) {
@@ -328,19 +344,13 @@ export async function attemptSelfHealing(engine, node, state, ticket, errorConte
       ? await captureWorktreeSnapshot(engine, healWorktree.path)
       : null;
     const fixTouched = diffNewPaths(beforeFix, afterFix, fixResult?.touchedFiles);
-    if (fixTouched.length > 0) {
-      const fixBoundary = engine._enforcePostBoundary(fixNode, fixTouched);
-      if (!fixBoundary.allowed) {
-        return finalizeBlockedHealing({
-          engine, node, state, ticket, plan, classification, currentAttempt,
-          block: {
-            code: fixBoundary.code || 'PATH_BOUNDARY_VIOLATION',
-            reason: fixBoundary.reason,
-            rejectedByRole: 'gateway',
-          },
-          settlePrescription,
-        });
-      }
+    const fixPost = guardHealingSubnodePost(engine, fixNode, fixResult, fixTouched);
+    if (!fixPost.allowed) {
+      return finalizeBlockedHealing({
+        engine, node, state, ticket, plan, classification, currentAttempt,
+        block: fixPost,
+        settlePrescription,
+      });
     }
 
     if (!fixResult?.ok) {

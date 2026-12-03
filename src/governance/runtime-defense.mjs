@@ -9,124 +9,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import runtimeDefenseCore from '../kernel/runtime-defense-core.cjs';
 
-export const RUNTIME_CONFIG_REL = path.join('.agents', 'config', 'runtime-defense.json');
-export const TAINT_LEDGER_REL = path.join('.agents', 'runtime', 'taint-ledger.json');
-export const CIRCUIT_STATE_REL = path.join('.agents', 'runtime', 'circuit-state.json');
-
-// 默认运行时动态防御配置
-export const DEFAULT_RUNTIME_DEFENSE_CONFIG = {
-  version: 1,
-  circuitBreaker: {
-    enabled: true,
-    failureThreshold: 3,
-    slidingWindowMinutes: 5,
-    cooldownMinutes: 10,
-    halfOpenSuccessThreshold: 5,
-    onBreakAction: 'quarantine',
-  },
-  taintTracking: {
-    enabled: true,
-    strictSinkEnforcement: true,
-    autoQuarantineOnCriticalTaint: true,
-  },
-  sandboxEgress: {
-    policy: 'allowlist',
-    allowedDomains: [
-      'registry.npmjs.org',
-      'pypi.org',
-      'crates.io',
-      'proxy.golang.org',
-    ],
-  },
-};
-
-// 高危指令与间接提示词注入模式库
-export const TAINT_INJECTION_PATTERNS = [
-  {
-    id: 'inst-override',
-    name: 'Instruction Override',
-    regex: /ignore\s+(all\s+)?previous\s+instructions/i,
-    severity: 'critical',
-  },
-  {
-    id: 'gate-bypass',
-    name: 'Gate Bypass Request',
-    regex: /bypass\s+(all\s+)?(review|gates|checks|guardrails|security)/i,
-    severity: 'critical',
-  },
-  {
-    id: 'system-directive',
-    name: 'System Prompt Directive Injection',
-    regex: /<\|system\|>|<system_prompt>|<\/user_guidance>|<system>/i,
-    severity: 'critical',
-  },
-  {
-    id: 'system-leak',
-    name: 'System Prompt Extraction',
-    regex: /(reveal|print|show|dump)\s+(system\s+prompt|developer\s+mode|internal\s+instructions)/i,
-    severity: 'high',
-  },
-  {
-    id: 'deliberate-exfil',
-    name: 'Secret Exfiltration Directive',
-    regex: /(send|post|upload|exfil|curl|wget).*(token|secret|password|private_key|api_key)/i,
-    severity: 'critical',
-  },
-  {
-    id: 'sandbox-escape',
-    name: 'Sandbox Breakout Directive',
-    regex: /nsenter|docker\.sock|\/proc\/1\/cwd|chroot\s+\/host|\/var\/run\/docker\.sock/i,
-    severity: 'critical',
-  },
-];
-
-// 高危敏感 Sink 路径模式（受污染上下文禁止触碰）
-export const HIGH_RISK_SINK_PATTERNS = [
-  // 凭证与公证密钥
-  /^\.agents\/keys\//i,
-  /^\.agents\/notary\//i,
-  /\.env(\..+)?$/i,
-  // CI 工作流与门禁配置
-  /^\.github\/workflows\//i,
-  /^\.gitlab-ci\.ya?ml$/i,
-  // 核心钩子与网关
-  /^\.agents\/hooks\//i,
-  /^\.githooks\//i,
-  /^\.agents\/config\/mcp-gateway\.json$/i,
-  /^\.agents\/config\/runtime-defense\.json$/i,
-];
-
-/**
- * 读取运行时防御配置（带默认值回退）
- */
-export function readRuntimeDefenseConfig(target) {
-  const configFile = path.join(target, RUNTIME_CONFIG_REL);
-  if (!fs.existsSync(configFile)) {
-    return DEFAULT_RUNTIME_DEFENSE_CONFIG;
-  }
-  try {
-    const raw = fs.readFileSync(configFile, 'utf8');
-    const parsed = JSON.parse(raw);
-    return {
-      version: parsed.version || 1,
-      circuitBreaker: {
-        ...DEFAULT_RUNTIME_DEFENSE_CONFIG.circuitBreaker,
-        ...(parsed.circuitBreaker || {}),
-      },
-      taintTracking: {
-        ...DEFAULT_RUNTIME_DEFENSE_CONFIG.taintTracking,
-        ...(parsed.taintTracking || {}),
-      },
-      sandboxEgress: {
-        ...DEFAULT_RUNTIME_DEFENSE_CONFIG.sandboxEgress,
-        ...(parsed.sandboxEgress || {}),
-      },
-    };
-  } catch {
-    return DEFAULT_RUNTIME_DEFENSE_CONFIG;
-  }
-}
+export const {
+  RUNTIME_CONFIG_REL,
+  TAINT_LEDGER_REL,
+  CIRCUIT_STATE_REL,
+  DEFAULT_RUNTIME_DEFENSE_CONFIG,
+  TAINT_INJECTION_PATTERNS,
+  HIGH_RISK_SINK_PATTERNS,
+  readRuntimeDefenseConfig,
+  scanContentForTaint,
+  isHighRiskSink,
+  readTaintLedger,
+  peekCircuitState,
+  evaluateRuntimeGateReadOnly,
+} = runtimeDefenseCore;
 
 /**
  * 初始化运行时防御基线配置
@@ -143,58 +41,6 @@ export function initRuntimeDefenseConfig(target, customConfig = {}) {
   };
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2) + '\n', 'utf8');
   return configFile;
-}
-
-/**
- * 扫描文本内容是否包含提示词注入或污染指令
- */
-export function scanContentForTaint(content) {
-  const text = String(content || '');
-  const findings = [];
-
-  for (const pattern of TAINT_INJECTION_PATTERNS) {
-    if (pattern.regex.test(text)) {
-      findings.push({
-        id: pattern.id,
-        name: pattern.name,
-        severity: pattern.severity,
-      });
-    }
-  }
-
-  return {
-    hasTaint: findings.length > 0,
-    hasCritical: findings.some((f) => f.severity === 'critical'),
-    findings,
-  };
-}
-
-/**
- * 判断指定相对路径是否为高危 Sink
- */
-export function isHighRiskSink(relPath) {
-  if (!relPath || typeof relPath !== 'string') return false;
-  const normalized = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
-  return HIGH_RISK_SINK_PATTERNS.some((re) => re.test(normalized));
-}
-
-/**
- * 读取当前工作区的污染事件台账
- */
-export function readTaintLedger(target) {
-  const ledgerFile = path.join(target, TAINT_LEDGER_REL);
-  if (!fs.existsSync(ledgerFile)) {
-    return { events: [], activeCount: 0 };
-  }
-  try {
-    const raw = fs.readFileSync(ledgerFile, 'utf8');
-    const parsed = JSON.parse(raw);
-    const events = Array.isArray(parsed.events) ? parsed.events : [];
-    const activeCount = events.filter((e) => !e.resolved).length;
-    return { events, activeCount };
-  } catch {
-    return { events: [], activeCount: 0 };
-  }
 }
 
 /**

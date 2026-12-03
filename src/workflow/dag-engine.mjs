@@ -22,7 +22,14 @@ import {
   readAgentContracts,
   DEFAULT_AGENT_CONTRACTS,
 } from '../governance/agent-gateway.mjs';
-import { evaluateExecutionAllowed } from '../governance/runtime-defense.mjs';
+import {
+  evaluateExecutionAllowed,
+  scanContentForTaint,
+  isHighRiskSink,
+  recordTaintEvent,
+  recordCircuitFailure,
+  readRuntimeDefenseConfig,
+} from '../governance/runtime-defense.mjs';
 import { TicketRouter, TICKET_STATUS } from './ticket-router.mjs';
 import { loadDispatchConfig } from './agent-executor.mjs';
 import {
@@ -623,6 +630,66 @@ export class DagEngine {
   }
 
   /**
+   * 调度后：运行时动态防御后置校验（输出污点扫描 + 自动熔断 + 高危 Sink 拦截）
+   */
+  _enforcePostRuntimeDefense(node, execResult, touchedFiles = []) {
+    const postParts = [
+      execResult?.summary,
+      execResult?.output,
+      execResult?.stdout,
+      execResult?.stderr,
+      execResult?.deliverables?.summary,
+    ].filter((v) => typeof v === 'string' && v.length > 0);
+    const postText = postParts.join('\n').slice(0, 65536);
+
+    if (postText) {
+      const taintScan = scanContentForTaint(postText);
+      if (taintScan.hasTaint) {
+        recordTaintEvent(this.target, {
+          source: `dag-node:${node.role || node.id}`,
+          taskId: `${this.runId}:${node.id}`,
+          findings: taintScan.findings,
+          action: 'blocked_post_output',
+        });
+
+        const config = readRuntimeDefenseConfig(this.target);
+        if (taintScan.hasCritical && config.taintTracking?.autoQuarantineOnCriticalTaint !== false) {
+          const names = taintScan.findings.map((f) => f.name).join(', ');
+          recordCircuitFailure(this.target, {
+            reason: `Critical prompt injection detected in node '${node.id}' output: ${names}`,
+            forceTrip: true,
+          });
+          return {
+            allowed: false,
+            code: 'CRITICAL_TAINT_OUTPUT',
+            reason: `Execution blocked & circuit breaker tripped: Critical prompt injection detected in node '${node.id}' output (${names})`,
+            rejectedByRole: 'runtime-defense',
+          };
+        }
+      }
+    }
+
+    const hitSinks = (Array.isArray(touchedFiles) ? touchedFiles : []).filter((f) => isHighRiskSink(f));
+    for (const sinkPath of hitSinks) {
+      const sinkRes = evaluateExecutionAllowed(this.target, {
+        taskId: `${this.runId}:${node.id}`,
+        tool: `dag-node:${node.role || node.id}`,
+        sinkPath,
+      });
+      if (!sinkRes.allowed) {
+        return {
+          allowed: false,
+          code: sinkRes.decision || 'TAINTED_SINK_BLOCKED',
+          reason: sinkRes.reason,
+          rejectedByRole: 'runtime-defense',
+        };
+      }
+    }
+
+    return { allowed: true };
+  }
+
+  /**
    * 检查异构审查约束（仅扫描直接前驱相同的 reviewer 兄弟）
    */
   _verifyReviewHeterogeneity(node) {
@@ -896,6 +963,10 @@ export class DagEngine {
       if (touched.length > 0) {
         const boundaryCheck = this._enforcePostBoundary(node, touched);
         if (!boundaryCheck.allowed) {
+          recordCircuitFailure(this.target, {
+            reason: boundaryCheck.reason,
+            details: { runId: this.runId, nodeId, role: node.role, touchedFiles: touched },
+          });
           state.status = NODE_STATUS.BLOCKED;
           state.blockReason = boundaryCheck.reason;
           state.finishedAt = new Date().toISOString();
@@ -915,6 +986,28 @@ export class DagEngine {
           });
           return;
         }
+      }
+
+      const postRuntime = this._enforcePostRuntimeDefense(node, execResult, touched);
+      if (!postRuntime.allowed) {
+        state.status = NODE_STATUS.BLOCKED;
+        state.blockReason = postRuntime.reason;
+        state.finishedAt = new Date().toISOString();
+        ticket.status = TICKET_STATUS.REJECTED;
+        ticket.rejection = {
+          rejectedByRole: postRuntime.rejectedByRole || 'runtime-defense',
+          rejectedByNode: nodeId,
+          reason: postRuntime.reason,
+          defectFingerprints: [postRuntime.code || 'RUNTIME_DEFENSE_BLOCKED'],
+          timestamp: new Date().toISOString(),
+        };
+        ticket.updatedAt = new Date().toISOString();
+        this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+        this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.BLOCKED, {
+          code: postRuntime.code,
+          reason: postRuntime.reason,
+        });
+        return;
       }
 
       if (execResult.rejected) {

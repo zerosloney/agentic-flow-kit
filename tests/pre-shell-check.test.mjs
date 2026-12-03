@@ -9,6 +9,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import {
+  recordCircuitFailure,
+  resetCircuit,
+  recordTaintEvent,
+  clearTaintLedger,
+} from '../src/governance/runtime-defense.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(KIT, 'templates', 'engine', '.agents', 'hooks', 'pre-shell-check.cjs');
@@ -273,3 +279,56 @@ for (const [label, opts] of [
     });
   }
 }
+
+function invokeInProject(projectDir, command, toolName = 'Bash') {
+  const payload = {
+    session_id: 'pre-shell-rt-test',
+    hook_event_name: 'PreToolUse',
+    cwd: projectDir,
+    tool_name: toolName,
+    tool_input: { command },
+  };
+  const run = spawnSync(process.execPath, [HOOK], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: projectDir },
+    timeout: 60_000,
+  });
+  assert.equal(run.status, 0, `hook exited ${run.status}: ${run.stderr}`);
+  assert.equal(run.stderr, '', `hook stderr: ${run.stderr}`);
+  const out = (run.stdout || '').trim();
+  return out ? JSON.parse(out).hookSpecificOutput : null;
+}
+
+test('pre-shell-check: 熔断器 OPEN 时拦截终端命令并在 reset 后放行', () => {
+  const dir = makeProject();
+  recordCircuitFailure(dir, { reason: 'shell quarantine', forceTrip: true });
+
+  const deniedOut = invokeInProject(dir, 'npm test');
+  assert.ok(deniedOut);
+  assert.equal(deniedOut.permissionDecision, 'deny');
+  assert.match(deniedOut.permissionDecisionReason, /CIRCUIT_OPEN/);
+  assert.match(deniedOut.permissionDecisionReason, /flow-kit govern circuit reset/);
+
+  resetCircuit(dir);
+  assert.equal(invokeInProject(dir, 'npm test'), null);
+});
+
+test('pre-shell-check: 存在未决 Critical 污点时拦截终端命令并在 clear 后放行', () => {
+  const dir = makeProject();
+  recordTaintEvent(dir, {
+    source: 'dag-node:coder',
+    taskId: 'run-shell-1',
+    severity: 'critical',
+    findings: [{ id: 'gate-bypass', name: 'Gate Bypass Request', severity: 'critical' }],
+  });
+
+  const deniedOut = invokeInProject(dir, 'git status');
+  assert.ok(deniedOut);
+  assert.equal(deniedOut.permissionDecision, 'deny');
+  assert.match(deniedOut.permissionDecisionReason, /UNRESOLVED_CRITICAL_TAINT/);
+  assert.match(deniedOut.permissionDecisionReason, /flow-kit govern taint clear/);
+
+  clearTaintLedger(dir);
+  assert.equal(invokeInProject(dir, 'git status'), null);
+});

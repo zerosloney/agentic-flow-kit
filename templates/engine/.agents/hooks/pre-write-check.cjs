@@ -44,6 +44,7 @@ const {
   resolveCanonicalRole,
   checkRoleWriteBoundary,
 } = require('../../../../src/kernel/role-registry.cjs');
+const { evaluateRuntimeGateReadOnly } = require('../../../../src/kernel/runtime-defense-core.cjs');
 
 function resolveRealPathWithMissing(targetPath) {
   const absTarget = path.resolve(targetPath);
@@ -156,6 +157,12 @@ if (/^\.agents\/tmp\/write-gate-until$/.test(relKey) || /^\.agents\/tmp\/write-g
   deny(`执法面自保护：${rel} 是写前门解锁标记，AI 不得自行创建或改写。如系用户明示：请用户在自己的终端执行 flow-kit hook pre-write-check.cjs --unlock <分钟>，完成后删除该文件。`);
 }
 
+// ── 运行时防御台账自保护（不享 unlocked 豁免）────────────
+const RUNTIME_LEDGER_RE = /^\.agents\/runtime\/(circuit-state|taint-ledger)\.json$/;
+if (RUNTIME_LEDGER_RE.test(relKey) || RUNTIME_LEDGER_RE.test(realKey)) {
+  deny(`执法面自保护：${rel} 是运行时防御状态台账，AI 不得直接编辑或清零。请用户在自己的终端核查后通过 flow-kit govern circuit reset / flow-kit govern taint clear 操作。`);
+}
+
 // ── 解锁标记（TTL）────────────────────────────────────
 let unlocked = false;
 try {
@@ -182,6 +189,24 @@ if (!unlocked && (WIRING_RE.test(relKey) || WIRING_RE.test(realKey))) {
 // 遮蔽真实 CLI、静默熄灭宿主门禁；确属用户所需时由用户在终端手动创建。
 if (/^flow-kit\.(cmd|bat|exe)$/i.test(relKey) || /^flow-kit\.(cmd|bat|exe)$/i.test(realRel)) {
   deny(`执法面自保护：项目根的 ${rel} 会遮蔽真实 flow-kit CLI（Windows 先搜当前目录再搜 PATH），静默熄灭门禁，AI 不得创建。如确需：由用户在终端手动创建。`);
+}
+
+// ── 1b-rt) 运行时熔断与高危 Sink 污点联动急停（不享 unlocked 豁免）──
+const runtimeRoots = [...new Set([root, process.env.FLOW_KIT_PROJECT_ROOT].filter(Boolean).map((p) => path.resolve(p)))];
+const sinkCandidate = wtRealRoot && isWithinDir(wtRealRoot, realAbs)
+  ? path.relative(wtRealRoot, realAbs).replace(/\\/g, '/')
+  : (realRel || rel);
+for (const rtRoot of runtimeRoots) {
+  const rtGate = evaluateRuntimeGateReadOnly(rtRoot, { sinkPath: sinkCandidate });
+  if (!rtGate.allowed) {
+    if (rtGate.code === 'CIRCUIT_OPEN') {
+      deny(`运行时熔断隔离拦截（CIRCUIT_OPEN）：${rtGate.reason}。禁止写入 ${rel}——请用户在自己的终端核查安全事件后执行 flow-kit govern circuit reset 解除隔离。`);
+    }
+    if (rtGate.code === 'UNRESOLVED_CRITICAL_TAINT') {
+      deny(`运行时污点隔离拦截（UNRESOLVED_CRITICAL_TAINT）：${rtGate.reason}。禁止写入 ${rel}——请用户在自己的终端审计 .agents/runtime/taint-ledger.json 并执行 flow-kit govern taint clear 解除隔离。`);
+    }
+    deny(`高危 Sink 污点拦截（${rtGate.code}）：当前工作区存在未决污点，禁止写入高危敏感路径 ${rel}。请用户在终端核查并清理污点台账后重试。`);
+  }
 }
 
 // ── 1b-wt) Worktree 沙箱越界前置拦截（在 rel.startsWith('..') 放行之前）──

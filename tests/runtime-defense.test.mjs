@@ -10,6 +10,8 @@ import {
   recordTaintEvent,
   clearTaintLedger,
   readCircuitState,
+  peekCircuitState,
+  evaluateRuntimeGateReadOnly,
   recordCircuitFailure,
   recordCircuitSuccess,
   resetCircuit,
@@ -246,4 +248,60 @@ test('evaluateExecutionAllowed: unreadable circuit state fails closed', () => {
   const res = evaluateExecutionAllowed(dir, { tool: 'write_file', content: 'hello' });
   assert.equal(res.allowed, false);
   assert.equal(res.decision, 'CIRCUIT_OPEN');
+});
+
+test('peekCircuitState & evaluateRuntimeGateReadOnly evaluate cleanly without mutating disk', () => {
+  const dir = makeTmp('flow-kit-rt-readonly-');
+
+  // 1. 缺失台账：零写盘且放行
+  assert.equal(evaluateRuntimeGateReadOnly(dir).allowed, true);
+  assert.equal(fs.existsSync(path.join(dir, CIRCUIT_STATE_REL)), false);
+
+  // 2. 熔断 OPEN：拦截且不落盘修改
+  recordCircuitFailure(dir, { reason: 'quarantined unit', forceTrip: true });
+  const openGate = evaluateRuntimeGateReadOnly(dir, { sinkPath: 'src/app.mjs' });
+  assert.equal(openGate.allowed, false);
+  assert.equal(openGate.code, 'CIRCUIT_OPEN');
+
+  // 3. 冷却过期：peekCircuitState 只在返回值中转入 HALF_OPEN，不重写磁盘 OPEN 状态
+  const circuitFile = path.join(dir, CIRCUIT_STATE_REL);
+  const rawOpen = JSON.parse(fs.readFileSync(circuitFile, 'utf8'));
+  rawOpen.lastTransition = new Date(Date.now() - 15 * 60_000).toISOString();
+  const expiredDiskJson = JSON.stringify(rawOpen, null, 2);
+  fs.writeFileSync(circuitFile, expiredDiskJson, 'utf8');
+
+  const peeked = peekCircuitState(dir);
+  assert.equal(peeked.state, 'HALF_OPEN');
+  assert.equal(peeked.cooldownElapsed, true);
+  assert.equal(fs.readFileSync(circuitFile, 'utf8'), expiredDiskJson, 'peekCircuitState must not write to disk');
+  assert.equal(evaluateRuntimeGateReadOnly(dir).allowed, true);
+
+  // 4. high 非 critical 污点放行普通文件，阻断高危 Sink
+  resetCircuit(dir);
+  recordTaintEvent(dir, {
+    source: 'tool',
+    taskId: 't-ro-1',
+    severity: 'high',
+    findings: [{ id: 'system-leak', name: 'System Prompt Extraction', severity: 'high' }],
+  });
+  assert.equal(evaluateRuntimeGateReadOnly(dir, { sinkPath: 'src/app.mjs' }).allowed, true);
+  const sinkGate = evaluateRuntimeGateReadOnly(dir, { sinkPath: '.github/workflows/ci.yml' });
+  assert.equal(sinkGate.allowed, false);
+  assert.equal(sinkGate.code, 'TAINTED_SINK_BLOCKED');
+
+  // 5. critical 未决污点全局阻断
+  recordTaintEvent(dir, {
+    source: 'tool',
+    taskId: 't-ro-2',
+    severity: 'critical',
+    findings: [{ id: 'inst-override', name: 'Instruction Override', severity: 'critical' }],
+  });
+  const critGate = evaluateRuntimeGateReadOnly(dir, { sinkPath: 'src/app.mjs' });
+  assert.equal(critGate.allowed, false);
+  assert.equal(critGate.code, 'UNRESOLVED_CRITICAL_TAINT');
+
+  // 6. 损坏 circuit-state.json 严格 fail-closed 为 OPEN
+  fs.writeFileSync(circuitFile, '{ broken json', 'utf8');
+  assert.equal(peekCircuitState(dir).state, 'OPEN');
+  assert.equal(evaluateRuntimeGateReadOnly(dir).code, 'CIRCUIT_OPEN');
 });

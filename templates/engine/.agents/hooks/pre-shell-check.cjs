@@ -32,6 +32,7 @@ const {
   MUTATING_GIT_SUBCOMMANDS,
   resolveActiveRole,
 } = require('../../../../src/governance/readonly-roles.cjs');
+const { evaluateRuntimeGateReadOnly } = require('../../../../src/kernel/runtime-defense-core.cjs');
 
 // --- 读取 stdin ---
 let raw = '';
@@ -103,6 +104,20 @@ function ask(reason) {
     }
   }));
   process.exit(0);
+}
+
+// ── 运行时熔断与未决 Critical 污点联动急停（零写盘，先于常规命令规则）──
+const runtimeRoots = [...new Set([projectRoot, process.env.FLOW_KIT_PROJECT_ROOT].filter(Boolean).map((p) => path.resolve(p)))];
+for (const rtRoot of runtimeRoots) {
+  const rtGate = evaluateRuntimeGateReadOnly(rtRoot);
+  if (!rtGate.allowed) {
+    if (rtGate.code === 'CIRCUIT_OPEN') {
+      deny(`运行时熔断隔离拦截（CIRCUIT_OPEN）：${rtGate.reason}。禁止执行终端命令——请用户在自己的终端核查安全事件后执行 flow-kit govern circuit reset 解除隔离。`);
+    }
+    if (rtGate.code === 'UNRESOLVED_CRITICAL_TAINT') {
+      deny(`运行时污点隔离拦截（UNRESOLVED_CRITICAL_TAINT）：${rtGate.reason}。禁止执行终端命令——请用户在自己的终端审计 .agents/runtime/taint-ledger.json 并执行 flow-kit govern taint clear 解除隔离。`);
+    }
+  }
 }
 
 // ── 1) deny/ask 命令门禁 ──────────────────────────────
