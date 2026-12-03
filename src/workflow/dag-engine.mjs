@@ -32,6 +32,7 @@ import {
 } from '../governance/runtime-defense.mjs';
 import { TicketRouter, TICKET_STATUS } from './ticket-router.mjs';
 import { loadDispatchConfig } from './agent-executor.mjs';
+import { buildWorkflowChildEnv } from './child-env.mjs';
 import {
   FAILURE_CATEGORIES,
   HEALING_STATUS,
@@ -393,13 +394,18 @@ export class DagEngine {
         const res = await runCommandAsync(node.command, {
           cwd: ctx.worktree.path,
           timeoutMs: this.commandTimeoutMs,
-          env: {
-            ...process.env,
-            FLOW_KIT_DAG_RUN: this.runId,
-            FLOW_KIT_NODE_ID: node.id,
-            FLOW_KIT_NODE_ROLE: node.role,
-            FLOW_KIT_WORKTREE_PATH: ctx.worktree.path,
-          },
+          env: buildWorkflowChildEnv({
+            target: this.target,
+            baseEnv: process.env,
+            executorKind: 'script',
+            extraEnv: {
+              FLOW_KIT_DAG_RUN: this.runId,
+              FLOW_KIT_NODE_ID: node.id,
+              FLOW_KIT_NODE_ROLE: node.role,
+              FLOW_KIT_AGENT_ROLE: node.role,
+              FLOW_KIT_WORKTREE_PATH: ctx.worktree.path,
+            },
+          }),
         });
         return {
           ok: res.ok,
@@ -424,12 +430,17 @@ export class DagEngine {
       const res = await runCommandAsync(node.command, {
         cwd: this.target,
         timeoutMs: this.commandTimeoutMs,
-        env: {
-          ...process.env,
-          FLOW_KIT_DAG_RUN: this.runId,
-          FLOW_KIT_NODE_ID: node.id,
-          FLOW_KIT_NODE_ROLE: node.role,
-        },
+        env: buildWorkflowChildEnv({
+          target: this.target,
+          baseEnv: process.env,
+          executorKind: 'script',
+          extraEnv: {
+            FLOW_KIT_DAG_RUN: this.runId,
+            FLOW_KIT_NODE_ID: node.id,
+            FLOW_KIT_NODE_ROLE: node.role,
+            FLOW_KIT_AGENT_ROLE: node.role,
+          },
+        }),
       });
 
       const afterStatus = await getGitStatusPaths(this.target);

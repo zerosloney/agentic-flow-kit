@@ -17,6 +17,8 @@ import { TicketRouter, PERSPECTIVES } from '../src/workflow/ticket-router.mjs';
 import { createPrescription, savePrescriptionStore } from '../src/workflow/prescription-flywheel.mjs';
 import { saveHealingRecord } from '../src/workflow/self-healing.mjs';
 import { MCP_GATEWAY_CONFIG_REL, MCP_AUDIT_LOG_REL } from '../src/install/mcp-gateway.mjs';
+import { MCP_PROJECT_REL } from '../src/install/mcp.mjs';
+import { buildWorkflowChildEnv } from '../src/workflow/child-env.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -435,4 +437,46 @@ test('CLI flow-kit mcp serve runs stdio MCP session and provides localized help'
   assert.equal(helpEn.status, 0);
   assert.match(helpEn.stdout, /read-only workflow MCP stdio server/);
   assert.ok(!/[\u4e00-\u9fff]/.test(helpEn.stdout), helpEn.stdout);
+});
+
+test('flow-kit mcp serve inherits auto-injected FLOW_KIT_MCP_TOOL_POLICY from buildWorkflowChildEnv', () => {
+  const { dir, runId } = setupWorkflowFixture();
+  const projectPolicy = path.join(dir, MCP_PROJECT_REL);
+  fs.mkdirSync(path.dirname(projectPolicy), { recursive: true });
+  fs.writeFileSync(projectPolicy, JSON.stringify({
+    servers: {},
+    toolPolicy: {
+      mode: 'allow',
+      servers: {
+        [WORKFLOW_MCP_SERVER_NAME]: ['dag_status'],
+      },
+    },
+  }), 'utf8');
+
+  const childEnv = buildWorkflowChildEnv({
+    target: dir,
+    baseEnv: { ...process.env, FLOW_KIT_MCP_TOOL_POLICY: '' },
+    extraEnv: { FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(childEnv.FLOW_KIT_MCP_TOOL_POLICY, projectPolicy);
+
+  const reqLines = [
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'dag_status', arguments: { runId } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gate_check', arguments: {} } }),
+  ].join('\n') + '\n';
+
+  const res = spawnSync(process.execPath, [BIN, 'mcp', 'serve', '--role', 'coder', '--target', dir], {
+    cwd: dir,
+    input: reqLines,
+    encoding: 'utf8',
+    env: childEnv,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const replies = res.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(replies.length, 3);
+  assert.equal(replies[1].result.isError, undefined);
+  assert.equal(JSON.parse(replies[1].result.content[0].text).runId, runId);
+  assert.ok(replies[2].error, 'gate_check must be rejected when toolPolicy allows only dag_status');
+  assert.match(replies[2].error.message, /gate_check/);
 });

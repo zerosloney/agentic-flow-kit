@@ -8,6 +8,9 @@ import roleRegistry from '../kernel/role-registry.cjs';
 import { quoteCommandArg } from '../kernel/quote-command-arg.mjs';
 import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
+import { buildWorkflowChildEnv, resolveMcpToolPolicyPath } from './child-env.mjs';
+
+export { buildWorkflowChildEnv, resolveMcpToolPolicyPath };
 
 const { resolveCanonicalRole } = roleRegistry;
 
@@ -490,7 +493,7 @@ function formatHostPrompt(envelope) {
  */
 export function createAgentExecutorAdapter(
   spec,
-  { target = process.cwd(), timeoutMs = 120000, dispatchConfig = null } = {},
+  { target = process.cwd(), timeoutMs = 120000, dispatchConfig = null, sandboxConfig = null } = {},
 ) {
   const parsedSpec = parseExecutorSpec(spec);
   const absTarget = path.resolve(target || process.cwd());
@@ -523,14 +526,19 @@ export function createAgentExecutorAdapter(
       dispatch: dispatchMeta,
     };
 
-    const childEnv = {
-      ...process.env,
-      FLOW_KIT_DAG_RUN: String(ctx.runId || ''),
-      FLOW_KIT_NODE_ID: String(node.id || ''),
-      FLOW_KIT_NODE_ROLE: dispatchMeta.canonicalRole,
-      FLOW_KIT_AGENT_ROLE: dispatchMeta.canonicalRole,
-      ...(ctx.worktree?.path ? { FLOW_KIT_WORKTREE_PATH: path.resolve(ctx.worktree.path) } : {}),
-    };
+    const childEnv = buildWorkflowChildEnv({
+      target: absTarget,
+      baseEnv: process.env,
+      executorKind: parsedSpec.kind,
+      sandboxConfig,
+      extraEnv: {
+        FLOW_KIT_DAG_RUN: String(ctx.runId || ''),
+        FLOW_KIT_NODE_ID: String(node.id || ''),
+        FLOW_KIT_NODE_ROLE: dispatchMeta.canonicalRole,
+        FLOW_KIT_AGENT_ROLE: dispatchMeta.canonicalRole,
+        ...(ctx.worktree?.path ? { FLOW_KIT_WORKTREE_PATH: path.resolve(ctx.worktree.path) } : {}),
+      },
+    });
 
     const trackGitBaseline = !ctx.worktree?.path;
     const beforeGit = trackGitBaseline ? await getGitStatusPaths(cwd) : { ok: false, paths: new Set() };

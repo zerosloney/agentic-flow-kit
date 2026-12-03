@@ -16,7 +16,11 @@ import {
   buildHostCliInvocation,
   createAgentExecutorAdapter,
   runProcessWithStdin,
+  buildWorkflowChildEnv,
+  resolveMcpToolPolicyPath,
 } from '../src/workflow/agent-executor.mjs';
+import { MCP_PROJECT_REL, MCP_TEMPLATE } from '../src/install/mcp.mjs';
+import { SANDBOX_CONFIG_REL } from '../src/install/sandbox.mjs';
 import { DagEngine, RUN_STATUS, NODE_STATUS } from '../src/workflow/dag-engine.mjs';
 import { loadPrescriptionStore } from '../src/workflow/prescription-flywheel.mjs';
 
@@ -435,4 +439,176 @@ test('CLI workflow dag run/resume --executor drives work-order end-to-end and do
   assert.ok(!/[\u4e00-\u9fff]/.test(helpEn.stdout), helpEn.stdout);
 
   assert.equal(AGENT_EXEC_PROTOCOL, 'flow-kit-agent-exec/v1');
+});
+
+test('buildWorkflowChildEnv strips host secrets, honors sandbox allowlist and executor scope, and resolves MCP policy', () => {
+  const dir = makeTmp('child-env-unit-');
+  const fakeBase = {
+    PATH: process.env.PATH || '/usr/bin',
+    AWS_SECRET_ACCESS_KEY: 'aws-secret-value',
+    GITHUB_TOKEN: 'ghp-secret-value',
+    DATABASE_URL: 'postgres://user:pass@localhost/db',
+    ANTHROPIC_API_KEY: 'sk-ant-test',
+    OPENAI_API_KEY: 'sk-openai-test',
+    CUSTOM_BUILD_FLAG: 'enabled',
+    CUSTOM_STRIP_TARGET: 'should-strip',
+  };
+
+  // 1. 默认无项目 MCP 文件时回退内置模板，script/json-stdio 剥离所有敏感变量与 LLM Key
+  assert.equal(resolveMcpToolPolicyPath(dir, fakeBase), MCP_TEMPLATE);
+  for (const kind of ['script', 'json-stdio']) {
+    const env = buildWorkflowChildEnv({ target: dir, baseEnv: fakeBase, executorKind: kind });
+    assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.equal(env.GITHUB_TOKEN, undefined);
+    assert.equal(env.DATABASE_URL, undefined);
+    assert.equal(env.ANTHROPIC_API_KEY, undefined);
+    assert.equal(env.OPENAI_API_KEY, undefined);
+    assert.equal(env.CUSTOM_BUILD_FLAG, undefined);
+    assert.equal(env.PATH, fakeBase.PATH);
+    assert.equal(env.FLOW_KIT_PROJECT_ROOT, path.resolve(dir));
+    assert.equal(env.FLOW_KIT_MCP_TOOL_POLICY, MCP_TEMPLATE);
+  }
+
+  // 2. claude / codex 执行器最小放行各自认证键，其余宿主凭据仍剥离
+  const claudeEnv = buildWorkflowChildEnv({ target: dir, baseEnv: fakeBase, executorKind: 'claude' });
+  assert.equal(claudeEnv.ANTHROPIC_API_KEY, 'sk-ant-test');
+  assert.equal(claudeEnv.OPENAI_API_KEY, undefined);
+  assert.equal(claudeEnv.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(claudeEnv.GITHUB_TOKEN, undefined);
+
+  const codexEnv = buildWorkflowChildEnv({ target: dir, baseEnv: fakeBase, executorKind: 'codex' });
+  assert.equal(codexEnv.OPENAI_API_KEY, 'sk-openai-test');
+  assert.equal(codexEnv.ANTHROPIC_API_KEY, undefined);
+  assert.equal(codexEnv.AWS_SECRET_ACCESS_KEY, undefined);
+  assert.equal(codexEnv.GITHUB_TOKEN, undefined);
+
+  // 3. 项目级 .flow-kit/mcp/servers.json 优先，sandbox.json passEnv/stripEnv 生效
+  const projectPolicy = path.join(dir, MCP_PROJECT_REL);
+  fs.mkdirSync(path.dirname(projectPolicy), { recursive: true });
+  fs.writeFileSync(projectPolicy, '{"servers":{}}', 'utf8');
+
+  const sandboxFile = path.join(dir, SANDBOX_CONFIG_REL);
+  fs.mkdirSync(path.dirname(sandboxFile), { recursive: true });
+  fs.writeFileSync(sandboxFile, JSON.stringify({
+    version: 1,
+    passEnv: ['PATH', 'CUSTOM_BUILD_FLAG'],
+    stripEnv: ['CUSTOM_STRIP_TARGET'],
+  }), 'utf8');
+
+  const customEnv = buildWorkflowChildEnv({ target: dir, baseEnv: fakeBase, executorKind: 'script' });
+  assert.equal(customEnv.FLOW_KIT_MCP_TOOL_POLICY, projectPolicy);
+  assert.equal(customEnv.CUSTOM_BUILD_FLAG, 'enabled');
+  assert.equal(customEnv.CUSTOM_STRIP_TARGET, undefined);
+});
+
+test('createAgentExecutorAdapter spawns child with sanitized env and project MCP policy injected', async () => {
+  const dir = initGitRepo('agent-exec-env-');
+  const projectPolicy = path.join(dir, MCP_PROJECT_REL);
+  fs.mkdirSync(path.dirname(projectPolicy), { recursive: true });
+  fs.writeFileSync(projectPolicy, JSON.stringify({ servers: {}, toolPolicy: { mode: 'allow', servers: {} } }), 'utf8');
+
+  const scriptPath = writeAgentScript(dir, '.agents/inspect-env.mjs', `
+    import fs from 'node:fs';
+    fs.readFileSync(0, 'utf8');
+    console.log(JSON.stringify({
+      ok: true,
+      summary: 'env inspected',
+      outputs: {
+        hasAwsSecret: Object.prototype.hasOwnProperty.call(process.env, 'AWS_SECRET_ACCESS_KEY'),
+        hasGhToken: Object.prototype.hasOwnProperty.call(process.env, 'GITHUB_TOKEN'),
+        policyPath: process.env.FLOW_KIT_MCP_TOOL_POLICY || null,
+        projectRoot: process.env.FLOW_KIT_PROJECT_ROOT || null,
+        agentRole: process.env.FLOW_KIT_AGENT_ROLE || null,
+        nodeRole: process.env.FLOW_KIT_NODE_ROLE || null,
+      },
+    }));
+  `);
+
+  const prevAws = process.env.AWS_SECRET_ACCESS_KEY;
+  const prevGh = process.env.GITHUB_TOKEN;
+  const prevPolicy = process.env.FLOW_KIT_MCP_TOOL_POLICY;
+  try {
+    process.env.AWS_SECRET_ACCESS_KEY = 'secret-aws-leak';
+    process.env.GITHUB_TOKEN = 'secret-gh-leak';
+    delete process.env.FLOW_KIT_MCP_TOOL_POLICY;
+
+    const adapter = createAgentExecutorAdapter(
+      `stdio:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`,
+      { target: dir },
+    );
+    const engine = new DagEngine({
+      target: dir,
+      dag: {
+        name: 'env-isolation',
+        nodes: [{ id: 'inspect', role: 'coder', action: 'work-order', dependsOn: [] }],
+      },
+      agentExecutor: adapter,
+    });
+    const run = await engine.run();
+    assert.equal(run.status, RUN_STATUS.COMPLETED);
+    const outs = run.nodes.inspect.outputs;
+    assert.equal(outs.hasAwsSecret, false);
+    assert.equal(outs.hasGhToken, false);
+    assert.equal(outs.policyPath, projectPolicy);
+    assert.equal(outs.projectRoot, path.resolve(dir));
+    assert.equal(outs.agentRole, 'coder');
+    assert.equal(outs.nodeRole, 'coder');
+  } finally {
+    if (prevAws === undefined) delete process.env.AWS_SECRET_ACCESS_KEY;
+    else process.env.AWS_SECRET_ACCESS_KEY = prevAws;
+    if (prevGh === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevGh;
+    if (prevPolicy === undefined) delete process.env.FLOW_KIT_MCP_TOOL_POLICY;
+    else process.env.FLOW_KIT_MCP_TOOL_POLICY = prevPolicy;
+  }
+});
+
+test('DagEngine run-script node runs with sanitized env and auto-injected MCP policy', async () => {
+  const dir = initGitRepo('dag-script-env-');
+  const projectPolicy = path.join(dir, MCP_PROJECT_REL);
+  fs.mkdirSync(path.dirname(projectPolicy), { recursive: true });
+  fs.writeFileSync(projectPolicy, '{"servers":{}}', 'utf8');
+
+  writeAgentScript(dir, 'scripts/check-env.mjs', `
+    if (process.env.GITHUB_TOKEN || process.env.AWS_SECRET_ACCESS_KEY) {
+      console.error('SECRET_LEAKED');
+      process.exit(2);
+    }
+    if (!process.env.FLOW_KIT_MCP_TOOL_POLICY || !process.env.FLOW_KIT_PROJECT_ROOT || !process.env.FLOW_KIT_AGENT_ROLE) {
+      console.error('MISSING_CONTEXT_ENV');
+      process.exit(3);
+    }
+  `);
+
+  const prevAws = process.env.AWS_SECRET_ACCESS_KEY;
+  const prevGh = process.env.GITHUB_TOKEN;
+  const prevPolicy = process.env.FLOW_KIT_MCP_TOOL_POLICY;
+  try {
+    process.env.AWS_SECRET_ACCESS_KEY = 'secret-aws-leak';
+    process.env.GITHUB_TOKEN = 'secret-gh-leak';
+    delete process.env.FLOW_KIT_MCP_TOOL_POLICY;
+
+    const engine = new DagEngine({
+      target: dir,
+      dag: {
+        name: 'script-env-isolation',
+        nodes: [{
+          id: 'script-check',
+          role: 'tester',
+          action: 'run-script',
+          command: `${JSON.stringify(process.execPath)} scripts/check-env.mjs`,
+          dependsOn: [],
+        }],
+      },
+    });
+    const run = await engine.run();
+    assert.equal(run.status, RUN_STATUS.COMPLETED);
+  } finally {
+    if (prevAws === undefined) delete process.env.AWS_SECRET_ACCESS_KEY;
+    else process.env.AWS_SECRET_ACCESS_KEY = prevAws;
+    if (prevGh === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevGh;
+    if (prevPolicy === undefined) delete process.env.FLOW_KIT_MCP_TOOL_POLICY;
+    else process.env.FLOW_KIT_MCP_TOOL_POLICY = prevPolicy;
+  }
 });
