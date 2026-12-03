@@ -59,6 +59,16 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
           nodesAwaitingApproval: 0,
           nodesBlocked: 0,
           nodesSkipped: 0,
+          nodesConditionalSkipped: 0,
+          fanOutShards: 0,
+          budgetTokens: 0,
+          budgetCostUsd: 0,
+          budgetDurationMs: 0,
+          budgetDegraded: false,
+          budgetExceeded: false,
+          writeScopeConflicts: 0,
+          tiaSkipped: 0,
+          tiaIncremental: 0,
           ticketsTotal: 0,
           ticketsTruncated: 0,
           ticketsRejected: 0,
@@ -66,6 +76,7 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
           selfHealRecovered: 0,
           worktreeMerges: 0,
           worktreeAutoMerged: 0,
+          worktreeSemanticResolved: 0,
           worktreeConflicts: 0,
         },
         findings: strict
@@ -87,6 +98,10 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
   const healingRecords = readSelfHealingRecords(targetAbs, effectiveRunId);
   const worktreeLedger = readWorktreeRecords(targetAbs, effectiveRunId);
 
+  const budgetState = snap.budget?.state || null;
+  const writeScopeConflictsList = Array.isArray(snap.writeScopeConflicts) ? snap.writeScopeConflicts : [];
+  const merges = worktreeLedger.merges || [];
+
   const metrics = {
     nodesTotal: nodes.length,
     nodesCompleted: nodes.filter((n) => n.status === NODE_STATUS.COMPLETED).length,
@@ -95,14 +110,28 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
     nodesAwaitingApproval: nodes.filter((n) => n.status === NODE_STATUS.AWAITING_APPROVAL).length,
     nodesBlocked: nodes.filter((n) => n.status === NODE_STATUS.BLOCKED).length,
     nodesSkipped: nodes.filter((n) => n.status === NODE_STATUS.SKIPPED).length,
+    nodesConditionalSkipped: nodes.filter((n) => n.status === NODE_STATUS.SKIPPED && Boolean(n.skippedByCondition)).length,
+    fanOutShards: nodes.reduce(
+      (sum, n) => sum + (n.fanOutExpanded && Array.isArray(n.fanOutChildren) ? n.fanOutChildren.length : 0),
+      0,
+    ),
+    budgetTokens: Number(budgetState?.totalTokens || 0),
+    budgetCostUsd: Number(budgetState?.totalCostUsd || 0),
+    budgetDurationMs: Number(budgetState?.totalDurationMs || 0),
+    budgetDegraded: Boolean(budgetState?.degraded),
+    budgetExceeded: Boolean(budgetState?.exceeded),
+    writeScopeConflicts: writeScopeConflictsList.length,
+    tiaSkipped: nodes.filter((n) => Boolean(n.outputs?.tiaDecision?.skippedByTia)).length,
+    tiaIncremental: nodes.filter((n) => n.outputs?.tiaDecision?.mode === 'incremental').length,
     ticketsTotal: tickets.length,
     ticketsTruncated: tickets.filter((tkt) => Boolean(tkt.distilledContext?.budgetMetrics?.truncated)).length,
     ticketsRejected: tickets.filter((tkt) => tkt.status === 'REJECTED').length,
     selfHealAttempts: Math.max(healingRecords.length, Number(snap.selfHealing?.totalAttempts || 0)),
     selfHealRecovered: nodes.filter((n) => Boolean(n.healed)).length,
-    worktreeMerges: (worktreeLedger.merges || []).length,
-    worktreeAutoMerged: (worktreeLedger.merges || []).filter((m) => m.outcome === MERGE_OUTCOME.THREE_WAY_MERGED).length,
-    worktreeConflicts: (worktreeLedger.merges || []).filter((m) => m.outcome === MERGE_OUTCOME.CONFLICT).length,
+    worktreeMerges: merges.length,
+    worktreeAutoMerged: merges.filter((m) => m.outcome === MERGE_OUTCOME.THREE_WAY_MERGED).length,
+    worktreeSemanticResolved: merges.filter((m) => m.outcome === MERGE_OUTCOME.RESOLVED_SEMANTIC).length,
+    worktreeConflicts: merges.filter((m) => m.outcome === MERGE_OUTCOME.CONFLICT).length,
   };
 
   const findings = [];
@@ -160,6 +189,31 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
       severity: strict ? 'error' : 'warning',
       code: 'TICKET_CONTEXT_TRUNCATED',
       message: `${metrics.ticketsTruncated} agent ticket(s) exceeded token budget and were truncated`,
+    });
+  }
+
+  if (metrics.budgetExceeded) {
+    const reasons = Array.isArray(budgetState?.exceededReasons) && budgetState.exceededReasons.length > 0
+      ? budgetState.exceededReasons.join('; ')
+      : 'Run-level hard budget exceeded';
+    findings.push({
+      severity: 'error',
+      code: 'DAG_BUDGET_EXCEEDED',
+      message: `DAG run '${effectiveRunId}' stopped due to hard budget limit: ${reasons}`,
+    });
+  } else if (metrics.budgetDegraded) {
+    findings.push({
+      severity: 'warning',
+      code: 'DAG_BUDGET_DEGRADED',
+      message: `DAG run '${effectiveRunId}' triggered soft budget tier degradation (${metrics.budgetTokens} tokens, $${metrics.budgetCostUsd.toFixed(4)})`,
+    });
+  }
+
+  if (metrics.writeScopeConflicts > 0) {
+    findings.push({
+      severity: 'warning',
+      code: 'DAG_WRITE_SCOPE_CONFLICT',
+      message: `${metrics.writeScopeConflicts} write-scope conflict pair(s) detected and serialized during scheduling`,
     });
   }
 
@@ -228,18 +282,39 @@ export function formatDagCiMarkdown(report, { lang = 'zh-CN' } = {}) {
   lines.push('');
   lines.push(isEn ? '| Dimension | Metrics |' : '| 维度 | 指标统计 |');
   lines.push('| :--- | :--- |');
+  const approvalSuffix = (m.nodesAwaitingApproval || m.nodesRejected)
+    ? (isEn
+      ? ` · ${m.nodesAwaitingApproval || 0} awaiting · ${m.nodesRejected || 0} rejected`
+      : ` · ${m.nodesAwaitingApproval || 0} 待审批 · ${m.nodesRejected || 0} 驳回`)
+    : '';
   lines.push(isEn
-    ? `| **Nodes** | ${m.nodesCompleted}/${m.nodesTotal} completed · ${m.nodesFailed} failed · ${m.nodesBlocked} blocked · ${m.nodesSkipped} skipped |`
-    : `| **节点执行** | ${m.nodesCompleted}/${m.nodesTotal} 完成 · ${m.nodesFailed} 失败 · ${m.nodesBlocked} 阻断 · ${m.nodesSkipped} 跳过 |`);
+    ? `| **Nodes** | ${m.nodesCompleted}/${m.nodesTotal} completed · ${m.nodesFailed} failed · ${m.nodesBlocked} blocked · ${m.nodesSkipped} skipped${approvalSuffix} |`
+    : `| **节点执行** | ${m.nodesCompleted}/${m.nodesTotal} 完成 · ${m.nodesFailed} 失败 · ${m.nodesBlocked} 阻断 · ${m.nodesSkipped} 跳过${approvalSuffix} |`);
   lines.push(isEn
     ? `| **Agent Tickets** | ${m.ticketsTotal} total · ${m.ticketsTruncated} truncated · ${m.ticketsRejected} rejected |`
     : `| **智能工单** | 共 ${m.ticketsTotal} 份 · ${m.ticketsTruncated} 份触发预算截断 · ${m.ticketsRejected} 份被打回 |`);
   lines.push(isEn
     ? `| **Self-Healing** | ${m.selfHealAttempts} attempt(s) · ${m.selfHealRecovered} node(s) recovered |`
     : `| **自主自愈** | 尝试 ${m.selfHealAttempts} 次 · 成功恢复 ${m.selfHealRecovered} 个节点 |`);
+  const semanticSuffix = m.worktreeSemanticResolved > 0
+    ? (isEn ? ` · ${m.worktreeSemanticResolved} semantic-resolved` : ` · ${m.worktreeSemanticResolved} 次语义消解`)
+    : '';
   lines.push(isEn
-    ? `| **Worktree Merge** | ${m.worktreeMerges} merge(s) · ${m.worktreeAutoMerged} three-way auto-merged · ${m.worktreeConflicts} conflict(s) |`
-    : `| **Worktree 合并** | 共 ${m.worktreeMerges} 次合入 · ${m.worktreeAutoMerged} 次三方自动合并 · ${m.worktreeConflicts} 次冲突 |`);
+    ? `| **Worktree Merge** | ${m.worktreeMerges} merge(s) · ${m.worktreeAutoMerged} three-way auto-merged${semanticSuffix} · ${m.worktreeConflicts} conflict(s) |`
+    : `| **Worktree 合并** | 共 ${m.worktreeMerges} 次合入 · ${m.worktreeAutoMerged} 次三方自动合并${semanticSuffix} · ${m.worktreeConflicts} 次冲突 |`);
+  if (m.budgetTokens > 0 || m.budgetCostUsd > 0 || m.budgetDegraded || m.budgetExceeded) {
+    const budgetFlag = m.budgetExceeded
+      ? (isEn ? 'exceeded' : '已熔断')
+      : (m.budgetDegraded ? (isEn ? 'degraded' : '已降级') : (isEn ? 'healthy' : '正常'));
+    lines.push(isEn
+      ? `| **Budget** | ${m.budgetTokens} tokens · $${Number(m.budgetCostUsd || 0).toFixed(4)} · ${Math.round(Number(m.budgetDurationMs || 0))}ms · ${budgetFlag} |`
+      : `| **预算熔断** | ${m.budgetTokens} tokens · $${Number(m.budgetCostUsd || 0).toFixed(4)} · ${Math.round(Number(m.budgetDurationMs || 0))}ms · ${budgetFlag} |`);
+  }
+  if (m.tiaIncremental > 0 || m.tiaSkipped > 0 || m.fanOutShards > 0 || m.writeScopeConflicts > 0) {
+    lines.push(isEn
+      ? `| **Efficiency & Guards** | TIA ${m.tiaIncremental} incremental / ${m.tiaSkipped} skipped · ${m.fanOutShards} fan-out shard(s) · ${m.writeScopeConflicts} write-scope conflict(s) |`
+      : `| **提效与护栏** | TIA 增量 ${m.tiaIncremental} / 跳过 ${m.tiaSkipped} · 动态扇出 ${m.fanOutShards} 分片 · 写集冲突 ${m.writeScopeConflicts} 对 |`);
+  }
 
   if (report.findings.length > 0) {
     lines.push('');

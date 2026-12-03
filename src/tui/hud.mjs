@@ -7,6 +7,50 @@ import { findSkillDatasets } from '../skills/eval-harness.mjs';
 import { computeAiDoraMetrics } from '../install/metrics.mjs';
 import { box, cyan, green, red, yellow, bold, dim } from './ansi.mjs';
 
+function collectHudDagSummary(absTarget) {
+  const runsDir = path.join(absTarget, '.agents', 'cache', 'dag-runs');
+  if (!fs.existsSync(runsDir)) return null;
+  let files = [];
+  try {
+    files = fs.readdirSync(runsDir).filter((f) => f.endsWith('.json'));
+  } catch {
+    return null;
+  }
+  const snaps = [];
+  for (const file of files) {
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join(runsDir, file), 'utf8'));
+      if (data && typeof data === 'object' && typeof data.runId === 'string') {
+        snaps.push(data);
+      }
+    } catch {
+      // ignore corrupt snapshot
+    }
+  }
+  if (snaps.length === 0) return null;
+  snaps.sort((a, b) => String(a.updatedAt || a.startedAt || '').localeCompare(String(b.updatedAt || b.startedAt || '')));
+  const latest = snaps[snaps.length - 1];
+  let pendingApprovals = 0;
+  let selfHealRecovered = 0;
+  for (const node of Object.values(latest.nodes || {})) {
+    if (String(node?.status || '').toUpperCase() === 'AWAITING_APPROVAL') pendingApprovals += 1;
+    if (node?.healed) selfHealRecovered += 1;
+  }
+  const budgetState = latest.budget?.state || null;
+  return {
+    totalRuns: snaps.length,
+    latestRunId: latest.runId,
+    latestPipeline: latest.pipeline || latest.pipelineDefinition?.name || latest.runId,
+    latestStatus: String(latest.status || 'PENDING').toUpperCase(),
+    pendingApprovals,
+    budgetTokens: Number(budgetState?.totalTokens || 0),
+    budgetCostUsd: Number(budgetState?.totalCostUsd || 0),
+    budgetDegraded: Boolean(budgetState?.degraded),
+    budgetExceeded: Boolean(budgetState?.exceeded),
+    selfHealRecovered,
+  };
+}
+
 /**
  * 汇总当前项目的全景运行时状态数据（用于终端实时多智能体看板）
  */
@@ -118,6 +162,7 @@ export function gatherHudState(target, t, { cache = null, now = Date.now(), ttlM
     handoffs: handoffStats,
     skills: skillsBenchmark,
     dora: doraMetrics,
+    dag: collectHudDagSummary(absTarget),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -209,6 +254,23 @@ export function renderHudView(state, t) {
     `MTTR Recovery : ${mttrStr}  ${dim('│')}  Pipeline Pass Rate: ${pipePassStr}`,
   ];
   out.push(...box(bold('📊 AI-DORA Telemetry & Resilience (30 Days)'), doraLines));
+
+  // Panel 6 (Optional): DAG Pipeline & Budget Summary
+  if (state.dag) {
+    const dagStatus = state.dag.latestStatus;
+    const statusBadge = dagStatus === 'COMPLETED'
+      ? green(dagStatus)
+      : (dagStatus === 'REJECTED' || dagStatus === 'FAILED' ? red(dagStatus) : yellow(dagStatus));
+    const budgetFlag = state.dag.budgetExceeded
+      ? red('EXCEEDED')
+      : (state.dag.budgetDegraded ? yellow('DEGRADED') : green('OK'));
+    const dagLines = [
+      `Latest Run : ${bold(state.dag.latestPipeline)} (${dim(state.dag.latestRunId)})  ${dim('│')}  Status: ${statusBadge}  ${dim('│')}  Total Runs: ${bold(state.dag.totalRuns)}`,
+      `Approvals  : ${state.dag.pendingApprovals > 0 ? yellow(`${state.dag.pendingApprovals} pending`) : green('0 pending')}  ${dim('│')}  Budget: ${bold(state.dag.budgetTokens)} tok ($${state.dag.budgetCostUsd.toFixed(4)}) [${budgetFlag}]  ${dim('│')}  Healed: ${cyan(state.dag.selfHealRecovered)}`,
+    ];
+    out.push('');
+    out.push(...box(bold('⚡ DAG Pipeline & Budget'), dagLines));
+  }
 
   // 底部提示
   out.push(`\n${dim('────────────────────────────────────────────────────────────────────────────')}`);

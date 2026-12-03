@@ -40,13 +40,14 @@ function tmpRepo() {
 
 test('all built-in DAG presets parse cleanly and conform to DEFAULT_AGENT_CONTRACTS', () => {
   const presets = listDagPresets();
-  assert.equal(presets.length, 5);
+  assert.equal(presets.length, 6);
   const names = new Set(presets.map((p) => p.name));
   assert.ok(names.has('feature-delivery'));
   assert.ok(names.has('parallel-refactor'));
   assert.ok(names.has('security-audit'));
   assert.ok(names.has('bugfix-self-heal'));
   assert.ok(names.has('approved-delivery'));
+  assert.ok(names.has('smart-delivery'));
 
   const resolveEffectiveUpstreams = (parsed, startIds) => {
     const res = [];
@@ -99,6 +100,14 @@ test('all built-in DAG presets parse cleanly and conform to DEFAULT_AGENT_CONTRA
   }
 
   assert.throws(() => getDagPreset('nonexistent-preset'), (err) => err.code === 'UNKNOWN_DAG_PRESET');
+
+  const smart = getDagPreset('smart-delivery');
+  const smartParsed = parseDag(smart.definition);
+  assert.equal(smartParsed.budget.maxTokens, 120000);
+  assert.equal(smartParsed.nodeMap.get('implement-modules').fanOut.from, 'plan');
+  assert.deepEqual(smartParsed.nodeMap.get('implement-modules').writeScope, ['src/**']);
+  assert.equal(smartParsed.nodeMap.get('impact-test').testImpact.enabled, true);
+  assert.deepEqual(smartParsed.nodeMap.get('docs-sync').when.changedFiles, ['src/**']);
 });
 
 test('scaffoldDagPipeline writes preset safely, guards overwrite and path escape, and optionally writes contracts', () => {
@@ -254,7 +263,7 @@ test('CLI workflow dag presets, init, and ci-report work end-to-end', () => {
   assert.equal(rPresets.status, 0);
   const presetsData = JSON.parse(rPresets.stdout);
   assert.equal(presetsData.ok, true);
-  assert.equal(presetsData.count, 5);
+  assert.equal(presetsData.count, 6);
 
   // 2. init --preset bugfix-self-heal
   const rInit = runCli(['workflow', 'dag', 'init', '--preset', 'bugfix-self-heal', '--with-contracts', '--target', repo, '--json'], repo);
@@ -351,4 +360,32 @@ test('evaluateDagRunForCi reports FAIL with DAG_NODE_REJECTED and DAG_AWAITING_A
   assert.equal(rejectReport.verdict, 'FAIL');
   assert.equal(rejectReport.metrics.nodesRejected, 1);
   assert.ok(rejectReport.findings.some((f) => f.code === 'DAG_NODE_REJECTED'));
+
+  // 预算降级/熔断、TIA、写集冲突与动态扇出指标及 Markdown 渲染
+  fs.writeFileSync(path.join(runsDir, 'dag-budget-tia.json'), JSON.stringify({
+    runId: 'dag-budget-tia',
+    pipeline: 'smart-delivery',
+    status: 'SUSPENDED',
+    nodes: {
+      plan: { id: 'plan', role: 'architect', status: 'COMPLETED', fanOutExpanded: true, fanOutChildren: ['s0', 's1'] },
+      test: { id: 'test', role: 'tester', status: 'COMPLETED', outputs: { tiaDecision: { mode: 'incremental' } } },
+    },
+    budget: {
+      config: { maxTokens: 1000, degradeAtRatio: 0.8 },
+      state: { totalTokens: 1200, totalCostUsd: 0.25, totalDurationMs: 400, degraded: true, exceeded: true, exceededReasons: ['tokens 1200 >= 1000'] },
+    },
+    writeScopeConflicts: [{ a: 'coder-a', b: 'coder-b', patterns: ['src/**'] }],
+  }), 'utf8');
+  const budgetReport = evaluateDagRunForCi(repo, { runId: 'dag-budget-tia' });
+  assert.equal(budgetReport.ok, false);
+  assert.equal(budgetReport.metrics.budgetTokens, 1200);
+  assert.equal(budgetReport.metrics.budgetExceeded, true);
+  assert.equal(budgetReport.metrics.writeScopeConflicts, 1);
+  assert.equal(budgetReport.metrics.tiaIncremental, 1);
+  assert.equal(budgetReport.metrics.fanOutShards, 2);
+  assert.ok(budgetReport.findings.some((f) => f.code === 'DAG_BUDGET_EXCEEDED'));
+  assert.ok(budgetReport.findings.some((f) => f.code === 'DAG_WRITE_SCOPE_CONFLICT'));
+  const budgetMd = formatDagCiMarkdown(budgetReport, { lang: 'zh-CN' });
+  assert.match(budgetMd, /预算熔断/);
+  assert.match(budgetMd, /TIA 增量 1/);
 });

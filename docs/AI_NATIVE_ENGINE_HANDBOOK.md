@@ -633,6 +633,30 @@ flow-kit run pipeline-run.mjs resume --run <run-id>
 
 选择一种后，不要在同一任务中来回切换，否则状态、台账和提交链容易失真。
 
+### 6.7 多智能体 DAG 编排与人机协同
+
+除了单线状态机，引擎提供基于有向无环图（DAG）的多智能体并发编排与确定性守卫：
+
+- **预置模板与人机审批**：通过 `flow-kit workflow dag presets` / `init <preset>` 脚手架生成流水线（内置 `approved-delivery` 人工审批模板与 `smart-delivery` 全能力模板）；`human-approval` 节点进入 `AWAITING_APPROVAL` 挂起态，须由人类通过 `flow-kit workflow dag approve` / `reject` 或看板驾驶舱放行或驳回（驳回进入 `REJECTED` 终态，禁止无条件续跑）。
+- **多模型族执行器路由**：`flow-kit workflow dag run` 支持 `--executor <spec>`（如 `auto`、`claude`、`codex`、`gemini` 或按模型族映射 `claude=...,openai=...,gemini=...`），为不同节点与异构双审分配异源模型。
+- **提效与护栏控制**：支持 `when` 条件边（未命中仅跳过当前节点且不阻断下游汇聚）、`fanOut` 动态扇出分片（继承父节点角色权限、防提权）、`writeScope` 写集预测串行化 + `--merge-strategy resolver` 语义冲突消解、TIA 增量选测（`testImpact`）以及 Run 级硬预算（`--budget-tokens` / `--budget-cost` / `--budget-ms`，80% 软降级非核心节点 Tier、超限确定性挂起并阻止无限自愈）。
+- **外部需求导入与跨仓编排**：可通过 `flow-kit workflow import <file>`（支持 Markdown / JSON / GitHub Issue / Jira 格式）生成 DAG 草稿与 Intent；多仓协同可通过 `flow-kit workspace dag graph|run` 按拓扑序调度跨仓子流水线。
+
+```bash
+# 查看/初始化带人工审批与全能力模板
+flow-kit workflow dag presets
+flow-kit workflow dag init smart-delivery
+
+# 运行并控制硬预算，待审时批准或驳回
+flow-kit workflow dag run .agents/pipelines/smart-delivery.json --executor auto --isolate --budget-tokens 120000
+flow-kit workflow dag approve <run-id> --node approve-plan --approver user
+flow-kit workflow dag reject <run-id> --node approve-release --comment "需要补充边界测试"
+
+# 导入外部需求 / 跨仓 DAG 执行
+flow-kit workflow import docs/req.md --format markdown
+flow-kit workspace dag run workspace-pipeline.json
+```
+
 ---
 
 ## 7. 工程治理面
@@ -717,6 +741,8 @@ MCP 网关负责：
 - 参数和路径保护；
 - token / 调用频率限制；
 - 审计日志。
+
+内置工作流 MCP Server（`flow-kit mcp serve`）对外暴露只读 L0 工具（`dag_status`、`dag_plan_preview`、`ticket_distill`、`heal_diagnose`、`prescriptions_query`、`worktree_list`、`gate_check`）与受控 L1 写入/审批工具：`dag_approve` / `dag_reject` 严格限定为 `governor` 与 `orchestrator` 角色可用，`handoff_create` 拒绝所有只读角色且强制锁定发起角色防身份伪造。
 
 沙箱负责：
 
@@ -1128,10 +1154,12 @@ CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命�
 | `flow-kit workflow scope` | 改动范围与语义沙箱 |
 | `flow-kit workflow test-impact` | 动态选测 |
 | `flow-kit workflow handoff` | 生成交接卡片 |
-| `flow-kit workflow dag` | DAG 多智能体执行 |
+| `flow-kit workflow dag` | DAG 多智能体执行、审批、预算与预置模板 |
+| `flow-kit workflow import` | 导入外部需求文档生成 DAG 与 Intent |
 | `flow-kit workflow ticket` | 工单路由 |
 | `flow-kit workflow heal` | 自愈记录 |
 | `flow-kit workflow worktree` | Worktree 隔离 |
+| `flow-kit workspace dag` | 跨仓 DAG 拓扑可视化与联合编排 |
 
 `flow-kit pipeline` 是 `flow-kit workflow` 的别名，子命令基本对称。
 

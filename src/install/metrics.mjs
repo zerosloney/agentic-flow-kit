@@ -67,6 +67,57 @@ function reworkStats(subjects) {
   return { commits: subjects.length, rework, rate: pct(rework, subjects.length) || 0 };
 }
 
+function collectDagRuntimeMetrics(root, sinceMs) {
+  const runsDir = path.join(root, '.agents', 'cache', 'dag-runs');
+  const out = {
+    totalRuns: 0,
+    completedRuns: 0,
+    failedRuns: 0,
+    rejectedRuns: 0,
+    awaitingApprovalNodes: 0,
+    passRate: null,
+    totalTokens: 0,
+    totalCostUsd: 0,
+    budgetExceededRuns: 0,
+    tiaHits: 0,
+    selfHealRecovered: 0,
+  };
+  for (const name of listFiles(runsDir, /\.json$/)) {
+    let snap;
+    try {
+      snap = JSON.parse(readText(path.join(runsDir, name)));
+    } catch {
+      continue;
+    }
+    if (!snap || typeof snap !== 'object' || typeof snap.runId !== 'string') continue;
+    const ts = snap.updatedAt || snap.startedAt;
+    if (ts && !within(ts, sinceMs)) continue;
+
+    out.totalRuns += 1;
+    const status = String(snap.status || '').toUpperCase();
+    if (status === 'COMPLETED') out.completedRuns += 1;
+    else if (status === 'FAILED') out.failedRuns += 1;
+    else if (status === 'REJECTED') out.rejectedRuns += 1;
+
+    const budgetState = snap.budget?.state || null;
+    out.totalTokens += Number(budgetState?.totalTokens || 0);
+    out.totalCostUsd += Number(budgetState?.totalCostUsd || 0);
+    if (budgetState?.exceeded) out.budgetExceededRuns += 1;
+
+    for (const node of Object.values(snap.nodes || {})) {
+      if (!node || typeof node !== 'object') continue;
+      if (String(node.status || '').toUpperCase() === 'AWAITING_APPROVAL') out.awaitingApprovalNodes += 1;
+      if (node.healed) out.selfHealRecovered += 1;
+      const tiaMode = node.outputs?.tiaDecision?.mode;
+      if (tiaMode === 'incremental' || node.outputs?.tiaDecision?.skippedByTia) out.tiaHits += 1;
+    }
+  }
+  out.totalCostUsd = Math.round(out.totalCostUsd * 1e6) / 1e6;
+  const terminalCount = out.completedRuns + out.failedRuns + out.rejectedRuns;
+  out.passRate = terminalCount > 0 ? pct(out.completedRuns, terminalCount) : null;
+  return out;
+}
+
 export function computeAiDoraMetrics(root, options = {}) {
   const days = options.days ? Number(options.days) : 30;
   const now = options.now || Date.now();
@@ -163,6 +214,8 @@ export function computeAiDoraMetrics(root, options = {}) {
     doraTier = 'Low';
   }
 
+  const dagRuntime = collectDagRuntimeMetrics(root, since);
+
   return {
     windowDays: days,
     since: new Date(since).toISOString(),
@@ -185,6 +238,7 @@ export function computeAiDoraMetrics(root, options = {}) {
       openIncidents,
       mcpAuditSummary: auditRes.summary,
     },
+    dagRuntime,
     missingSources: missing,
   };
 }
@@ -220,6 +274,15 @@ export function exportOpenTelemetryMetrics(metrics, serviceVersion = KIT_VERSION
   addGauge('ai_dora.ai_acceptance_rate', 'AI review and human touch acceptance rate', '%', m.aiEngineering.aiAcceptanceRate);
   addGauge('ai_dora.tool_compliance_rate', 'MCP tool security compliance rate', '%', m.aiEngineering.toolComplianceRate);
   addGauge('ai_dora.rework_rate', 'Rework commit rate percentage', '%', m.aiEngineering.reworkRate);
+  if (m.dagRuntime && m.dagRuntime.totalRuns > 0) {
+    addGauge('ai_dora.dag_runs_total', 'Total DAG pipeline runs in window', '1', m.dagRuntime.totalRuns);
+    addGauge('ai_dora.dag_pass_rate', 'DAG pipeline terminal pass rate', '%', m.dagRuntime.passRate);
+    addGauge('ai_dora.dag_tokens_total', 'Total tokens consumed by DAG runs', 'tokens', m.dagRuntime.totalTokens);
+    addGauge('ai_dora.dag_cost_usd', 'Total USD cost consumed by DAG runs', 'USD', m.dagRuntime.totalCostUsd);
+    addGauge('ai_dora.dag_budget_exceeded_runs', 'DAG runs stopped by hard budget limit', '1', m.dagRuntime.budgetExceededRuns);
+    addGauge('ai_dora.dag_tia_hits', 'DAG test nodes accelerated or skipped by TIA', '1', m.dagRuntime.tiaHits);
+    addGauge('ai_dora.dag_self_heal_recovered', 'DAG nodes recovered via self-healing', '1', m.dagRuntime.selfHealRecovered);
+  }
 
   return {
     resourceMetrics: [
@@ -275,6 +338,21 @@ export function renderMetricsMarkdown(m) {
     `| 活跃未关闭缺陷 | incidents/ 待关闭工单 | ${m.aiEngineering.openIncidents} 个 |`,
     '',
   ];
+
+  if (m.dagRuntime && m.dagRuntime.totalRuns > 0) {
+    const dr = m.dagRuntime;
+    lines.push(
+      '## 3. 多智能体 DAG 运行效能',
+      '',
+      '| DAG 维度 | 统计值 |',
+      '|---|---|',
+      `| 流水线运行 / 通过率 | ${dr.totalRuns} 次运行（通过 ${dr.completedRuns} / 失败 ${dr.failedRuns} / 驳回 ${dr.rejectedRuns}） · 通过率 ${fmtPct(dr.passRate)} |`,
+      `| 待人工审批节点 | ${dr.awaitingApprovalNodes} 个 |`,
+      `| Token / 费用消耗 | ${dr.totalTokens} tokens · $${Number(dr.totalCostUsd || 0).toFixed(4)}（硬预算熔断 ${dr.budgetExceededRuns} 次） |`,
+      `| TIA 增量选测命中 / 自愈恢复 | TIA ${dr.tiaHits} 次 · 自愈恢复 ${dr.selfHealRecovered} 节点 |`,
+      '',
+    );
+  }
 
   if (m.missingSources.length) {
     lines.push('## 数据源缺口提示', '');

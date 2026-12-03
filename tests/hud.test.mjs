@@ -321,3 +321,36 @@ test('hudWatchLoop restores the terminal when the win32 re-raise cannot kill', (
   assert.ok(writes.join('').includes('\x1b[?25h'), 'cursor must be shown again before exiting');
   assert.equal(proc.exitCode, 129);
 });
+
+test('gatherHudState and renderHudView expose DAG pipeline & budget panel when snapshots exist', () => {
+  const dir = makeTmp('flow-kit-hud-dag-');
+  const runsDir = path.join(dir, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  fs.writeFileSync(path.join(runsDir, 'dag-hud-1.json'), JSON.stringify({
+    runId: 'dag-hud-1',
+    pipeline: 'smart-delivery',
+    status: 'SUSPENDED',
+    updatedAt: new Date().toISOString(),
+    nodes: {
+      plan: { id: 'plan', role: 'architect', status: 'COMPLETED', healed: true },
+      approve: { id: 'approve', role: 'governor', status: 'AWAITING_APPROVAL' },
+    },
+    budget: {
+      config: { maxTokens: 5000, degradeAtRatio: 0.8 },
+      state: { totalTokens: 4200, totalCostUsd: 0.15, degraded: true, exceeded: false },
+    },
+  }), 'utf8');
+
+  const state = gatherHudState(dir, t);
+  assert.ok(state.dag);
+  assert.equal(state.dag.latestRunId, 'dag-hud-1');
+  assert.equal(state.dag.pendingApprovals, 1);
+  assert.equal(state.dag.budgetTokens, 4200);
+  assert.equal(state.dag.budgetDegraded, true);
+  assert.equal(state.dag.selfHealRecovered, 1);
+
+  const view = renderHudView(state, t);
+  assert.match(view, /DAG Pipeline & Budget/);
+  assert.match(view, /smart-delivery/);
+  assert.match(view, /DEGRADED/);
+});

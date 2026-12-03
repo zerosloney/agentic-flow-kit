@@ -43,6 +43,8 @@ import {
   getDagRunDetail,
   listDagWorktrees,
   abortDagRunSafe,
+  approveDagNodeSafe,
+  rejectDagNodeSafe,
   pruneDagWorktreesSafe,
 } from './board-dag-cockpit.mjs';
 
@@ -52,6 +54,8 @@ export {
   getDagRunDetail,
   listDagWorktrees,
   abortDagRunSafe,
+  approveDagNodeSafe,
+  rejectDagNodeSafe,
   pruneDagWorktreesSafe,
 };
 
@@ -1208,6 +1212,38 @@ export async function handleBoardRequest(req, res) {
         return sendJson(res, 200, result);
       } catch (e) {
         return sendJson(res, 500, { error: redactSensitiveText(`中止 DAG Run 失败: ${e.message}`) });
+      }
+    }
+
+    if (url.pathname === '/api/dag/approve' || url.pathname === '/api/dag/reject') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: '仅接受 POST' });
+      if (!checkCsrf(req, PORT)) return sendJson(res, 403, { error: 'Origin 不受信任（CSRF 防御拦截）' });
+      let body;
+      try {
+        body = await readReqJson(req);
+      } catch (e) {
+        return sendJson(res, 400, { error: `请求体解析失败: ${e.message}` });
+      }
+      if (!body.runId || !isValidDagRunId(body.runId)) {
+        return sendJson(res, 400, { error: '缺少或非法的 runId 格式' });
+      }
+      const nodeId = typeof body.nodeId === 'string' ? body.nodeId.trim() : '';
+      if (!nodeId) {
+        return sendJson(res, 400, { error: '缺少 nodeId 参数' });
+      }
+      const actionFn = url.pathname === '/api/dag/approve' ? approveDagNodeSafe : rejectDagNodeSafe;
+      try {
+        const result = actionFn(ROOT, body.runId, nodeId, {
+          approver: body.approver != null ? String(body.approver) : null,
+          comment: body.comment != null ? String(body.comment) : null,
+        });
+        if (!result.ok) {
+          return sendJson(res, result.statusCode || 400, { ok: false, error: redactSensitiveText(result.error || '审批操作失败') });
+        }
+        broadcast('changed');
+        return sendJson(res, 200, result);
+      } catch (e) {
+        return sendJson(res, 500, { error: redactSensitiveText(`执行 DAG 审批操作失败: ${e.message}`) });
       }
     }
 

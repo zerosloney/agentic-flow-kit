@@ -193,8 +193,8 @@
   .dag-status { font: 700 10px/1 var(--mono); padding: 3px 6px; border-radius: 2px; border: 1px solid var(--border); text-transform: uppercase; }
   .dag-status.COMPLETED { color: var(--ok); border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.08); }
   .dag-status.RUNNING { color: var(--intent); border-color: rgba(59, 130, 246, 0.45); background: rgba(59, 130, 246, 0.08); }
-  .dag-status.FAILED, .dag-status.BLOCKED { color: var(--bad); border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.08); }
-  .dag-status.SUSPENDED, .dag-status.ABORTED, .dag-status.SKIPPED { color: var(--warn); border-color: rgba(234, 179, 8, 0.45); background: rgba(234, 179, 8, 0.08); }
+  .dag-status.FAILED, .dag-status.BLOCKED, .dag-status.REJECTED { color: var(--bad); border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.08); }
+  .dag-status.SUSPENDED, .dag-status.ABORTED, .dag-status.SKIPPED, .dag-status.AWAITING_APPROVAL { color: var(--warn); border-color: rgba(234, 179, 8, 0.45); background: rgba(234, 179, 8, 0.08); }
   .dag-status.PENDING, .dag-status.READY { color: var(--muted); }
   .dag-run-meta { font: 11px/1.4 var(--mono); color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
   .dag-tags { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -2533,6 +2533,32 @@ async function abortDagRunFromCockpit(runId) {
   }
 }
 
+async function decideDagApprovalFromCockpit(runId, nodeId, decision, requiredApprover = null) {
+  const isApprove = decision === 'approve';
+  const defaultApprover = requiredApprover || 'user';
+  const approver = prompt(`${isApprove ? '批准' : '驳回'}节点 [${nodeId}]，请输入审批人：`, defaultApprover);
+  if (approver === null) return;
+  const comment = prompt(
+    `${isApprove ? '批准' : '驳回'}备注（可选）：`,
+    isApprove ? 'Approved via dashboard cockpit' : 'Rejected via dashboard cockpit',
+  );
+  if (comment === null) return;
+  try {
+    const endpoint = isApprove ? '/api/dag/approve' : '/api/dag/reject';
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId, nodeId, approver, comment }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    toast(`已${isApprove ? '批准' : '驳回'}节点 ${nodeId}（Run 状态: ${data.status || '-'}）`);
+    await refreshDagCockpit();
+  } catch (e) {
+    toast(`审批操作失败: ${e.message}`);
+  }
+}
+
 async function pruneDagWorktreesFromCockpit({ runId = null, all = false, dryRun = false } = {}) {
   try {
     const resp = await fetch('/api/dag/worktrees/prune', {
@@ -2569,9 +2595,20 @@ function renderDagDetailTabContent() {
           + `<div class="dag-run-head"><span class="dag-run-name">${esc(nid)}</span><span class="dag-status ${esc(n.status || 'PENDING')}">${esc(n.status || 'PENDING')}</span></div>`
           + `<div class="dag-run-meta"><span>角色: ${esc(n.role || '-')}</span><span>文件: ${touchedCount}</span></div>`
           + `<div class="dag-tags">`
+          + (n.status === 'AWAITING_APPROVAL' ? '<span class="dag-tag warn">待审批</span>' : '')
+          + (n.status === 'REJECTED' ? '<span class="dag-tag conflict">已驳回</span>' : '')
+          + (n.skippedByCondition ? '<span class="dag-tag">条件跳过</span>' : '')
+          + (n.fanOutExpanded && Array.isArray(n.fanOutChildren) ? `<span class="dag-tag wt">Fan-out (${n.fanOutChildren.length})</span>` : '')
           + (n.healed ? '<span class="dag-tag heal">自愈恢复</span>' : '')
           + (n.mergeOutcome ? `<span class="dag-tag ${n.mergeOutcome === 'conflict' ? 'conflict' : 'wt'}">${esc(n.mergeOutcome)}</span>` : '')
-          + `</div></div>`;
+          + `</div>`
+          + (n.status === 'AWAITING_APPROVAL' && DAG_DETAIL?.runId
+            ? `<div class="arena-actions" style="margin-top:6px">`
+              + `<button class="arena-btn" data-dag-action="approve-node" data-dag-run="${esc(DAG_DETAIL.runId)}" data-dag-node-id="${esc(nid)}" data-dag-approver="${esc(n.approval?.requiredApprover || '')}">✅ 批准</button>`
+              + `<button class="arena-btn danger" data-dag-action="reject-node" data-dag-run="${esc(DAG_DETAIL.runId)}" data-dag-node-id="${esc(nid)}">⛔ 驳回</button>`
+              + `</div>`
+            : '')
+          + `</div>`;
       }).join('');
       return `<div class="dag-layer"><div class="dag-layer-label">Layer ${idx + 1}</div><div class="dag-layer-nodes">${cards}</div></div>`;
     }).join('');
@@ -2581,11 +2618,21 @@ function renderDagDetailTabContent() {
       ? `<div class="dag-node-inspector">`
         + `<div><b>节点详情：${esc(sel.id)}</b> (${esc(sel.role || '-')}) · 状态 <b>${esc(sel.status || '-')}</b> · 尝试 ${sel.attempts ?? 0} 次</div>`
         + (sel.dependsOn?.length ? `<div>依赖上游: ${esc(sel.dependsOn.join(', '))}</div>` : '')
+        + (sel.writeScope?.length ? `<div>写集护栏: ${esc(sel.writeScope.join(', '))}</div>` : '')
+        + (sel.executorMeta ? `<div>执行器: ${esc(sel.executorMeta.provider || sel.executorMeta.kind || '-')} / ${esc(sel.executorMeta.model || '-')}</div>` : '')
+        + (sel.approval ? `<div>人工审批: 状态 <b>${esc(sel.approval.status || '-')}</b>${sel.approval.requiredApprover ? ` · 指定审批人 ${esc(sel.approval.requiredApprover)}` : ''}${sel.approval.approver ? ` · 决策人 ${esc(sel.approval.approver)}` : ''}${sel.approval.prompt ? ` · 说明 ${esc(sel.approval.prompt)}` : ''}${sel.approval.comment ? ` · 备注 ${esc(sel.approval.comment)}` : ''}</div>` : '')
+        + (sel.skipReason ? `<div>跳过原因: ${esc(sel.skipReason)}</div>` : '')
         + (sel.touchedFiles?.length ? `<div>触碰文件: ${esc(sel.touchedFiles.join(', '))}</div>` : '')
         + (sel.blockReason ? `<div style="color:var(--bad)">阻断原因: ${esc(sel.blockReason)}</div>` : '')
         + (sel.error ? `<div style="color:var(--bad)">错误信息: ${esc(sel.error)}</div>` : '')
+        + (sel.status === 'AWAITING_APPROVAL' && DAG_DETAIL?.runId
+          ? `<div class="arena-actions" style="margin-top:8px">`
+            + `<button class="arena-btn" data-dag-action="approve-node" data-dag-run="${esc(DAG_DETAIL.runId)}" data-dag-node-id="${esc(sel.id)}" data-dag-approver="${esc(sel.approval?.requiredApprover || '')}">✅ 批准放行</button>`
+            + `<button class="arena-btn danger" data-dag-action="reject-node" data-dag-run="${esc(DAG_DETAIL.runId)}" data-dag-node-id="${esc(sel.id)}">⛔ 驳回终止</button>`
+            + `</div>`
+          : '')
         + `</div>`
-      : '<div class="dag-node-inspector" style="color:var(--muted)">点击上方任意节点查看触碰文件、错误与合并详情。</div>';
+      : '<div class="dag-node-inspector" style="color:var(--muted)">点击上方任意节点查看触碰文件、审批与合并详情。</div>';
 
     return `<div class="dag-layers">${layerHtml || '<div class="dag-empty">无节点拓扑数据</div>'}</div>${inspectorHtml}`;
   }
@@ -2656,6 +2703,9 @@ function renderDagCockpit() {
     + `<span class="dag-kpi">DAG Runs: ${DAG_SUMMARY.total || 0}</span>`
     + `<span class="dag-kpi ok">已完成: ${DAG_SUMMARY.completed || 0}</span>`
     + `<span class="dag-kpi">运行中: ${DAG_SUMMARY.active || 0}</span>`
+    + `<span class="dag-kpi ${DAG_SUMMARY.awaitingApprovalTotal ? 'warn' : ''}">待审批: ${DAG_SUMMARY.awaitingApprovalTotal || 0}</span>`
+    + `<span class="dag-kpi ${DAG_SUMMARY.rejected ? 'bad' : ''}">已驳回: ${DAG_SUMMARY.rejected || 0}</span>`
+    + `<span class="dag-kpi ${DAG_SUMMARY.budgetExceededTotal ? 'bad' : ''}">预算熔断: ${DAG_SUMMARY.budgetExceededTotal || 0}</span>`
     + `<span class="dag-kpi ok">自愈恢复: ${DAG_SUMMARY.healedTotal || 0}</span>`
     + `<span class="dag-kpi ${DAG_SUMMARY.conflictsTotal ? 'bad' : ''}">合并冲突: ${DAG_SUMMARY.conflictsTotal || 0}</span>`
     + `<span class="dag-kpi ${DAG_WORKTREES.length ? 'warn' : ''}">托管 Worktrees: ${DAG_WORKTREES.length}</span>`
@@ -2678,6 +2728,9 @@ function renderDagCockpit() {
       + `<div class="dag-run-head"><span class="dag-run-name">${esc(r.pipeline)}</span><span class="dag-status ${esc(r.status)}">${esc(r.status)}</span></div>`
       + `<div class="dag-run-meta"><span>${esc(r.runId)}</span><span>节点 ${ns.completed || 0}/${ns.total || 0}</span></div>`
       + `<div class="dag-tags">`
+      + (r.pendingApprovalsCount ? `<span class="dag-tag warn">待审批 ${r.pendingApprovalsCount}</span>` : '')
+      + (r.budget?.exceeded ? '<span class="dag-tag conflict">预算熔断</span>' : (r.budget?.degraded ? '<span class="dag-tag warn">预算降级</span>' : (r.budget?.totalTokens ? `<span class="dag-tag">${r.budget.totalTokens} tok</span>` : '')))
+      + (r.writeScopeConflictsCount ? `<span class="dag-tag conflict">写集冲突 ${r.writeScopeConflictsCount}</span>` : '')
       + (r.features?.selfHealEnabled ? `<span class="dag-tag heal">Self-Heal (${r.healingCount || 0})</span>` : '')
       + (r.features?.isolationEnabled ? `<span class="dag-tag wt">Worktree (${r.worktreeMergesCount || 0})</span>` : '')
       + (r.worktreeConflictsCount ? `<span class="dag-tag conflict">冲突 ${r.worktreeConflictsCount}</span>` : '')
@@ -2688,11 +2741,16 @@ function renderDagCockpit() {
   const cur = DAG_DETAIL?.snapshot;
   const canAbort = cur && ['PENDING', 'RUNNING', 'SUSPENDED'].includes(String(cur.status || '').toUpperCase());
   const curWtCount = DAG_DETAIL?.worktree?.managedWorktrees?.length || 0;
+  const curBudget = DAG_DETAIL?.budget?.state || null;
+  const curScopeConflicts = DAG_DETAIL?.writeScopeConflicts || [];
 
   const detailHeader = cur
     ? `<div class="dag-detail-head">`
       + `<div><div class="dag-run-name">${esc(cur.pipeline || cur.runId)} <span class="dag-status ${esc(cur.status || '')}">${esc(cur.status || '')}</span></div>`
-      + `<div class="dag-run-meta"><span>Run: ${esc(cur.runId)}</span><span>并发度: ${cur.maxConcurrency || 1}</span><span>更新: ${esc(cur.updatedAt || '-')}</span></div></div>`
+      + `<div class="dag-run-meta"><span>Run: ${esc(cur.runId)}</span><span>并发度: ${cur.maxConcurrency || 1}</span>`
+      + (curBudget ? `<span>预算: ${Number(curBudget.totalTokens || 0)} tok / \$${Number(curBudget.totalCostUsd || 0).toFixed(4)}${curBudget.exceeded ? ' (已熔断)' : (curBudget.degraded ? ' (已降级)' : '')}</span>` : '')
+      + (curScopeConflicts.length ? `<span style="color:var(--warn)">写集冲突: ${curScopeConflicts.length}</span>` : '')
+      + `<span>更新: ${esc(cur.updatedAt || '-')}</span></div></div>`
       + `<div class="arena-actions">`
       + (canAbort ? `<button class="arena-btn danger" data-dag-action="abort-run" data-dag-run="${esc(cur.runId)}">⚡ 紧急中止</button>` : '')
       + (curWtCount > 0 ? `<button class="arena-btn" data-dag-action="prune-run" data-dag-run="${esc(cur.runId)}">清理本 Run Worktree (${curWtCount})</button>` : '')
@@ -2712,6 +2770,31 @@ function renderDagCockpit() {
 }
 
 $('#dag-view').addEventListener('click', async (e) => {
+  const actBtn = e.target.closest('[data-dag-action]');
+  if (actBtn) {
+    const act = actBtn.dataset.dagAction;
+    if (act === 'refresh') await refreshDagCockpit();
+    else if (act === 'prune-dry') await pruneDagWorktreesFromCockpit({ dryRun: true });
+    else if (act === 'prune-all') {
+      if (confirm('确定要回收当前项目下所有托管的 DAG Worktree 沙箱吗？')) {
+        await pruneDagWorktreesFromCockpit({ all: true, dryRun: false });
+      }
+    } else if (act === 'prune-run') {
+      await pruneDagWorktreesFromCockpit({ runId: actBtn.dataset.dagRun, all: true, dryRun: false });
+    } else if (act === 'abort-run') {
+      await abortDagRunFromCockpit(actBtn.dataset.dagRun);
+    } else if (act === 'approve-node') {
+      await decideDagApprovalFromCockpit(
+        actBtn.dataset.dagRun,
+        actBtn.dataset.dagNodeId,
+        'approve',
+        actBtn.dataset.dagApprover || null,
+      );
+    } else if (act === 'reject-node') {
+      await decideDagApprovalFromCockpit(actBtn.dataset.dagRun, actBtn.dataset.dagNodeId, 'reject');
+    }
+    return;
+  }
   const selectCard = e.target.closest('[data-dag-select]');
   if (selectCard) {
     DAG_SELECTED_ID = selectCard.dataset.dagSelect;
@@ -2731,21 +2814,6 @@ $('#dag-view').addEventListener('click', async (e) => {
     DAG_SELECTED_NODE = nodeCard.dataset.dagNode;
     renderDagCockpit();
     return;
-  }
-  const actBtn = e.target.closest('[data-dag-action]');
-  if (actBtn) {
-    const act = actBtn.dataset.dagAction;
-    if (act === 'refresh') await refreshDagCockpit();
-    else if (act === 'prune-dry') await pruneDagWorktreesFromCockpit({ dryRun: true });
-    else if (act === 'prune-all') {
-      if (confirm('确定要回收当前项目下所有托管的 DAG Worktree 沙箱吗？')) {
-        await pruneDagWorktreesFromCockpit({ all: true, dryRun: false });
-      }
-    } else if (act === 'prune-run') {
-      await pruneDagWorktreesFromCockpit({ runId: actBtn.dataset.dagRun, all: true, dryRun: false });
-    } else if (act === 'abort-run') {
-      await abortDagRunFromCockpit(actBtn.dataset.dagRun);
-    }
   }
 });
 

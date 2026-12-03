@@ -11,6 +11,8 @@ import {
   getDagRunDetail,
   listDagWorktrees,
   abortDagRunSafe,
+  approveDagNodeSafe,
+  rejectDagNodeSafe,
   pruneDagWorktreesSafe,
   DAG_RUNS_REL,
   DAG_WORKTREES_REL,
@@ -307,4 +309,121 @@ test('abortDagRunSafe skips active worktrees for RUNNING snapshots and cleans SU
 
   const after = await listDagWorktrees(repo);
   assert.equal(after.length, 0);
+});
+
+test('board-dag-cockpit surfaces AWAITING_APPROVAL/REJECTED/budget/writeScope/fanOut and supports approveDagNodeSafe/rejectDagNodeSafe', async () => {
+  const repo = makeGitRepo();
+  const runsDir = path.join(repo, DAG_RUNS_REL);
+
+  const approveRunId = 'dag-20261203-approve01';
+  writeJson(path.join(runsDir, `${approveRunId}.json`), {
+    runId: approveRunId,
+    pipeline: 'approved-delivery',
+    status: 'SUSPENDED',
+    startedAt: '2026-12-03T10:00:00.000Z',
+    updatedAt: '2026-12-03T10:01:00.000Z',
+    pipelineDefinition: {
+      name: 'approved-delivery',
+      version: 1,
+      nodes: [
+        { id: 'plan', role: 'architect', title: 'Plan', action: 'work-order', dependsOn: [] },
+        {
+          id: 'gate-human',
+          role: 'governor',
+          title: 'Human Approval',
+          action: 'human-approval',
+          approval: { prompt: 'Confirm release', requiredApprover: 'lead-dev' },
+          dependsOn: ['plan'],
+        },
+        { id: 'ship', role: 'coder', title: 'Ship', action: 'work-order', writeScope: ['src/**'], dependsOn: ['gate-human'] },
+      ],
+    },
+    nodes: {
+      plan: { id: 'plan', role: 'architect', status: 'COMPLETED', fanOutExpanded: true, fanOutChildren: ['plan__shard_0', 'plan__shard_1'] },
+      'gate-human': {
+        id: 'gate-human',
+        role: 'governor',
+        status: 'AWAITING_APPROVAL',
+        approval: { status: 'pending', prompt: 'Confirm release', requiredApprover: 'lead-dev' },
+      },
+      ship: { id: 'ship', role: 'coder', status: 'PENDING', skippedByCondition: false },
+    },
+    budget: {
+      config: { maxTokens: 10000, degradeAtRatio: 0.8 },
+      state: { totalTokens: 8500, totalCostUsd: 0.42, totalDurationMs: 1200, degraded: true, exceeded: false },
+    },
+    writeScopeConflicts: [{ a: 'ship', b: 'other', patterns: ['src/**'] }],
+    ticketIds: { 'gate-human': 'tkt-gate' },
+    history: [],
+  });
+  writeJson(path.join(runsDir, approveRunId, 'tickets', 'tkt-gate.json'), {
+    ticketId: 'tkt-gate',
+    nodeId: 'gate-human',
+    role: 'governor',
+    status: 'READY',
+  });
+
+  const scan = scanDagRuns(repo);
+  assert.equal(scan.summary.awaitingApprovalTotal, 1);
+  assert.equal(scan.runs[0].pendingApprovalsCount, 1);
+  assert.equal(scan.runs[0].writeScopeConflictsCount, 1);
+  assert.equal(scan.runs[0].budget.degraded, true);
+  assert.equal(scan.runs[0].nodeStats.fanOutShards, 2);
+
+  const detail = await getDagRunDetail(repo, approveRunId);
+  assert.equal(detail.pendingApprovals.length, 1);
+  assert.equal(detail.pendingApprovals[0].nodeId, 'gate-human');
+  assert.equal(detail.writeScopeConflicts.length, 1);
+  assert.deepEqual(detail.nodes.ship.writeScope, ['src/**']);
+
+  // 错误审批人应被拦截 (400)
+  const wrongApprover = approveDagNodeSafe(repo, approveRunId, 'gate-human', { approver: 'someone-else' });
+  assert.equal(wrongApprover.ok, false);
+  assert.equal(wrongApprover.statusCode, 400);
+
+  // 正确审批人批准成功并同步工单
+  const approved = approveDagNodeSafe(repo, approveRunId, 'gate-human', { approver: 'lead-dev', comment: 'LGTM' });
+  assert.equal(approved.ok, true);
+  assert.equal(approved.decision, 'approved');
+  const updatedTicket = JSON.parse(fs.readFileSync(path.join(runsDir, approveRunId, 'tickets', 'tkt-gate.json'), 'utf8'));
+  assert.equal(updatedTicket.status, 'COMPLETED');
+
+  // 驳回分支：节点转 REJECTED，下游 PENDING 节点转 SKIPPED，Run 转 REJECTED 终态
+  const rejectRunId = 'dag-20261203-reject01';
+  writeJson(path.join(runsDir, `${rejectRunId}.json`), {
+    runId: rejectRunId,
+    pipeline: 'approved-delivery',
+    status: 'SUSPENDED',
+    pipelineDefinition: {
+      name: 'approved-delivery',
+      version: 1,
+      nodes: [
+        { id: 'gate-human', role: 'governor', title: 'Gate', action: 'human-approval', dependsOn: [] },
+        { id: 'ship', role: 'coder', title: 'Ship', action: 'work-order', dependsOn: ['gate-human'] },
+      ],
+    },
+    nodes: {
+      'gate-human': { id: 'gate-human', role: 'governor', status: 'AWAITING_APPROVAL', approval: { status: 'pending' } },
+      ship: { id: 'ship', role: 'coder', status: 'PENDING' },
+    },
+    budget: {
+      config: { maxTokens: 100 },
+      state: { totalTokens: 150, totalCostUsd: 0.1, exceeded: true },
+    },
+    history: [],
+  });
+
+  const rejected = rejectDagNodeSafe(repo, rejectRunId, 'gate-human', { approver: 'lead-dev', comment: 'Need fix' });
+  assert.equal(rejected.ok, true);
+  assert.equal(rejected.status, 'REJECTED');
+  assert.equal(rejected.decision, 'rejected');
+
+  const scanAfter = scanDagRuns(repo);
+  assert.equal(scanAfter.summary.rejected, 1);
+  assert.equal(scanAfter.summary.budgetExceededTotal, 1);
+
+  const rejectDetail = await getDagRunDetail(repo, rejectRunId);
+  assert.equal(rejectDetail.snapshot.status, 'REJECTED');
+  assert.equal(rejectDetail.nodes['gate-human'].status, 'REJECTED');
+  assert.equal(rejectDetail.nodes.ship.status, 'SKIPPED');
 });

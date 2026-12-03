@@ -990,7 +990,17 @@ test('DAG 驾驶舱端点: /api/dag/* 只读查询、CSRF 与安全控制校验'
     assert.equal((await request('POST', '/api/dag/abort', { runId: '../escape' })).status, 400);
     assert.equal((await request('POST', '/api/dag/abort', { runId: 'dag-missing-run' })).status, 404);
 
-    // 5. POST /api/dag/worktrees/prune：方法校验 / CSRF 拦截 / 参数校验 / dryRun 200
+    // 5. POST /api/dag/approve & /api/dag/reject：方法校验 / CSRF 拦截 / 参数校验 / 不存在 404
+    assert.equal((await request('GET', '/api/dag/approve')).status, 405);
+    assert.equal((await request('POST', '/api/dag/approve', { runId: 'dag-x', nodeId: 'n1' }, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await request('POST', '/api/dag/approve', { runId: '../escape', nodeId: 'n1' })).status, 400);
+    assert.equal((await request('POST', '/api/dag/approve', { runId: 'dag-missing-run' })).status, 400);
+    assert.equal((await request('POST', '/api/dag/approve', { runId: 'dag-missing-run', nodeId: 'n1' })).status, 404);
+    assert.equal((await request('GET', '/api/dag/reject')).status, 405);
+    assert.equal((await request('POST', '/api/dag/reject', { runId: 'dag-x', nodeId: 'n1' }, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await request('POST', '/api/dag/reject', { runId: 'dag-missing-run', nodeId: 'n1' })).status, 404);
+
+    // 6. POST /api/dag/worktrees/prune：方法校验 / CSRF 拦截 / 参数校验 / dryRun 200
     assert.equal((await request('GET', '/api/dag/worktrees/prune')).status, 405);
     assert.equal((await request('POST', '/api/dag/worktrees/prune', { dryRun: true }, { Origin: 'https://evil.example' })).status, 403);
     assert.equal((await request('POST', '/api/dag/worktrees/prune', { runId: '../escape', dryRun: true })).status, 400);
@@ -1018,6 +1028,11 @@ test('Web 看板 index.html DAG 一体化驾驶舱视图与交互结构检查', 
   assert.ok(html.includes('function pruneDagWorktreesFromCockpit('), '应提供 pruneDagWorktreesFromCockpit 函数');
   assert.ok(html.includes("fetch('/api/dag/runs')"), '前端应调用 /api/dag/runs');
   assert.ok(html.includes("fetch('/api/dag/abort'"), '前端应调用 /api/dag/abort');
+  assert.ok(html.includes('function decideDagApprovalFromCockpit('), '应提供 decideDagApprovalFromCockpit 函数');
+  assert.ok(html.includes("'/api/dag/approve'"), '前端应引用 /api/dag/approve');
+  assert.ok(html.includes("'/api/dag/reject'"), '前端应引用 /api/dag/reject');
+  assert.ok(html.includes('.dag-status.AWAITING_APPROVAL'), '样式应包含 AWAITING_APPROVAL 状态');
+  assert.ok(html.includes('.dag-status.REJECTED'), '样式应包含 REJECTED 状态');
   assert.ok(html.includes("fetch('/api/dag/worktrees/prune'"), '前端应调用 /api/dag/worktrees/prune');
   assert.ok(
     html.includes("hs === 'HEALED' ? 'COMPLETED' : hs === 'SKIPPED' ? 'SKIPPED' : 'FAILED'"),

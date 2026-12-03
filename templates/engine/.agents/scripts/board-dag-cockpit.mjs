@@ -11,7 +11,7 @@ export const DAG_WORKTREES_REL = path.join('.agents', 'cache', 'dag-worktrees');
 
 const SAFE_DAG_ID_RE = /^[a-zA-Z0-9._-]{1,80}$/;
 const ABORTABLE_RUN_STATUSES = new Set(['PENDING', 'RUNNING', 'SUSPENDED']);
-const NON_TERMINAL_NODE_STATUSES = new Set(['PENDING', 'READY', 'RUNNING']);
+const NON_TERMINAL_NODE_STATUSES = new Set(['PENDING', 'READY', 'RUNNING', 'AWAITING_APPROVAL']);
 
 export function isValidDagRunId(runId) {
   if (typeof runId !== 'string') return false;
@@ -173,10 +173,14 @@ function summarizeNodes(nodesObj = {}) {
     completed: 0,
     running: 0,
     pending: 0,
+    awaitingApproval: 0,
+    rejected: 0,
     failed: 0,
     blocked: 0,
     skipped: 0,
+    conditionalSkipped: 0,
     healed: 0,
+    fanOutShards: 0,
   };
   for (const state of Object.values(nodesObj || {})) {
     if (!state || typeof state !== 'object') continue;
@@ -185,10 +189,18 @@ function summarizeNodes(nodesObj = {}) {
     if (st === 'COMPLETED') stats.completed += 1;
     else if (st === 'RUNNING') stats.running += 1;
     else if (st === 'PENDING' || st === 'READY') stats.pending += 1;
+    else if (st === 'AWAITING_APPROVAL') stats.awaitingApproval += 1;
+    else if (st === 'REJECTED') stats.rejected += 1;
     else if (st === 'FAILED') stats.failed += 1;
     else if (st === 'BLOCKED') stats.blocked += 1;
-    else if (st === 'SKIPPED') stats.skipped += 1;
+    else if (st === 'SKIPPED') {
+      stats.skipped += 1;
+      if (state.skippedByCondition) stats.conditionalSkipped += 1;
+    }
     if (state.healed) stats.healed += 1;
+    if (state.fanOutExpanded && Array.isArray(state.fanOutChildren)) {
+      stats.fanOutShards += state.fanOutChildren.length;
+    }
   }
   return stats;
 }
@@ -226,8 +238,11 @@ export function scanDagRuns(root) {
     active: 0,
     completed: 0,
     failed: 0,
+    rejected: 0,
     suspended: 0,
     aborted: 0,
+    awaitingApprovalTotal: 0,
+    budgetExceededTotal: 0,
     healedTotal: 0,
     conflictsTotal: 0,
   };
@@ -269,10 +284,17 @@ export function scanDagRuns(root) {
     if (status === 'RUNNING' || status === 'PENDING') summary.active += 1;
     else if (status === 'COMPLETED') summary.completed += 1;
     else if (status === 'FAILED') summary.failed += 1;
+    else if (status === 'REJECTED') summary.rejected += 1;
     else if (status === 'SUSPENDED') summary.suspended += 1;
     else if (status === 'ABORTED') summary.aborted += 1;
+    summary.awaitingApprovalTotal += nodeStats.awaitingApproval;
+    if (snap.budget?.state?.exceeded) summary.budgetExceededTotal += 1;
     summary.healedTotal += nodeStats.healed;
     summary.conflictsTotal += worktreeConflictsCount;
+
+    const budgetState = snap.budget?.state || null;
+    const budgetConfig = snap.budget?.config || null;
+    const writeScopeConflicts = Array.isArray(snap.writeScopeConflicts) ? snap.writeScopeConflicts : [];
 
     runs.push({
       runId,
@@ -289,10 +311,27 @@ export function scanDagRuns(root) {
       worktreeMergesCount: merges.length,
       worktreeConflictsCount,
       autoMergedCount,
+      pendingApprovalsCount: nodeStats.awaitingApproval,
+      writeScopeConflictsCount: writeScopeConflicts.length,
+      budget: budgetState || budgetConfig
+        ? {
+            totalTokens: Number(budgetState?.totalTokens || 0),
+            totalCostUsd: Number(budgetState?.totalCostUsd || 0),
+            totalDurationMs: Number(budgetState?.totalDurationMs || 0),
+            degraded: Boolean(budgetState?.degraded),
+            exceeded: Boolean(budgetState?.exceeded),
+            config: budgetConfig,
+          }
+        : null,
       features: {
         selfHealEnabled: Boolean(snap.selfHealing?.enabled || healingCount > 0),
         isolationEnabled: Boolean(snap.isolation?.enabled || merges.length > 0 || wtLedger.worktrees.length > 0),
         mergeStrategy: snap.isolation?.strategy || wtLedger.strategy || null,
+        hasApprovalGate: Boolean(
+          nodeStats.awaitingApproval > 0
+          || (snap.pipelineDefinition?.nodes || []).some((n) => n.action === 'human-approval'),
+        ),
+        hasBudget: Boolean(budgetConfig),
       },
     });
   }
@@ -405,6 +444,7 @@ export async function getDagRunDetail(root, runId) {
   const mergeByNode = new Map((worktreeLedger.merges || []).map((m) => [m.nodeId, m]));
 
   const enrichedNodes = {};
+  const pendingApprovals = [];
   for (const [id, state] of Object.entries(snapshot.nodes || {})) {
     const def = defById.get(id) || {};
     const tkt = ticketByNode.get(id) || null;
@@ -415,16 +455,35 @@ export async function getDagRunDetail(root, runId) {
       action: def.action || 'noop',
       dependsOn: Array.isArray(def.dependsOn) ? def.dependsOn : [],
       isolation: def.isolation || null,
+      approval: state.approval || null,
+      skippedByCondition: Boolean(state.skippedByCondition),
+      skipReason: state.skipReason || null,
+      fanOutExpanded: Boolean(state.fanOutExpanded),
+      fanOutChildren: Array.isArray(state.fanOutChildren) ? state.fanOutChildren : null,
+      writeScope: Array.isArray(def.writeScope) ? def.writeScope : null,
+      testImpact: def.testImpact || null,
+      executorMeta: state.executorMeta || null,
       ticketId: tkt?.ticketId || snapshot.ticketIds?.[id] || null,
       ticketStatus: tkt?.status || null,
       mergeRecord: mrg,
     };
+    if (String(state?.status || '').toUpperCase() === 'AWAITING_APPROVAL') {
+      pendingApprovals.push({
+        nodeId: id,
+        title: def.title || id,
+        role: state.role || def.role || null,
+        approval: state.approval || null,
+      });
+    }
   }
 
   return {
     runId,
     snapshot,
     nodeStats: summarizeNodes(snapshot.nodes),
+    pendingApprovals,
+    budget: snapshot.budget || null,
+    writeScopeConflicts: Array.isArray(snapshot.writeScopeConflicts) ? snapshot.writeScopeConflicts : [],
     topology,
     nodes: enrichedNodes,
     tickets,
@@ -639,5 +698,242 @@ export async function abortDagRunSafe(root, runId, { reason = 'Aborted via workf
     reason: cleanReason,
     cleanedWorktrees: activeWts.length,
     skippedWorktrees: [],
+  };
+}
+
+function loadApprovalTarget(root, runId, nodeId) {
+  const rootAbs = path.resolve(root);
+  if (!isValidDagRunId(runId)) {
+    return { ok: false, statusCode: 400, error: '非法的 runId 格式' };
+  }
+  const cleanNodeId = typeof nodeId === 'string' ? nodeId.trim() : '';
+  if (!cleanNodeId) {
+    return { ok: false, statusCode: 400, error: '缺少 nodeId 参数' };
+  }
+  const runsDir = path.join(rootAbs, DAG_RUNS_REL);
+  const snapFile = resolveContained(runsDir, `${runId}.json`);
+  if (!snapFile || !fs.existsSync(snapFile)) {
+    return { ok: false, statusCode: 404, error: `DAG Run '${runId}' 不存在` };
+  }
+  const snap = readJsonSafe(snapFile, null);
+  if (!snap) {
+    return { ok: false, statusCode: 500, error: `DAG Run '${runId}' 快照损坏` };
+  }
+  const state = snap.nodes && typeof snap.nodes === 'object' ? snap.nodes[cleanNodeId] : null;
+  if (!state || typeof state !== 'object') {
+    return { ok: false, statusCode: 404, error: `节点 '${cleanNodeId}' 不存在于 DAG Run '${runId}'` };
+  }
+  const currentStatus = String(state.status || '').toUpperCase();
+  if (currentStatus !== 'AWAITING_APPROVAL') {
+    return {
+      ok: false,
+      statusCode: 409,
+      error: `节点 '${cleanNodeId}' 当前状态为 '${currentStatus}'，非等待审批状态 (AWAITING_APPROVAL)`,
+    };
+  }
+  return { ok: true, runsDir, snapFile, snap, nodeId: cleanNodeId, state };
+}
+
+function syncNodeTicketApproval(runsDir, runId, snap, nodeId, updateFn) {
+  const ticketsDir = resolveContained(runsDir, runId, 'tickets');
+  if (!ticketsDir || !fs.existsSync(ticketsDir)) return;
+  let ticketFile = null;
+  const knownId = snap.ticketIds?.[nodeId];
+  if (knownId) {
+    const candidate = resolveContained(ticketsDir, `${knownId}.json`);
+    if (candidate && fs.existsSync(candidate)) ticketFile = candidate;
+  }
+  if (!ticketFile) {
+    try {
+      for (const file of fs.readdirSync(ticketsDir).filter((f) => f.endsWith('.json'))) {
+        const candidate = path.join(ticketsDir, file);
+        const parsed = readJsonSafe(candidate, null);
+        if (parsed && parsed.nodeId === nodeId) {
+          ticketFile = candidate;
+          break;
+        }
+      }
+    } catch {
+      return;
+    }
+  }
+  if (!ticketFile) return;
+  const ticket = readJsonSafe(ticketFile, null);
+  if (!ticket) return;
+  updateFn(ticket);
+  try {
+    writeJsonAtomic(ticketFile, ticket);
+  } catch {
+    // 工单同步失败不阻塞主快照审批落盘
+  }
+}
+
+/**
+ * 在看板驾驶舱内安全批准处于 AWAITING_APPROVAL 状态的节点
+ */
+export function approveDagNodeSafe(root, runId, nodeId, { approver = null, comment = null } = {}) {
+  const loaded = loadApprovalTarget(root, runId, nodeId);
+  if (!loaded.ok) return loaded;
+  const { runsDir, snapFile, snap, nodeId: cleanNodeId, state } = loaded;
+
+  const defNode = (snap.pipelineDefinition?.nodes || []).find((n) => n && n.id === cleanNodeId);
+  const requiredApprover = state.approval?.requiredApprover || defNode?.approval?.requiredApprover || null;
+  const trimmedApprover = approver ? String(approver).trim() : null;
+  if (requiredApprover) {
+    if (!trimmedApprover) {
+      return { ok: false, statusCode: 400, error: `节点 '${cleanNodeId}' 需要显式指定审批人 '${requiredApprover}'` };
+    }
+    if (trimmedApprover !== requiredApprover) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: `节点 '${cleanNodeId}' 仅允许审批人 '${requiredApprover}' 批准，收到 '${trimmedApprover}'`,
+      };
+    }
+  }
+
+  const now = new Date().toISOString();
+  const resolvedApprover = trimmedApprover || 'user';
+  const resolvedComment = comment ? String(comment).trim() : null;
+
+  state.approval = {
+    ...(state.approval || {}),
+    status: 'approved',
+    approver: resolvedApprover,
+    comment: resolvedComment,
+    decidedAt: now,
+  };
+  state.status = 'COMPLETED';
+  state.finishedAt = now;
+  state.outputs = { ...(state.outputs || {}), approval: state.approval };
+
+  syncNodeTicketApproval(runsDir, runId, snap, cleanNodeId, (ticket) => {
+    ticket.status = 'COMPLETED';
+    ticket.deliverables = {
+      summary: resolvedComment
+        ? `Approved by ${resolvedApprover}: ${resolvedComment}`
+        : `Approved by ${resolvedApprover}`,
+      artifacts: state.approval.artifacts || [],
+      evidence: { approval: state.approval },
+      touchedFiles: [],
+      diff: null,
+    };
+    ticket.updatedAt = now;
+  });
+
+  if (!Array.isArray(snap.history)) snap.history = [];
+  snap.history.push({
+    timestamp: now,
+    nodeId: cleanNodeId,
+    from: 'AWAITING_APPROVAL',
+    to: 'COMPLETED',
+    decision: 'approved',
+    approver: resolvedApprover,
+    ...(resolvedComment ? { comment: resolvedComment } : {}),
+    source: 'board-cockpit',
+  });
+  snap.updatedAt = now;
+
+  writeJsonAtomic(snapFile, snap);
+
+  return {
+    ok: true,
+    runId,
+    nodeId: cleanNodeId,
+    status: String(snap.status || 'SUSPENDED').toUpperCase(),
+    decision: 'approved',
+    approval: state.approval,
+  };
+}
+
+/**
+ * 在看板驾驶舱内安全驳回处于 AWAITING_APPROVAL 状态的节点，并级联跳过下游将 Run 置为 REJECTED 终态
+ */
+export function rejectDagNodeSafe(root, runId, nodeId, { approver = null, comment = null } = {}) {
+  const loaded = loadApprovalTarget(root, runId, nodeId);
+  if (!loaded.ok) return loaded;
+  const { runsDir, snapFile, snap, nodeId: cleanNodeId, state } = loaded;
+
+  const now = new Date().toISOString();
+  const resolvedApprover = approver ? String(approver).trim() : 'user';
+  const resolvedComment = comment ? String(comment).trim() : null;
+
+  state.approval = {
+    ...(state.approval || {}),
+    status: 'rejected',
+    approver: resolvedApprover,
+    comment: resolvedComment,
+    decidedAt: now,
+  };
+  state.status = 'REJECTED';
+  state.error = resolvedComment
+    ? `HUMAN_APPROVAL_REJECTED: ${resolvedComment}`
+    : 'HUMAN_APPROVAL_REJECTED: Rejected by human approval';
+  state.finishedAt = now;
+  state.outputs = { ...(state.outputs || {}), approval: state.approval };
+
+  syncNodeTicketApproval(runsDir, runId, snap, cleanNodeId, (ticket) => {
+    ticket.status = 'REJECTED';
+    ticket.rejection = {
+      rejectedByRole: 'human-approval',
+      rejectedByNode: cleanNodeId,
+      reason: state.error,
+      defectFingerprints: ['HUMAN_APPROVAL_REJECTED'],
+      timestamp: now,
+    };
+    ticket.updatedAt = now;
+  });
+
+  // 沿依赖图 BFS 级联跳过所有可达下游 PENDING/READY 节点，保持与 DagEngine.rejectNode 一致
+  const childrenMap = new Map();
+  for (const defNode of snap.pipelineDefinition?.nodes || []) {
+    if (!defNode || !defNode.id) continue;
+    for (const depId of defNode.dependsOn || []) {
+      if (!childrenMap.has(depId)) childrenMap.set(depId, []);
+      childrenMap.get(depId).push(defNode.id);
+    }
+  }
+  const visited = new Set([cleanNodeId]);
+  const queue = [...(childrenMap.get(cleanNodeId) || [])];
+  while (queue.length > 0) {
+    const cid = queue.shift();
+    if (visited.has(cid)) continue;
+    visited.add(cid);
+    const cState = snap.nodes?.[cid];
+    if (cState && (cState.status === 'PENDING' || cState.status === 'READY')) {
+      cState.status = 'SKIPPED';
+      cState.skippedByCondition = false;
+      cState.skipReason = 'Upstream approval rejected';
+    }
+    for (const nextId of childrenMap.get(cid) || []) {
+      if (!visited.has(nextId)) queue.push(nextId);
+    }
+  }
+
+  snap.status = 'REJECTED';
+  snap.finishedAt = now;
+  snap.updatedAt = now;
+  if (!Array.isArray(snap.history)) snap.history = [];
+  snap.history.push({
+    timestamp: now,
+    nodeId: cleanNodeId,
+    from: 'AWAITING_APPROVAL',
+    to: 'REJECTED',
+    code: 'HUMAN_APPROVAL_REJECTED',
+    decision: 'rejected',
+    approver: resolvedApprover,
+    ...(resolvedComment ? { comment: resolvedComment } : {}),
+    source: 'board-cockpit',
+  });
+
+  writeJsonAtomic(snapFile, snap);
+
+  return {
+    ok: true,
+    runId,
+    nodeId: cleanNodeId,
+    status: 'REJECTED',
+    decision: 'rejected',
+    approval: state.approval,
   };
 }

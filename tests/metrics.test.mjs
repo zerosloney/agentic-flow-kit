@@ -345,3 +345,50 @@ test('gen-workflow-metrics --check still accepts a valid METRICS_MAX_AGE_DAYS', 
   assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /快照新鲜/);
 });
+
+test('computeAiDoraMetrics, exportOpenTelemetryMetrics, and renderMetricsMarkdown aggregate DAG runtime metrics', () => {
+  const tmp = makeTmp();
+  const runsDir = path.join(tmp, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  const nowIso = new Date().toISOString();
+  fs.writeFileSync(path.join(runsDir, 'dag-m1.json'), JSON.stringify({
+    runId: 'dag-m1',
+    pipeline: 'smart-delivery',
+    status: 'COMPLETED',
+    updatedAt: nowIso,
+    nodes: {
+      n1: { id: 'n1', status: 'COMPLETED', healed: true },
+      n2: { id: 'n2', status: 'COMPLETED', outputs: { tiaDecision: { mode: 'incremental' } } },
+    },
+    budget: { state: { totalTokens: 3200, totalCostUsd: 0.08, exceeded: false } },
+  }), 'utf8');
+  fs.writeFileSync(path.join(runsDir, 'dag-m2.json'), JSON.stringify({
+    runId: 'dag-m2',
+    pipeline: 'approved-delivery',
+    status: 'SUSPENDED',
+    updatedAt: nowIso,
+    nodes: {
+      n1: { id: 'n1', status: 'AWAITING_APPROVAL' },
+    },
+    budget: { state: { totalTokens: 800, totalCostUsd: 0.02, exceeded: true } },
+  }), 'utf8');
+
+  const metrics = computeAiDoraMetrics(tmp, { days: 30 });
+  assert.equal(metrics.dagRuntime.totalRuns, 2);
+  assert.equal(metrics.dagRuntime.completedRuns, 1);
+  assert.equal(metrics.dagRuntime.awaitingApprovalNodes, 1);
+  assert.equal(metrics.dagRuntime.totalTokens, 4000);
+  assert.equal(metrics.dagRuntime.budgetExceededRuns, 1);
+  assert.equal(metrics.dagRuntime.tiaHits, 1);
+  assert.equal(metrics.dagRuntime.selfHealRecovered, 1);
+
+  const otel = exportOpenTelemetryMetrics(metrics, '2.15.1');
+  const names = otel.resourceMetrics[0].scopeMetrics[0].metrics.map((x) => x.name);
+  assert.ok(names.includes('ai_dora.dag_runs_total'));
+  assert.ok(names.includes('ai_dora.dag_tokens_total'));
+  assert.ok(names.includes('ai_dora.dag_tia_hits'));
+
+  const md = renderMetricsMarkdown(metrics);
+  assert.match(md, /多智能体 DAG 运行效能/);
+  assert.match(md, /4000 tokens/);
+});
