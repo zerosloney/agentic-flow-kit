@@ -71,6 +71,31 @@ async function tryResolveMergeConflict(engine, nodeId, node, sandbox, execCtx, m
     if (resolvedMap && typeof resolvedMap === 'object' && !Array.isArray(resolvedMap)) {
       const boundaryCheck = engine._enforcePostBoundary(node, Object.keys(resolvedMap));
       if (boundaryCheck.allowed) {
+        // 消解结果会直接写入主工作区：resolved 文件内容也属于不可信 AI 输出，
+        // 必须先做运行时污点扫描；命中 critical 注入时 fail-closed，禁止落盘。
+        const resolvedPaths = Object.keys(resolvedMap);
+        const resolvedContent = Object.values(resolvedMap)
+          .filter((content) => typeof content === 'string')
+          .join('\n');
+        const postRuntime = engine._enforcePostRuntimeDefense(
+          resolverNode,
+          {
+            ...resolveRes,
+            summary: [resolveRes?.summary, resolvedContent]
+              .filter((v) => typeof v === 'string' && v)
+              .join('\n'),
+            output: [resolveRes?.output, resolvedContent]
+              .filter((v) => typeof v === 'string' && v)
+              .join('\n'),
+          },
+          resolvedPaths,
+        );
+        if (!postRuntime.allowed) {
+          return {
+            resolved: false,
+            blocked: { code: postRuntime.code, reason: postRuntime.reason },
+          };
+        }
         const applied = engine.mergeArbiter.applyResolvedFiles({
           nodeId,
           role: node.role,
@@ -487,12 +512,13 @@ export async function executeNodeStep(engine, nodeId) {
           mergedSuccessfully = true;
         } else {
           mergeConflicted = true;
-          const mergeCode = mergeResult.code || 'WORKTREE_MERGE_CONFLICT';
+          const blockCode = semantic.blocked?.code || mergeResult.code || 'WORKTREE_MERGE_CONFLICT';
+          const blockReason = semantic.blocked?.reason || mergeResult.reason;
           blockNodeWithTicket(engine, nodeId, state, ticket, {
-            rejectedByRole: 'arbiter',
-            code: mergeCode,
-            reason: mergeResult.reason,
-            fingerprintCode: mergeCode,
+            rejectedByRole: semantic.blocked ? 'runtime-defense' : 'arbiter',
+            code: blockCode,
+            reason: blockReason,
+            fingerprintCode: blockCode,
             conflicts: mergeResult.conflicts || [],
           });
           return;

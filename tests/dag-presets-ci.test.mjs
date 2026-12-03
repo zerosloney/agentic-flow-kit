@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { parseDag, DagEngine, RUN_STATUS } from '../src/workflow/dag-engine.mjs';
+import { createBudgetState, recordNodeBudgetUsage } from '../src/workflow/dag/budget.mjs';
 import { DEFAULT_AGENT_CONTRACTS, AGENT_CONTRACTS_REL } from '../src/governance/agent-gateway.mjs';
 import {
   listDagPresets,
@@ -361,7 +362,16 @@ test('evaluateDagRunForCi reports FAIL with DAG_NODE_REJECTED and DAG_AWAITING_A
   assert.equal(rejectReport.metrics.nodesRejected, 1);
   assert.ok(rejectReport.findings.some((f) => f.code === 'DAG_NODE_REJECTED'));
 
-  // 预算降级/熔断、TIA、写集冲突与动态扇出指标及 Markdown 渲染
+  // 预算降级/熔断、TIA、写集冲突与动态扇出指标及 Markdown 渲染（账本用真实生产者 schema）
+  const budgetState = createBudgetState({
+    degraded: true,
+    exceeded: true,
+    exceededReasons: ['tokens 1200 >= maxTokens 1000'],
+  });
+  recordNodeBudgetUsage(budgetState, 'plan', {
+    durationMs: 400,
+    usage: { totalTokens: 1200, costUsd: 0.25 },
+  });
   fs.writeFileSync(path.join(runsDir, 'dag-budget-tia.json'), JSON.stringify({
     runId: 'dag-budget-tia',
     pipeline: 'smart-delivery',
@@ -372,13 +382,15 @@ test('evaluateDagRunForCi reports FAIL with DAG_NODE_REJECTED and DAG_AWAITING_A
     },
     budget: {
       config: { maxTokens: 1000, degradeAtRatio: 0.8 },
-      state: { totalTokens: 1200, totalCostUsd: 0.25, totalDurationMs: 400, degraded: true, exceeded: true, exceededReasons: ['tokens 1200 >= 1000'] },
+      state: budgetState,
     },
     writeScopeConflicts: [{ a: 'coder-a', b: 'coder-b', patterns: ['src/**'] }],
   }), 'utf8');
   const budgetReport = evaluateDagRunForCi(repo, { runId: 'dag-budget-tia' });
   assert.equal(budgetReport.ok, false);
   assert.equal(budgetReport.metrics.budgetTokens, 1200);
+  assert.equal(budgetReport.metrics.budgetCostUsd, 0.25);
+  assert.equal(budgetReport.metrics.budgetDurationMs, 400);
   assert.equal(budgetReport.metrics.budgetExceeded, true);
   assert.equal(budgetReport.metrics.writeScopeConflicts, 1);
   assert.equal(budgetReport.metrics.tiaIncremental, 1);
@@ -388,4 +400,17 @@ test('evaluateDagRunForCi reports FAIL with DAG_NODE_REJECTED and DAG_AWAITING_A
   const budgetMd = formatDagCiMarkdown(budgetReport, { lang: 'zh-CN' });
   assert.match(budgetMd, /预算熔断/);
   assert.match(budgetMd, /TIA 增量 1/);
+
+  // 旧快照字段仍作为回退读取
+  fs.writeFileSync(path.join(runsDir, 'dag-budget-legacy.json'), JSON.stringify({
+    runId: 'dag-budget-legacy',
+    pipeline: 'smart-delivery',
+    status: 'COMPLETED',
+    nodes: { plan: { id: 'plan', role: 'architect', status: 'COMPLETED' } },
+    budget: { state: { totalTokens: 77, totalCostUsd: 0.5, totalDurationMs: 9 } },
+  }), 'utf8');
+  const legacyReport = evaluateDagRunForCi(repo, { runId: 'dag-budget-legacy' });
+  assert.equal(legacyReport.metrics.budgetTokens, 77);
+  assert.equal(legacyReport.metrics.budgetCostUsd, 0.5);
+  assert.equal(legacyReport.metrics.budgetDurationMs, 9);
 });

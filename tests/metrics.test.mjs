@@ -11,6 +11,7 @@ import {
   renderMetricsMarkdown,
   checkMetricsThresholds,
 } from '../src/install/metrics.mjs';
+import { createBudgetState, recordNodeBudgetUsage } from '../src/workflow/dag/budget.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -351,6 +352,10 @@ test('computeAiDoraMetrics, exportOpenTelemetryMetrics, and renderMetricsMarkdow
   const runsDir = path.join(tmp, '.agents', 'cache', 'dag-runs');
   fs.mkdirSync(runsDir, { recursive: true });
   const nowIso = new Date().toISOString();
+  const budgetM1 = createBudgetState();
+  recordNodeBudgetUsage(budgetM1, 'n1', { usage: { totalTokens: 3200, costUsd: 0.08 } });
+  const budgetM2 = createBudgetState({ exceeded: true });
+  recordNodeBudgetUsage(budgetM2, 'n1', { usage: { totalTokens: 800, costUsd: 0.02 } });
   fs.writeFileSync(path.join(runsDir, 'dag-m1.json'), JSON.stringify({
     runId: 'dag-m1',
     pipeline: 'smart-delivery',
@@ -360,7 +365,7 @@ test('computeAiDoraMetrics, exportOpenTelemetryMetrics, and renderMetricsMarkdow
       n1: { id: 'n1', status: 'COMPLETED', healed: true },
       n2: { id: 'n2', status: 'COMPLETED', outputs: { tiaDecision: { mode: 'incremental' } } },
     },
-    budget: { state: { totalTokens: 3200, totalCostUsd: 0.08, exceeded: false } },
+    budget: { state: budgetM1 },
   }), 'utf8');
   fs.writeFileSync(path.join(runsDir, 'dag-m2.json'), JSON.stringify({
     runId: 'dag-m2',
@@ -370,7 +375,7 @@ test('computeAiDoraMetrics, exportOpenTelemetryMetrics, and renderMetricsMarkdow
     nodes: {
       n1: { id: 'n1', status: 'AWAITING_APPROVAL' },
     },
-    budget: { state: { totalTokens: 800, totalCostUsd: 0.02, exceeded: true } },
+    budget: { state: budgetM2 },
   }), 'utf8');
 
   const metrics = computeAiDoraMetrics(tmp, { days: 30 });
@@ -378,6 +383,7 @@ test('computeAiDoraMetrics, exportOpenTelemetryMetrics, and renderMetricsMarkdow
   assert.equal(metrics.dagRuntime.completedRuns, 1);
   assert.equal(metrics.dagRuntime.awaitingApprovalNodes, 1);
   assert.equal(metrics.dagRuntime.totalTokens, 4000);
+  assert.equal(metrics.dagRuntime.totalCostUsd, 0.1);
   assert.equal(metrics.dagRuntime.budgetExceededRuns, 1);
   assert.equal(metrics.dagRuntime.tiaHits, 1);
   assert.equal(metrics.dagRuntime.selfHealRecovered, 1);

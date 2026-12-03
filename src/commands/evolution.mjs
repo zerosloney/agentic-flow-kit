@@ -446,7 +446,17 @@ Options:
       if (asJson) {
         console.log(JSON.stringify({ ok: true, proposal }, null, 2));
       } else {
-        console.log(JSON.stringify(proposal, null, 2));
+        const confidence = proposal.confidence ?? proposal.decayedConfidence;
+        const occurrences = proposal.occurrences ?? proposal.successCount;
+        console.log([
+          `id: ${proposal.prescriptionId || proposal.id || '-'}`,
+          `status: ${proposal.status || '-'}`,
+          `title: ${proposal.title || proposal.rootCause || proposal.category || '-'}`,
+          `targetSkill: ${proposal.targetSkill || proposal.module || '-'}`,
+          `confidence: ${confidence ?? '-'}`,
+          `occurrences: ${occurrences ?? '-'}`,
+          `recommendedCommand: ${proposal.recommendedCommand || '-'}`,
+        ].join('\n'));
       }
       return 0;
     }

@@ -3,8 +3,9 @@ import { makeTmp } from './helpers/tmp.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { EXIT, exitCodeForError } from '../src/cli/exit.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -265,4 +266,227 @@ test('workspace dag enforces joint token budget suspension and resumes with budg
   assert.equal(resumed.status, 'COMPLETED');
   assert.equal(calls, 2);
   assert.equal(resumed.budget.state.tokensUsed, 270);
+});
+
+test('workspace dag resume excludes suspended wait time from maxDurationMs budget', async () => {
+  const { runWorkspaceDag, resumeWorkspaceDag } = await import('../src/workflow/workspace-dag.mjs');
+  const root = tmpWorkspace();
+  gitRepo(root, 'api');
+  const wsConfig = { repos: [{ path: 'api' }] };
+  const def = {
+    name: 'ws-pause-budget',
+    budget: { maxDurationMs: 60000 },
+    repos: [{ id: 'gate', repo: 'api', dependsOn: [] }],
+  };
+
+  const first = await runWorkspaceDag({
+    root,
+    workspaceConfig: wsConfig,
+    definition: def,
+    runId: 'ws-pause-budget-1',
+    stepExecutor: async () => ({ ok: false, awaitingApproval: true, error: 'Approve me' }),
+  });
+  assert.equal(first.status, 'SUSPENDED');
+  assert.equal(typeof first.budget.state.suspendedAt, 'string');
+
+  await new Promise((resolve) => setTimeout(resolve, 150));
+
+  const resumed = await resumeWorkspaceDag({
+    root,
+    workspaceConfig: wsConfig,
+    runId: 'ws-pause-budget-1',
+    stepExecutor: async () => ({ ok: true, outputs: {} }),
+  });
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.status, 'COMPLETED');
+  assert.ok(resumed.budget.state.pausedMs >= 100, `pausedMs must capture the wait, got ${resumed.budget.state.pausedMs}`);
+  assert.equal(resumed.budget.state.suspendedAt, null);
+});
+
+test('workspace dag rejects invalid budget overrides as usage errors', () => {
+  const root = tmpWorkspace();
+  gitRepo(root, 'api');
+  json(run(['workspace', 'init', '--repos', 'api', '--target', '.', '--json'], root));
+
+  const dagPath = path.join(root, 'invalid-budget-dag.json');
+  fs.writeFileSync(dagPath, JSON.stringify({
+    name: 'invalid-budget-dag',
+    repos: [{ id: 'noop', repo: 'api', dependsOn: [] }],
+  }, null, 2));
+
+  const r = run(['workspace', 'dag', 'run', dagPath, '--budget-tokens', 'abc', '--target', '.', '--lang', 'en'], root);
+  assert.equal(r.status, EXIT.USAGE, r.stderr);
+  assert.match(r.stderr, /Invalid budget option --budget-tokens='abc'/);
+});
+
+test('workspace dag budget suspension exposes WORKSPACE_BUDGET_EXCEEDED and exits with conflict code', () => {
+  const root = tmpWorkspace();
+  gitRepo(root, 'api');
+  json(run(['workspace', 'init', '--repos', 'api', '--target', '.', '--json'], root));
+
+  const dagPath = path.join(root, 'over-budget-dag.json');
+  fs.writeFileSync(dagPath, JSON.stringify({
+    name: 'over-budget-dag',
+    budget: { maxDurationMs: 1 },
+    repos: [{
+      id: 'slow',
+      repo: 'api',
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(()=>{}, 300)"`,
+      dependsOn: [],
+    }],
+  }, null, 2));
+
+  assert.equal(exitCodeForError({ code: 'WORKSPACE_BUDGET_EXCEEDED' }), EXIT.CONFLICT);
+
+  const r = run(['workspace', 'dag', 'run', dagPath, '--target', '.', '--json'], root);
+  assert.equal(r.status, EXIT.CONFLICT, r.stderr + r.stdout);
+  const data = json(r);
+  assert.equal(data.status, 'SUSPENDED');
+  assert.equal(data.code, 'WORKSPACE_BUDGET_EXCEEDED');
+  assert.ok(data.budgetExceeded);
+  assert.equal(typeof data.budget.state.suspendedAt, 'string');
+});
+
+test('workspace dag labels sub-pipeline budget suspension as budget exceeded, not human approval', () => {
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  json(run(['workspace', 'init', '--repos', 'api', '--target', '.', '--json'], root));
+
+  fs.writeFileSync(path.join(api, 'sub-budget.json'), JSON.stringify({
+    name: 'sub-budget-pipeline',
+    budget: { maxDurationMs: 1 },
+    nodes: [{
+      id: 'slow',
+      role: 'orchestrator',
+      action: 'run-script',
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(()=>{}, 200)"`,
+      dependsOn: [],
+    }],
+  }, null, 2));
+
+  const dagPath = path.join(root, 'ws-sub-budget.json');
+  fs.writeFileSync(dagPath, JSON.stringify({
+    name: 'ws-sub-budget',
+    repos: [{ id: 'sub', repo: 'api', pipeline: 'sub-budget.json', dependsOn: [] }],
+  }, null, 2));
+
+  const r = run(['workspace', 'dag', 'run', dagPath, '--target', '.', '--json'], root);
+  assert.equal(r.status, EXIT.CONFLICT, r.stderr + r.stdout);
+  const data = json(r);
+  assert.equal(data.status, 'SUSPENDED');
+  assert.equal(data.steps.sub.budgetExceeded, true);
+  assert.match(data.steps.sub.error, /budget exceeded/i);
+  assert.doesNotMatch(data.steps.sub.error, /human approval/i);
+  assert.doesNotMatch(data.steps.sub.error, /Awaiting/i);
+});
+
+test('workspace dag persists subRunId to the snapshot before launching the sub-engine', async () => {
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  json(run(['workspace', 'init', '--repos', 'api', '--target', '.', '--json'], root));
+
+  fs.writeFileSync(path.join(api, 'slow-pipeline.json'), JSON.stringify({
+    name: 'slow-pipeline',
+    nodes: [{
+      id: 'sleep',
+      role: 'orchestrator',
+      action: 'run-script',
+      command: `${JSON.stringify(process.execPath)} -e "setTimeout(()=>{}, 4000)"`,
+      dependsOn: [],
+    }],
+  }, null, 2));
+
+  const dagPath = path.join(root, 'ws-slow.json');
+  fs.writeFileSync(dagPath, JSON.stringify({
+    name: 'ws-slow',
+    repos: [{ id: 'slow', repo: 'api', pipeline: 'slow-pipeline.json', dependsOn: [] }],
+  }, null, 2));
+
+  const runId = 'ws-subrun-persist-1';
+  const child = spawn(process.execPath, [
+    BIN, 'workspace', 'dag', 'run', dagPath, '--run', runId, '--target', '.', '--json',
+  ], {
+    cwd: root,
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+    stdio: 'ignore',
+  });
+
+  const runFile = path.join(root, '.flow-kit', 'workspace-runs', `${runId}.json`);
+  let snapshot = null;
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    try {
+      snapshot = JSON.parse(fs.readFileSync(runFile, 'utf8'));
+      if (snapshot?.steps?.slow?.subRunId) break;
+    } catch {
+      // snapshot not written yet
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  try {
+    assert.ok(snapshot, 'workspace snapshot should be written while the run is active');
+    assert.equal(snapshot.steps.slow.status, 'RUNNING');
+    assert.match(String(snapshot.steps.slow.subRunId), /^dag-/);
+    assert.equal(child.exitCode, null, 'subRunId must be observable while the sub-engine is still running');
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await new Promise((resolve) => child.once('exit', resolve));
+    }
+  }
+});
+
+test('workspace dag resume does not double-subtract pausedMs from maxDurationMs', () => {
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  json(run(['workspace', 'init', '--repos', 'api', '--target', '.', '--json'], root));
+
+  fs.writeFileSync(path.join(api, 'ok-pipeline.json'), JSON.stringify({
+    name: 'ok-pipeline',
+    nodes: [{ id: 'noop', role: 'orchestrator', action: 'noop', dependsOn: [] }],
+  }, null, 2));
+
+  const runId = 'ws-paused-single-subtract-1';
+  const runsDir = path.join(root, '.flow-kit', 'workspace-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  const now = Date.now();
+  // Active elapsed = (now - startedAt) - pausedMs = 150s - 60s = 90s > 80s cap.
+  // Double-subtracting pausedMs would falsely compute 30s <= 80s and bypass the cap.
+  fs.writeFileSync(path.join(runsDir, `${runId}.json`), JSON.stringify({
+    runId,
+    name: 'ws-paused-single-subtract',
+    status: 'SUSPENDED',
+    startedAt: new Date(now - 150_000).toISOString(),
+    updatedAt: new Date(now - 500).toISOString(),
+    definition: {
+      name: 'ws-paused-single-subtract',
+      budget: { maxDurationMs: 80_000 },
+      repos: [{ id: 's1', repo: 'api', pipeline: 'ok-pipeline.json', dependsOn: [] }],
+    },
+    budget: {
+      config: { maxDurationMs: 80_000 },
+      state: {
+        tokensUsed: 0,
+        costUsd: 0,
+        durationMs: 90_000,
+        pausedMs: 60_000,
+        suspendedAt: new Date(now - 500).toISOString(),
+        degraded: false,
+        exceeded: false,
+        exceededReasons: [],
+        nodeUsage: {},
+      },
+    },
+    steps: {
+      s1: { id: 's1', repo: 'api', pipeline: 'ok-pipeline.json', status: 'PENDING', dependsOn: [], subRunId: null },
+    },
+  }, null, 2));
+
+  const res = run(['workspace', 'dag', 'resume', runId, '--target', '.', '--json'], root);
+  assert.equal(res.status, EXIT.CONFLICT, `active 90s must exceed 80s cap: ${res.stdout} ${res.stderr}`);
+  const data = JSON.parse(res.stdout);
+  assert.equal(data.status, 'SUSPENDED');
+  assert.equal(data.code, 'WORKSPACE_BUDGET_EXCEEDED');
+  assert.equal(data.steps.s1.status, 'PENDING');
 });

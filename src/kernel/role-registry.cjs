@@ -69,7 +69,8 @@ const WORKFLOW_READONLY_MCP_TOOLS = Object.freeze([
 ]);
 
 /**
- * 受控工作流审批 MCP 工具（仅限 governor / orchestrator）。
+ * 受控工作流审批 MCP 工具：仅 governor / orchestrator 可调用，
+ * 其余角色（含 tester）均在各自 mcpDeny 中显式禁用。
  */
 const WORKFLOW_APPROVAL_MCP_TOOLS = Object.freeze([
   'dag_approve',

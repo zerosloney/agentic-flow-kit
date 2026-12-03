@@ -17,6 +17,7 @@ import {
   DAG_RUNS_REL,
   DAG_WORKTREES_REL,
 } from '../templates/engine/.agents/scripts/board-dag-cockpit.mjs';
+import { createBudgetState, recordNodeBudgetUsage } from '../src/workflow/dag/budget.mjs';
 
 function git(args, cwd) {
   const res = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -316,6 +317,11 @@ test('board-dag-cockpit surfaces AWAITING_APPROVAL/REJECTED/budget/writeScope/fa
   const runsDir = path.join(repo, DAG_RUNS_REL);
 
   const approveRunId = 'dag-20261203-approve01';
+  const budgetState = createBudgetState({ degraded: true });
+  recordNodeBudgetUsage(budgetState, 'plan', {
+    durationMs: 1200,
+    usage: { totalTokens: 8500, costUsd: 0.42 },
+  });
   writeJson(path.join(runsDir, `${approveRunId}.json`), {
     runId: approveRunId,
     pipeline: 'approved-delivery',
@@ -350,7 +356,7 @@ test('board-dag-cockpit surfaces AWAITING_APPROVAL/REJECTED/budget/writeScope/fa
     },
     budget: {
       config: { maxTokens: 10000, degradeAtRatio: 0.8 },
-      state: { totalTokens: 8500, totalCostUsd: 0.42, totalDurationMs: 1200, degraded: true, exceeded: false },
+      state: budgetState,
     },
     writeScopeConflicts: [{ a: 'ship', b: 'other', patterns: ['src/**'] }],
     ticketIds: { 'gate-human': 'tkt-gate' },
@@ -368,6 +374,9 @@ test('board-dag-cockpit surfaces AWAITING_APPROVAL/REJECTED/budget/writeScope/fa
   assert.equal(scan.runs[0].pendingApprovalsCount, 1);
   assert.equal(scan.runs[0].writeScopeConflictsCount, 1);
   assert.equal(scan.runs[0].budget.degraded, true);
+  assert.equal(scan.runs[0].budget.totalTokens, 8500);
+  assert.equal(scan.runs[0].budget.totalCostUsd, 0.42);
+  assert.equal(scan.runs[0].budget.totalDurationMs, 1200);
   assert.equal(scan.runs[0].nodeStats.fanOutShards, 2);
 
   const detail = await getDagRunDetail(repo, approveRunId);
@@ -390,6 +399,10 @@ test('board-dag-cockpit surfaces AWAITING_APPROVAL/REJECTED/budget/writeScope/fa
 
   // 驳回分支：节点转 REJECTED，下游 PENDING 节点转 SKIPPED，Run 转 REJECTED 终态
   const rejectRunId = 'dag-20261203-reject01';
+  const rejectBudgetState = createBudgetState({ exceeded: true });
+  recordNodeBudgetUsage(rejectBudgetState, 'gate-human', {
+    usage: { totalTokens: 150, costUsd: 0.1 },
+  });
   writeJson(path.join(runsDir, `${rejectRunId}.json`), {
     runId: rejectRunId,
     pipeline: 'approved-delivery',
@@ -408,7 +421,7 @@ test('board-dag-cockpit surfaces AWAITING_APPROVAL/REJECTED/budget/writeScope/fa
     },
     budget: {
       config: { maxTokens: 100 },
-      state: { totalTokens: 150, totalCostUsd: 0.1, exceeded: true },
+      state: rejectBudgetState,
     },
     history: [],
   });
@@ -421,6 +434,7 @@ test('board-dag-cockpit surfaces AWAITING_APPROVAL/REJECTED/budget/writeScope/fa
   const scanAfter = scanDagRuns(repo);
   assert.equal(scanAfter.summary.rejected, 1);
   assert.equal(scanAfter.summary.budgetExceededTotal, 1);
+  assert.equal(scanAfter.runs.find((r) => r.runId === rejectRunId).budget.totalTokens, 150);
 
   const rejectDetail = await getDagRunDetail(repo, rejectRunId);
   assert.equal(rejectDetail.snapshot.status, 'REJECTED');

@@ -59,11 +59,56 @@ export function createBudgetState(initial = null) {
     tokensUsed: toNonNeg(src.tokensUsed),
     costUsd: toNonNeg(src.costUsd),
     durationMs: toNonNeg(src.durationMs),
+    // 挂起累计时长（如人工审批等待）：不计入 maxDurationMs 活跃预算。
+    pausedMs: toNonNeg(src.pausedMs),
+    suspendedAt: typeof src.suspendedAt === 'string' && Number.isFinite(Date.parse(src.suspendedAt))
+      ? new Date(Date.parse(src.suspendedAt)).toISOString()
+      : null,
     degraded: Boolean(src.degraded),
     exceeded: Boolean(src.exceeded),
     exceededReasons: Array.isArray(src.exceededReasons) ? src.exceededReasons.map(String) : [],
     nodeUsage: isObject(src.nodeUsage) ? { ...src.nodeUsage } : {},
   };
+}
+
+function toIsoTimestamp(now) {
+  if (now instanceof Date) {
+    return Number.isFinite(now.getTime()) ? now.toISOString() : new Date().toISOString();
+  }
+  if (typeof now === 'number' && Number.isFinite(now)) {
+    return new Date(now).toISOString();
+  }
+  if (typeof now === 'string' && Number.isFinite(Date.parse(now))) {
+    return new Date(Date.parse(now)).toISOString();
+  }
+  return new Date().toISOString();
+}
+
+/**
+ * 标记预算账本进入挂起暂停（幂等）：人工审批等挂起等待不应消耗 maxDurationMs。
+ */
+export function markBudgetSuspended(state, now = Date.now()) {
+  if (!isObject(state)) return state;
+  if (state.suspendedAt) return state;
+  state.suspendedAt = toIsoTimestamp(now);
+  return state;
+}
+
+/**
+ * 标记预算账本恢复活跃（幂等）：把本次挂起时长累加进 pausedMs 并清除 suspendedAt。
+ */
+export function markBudgetResumed(state, now = Date.now()) {
+  if (!isObject(state)) return state;
+  const suspendedMs = typeof state.suspendedAt === 'string' ? Date.parse(state.suspendedAt) : NaN;
+  state.suspendedAt = null;
+  if (Number.isFinite(suspendedMs)) {
+    const nowMs = Date.parse(toIsoTimestamp(now));
+    if (Number.isFinite(nowMs)) {
+      const pausedMs = Number.isFinite(state.pausedMs) && state.pausedMs >= 0 ? state.pausedMs : 0;
+      state.pausedMs = pausedMs + Math.max(0, nowMs - suspendedMs);
+    }
+  }
+  return state;
 }
 
 /**
@@ -117,8 +162,15 @@ export function evaluateBudget(budgetConfig, budgetState, { startedAt = null, no
   }
   const state = budgetState || createBudgetState();
   const parsedStart = startedAt ? Date.parse(startedAt) : NaN;
+  // 挂起期间冻结活跃时钟：以 suspendedAt 作为评估基准；异常时间戳回退到 nowMs。
+  let effectiveNow = nowMs;
+  if (typeof state.suspendedAt === 'string') {
+    const suspendedMs = Date.parse(state.suspendedAt);
+    if (Number.isFinite(suspendedMs)) effectiveNow = suspendedMs;
+  }
+  const pausedMs = Number.isFinite(state.pausedMs) && state.pausedMs >= 0 ? state.pausedMs : 0;
   const elapsedMs = Number.isFinite(parsedStart)
-    ? Math.max(0, nowMs - parsedStart)
+    ? Math.max(0, effectiveNow - parsedStart - pausedMs)
     : state.durationMs;
 
   const ratios = [];

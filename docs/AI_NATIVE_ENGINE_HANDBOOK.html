@@ -1372,7 +1372,7 @@ flow-kit run pipeline-run.mjs resume --run &lt;run-id&gt;</code></pre>
 <li class="indent-0"><strong>预置模板与人机审批</strong>：通过 <code>flow-kit workflow dag presets</code> / <code>init &lt;preset&gt;</code> 脚手架生成流水线（内置 <code>approved-delivery</code> 人工审批模板与 <code>smart-delivery</code> 全能力模板）；<code>human-approval</code> 节点进入 <code>AWAITING_APPROVAL</code> 挂起态，须由人类通过 <code>flow-kit workflow dag approve</code> / <code>reject</code> 或看板驾驶舱放行或驳回（驳回进入 <code>REJECTED</code> 终态，禁止无条件续跑）。</li>
 <li class="indent-0"><strong>多模型族执行器路由</strong>：<code>flow-kit workflow dag run</code> 支持 <code>--executor &lt;spec&gt;</code>（如 <code>auto</code>、<code>claude</code>、<code>codex</code>、<code>gemini</code> 或按模型族映射 <code>claude=...,openai=...,gemini=...</code>），为不同节点与异构双审分配异源模型。</li>
 <li class="indent-0"><strong>提效与护栏控制</strong>：支持 <code>when</code> 条件边（未命中仅跳过当前节点且不阻断下游汇聚）、<code>fanOut</code> 动态扇出分片（继承父节点角色权限、防提权）、<code>writeScope</code> 写集预测串行化 + <code>--merge-strategy resolver</code> 语义冲突消解、TIA 增量选测（<code>testImpact</code>）以及 Run 级硬预算（<code>--budget-tokens</code> / <code>--budget-cost</code> / <code>--budget-ms</code>，80% 软降级非核心节点 Tier、超限确定性挂起并阻止无限自愈）。</li>
-<li class="indent-0"><strong>外部需求导入与跨仓编排</strong>：可通过 <code>flow-kit workflow import &lt;file&gt;</code>（支持 Markdown / JSON / GitHub Issue / Jira 格式）生成 DAG 草稿与 Intent；多仓协同可通过 <code>flow-kit workspace dag graph|run</code> 按拓扑序调度跨仓子流水线。</li>
+<li class="indent-0"><strong>外部需求导入与跨仓编排</strong>：可通过 <code>flow-kit workflow import &lt;file&gt;</code>（支持 Markdown PRD / GitHub Issue JSON / Azure DevOps Work Item JSON）解析上游需求并生成标准化 workflow intent/plan 草稿；多仓协同可通过 <code>flow-kit workspace dag graph|run</code> 按拓扑序调度跨仓子流水线。</li>
 
 
 <div class="code-block-wrapper">
@@ -2124,7 +2124,7 @@ flow-kit gate --strict</code></pre>
 <tr><td><code>flow-kit workflow test-impact</code></td><td>动态选测</td></tr>
 <tr><td><code>flow-kit workflow handoff</code></td><td>生成交接卡片</td></tr>
 <tr><td><code>flow-kit workflow dag</code></td><td>DAG 多智能体执行、审批、预算与预置模板</td></tr>
-<tr><td><code>flow-kit workflow import</code></td><td>导入外部需求文档生成 DAG 与 Intent</td></tr>
+<tr><td><code>flow-kit workflow import</code></td><td>导入外部需求文档生成 workflow intent/plan 草稿</td></tr>
 <tr><td><code>flow-kit workflow ticket</code></td><td>工单路由</td></tr>
 <tr><td><code>flow-kit workflow heal</code></td><td>自愈记录</td></tr>
 <tr><td><code>flow-kit workflow worktree</code></td><td>Worktree 隔离</td></tr>

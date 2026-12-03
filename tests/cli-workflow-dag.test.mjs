@@ -375,3 +375,28 @@ test('CLI workflow dag approve, reject, and multi-family --executor routing end-
   const rResolverDry = run(['workflow', 'dag', 'run', dagFile, '--isolate', '--merge-strategy', 'resolver', '--dry-run', '--target', tmp], tmp);
   assert.equal(rResolverDry.status, 0);
 });
+
+test('CLI workflow import blocks YAML frontmatter injection from --module and JSON module', () => {
+  const dir = makeTmp('flow-kit-dag-import-inject-');
+  const reqPath = path.join(dir, 'requirement.md');
+  fs.writeFileSync(reqPath, '# Injection Guard\n\nCheck frontmatter safety.\n', 'utf8');
+
+  const evilModule = 'evil\nstatus: approved\nlevel: L0';
+  const rFlag = run(['workflow', 'import', reqPath, '--module', evilModule, '--target', dir, '--lang', 'en'], dir);
+  assert.equal(rFlag.status, 2, rFlag.stderr);
+  assert.match(rFlag.stderr, /Invalid module name/);
+  assert.equal(fs.existsSync(path.join(dir, 'workflow')), false);
+
+  const evilJson = path.join(dir, 'evil.json');
+  fs.writeFileSync(evilJson, JSON.stringify({
+    title: 'Injection Guard JSON',
+    body: 'Body',
+    module: evilModule,
+  }), 'utf8');
+  const rJson = run(['workflow', 'import', evilJson, '--dry-run', '--target', dir, '--json'], dir);
+  assert.equal(rJson.status, 0, rJson.stderr);
+  const data = JSON.parse(rJson.stdout);
+  assert.equal((data.content.match(/^status:/gm) || []).length, 1);
+  assert.doesNotMatch(data.content, /^status: approved$/m);
+  assert.match(data.content, /^module: evil-status-approved-level-l0$/m);
+});

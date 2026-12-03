@@ -315,9 +315,9 @@ export function scanDagRuns(root) {
       writeScopeConflictsCount: writeScopeConflicts.length,
       budget: budgetState || budgetConfig
         ? {
-            totalTokens: Number(budgetState?.totalTokens || 0),
-            totalCostUsd: Number(budgetState?.totalCostUsd || 0),
-            totalDurationMs: Number(budgetState?.totalDurationMs || 0),
+            totalTokens: Number(budgetState?.tokensUsed ?? budgetState?.totalTokens ?? 0),
+            totalCostUsd: Number(budgetState?.costUsd ?? budgetState?.totalCostUsd ?? 0),
+            totalDurationMs: Number(budgetState?.durationMs ?? budgetState?.totalDurationMs ?? 0),
             degraded: Boolean(budgetState?.degraded),
             exceeded: Boolean(budgetState?.exceeded),
             config: budgetConfig,

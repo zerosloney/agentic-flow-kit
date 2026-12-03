@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { flag } from '../cli/args.mjs';
+import { exitCodeForError } from '../cli/exit.mjs';
 import { readManifest } from '../install/manifest.mjs';
 import { readKitVersion } from '../install/version.mjs';
 import {
@@ -153,12 +154,29 @@ function statusCommand({ t, asJson, root }) {
   return 0;
 }
 
-function parseBudgetOverrides(args) {
+function parseBudgetOverrides(args, t) {
   const override = {};
-  if (args['budget-tokens'] != null) override.maxTokens = Number(args['budget-tokens']);
-  if (args['budget-cost'] != null) override.maxCostUsd = Number(args['budget-cost']);
-  if (args['budget-ms'] != null) override.maxDurationMs = Number(args['budget-ms']);
-  return Object.keys(override).length > 0 ? override : null;
+  let hasAny = false;
+  const parsePositive = (raw, flagName, field) => {
+    if (raw === undefined || raw === null) return;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) {
+      fail('BAD_ARGS', t('workflow.dagBadBudgetOption', { flag: flagName, value: String(raw) }));
+    }
+    hasAny = true;
+    override[field] = num;
+  };
+  parsePositive(args['budget-tokens'], '--budget-tokens', 'maxTokens');
+  parsePositive(args['budget-cost'], '--budget-cost', 'maxCostUsd');
+  parsePositive(args['budget-ms'], '--budget-ms', 'maxDurationMs');
+  return hasAny ? override : null;
+}
+
+function workspaceResultExitCode(result) {
+  if (result?.budgetExceeded || result?.code === 'WORKSPACE_BUDGET_EXCEEDED') {
+    return exitCodeForError({ code: 'WORKSPACE_BUDGET_EXCEEDED' });
+  }
+  return result?.ok ? 0 : 1;
 }
 
 async function dagWorkspaceCommand({ args, t, asJson, root }) {
@@ -214,7 +232,7 @@ async function dagWorkspaceCommand({ args, t, asJson, root }) {
       root,
       workspaceConfig: config,
       runId: targetRunId.trim(),
-      budgetOverride: parseBudgetOverrides(args),
+      budgetOverride: parseBudgetOverrides(args, t),
     });
     if (asJson) {
       console.log(JSON.stringify(result, null, 2));
@@ -224,7 +242,7 @@ async function dagWorkspaceCommand({ args, t, asJson, root }) {
         console.log(t('workspace.dagStepRow', { id: st.id, repo: st.repo, status: st.status }));
       }
     }
-    return result.ok ? 0 : 1;
+    return workspaceResultExitCode(result);
   }
 
   const rawFile = args._[3] || args.file;
@@ -271,11 +289,11 @@ async function dagWorkspaceCommand({ args, t, asJson, root }) {
       definition,
       dryRun,
       runId: args.run ? String(args.run) : null,
-      budgetOverride: parseBudgetOverrides(args),
+      budgetOverride: parseBudgetOverrides(args, t),
     });
     if (asJson) {
       console.log(JSON.stringify(result, null, 2));
-      return result.ok ? 0 : 1;
+      return workspaceResultExitCode(result);
     }
     if (dryRun) {
       console.log(t('workspace.dagDryRunOk', {
@@ -288,7 +306,7 @@ async function dagWorkspaceCommand({ args, t, asJson, root }) {
     for (const st of Object.values(result.steps || {})) {
       console.log(t('workspace.dagStepRow', { id: st.id, repo: st.repo, status: st.status }));
     }
-    return result.ok ? 0 : 1;
+    return workspaceResultExitCode(result);
   }
 
   fail('BAD_COMMAND', t('error.workspaceUsage'));

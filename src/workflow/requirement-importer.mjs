@@ -152,7 +152,9 @@ function parseJsonSource(parsed, fileName) {
     acceptanceCriteria,
     labels,
     suggestedLevel: explicitLevel || inferRiskLevel(`${title}\n${body}\n${labels.join(' ')}`),
-    ...(typeof parsed.module === 'string' && parsed.module.trim() ? { suggestedModule: parsed.module.trim() } : {}),
+    ...(typeof parsed.module === 'string' && parsed.module.trim()
+      ? { suggestedModule: sanitizeModuleName(parsed.module) }
+      : {}),
   };
 }
 
@@ -221,6 +223,52 @@ function yamlStr(val) {
   return JSON.stringify(String(val ?? ''));
 }
 
+const SAFE_MODULE_NAME_RE = /^[a-z0-9][a-z0-9._/-]*$/i;
+const SAFE_TOPIC_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const SAFE_DOC_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * 防御性净化 module 名：外部 JSON 或 CLI 选项都不允许新增 YAML 前置字段行。
+ * 合法标识符原样保留；非法值折叠为安全 slug，仍不可用时回退 pipeline。
+ */
+function sanitizeModuleName(value) {
+  const raw = String(value ?? '').trim();
+  if (SAFE_MODULE_NAME_RE.test(raw)) return raw;
+  const slug = raw
+    .replace(/[\u0000-\u001f\u007f]+/g, '-')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+  return /^[a-z0-9][a-z0-9-]*$/.test(slug) ? slug : 'pipeline';
+}
+
+function sanitizeTopic(value) {
+  const raw = String(value ?? '').trim();
+  return SAFE_TOPIC_RE.test(raw) ? raw : slugifyTopic(raw);
+}
+
+function sanitizeLevel(value) {
+  const raw = String(value ?? '').trim().toUpperCase();
+  return ['L0', 'L1', 'L2', 'L3'].includes(raw) ? raw : 'L1';
+}
+
+function sanitizeType(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  return raw === 'plan' || raw === 'intent' ? raw : 'plan';
+}
+
+function sanitizeDocDate(value) {
+  const raw = String(value ?? '').trim();
+  return SAFE_DOC_DATE_RE.test(raw) ? raw : new Date().toISOString().slice(0, 10);
+}
+
+function sanitizeSourceFormat(value) {
+  const raw = String(value ?? '').trim();
+  return /^[a-z0-9][a-z0-9_-]*$/i.test(raw) ? raw : 'unknown';
+}
+
 /**
  * 将解析后的上游需求渲染为标准 workflow/intents 或 workflow/plans 文档。
  */
@@ -234,8 +282,11 @@ export function renderImportedWorkflowDoc({
   lang = 'zh-CN',
 } = {}) {
   const isEn = lang === 'en';
-  const docDate = date || new Date().toISOString().slice(0, 10);
-  const finalTopic = topic || parsed.topic;
+  const safeType = sanitizeType(type);
+  const safeLevel = sanitizeLevel(level);
+  const safeModule = sanitizeModuleName(moduleName);
+  const docDate = sanitizeDocDate(date);
+  const finalTopic = sanitizeTopic(topic || parsed.topic);
   const acLines = (parsed.acceptanceCriteria && parsed.acceptanceCriteria.length > 0
     ? parsed.acceptanceCriteria
     : [isEn ? 'All acceptance tests pass without regression' : '所有验收测试通过且无回归'])
@@ -243,13 +294,13 @@ export function renderImportedWorkflowDoc({
 
   const fm = [
     '---',
-    `type: ${type}`,
+    `type: ${safeType}`,
     `topic: ${finalTopic}`,
-    `level: ${level}`,
-    `module: ${moduleName}`,
+    `level: ${safeLevel}`,
+    `module: ${safeModule}`,
     'status: draft',
     `created: ${docDate}`,
-    `source_format: ${parsed.sourceFormat}`,
+    `source_format: ${sanitizeSourceFormat(parsed.sourceFormat)}`,
     ...(parsed.sourceId ? [`source_id: ${yamlStr(parsed.sourceId)}`] : []),
     ...(parsed.sourceUrl ? [`source_url: ${yamlStr(parsed.sourceUrl)}`] : []),
     '---',
@@ -269,7 +320,7 @@ export function renderImportedWorkflowDoc({
     ...acLines,
   ];
 
-  if (type === 'plan') {
+  if (safeType === 'plan') {
     sections.push(
       '',
       isEn ? '## Implementation Scope' : '## 改动方案',

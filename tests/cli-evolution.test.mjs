@@ -479,6 +479,9 @@ test('cli: optimize-skill --list-proposals, --show-proposal, --approve-proposal,
     module: 'core',
     rootCause: 'Missing null guard',
     proposedGuidance: 'Validate payload before dereferencing fields',
+    decayedConfidence: 0.82,
+    successCount: 3,
+    recommendedCommand: 'flow-kit optimize-skill --approve-proposal rx-cli-1 --dry-run',
     generatedAt: '2026-12-03T10:00:00.000Z',
   }), 'utf8');
 
@@ -490,6 +493,17 @@ test('cli: optimize-skill --list-proposals, --show-proposal, --approve-proposal,
   const rShow = runCli(['optimize-skill', '--show-proposal', 'rx-cli-1', '--target', dir, '--json']);
   assert.equal(rShow.status, 0, rShow.stderr);
   assert.equal(JSON.parse(rShow.stdout).proposal.prescriptionId, 'rx-cli-1');
+
+  const rShowText = runCli(['optimize-skill', '--show-proposal', 'rx-cli-1', '--target', dir]);
+  assert.equal(rShowText.status, 0, rShowText.stderr);
+  assert.match(rShowText.stdout, /^id: rx-cli-1$/m);
+  assert.match(rShowText.stdout, /^status: pending_review$/m);
+  assert.match(rShowText.stdout, /^title: Missing null guard$/m);
+  assert.match(rShowText.stdout, /^targetSkill: core$/m);
+  assert.match(rShowText.stdout, /^confidence: 0\.82$/m);
+  assert.match(rShowText.stdout, /^occurrences: 3$/m);
+  assert.match(rShowText.stdout, /^recommendedCommand: flow-kit optimize-skill --approve-proposal rx-cli-1 --dry-run$/m);
+  assert.doesNotMatch(rShowText.stdout, /^\{/m);
 
   const rApp = runCli([
     'optimize-skill', '--approve-proposal', 'rx-cli-1',

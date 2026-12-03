@@ -670,6 +670,8 @@
   "error.workflowNewInvalidTopic": "无效的任务主题名称 \"{{topic}}\"：必须使用纯英文小写连字符命名（kebab-case，如 fix-login-csrf），禁止中文与特殊字符",
   "error.workflowNewInvalidLevel": "无效的任务级别 \"{{level}}\"：可选值为 L0、L1、L2、L3",
   "error.workflowNewInvalidType": "无效的文档类型 \"{{type}}\"：可选值为 plan、intent、spec、incident",
+  "error.workflowNewInvalidModule": "无效的模块名称 \"{{module}}\"：必须匹配 [a-z0-9][a-z0-9._/-]*",
+  "error.fileNotFound": "文件不存在：{{file}}",
   "error.workflowNewFileExists": "目标文件已存在：{{file}}（可使用 --force 覆盖）",
   "workflow.newCreated": "✅ 已创建任务草稿：{{file}}（类型: {{type}}, 级别: {{level}}, 模块: {{module}}）",
   "workflow.importMissingFile": "缺少上游需求文件路径（用法：flow-kit workflow import <file.md|issue.json>）",

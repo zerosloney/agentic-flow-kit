@@ -753,3 +753,11 @@ test('en workflow dag help and approved-delivery preset localize cleanly without
   assert.match(rImportHelp.stdout, /Import an upstream Markdown PRD/);
   assert.doesNotMatch(rImportHelp.stdout, /[\u3400-\u9fff]/);
 });
+
+test('en workflow import reports a translated missing-file error', () => {
+  const dir = tmpRepo();
+  const r = run(['workflow', 'import', 'missing.md', '--target', dir, '--lang', 'en'], dir);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /File not found: missing\.md/);
+  assert.doesNotMatch(r.stderr, /error\.fileNotFound/);
+});

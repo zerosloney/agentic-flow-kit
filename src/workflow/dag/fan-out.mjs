@@ -109,14 +109,17 @@ export function buildFanOutShardNode(parentNode, item, index, total) {
     title: pickStr(itemObj?.title, `${parentNode.title} [${index + 1}/${total}]`),
     description: pickStr(itemObj?.description, parentNode.description),
     action: parentNode.action,
-    command: pickStr(itemObj?.command, parentNode.command),
-    model: pickStr(itemObj?.model, parentNode.model),
-    executor: pickStr(itemObj?.executor, parentNode.executor),
+    // 安全边界：item 来自上游不可信输出，禁止其覆盖执行命令 / 模型 / 执行器（防注入提权）。
+    command: parentNode.command,
+    model: parentNode.model,
+    executor: parentNode.executor,
     approval: null,
     when: null,
     fanOut: null,
     isolation: parentNode.isolation,
     gate: parentNode.gate,
+    // 分片必须继承父节点写集声明，保证并发分片间重叠写集仍然串行化。
+    writeScope: Array.isArray(parentNode.writeScope) ? [...parentNode.writeScope] : null,
     retry: parentNode.retry ? { ...parentNode.retry } : { maxAttempts: 0, backoffMs: 500 },
     dependsOn: [...(parentNode.dependsOn || [])],
     meta: {

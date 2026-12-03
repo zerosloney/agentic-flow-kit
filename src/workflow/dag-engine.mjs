@@ -41,6 +41,7 @@ import {
   pruneManagedWorktrees,
 } from './worktree-arbiter.mjs';
 import {
+  ABORTABLE_RUN_STATUSES,
   DAG_RUNS_DIR_REL,
   NODE_STATUS,
   RUN_STATUS,
@@ -62,6 +63,8 @@ import {
   normalizeBudgetConfig,
   createBudgetState,
   evaluateBudget,
+  markBudgetSuspended,
+  markBudgetResumed,
 } from './dag/budget.mjs';
 import { attemptSelfHealing } from './dag/self-healing-step.mjs';
 import { runDefaultNodeExecutor } from './dag/default-executor.mjs';
@@ -249,6 +252,12 @@ export class DagEngine {
    */
   _persist() {
     try {
+      // 跨进程审批竞态：先采纳磁盘上已由看板/外部进程落定的人工审批结论，避免被本轮内存状态回写覆盖。
+      this._adoptExternalApprovalDecisions();
+      // 挂起中的 Run 必须携带 suspendedAt，让预算活跃时钟在挂起期间冻结（覆盖调度器预算熔断挂起路径）。
+      if (this.status === RUN_STATUS.SUSPENDED) {
+        markBudgetSuspended(this.budgetState, this.updatedAt || Date.now());
+      }
       const snapshot = {
         runId: this.runId,
         pipeline: this.dag.name,
@@ -317,6 +326,71 @@ export class DagEngine {
       } catch {}
     } catch (err) {
       this.persistError = err;
+    }
+  }
+
+  /**
+   * 采纳磁盘快照中已由看板/外部进程落定的人工审批结论。
+   * 在途兄弟节点触发的持久化不得把人工审批回写成 AWAITING_APPROVAL。
+   */
+  _adoptExternalApprovalDecisions() {
+    let hasAwaiting = false;
+    for (const state of this.nodeStates.values()) {
+      if (state?.status === NODE_STATUS.AWAITING_APPROVAL) {
+        hasAwaiting = true;
+        break;
+      }
+    }
+    if (!hasAwaiting) return;
+
+    let disk = null;
+    try {
+      if (!fs.existsSync(this.runFile)) return;
+      disk = JSON.parse(fs.readFileSync(this.runFile, 'utf8'));
+    } catch {
+      return;
+    }
+    const diskNodes = disk?.nodes;
+    if (!diskNodes || typeof diskNodes !== 'object' || Array.isArray(diskNodes)) return;
+
+    for (const [nodeId, state] of this.nodeStates.entries()) {
+      if (state?.status !== NODE_STATUS.AWAITING_APPROVAL) continue;
+      const diskState = diskNodes[nodeId];
+      if (!diskState || typeof diskState !== 'object') continue;
+      if (diskState.status !== NODE_STATUS.COMPLETED && diskState.status !== NODE_STATUS.REJECTED) continue;
+
+      // 兼容标准 approval（approved/rejected + decidedAt）与看板直写的 approvalDecision。
+      const hasApprovalDecision = diskState.approvalDecision
+        && typeof diskState.approvalDecision === 'object';
+      const decision = hasApprovalDecision
+        ? diskState.approvalDecision
+        : (diskState.approval && typeof diskState.approval === 'object' ? diskState.approval : null);
+      const decided = Boolean(
+        hasApprovalDecision
+        || (decision && (
+          decision.decidedAt
+          || decision.status === 'approved'
+          || decision.status === 'rejected'
+        )),
+      );
+      if (!decided) continue;
+
+      state.status = diskState.status;
+      if (diskState.approval && typeof diskState.approval === 'object') {
+        state.approval = { ...diskState.approval };
+      }
+      if (hasApprovalDecision) {
+        state.approvalDecision = { ...diskState.approvalDecision };
+      }
+      if (diskState.startedAt) state.startedAt = diskState.startedAt;
+      if (diskState.finishedAt) state.finishedAt = diskState.finishedAt;
+      if (diskState.error !== undefined) state.error = diskState.error;
+      if (diskState.outputs && typeof diskState.outputs === 'object' && !Array.isArray(diskState.outputs)) {
+        state.outputs = { ...diskState.outputs };
+      }
+      if (diskState.executorMeta && typeof diskState.executorMeta === 'object') {
+        state.executorMeta = { ...diskState.executorMeta };
+      }
     }
   }
 
@@ -528,6 +602,18 @@ export class DagEngine {
       };
     }
 
+    if (this.status === RUN_STATUS.ABORTED) {
+      return {
+        runId: this.runId,
+        status: this.status,
+        message: 'Pipeline was aborted and cannot be resumed',
+        nodes: Object.fromEntries(this.nodeStates.entries()),
+        isolation: this.getIsolationSummary(),
+        history: this.history,
+        persistError: this.persistError,
+      };
+    }
+
     const approval = opts?.approval && typeof opts.approval === 'object' ? opts.approval : null;
     if (approval && approval.decision) {
       const pending = this.getPendingApprovals();
@@ -584,6 +670,9 @@ export class DagEngine {
       };
     }
 
+    // 通过人工审批检查后结清挂起等待：审批暂停时长不得计入 maxDurationMs 活跃预算。
+    markBudgetResumed(this.budgetState, Date.now());
+
     for (const state of this.nodeStates.values()) {
       if (
         state.status === NODE_STATUS.RUNNING
@@ -639,6 +728,15 @@ export class DagEngine {
    */
   abort(reason = 'Aborted by user') {
     const finalReason = reason || 'Aborted by user';
+    // 终态快照是历史记录：COMPLETED/FAILED/REJECTED/ABORTED 不可被 abort 改写。
+    if (!ABORTABLE_RUN_STATUSES.has(this.status)) {
+      return {
+        runId: this.runId,
+        status: this.status,
+        reason: finalReason,
+        ignored: true,
+      };
+    }
     const now = new Date().toISOString();
     this.status = RUN_STATUS.ABORTED;
     this.finishedAt = now;

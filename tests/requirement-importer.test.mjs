@@ -81,6 +81,67 @@ test('parseRequirementSource parses Markdown PRD, GitHub Issue JSON, and Azure D
   assert.match(doc, /^source_format: github-issue$/m);
 });
 
+test('renderImportedWorkflowDoc sanitizes every frontmatter field against YAML injection', () => {
+  const parsed = parseRequirementSource(JSON.stringify({ title: 'Safe title', body: 'Body text' }), { fileName: 'issue.json' });
+  const evilLines = 'evil\nstatus: approved\nlevel: L0';
+  const doc = renderImportedWorkflowDoc({
+    parsed,
+    type: 'intent\nstatus: approved',
+    level: 'L2\nstatus: approved',
+    moduleName: evilLines,
+    topic: 'safe-topic\nstatus: approved',
+    date: '2026-12-03\nstatus: approved',
+    lang: 'en',
+  });
+
+  assert.equal((doc.match(/^status:/gm) || []).length, 1, 'only the canonical status line may exist');
+  assert.match(doc, /^status: draft$/m);
+  assert.doesNotMatch(doc, /^status: approved$/m);
+  assert.match(doc, /^type: plan$/m);
+  assert.match(doc, /^level: L1$/m);
+  assert.match(doc, /^module: evil-status-approved-level-l0$/m);
+  assert.match(doc, /^topic: safe-topic-status-approved$/m);
+  assert.match(doc, /^created: \d{4}-\d{2}-\d{2}$/m);
+});
+
+test('parseRequirementSource sanitizes a malicious JSON module suggestion', () => {
+  const parsed = parseRequirementSource(JSON.stringify({
+    title: 'Evil module requirement',
+    body: 'Body',
+    module: 'evil\nstatus: approved\nlevel: L0',
+  }), { fileName: 'evil.json' });
+
+  assert.equal(parsed.suggestedModule, 'evil-status-approved-level-l0');
+  const doc = renderImportedWorkflowDoc({ parsed, type: 'intent', level: 'L1', lang: 'en' });
+  assert.equal((doc.match(/^status:/gm) || []).length, 1);
+  assert.doesNotMatch(doc, /^status: approved$/m);
+});
+
+test('CLI workflow import rejects --module injection and sanitizes malicious JSON modules', () => {
+  const dir = makeTmp('wf-import-inject-');
+  const prdPath = path.join(dir, 'req.md');
+  fs.writeFileSync(prdPath, '# Safe Requirement\n\nNo injection here.\n', 'utf8');
+
+  const evilModule = 'evil\nstatus: approved\nlevel: L0';
+  const rFlag = run(['workflow', 'import', prdPath, '--module', evilModule, '--target', dir, '--lang', 'en'], dir);
+  assert.equal(rFlag.status, 2, rFlag.stderr);
+  assert.match(rFlag.stderr, /Invalid module name/);
+  assert.equal(fs.existsSync(path.join(dir, 'workflow')), false, 'rejected import must not create workflow drafts');
+
+  const evilJson = path.join(dir, 'evil.json');
+  fs.writeFileSync(evilJson, JSON.stringify({
+    title: 'Evil JSON requirement',
+    body: 'Body',
+    module: evilModule,
+  }), 'utf8');
+  const rJson = run(['workflow', 'import', evilJson, '--dry-run', '--target', dir, '--json'], dir);
+  assert.equal(rJson.status, 0, rJson.stderr);
+  const data = JSON.parse(rJson.stdout);
+  assert.equal((data.content.match(/^status:/gm) || []).length, 1);
+  assert.doesNotMatch(data.content, /^status: approved$/m);
+  assert.match(data.content, /^module: evil-status-approved-level-l0$/m);
+});
+
 test('CLI workflow import generates intent/plan drafts with --dry-run, --force, and --json', () => {
   const dir = makeTmp('wf-import-cli-');
   const prdPath = path.join(dir, 'req.md');

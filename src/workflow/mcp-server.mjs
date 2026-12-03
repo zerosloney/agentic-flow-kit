@@ -489,9 +489,11 @@ export function createWorkflowMcpServer({
             failToolArg(`DAG run '${runId}' has multiple pending approval nodes (${pending.map((p) => p.nodeId).join(', ')}); specify nodeId`);
           }
         }
-        const approver = typeof safeArgs.approver === 'string' && safeArgs.approver.trim()
-          ? safeArgs.approver.trim()
-          : activeRole;
+        const explicitApprover = typeof safeArgs.approver === 'string' ? safeArgs.approver.trim() : '';
+        const envApprover = typeof process.env.FLOW_KIT_APPROVER === 'string'
+          ? process.env.FLOW_KIT_APPROVER.trim()
+          : '';
+        const approver = explicitApprover || envApprover || activeRole;
         const comment = typeof safeArgs.comment === 'string' ? safeArgs.comment : null;
         const outcome = toolName === 'dag_approve'
           ? engine.approveNode(targetNodeId, { approver, comment })

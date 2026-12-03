@@ -145,7 +145,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 
 `flow-kit workflow` 与 `flow-kit pipeline` 由 `src/cli/main.mjs` 分派到同一个 `workflowCommand`（`src/commands/workflow.mjs`），两者子命令完全对称：文档面 `check` / `build` / `status` / `board` / `archive` / `new`，状态机面 `step` / `start` / `abort` / `watchdog`，护栏面 `scope` / `test-impact` / `handoff`；`dag` / `ticket` / `heal` / `worktree` 进一步驱动 `src/workflow/` 下的多智能体执行层。
 
-- `dag-engine.mjs`：声明式 DAG 的拓扑解析、环路检测与 Kahn 拓扑排序，节点 / Run 双层状态机，并发度受控的 Fork / Join 调度器。与 `src/governance/agent-gateway.mjs` 咬合做契约、交接、沙箱边界与异构双审校验；运行快照持久化到 `.agents/cache/dag-runs/<run-id>.json` 并支持断点续跑，拓扑可渲染为 ASCII / Mermaid。
+- `dag-engine.mjs`：声明式 DAG 引擎门面，负责拓扑解析 / 快照持久化 / 运行入口的统一导出；实现拆在 `dag/` 子模块——`guards.mjs`（契约与边界守卫）、`node-execution.mjs`（节点执行与交接）、`scheduler.mjs`（并发受控 Fork / Join 调度）、`default-executor.mjs`（默认执行器）、`approval.mjs`（人工审批）、`budget.mjs`（时长 / Token / 费用账本与降级熔断）、`conditions.mjs`（条件分支）、`fan-out.mjs`（动态扇出）、`write-scope.mjs`（写集冲突检测）、`test-impact.mjs`（测试影响面分析）。与 `src/governance/agent-gateway.mjs` 咬合做契约、交接、沙箱边界与异构双审校验；运行快照持久化到 `.agents/cache/dag-runs/<run-id>.json` 并支持断点续跑，拓扑可渲染为 ASCII / Mermaid。
 - `dag-presets.mjs`：内置 `feature-delivery`、`parallel-refactor`、`security-audit`、`bugfix-self-heal` 四套预置模板，`dag init` 默认落盘到 `.agents/pipelines/dag-<name>.json`，并可一并写入默认 agent 契约。
 - `dag-ci-bridge.mjs`：聚合指定或最新 DAG Run 的运行、工单、自愈与 Worktree 合并事实，产出面向 CI 门禁的裁决报告与 GitHub / GitLab Step Summary；`src/ci/gate.mjs` 仅在存在 DAG 运行记录时追加该摘要段。
 - `self-healing.mjs`：故障签名分类（语法 / 类型、断言 / 测试、Lint、网关越界等）、振荡死循环拦截（节点最大自愈深度、流水线总预算、哈希指纹）与诊断修复子图动态注入，验证后缝合回原流水线；自愈记录写 `.agents/cache/dag-runs/<run-id>/self-healing/`。

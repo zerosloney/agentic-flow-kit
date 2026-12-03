@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { makeT } from '../src/i18n.mjs';
 import { gatherHudState, renderHudView, hudWatchLoop } from '../src/tui/hud.mjs';
+import { createBudgetState, recordNodeBudgetUsage } from '../src/workflow/dag/budget.mjs';
 import { createHandoffEnvelope, writeHandoffFile } from '../src/install/handoff.mjs';
 import { generateKeyPair } from '../src/install/notary.mjs';
 
@@ -326,6 +327,11 @@ test('gatherHudState and renderHudView expose DAG pipeline & budget panel when s
   const dir = makeTmp('flow-kit-hud-dag-');
   const runsDir = path.join(dir, '.agents', 'cache', 'dag-runs');
   fs.mkdirSync(runsDir, { recursive: true });
+  const budgetState = createBudgetState({ degraded: true });
+  recordNodeBudgetUsage(budgetState, 'plan', {
+    durationMs: 250,
+    usage: { totalTokens: 4200, costUsd: 0.15 },
+  });
   fs.writeFileSync(path.join(runsDir, 'dag-hud-1.json'), JSON.stringify({
     runId: 'dag-hud-1',
     pipeline: 'smart-delivery',
@@ -337,7 +343,7 @@ test('gatherHudState and renderHudView expose DAG pipeline & budget panel when s
     },
     budget: {
       config: { maxTokens: 5000, degradeAtRatio: 0.8 },
-      state: { totalTokens: 4200, totalCostUsd: 0.15, degraded: true, exceeded: false },
+      state: budgetState,
     },
   }), 'utf8');
 
@@ -346,6 +352,7 @@ test('gatherHudState and renderHudView expose DAG pipeline & budget panel when s
   assert.equal(state.dag.latestRunId, 'dag-hud-1');
   assert.equal(state.dag.pendingApprovals, 1);
   assert.equal(state.dag.budgetTokens, 4200);
+  assert.equal(state.dag.budgetCostUsd, 0.15);
   assert.equal(state.dag.budgetDegraded, true);
   assert.equal(state.dag.selfHealRecovered, 1);
 

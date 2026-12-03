@@ -31,6 +31,12 @@ function makeErr(code, message) {
   return err;
 }
 
+// 暂停时长与挂起时间点由 workspace 快照预算账本自持（与 budget.mjs 的 pausedMs/suspendedAt 字段同口径）。
+function readPausedMs(state) {
+  const num = Number(state?.pausedMs);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
 function normPosix(p) {
   return String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 }
@@ -241,6 +247,7 @@ async function executeWorkspaceLoop({
     st.status = NODE_STATUS.RUNNING;
     st.startedAt = st.startedAt || new Date().toISOString();
     st.error = null;
+    st.budgetExceeded = false;
     active.add(stepId);
 
     const upstreamOutputs = {};
@@ -277,8 +284,10 @@ async function executeWorkspaceLoop({
         } else {
           const subDef = JSON.parse(fs.readFileSync(pipeAbs, 'utf8'));
           const engine = new DagEngine({ target: step.repoAbs, dag: subDef });
+          // 子流水线启动前先落盘 subRunId 与外层快照：子运行中途崩溃仍可按断点恢复。
+          st.subRunId = engine.runId;
+          saveWorkspaceSnapshot(rootAbs, buildSnapshot(RUN_STATUS.RUNNING, null));
           subRes = await engine.run();
-          st.subRunId = subRes.runId;
         }
         const subNodes = subRes.nodes || {};
         const stepOut = {};
@@ -288,6 +297,10 @@ async function executeWorkspaceLoop({
           for (const f of nst?.touchedFiles || []) stepArtifacts.add(`${step.repo}/${f}`);
         }
         const subBudget = subRes.budget?.state || null;
+        const subBudgetExceeded = Boolean(subRes.budgetExceeded || subBudget?.exceeded);
+        const subSuspended = subRes.status === RUN_STATUS.SUSPENDED;
+        const subAwaitingApproval = subSuspended && !subBudgetExceeded
+          && Object.values(subRes.nodes || {}).some((n) => n?.status === NODE_STATUS.AWAITING_APPROVAL);
         const usage = subBudget
           ? {
               totalTokens: Number(subBudget.tokensUsed || 0),
@@ -296,8 +309,13 @@ async function executeWorkspaceLoop({
           : null;
         res = {
           ok: subRes.status === RUN_STATUS.COMPLETED,
-          awaitingApproval: subRes.status === RUN_STATUS.SUSPENDED,
-          error: subRes.status === RUN_STATUS.COMPLETED ? null : `Sub-pipeline ended with ${subRes.status}`,
+          awaitingApproval: subAwaitingApproval,
+          ...(subBudgetExceeded ? { budgetExceeded: true } : {}),
+          error: subBudgetExceeded
+            ? `Sub-pipeline suspended: hard budget exceeded${subBudget?.exceededReasons?.length ? ` (${subBudget.exceededReasons.join('; ')})` : ''}`
+            : (subSuspended
+              ? (subAwaitingApproval ? 'Awaiting sub-pipeline human approval' : 'Sub-pipeline suspended')
+              : (subRes.status === RUN_STATUS.COMPLETED ? null : `Sub-pipeline ended with ${subRes.status}`)),
           outputs: stepOut,
           artifacts: [...stepArtifacts],
           usage,
@@ -334,7 +352,16 @@ async function executeWorkspaceLoop({
       st.outputs = res?.outputs && typeof res.outputs === 'object' ? res.outputs : {};
       st.artifacts = Array.isArray(res?.artifacts) ? res.artifacts : [];
 
-      if (res?.awaitingApproval) {
+      if (res?.budgetExceeded) {
+        st.status = NODE_STATUS.BLOCKED;
+        st.error = res?.error || 'Sub-pipeline suspended: hard budget exceeded';
+        st.budgetExceeded = true;
+        pausedByBudget = pausedByBudget || {
+          exceeded: true,
+          shouldDegrade: false,
+          reasons: [st.error],
+        };
+      } else if (res?.awaitingApproval) {
         st.status = NODE_STATUS.AWAITING_APPROVAL;
         st.error = res?.error || 'Awaiting sub-pipeline human approval';
         pausedByApproval = true;
@@ -386,6 +413,7 @@ async function executeWorkspaceLoop({
       }
     }
 
+    // evaluateBudget 内部已扣除 budgetState.pausedMs，不得再手动偏移 nowMs 导致双重扣减。
     const budgetEval = evaluateBudget(budgetConfig, budgetState, { startedAt });
     if (budgetEval.exceeded) {
       budgetState.exceeded = true;
@@ -400,7 +428,8 @@ async function executeWorkspaceLoop({
       budgetState.degraded = true;
     }
 
-    const readyIds = pausedByApproval
+    const paused = Boolean(pausedByApproval || pausedByBudget);
+    const readyIds = paused
       ? []
       : parsed.dag.topologicalOrder.filter((id) => stepStates.get(id).status === NODE_STATUS.READY);
     const slots = Math.max(0, parsed.maxConcurrency - active.size);
@@ -409,10 +438,10 @@ async function executeWorkspaceLoop({
       inFlight.set(id, p);
     }
 
-    const anyLive = !pausedByApproval && [...stepStates.values()].some(
+    const anyLive = !paused && [...stepStates.values()].some(
       (s) => s.status === NODE_STATUS.PENDING || s.status === NODE_STATUS.READY || s.status === NODE_STATUS.RUNNING,
     );
-    if ((!anyLive && active.size === 0) || (pausedByApproval && active.size === 0)) break;
+    if ((!anyLive && active.size === 0) || (paused && active.size === 0)) break;
 
     if (inFlight.size > 0) {
       await Promise.race(inFlight.values());
@@ -435,12 +464,15 @@ async function executeWorkspaceLoop({
     finishedAt = new Date().toISOString();
   }
 
+  if (finalStatus === RUN_STATUS.SUSPENDED && budgetState) {
+    budgetState.suspendedAt = new Date().toISOString();
+  }
   const snapshot = buildSnapshot(finalStatus, finishedAt);
   saveWorkspaceSnapshot(rootAbs, snapshot);
 
   return {
     ok: finalStatus === RUN_STATUS.COMPLETED,
-    ...(pausedByBudget ? { budgetExceeded: pausedByBudget } : {}),
+    ...(pausedByBudget ? { budgetExceeded: pausedByBudget, code: 'WORKSPACE_BUDGET_EXCEEDED' } : {}),
     ...snapshot,
   };
 }
@@ -534,6 +566,7 @@ export async function runWorkspaceDag({
       finishedAt: null,
       error: null,
       subRunId: null,
+      budgetExceeded: false,
       outputs: {},
       artifacts: [],
     });
@@ -576,11 +609,19 @@ export async function resumeWorkspaceDag({
 
   const parsed = parseWorkspaceDag(snapshot.definition, workspaceConfig, rootAbs);
   let budgetConfig = snapshot.budget?.config ? normalizeBudgetConfig(snapshot.budget.config) : parsed.budget;
+  const snapshotBudgetState = isObject(snapshot.budget?.state) ? snapshot.budget.state : {};
   const budgetState = createBudgetState({
-    ...(snapshot.budget?.state || {}),
+    ...snapshotBudgetState,
     exceeded: false,
     exceededReasons: [],
   });
+  // 续跑时把挂起期间累计为 pausedMs，并清除本次挂起时间点。
+  budgetState.pausedMs = readPausedMs(snapshotBudgetState);
+  const suspendedAtMs = Date.parse(String(snapshotBudgetState.suspendedAt || ''));
+  if (Number.isFinite(suspendedAtMs)) {
+    budgetState.pausedMs += Math.max(0, Date.now() - suspendedAtMs);
+  }
+  budgetState.suspendedAt = null;
 
   if (budgetOverride && typeof budgetOverride === 'object') {
     budgetConfig = normalizeBudgetConfig({ ...(budgetConfig || {}), ...budgetOverride });
@@ -591,12 +632,19 @@ export async function resumeWorkspaceDag({
   if (initialEval.exceeded) {
     budgetState.exceeded = true;
     budgetState.exceededReasons = initialEval.reasons;
+    budgetState.suspendedAt = new Date().toISOString();
+    const nextSnapshot = {
+      ...snapshot,
+      status: RUN_STATUS.SUSPENDED,
+      updatedAt: new Date().toISOString(),
+      budget: { config: budgetConfig, state: budgetState },
+    };
+    saveWorkspaceSnapshot(rootAbs, nextSnapshot);
     return {
       ok: false,
       budgetExceeded: initialEval,
-      ...snapshot,
-      status: RUN_STATUS.SUSPENDED,
-      budget: { config: budgetConfig, state: budgetState },
+      code: 'WORKSPACE_BUDGET_EXCEEDED',
+      ...nextSnapshot,
     };
   }
 
@@ -614,6 +662,7 @@ export async function resumeWorkspaceDag({
       finishedAt: shouldKeepDone ? (prev.finishedAt || null) : null,
       error: shouldKeepDone ? null : null,
       subRunId: prev.subRunId || null,
+      budgetExceeded: shouldKeepDone ? Boolean(prev.budgetExceeded) : false,
       outputs: shouldKeepDone && prev.outputs ? prev.outputs : {},
       artifacts: shouldKeepDone && Array.isArray(prev.artifacts) ? prev.artifacts : [],
     });

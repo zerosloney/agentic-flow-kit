@@ -65,6 +65,11 @@ export async function importCommand(ctx) {
   }
 
   const moduleName = String(args.module || resolveDefaultModule(target, parsed)).trim();
+  if (!/^[a-z0-9][a-z0-9._/-]*$/i.test(moduleName)) {
+    const err = new Error(t('error.workflowNewInvalidModule', { module: moduleName }));
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
   const today = new Date().toISOString().slice(0, 10);
   const dirName = type === 'plan' ? 'plans' : 'intents';
   const relPath = `workflow/${dirName}/${today}-${topic}.md`;

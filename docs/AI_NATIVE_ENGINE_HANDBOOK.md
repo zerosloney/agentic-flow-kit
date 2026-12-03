@@ -640,7 +640,7 @@ flow-kit run pipeline-run.mjs resume --run <run-id>
 - **预置模板与人机审批**：通过 `flow-kit workflow dag presets` / `init <preset>` 脚手架生成流水线（内置 `approved-delivery` 人工审批模板与 `smart-delivery` 全能力模板）；`human-approval` 节点进入 `AWAITING_APPROVAL` 挂起态，须由人类通过 `flow-kit workflow dag approve` / `reject` 或看板驾驶舱放行或驳回（驳回进入 `REJECTED` 终态，禁止无条件续跑）。
 - **多模型族执行器路由**：`flow-kit workflow dag run` 支持 `--executor <spec>`（如 `auto`、`claude`、`codex`、`gemini` 或按模型族映射 `claude=...,openai=...,gemini=...`），为不同节点与异构双审分配异源模型。
 - **提效与护栏控制**：支持 `when` 条件边（未命中仅跳过当前节点且不阻断下游汇聚）、`fanOut` 动态扇出分片（继承父节点角色权限、防提权）、`writeScope` 写集预测串行化 + `--merge-strategy resolver` 语义冲突消解、TIA 增量选测（`testImpact`）以及 Run 级硬预算（`--budget-tokens` / `--budget-cost` / `--budget-ms`，80% 软降级非核心节点 Tier、超限确定性挂起并阻止无限自愈）。
-- **外部需求导入与跨仓编排**：可通过 `flow-kit workflow import <file>`（支持 Markdown / JSON / GitHub Issue / Jira 格式）生成 DAG 草稿与 Intent；多仓协同可通过 `flow-kit workspace dag graph|run` 按拓扑序调度跨仓子流水线。
+- **外部需求导入与跨仓编排**：可通过 `flow-kit workflow import <file>`（支持 Markdown PRD / GitHub Issue JSON / Azure DevOps Work Item JSON）解析上游需求并生成标准化 workflow intent/plan 草稿；多仓协同可通过 `flow-kit workspace dag graph|run` 按拓扑序调度跨仓子流水线。
 
 ```bash
 # 查看/初始化带人工审批与全能力模板
@@ -1155,7 +1155,7 @@ CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命�
 | `flow-kit workflow test-impact` | 动态选测 |
 | `flow-kit workflow handoff` | 生成交接卡片 |
 | `flow-kit workflow dag` | DAG 多智能体执行、审批、预算与预置模板 |
-| `flow-kit workflow import` | 导入外部需求文档生成 DAG 与 Intent |
+| `flow-kit workflow import` | 导入外部需求文档生成 workflow intent/plan 草稿 |
 | `flow-kit workflow ticket` | 工单路由 |
 | `flow-kit workflow heal` | 自愈记录 |
 | `flow-kit workflow worktree` | Worktree 隔离 |

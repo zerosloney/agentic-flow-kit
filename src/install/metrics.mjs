@@ -100,8 +100,8 @@ function collectDagRuntimeMetrics(root, sinceMs) {
     else if (status === 'REJECTED') out.rejectedRuns += 1;
 
     const budgetState = snap.budget?.state || null;
-    out.totalTokens += Number(budgetState?.totalTokens || 0);
-    out.totalCostUsd += Number(budgetState?.totalCostUsd || 0);
+    out.totalTokens += Number(budgetState?.tokensUsed ?? budgetState?.totalTokens ?? 0);
+    out.totalCostUsd += Number(budgetState?.costUsd ?? budgetState?.totalCostUsd ?? 0);
     if (budgetState?.exceeded) out.budgetExceededRuns += 1;
 
     for (const node of Object.values(snap.nodes || {})) {

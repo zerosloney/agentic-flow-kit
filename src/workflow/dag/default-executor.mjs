@@ -32,6 +32,7 @@ export async function runDefaultNodeExecutor(engine, node, ctx = {}) {
     && (node.action === 'work-order'
       || node.action === 'diagnose'
       || node.action === 'patch'
+      || node.action === 'resolve-conflict'
       || node.isDynamicHealing
       || node.isHealingSubnode)
   ) {

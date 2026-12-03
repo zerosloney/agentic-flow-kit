@@ -670,6 +670,8 @@
   "error.workflowNewInvalidTopic": "Invalid task topic name \"{{topic}}\": must use English lowercase kebab-case (e.g., fix-login-csrf), no uppercase, spaces or special characters",
   "error.workflowNewInvalidLevel": "Invalid task level \"{{level}}\": must be one of L0, L1, L2, L3",
   "error.workflowNewInvalidType": "Invalid document type \"{{type}}\": must be one of plan, intent, spec, incident",
+  "error.workflowNewInvalidModule": "Invalid module name \"{{module}}\": must match [a-z0-9][a-z0-9._/-]*",
+  "error.fileNotFound": "File not found: {{file}}",
   "error.workflowNewFileExists": "Target file already exists: {{file}} (use --force to overwrite)",
   "workflow.newCreated": "✅ Created task draft: {{file}} (type: {{type}}, level: {{level}}, module: {{module}})",
   "workflow.importMissingFile": "Missing source requirement file path (usage: flow-kit workflow import <file.md|issue.json>)",
