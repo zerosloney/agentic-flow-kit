@@ -10,20 +10,20 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     # OS × Node 矩阵：Windows 是开发机平台，此前 CI 从不执行 win32 分支；
-    # 26 是最新 LTS，钩子路径在该版本会打 DEP0190 弃用警告，需要持续可见。
+    # 22/24/26 覆盖最低支持、现行 LTS 与最新 LTS；26 的钩子路径弃用警告需持续可见。
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node-version: [22, 26]
+        node-version: [22, 24, 26]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0 # changelog --check 需要 tag 区间（默认浅克隆拉不到 tag）
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node-version }}
-      - run: npm install
+      - run: npm ci
       - run: npm test
       - run: npm run check:i18n
       - run: npm run lint:templates
@@ -38,13 +38,13 @@ jobs:
   coverage-gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - name: Collect coverage
         run: node --test --experimental-test-coverage tests/*.test.mjs > coverage.log 2>&1
       - name: Changed-file coverage gate
@@ -62,8 +62,8 @@ jobs:
       matrix:
         stack: [node, dotnet]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - name: Generated devcontainer must build and run

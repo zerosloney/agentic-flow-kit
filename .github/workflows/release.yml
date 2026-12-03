@@ -21,7 +21,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: |
           node -e "const pkg=require('./package.json');const tag=process.env.GITHUB_REF_NAME.replace(/^v/,'');if(pkg.version!==tag){console.error('version mismatch: package.json='+pkg.version+', tag='+process.env.GITHUB_REF_NAME);process.exit(1)}"
-      - run: npm install
+      - run: npm ci
       - run: npm test
       - run: npm publish
         env:
