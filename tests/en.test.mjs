@@ -733,3 +733,18 @@ test('en gate require-dag remediation renders translated English instead of raw 
   assert.doesNotMatch(dagGuard.remedyInstruction, /^gate\.remedyDag/);
   assert.match(dagGuard.remedyInstruction, /Run a DAG pipeline/);
 });
+
+test('en workflow dag help and approved-delivery preset localize cleanly without CJK fallback', () => {
+  const dir = tmpRepo();
+  const rHelp = run(['workflow', 'dag', '--help', '--lang', 'en'], dir);
+  assert.equal(rHelp.status, 0, rHelp.stderr);
+  assert.match(rHelp.stdout, /approve \[--run <id>\]/);
+  assert.match(rHelp.stdout, /reject \[--run <id>\]/);
+  assert.doesNotMatch(rHelp.stdout, /[\u3400-\u9fff]/);
+
+  const rPresets = run(['workflow', 'dag', 'presets', '--lang', 'en'], dir);
+  assert.equal(rPresets.status, 0, rPresets.stderr);
+  assert.match(rPresets.stdout, /approved-delivery/);
+  assert.match(rPresets.stdout, /Human-in-the-loop gated delivery/);
+  assert.doesNotMatch(rPresets.stdout, /[\u3400-\u9fff]/);
+});

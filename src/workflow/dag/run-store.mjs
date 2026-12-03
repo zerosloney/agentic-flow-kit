@@ -32,6 +32,7 @@ export function applyAbortToNodes(states, reason) {
         state.status === NODE_STATUS.PENDING
         || state.status === NODE_STATUS.READY
         || state.status === NODE_STATUS.RUNNING
+        || state.status === NODE_STATUS.AWAITING_APPROVAL
       )
     ) {
       state.status = NODE_STATUS.SKIPPED;
@@ -83,6 +84,8 @@ export function summarizeNodes(nodesObj) {
     total: nodes.length,
     completed: 0,
     failed: 0,
+    rejected: 0,
+    awaitingApproval: 0,
     running: 0,
     blocked: 0,
     skipped: 0,
@@ -93,6 +96,8 @@ export function summarizeNodes(nodesObj) {
     const st = String(n?.status || '').toUpperCase();
     if (st === NODE_STATUS.COMPLETED) counts.completed += 1;
     else if (st === NODE_STATUS.FAILED) counts.failed += 1;
+    else if (st === NODE_STATUS.REJECTED) counts.rejected += 1;
+    else if (st === NODE_STATUS.AWAITING_APPROVAL) counts.awaitingApproval += 1;
     else if (st === NODE_STATUS.RUNNING) counts.running += 1;
     else if (st === NODE_STATUS.BLOCKED) counts.blocked += 1;
     else if (st === NODE_STATUS.SKIPPED) counts.skipped += 1;

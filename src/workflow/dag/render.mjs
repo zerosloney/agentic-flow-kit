@@ -34,7 +34,10 @@ export function renderAsciiGraph(dag, labels = {}) {
     const depStr = preds.length > 0 ? `${L.deps}: [${preds.join(', ')}]` : L.root;
     const outStr = children.length > 0 ? `➔ ${L.triggers}: [${children.join(', ')}]` : `➔ ${L.end}`;
     const roleStr = `[${L.role}: ${node.role}${node.model ? ` | ${L.model}: ${node.model}` : ''}]`;
-    const actionStr = `(${L.action}: ${node.action})`;
+    const approverStr = node.action === 'human-approval' && node.approval?.requiredApprover
+      ? ` [approver: ${node.approval.requiredApprover}]`
+      : '';
+    const actionStr = `(${L.action}: ${node.action})${approverStr}`;
 
     lines.push(`│   • [${node.id}] ${node.title} ${roleStr} ${actionStr}`);
     lines.push(`│     ├── ${depStr}`);
@@ -58,7 +61,11 @@ export function renderMermaidGraph(dag, labels = {}) {
     const role = escapeLabel(node.role);
     const model = node.model ? escapeLabel(node.model) : null;
     const label = `${title}<br/><i>${role}${model ? ` (${model})` : ''}</i>`;
-    lines.push(`        ${node.id}["${label}"]`);
+    if (node.action === 'human-approval') {
+      lines.push(`        ${node.id}{{"${label}"}}`);
+    } else {
+      lines.push(`        ${node.id}["${label}"]`);
+    }
   }
 
   for (const [depId, children] of dag.adjacencyList.entries()) {

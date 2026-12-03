@@ -294,3 +294,77 @@ test('CLI workflow dag run rejects non-positive-integer healing options', () => 
   const runsDir = path.join(tmp, '.agents', 'cache', 'dag-runs');
   assert.equal(fs.existsSync(runsDir), false);
 });
+
+test('CLI workflow dag approve, reject, and multi-family --executor routing end-to-end', () => {
+  const tmp = tmpRepo();
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: tmp });
+  spawnSync('git', ['config', 'user.name', 'Test'], { cwd: tmp });
+  fs.writeFileSync(path.join(tmp, 'README.md'), '# test\n', 'utf8');
+  spawnSync('git', ['add', 'README.md'], { cwd: tmp });
+  spawnSync('git', ['commit', '-qm', 'init'], { cwd: tmp });
+
+  const claudeStub = path.join(tmp, '.agents', 'stub-claude.mjs');
+  const geminiStub = path.join(tmp, '.agents', 'stub-gemini.mjs');
+  fs.mkdirSync(path.dirname(claudeStub), { recursive: true });
+  fs.writeFileSync(claudeStub, `
+    import fs from 'node:fs';
+    fs.readFileSync(0, 'utf8');
+    console.log(JSON.stringify({ ok: true, summary: 'claude done', outputs: { routedTo: 'claude' }, touchedFiles: [] }));
+  `, 'utf8');
+  fs.writeFileSync(geminiStub, `
+    import fs from 'node:fs';
+    fs.readFileSync(0, 'utf8');
+    console.log(JSON.stringify({ ok: true, summary: 'gemini done', outputs: { routedTo: 'gemini' }, touchedFiles: [] }));
+  `, 'utf8');
+
+  const routeSpec = [
+    `claude=cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(claudeStub)}`,
+    `gemini=cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(geminiStub)}`,
+  ].join(';');
+
+  const dagFile = path.join(tmp, 'approved-dag.json');
+  fs.writeFileSync(dagFile, JSON.stringify({
+    name: 'cli-approved-flow',
+    nodes: [
+      { id: 'plan', role: 'architect', action: 'noop', dependsOn: [] },
+      { id: 'gate-1', role: 'governor', action: 'human-approval', approval: { prompt: 'Approve plan?' }, dependsOn: ['plan'] },
+      { id: 'impl', role: 'coder', action: 'work-order', model: 'claude-sonnet', dependsOn: ['gate-1'] },
+      { id: 'rev', role: 'reviewer', action: 'work-order', model: 'gemini-pro', dependsOn: ['impl'] },
+    ],
+  }), 'utf8');
+
+  // 1. Run pauses at human-approval gate
+  const rRun = run(['workflow', 'dag', 'run', dagFile, '--run', 'run-cli-approve-1', '--executor', routeSpec, '--target', tmp, '--json'], tmp);
+  assert.equal(rRun.status, 1);
+  const runJson = JSON.parse(rRun.stdout);
+  assert.equal(runJson.status, 'SUSPENDED');
+  assert.equal(runJson.nodes['gate-1'].status, 'AWAITING_APPROVAL');
+
+  // 2. Resume without --approve stays SUSPENDED
+  const rResumeNoApprove = run(['workflow', 'dag', 'resume', '--run', 'run-cli-approve-1', '--target', tmp, '--json'], tmp);
+  assert.equal(rResumeNoApprove.status, 1);
+  assert.equal(JSON.parse(rResumeNoApprove.stdout).status, 'SUSPENDED');
+
+  // 3. Approve and resume with multi-family executor routing
+  const rApprove = run([
+    'workflow', 'dag', 'approve', '--run', 'run-cli-approve-1',
+    '--approver', 'owner', '--comment', 'LGTM',
+    '--executor', routeSpec, '--target', tmp, '--json',
+  ], tmp);
+  assert.equal(rApprove.status, 0, rApprove.stderr + rApprove.stdout);
+  const approveJson = JSON.parse(rApprove.stdout);
+  assert.equal(approveJson.status, 'COMPLETED');
+  assert.equal(approveJson.nodes['gate-1'].approval.approver, 'owner');
+  assert.equal(approveJson.nodes.impl.outputs.routedTo, 'claude');
+  assert.equal(approveJson.nodes.rev.outputs.routedTo, 'gemini');
+
+  // 4. Reject flow sets run status REJECTED and exits non-zero
+  const rRun2 = run(['workflow', 'dag', 'run', dagFile, '--run', 'run-cli-reject-1', '--target', tmp, '--json'], tmp);
+  assert.equal(rRun2.status, 1);
+  const rReject = run(['workflow', 'dag', 'reject', '--run', 'run-cli-reject-1', '--approver', 'owner', '--comment', 'No go', '--target', tmp, '--json'], tmp);
+  assert.equal(rReject.status, 1);
+  const rejectJson = JSON.parse(rReject.stdout);
+  assert.equal(rejectJson.status, 'REJECTED');
+  assert.equal(rejectJson.nodes['gate-1'].status, 'REJECTED');
+  assert.equal(rejectJson.nodes.impl.status, 'SKIPPED');
+});

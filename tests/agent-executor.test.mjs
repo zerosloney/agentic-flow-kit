@@ -13,6 +13,8 @@ import {
   extractJsonPayload,
   normalizeAgentReceipt,
   parseExecutorSpec,
+  parseExecutorRouting,
+  resolveNodeExecutor,
   buildHostCliInvocation,
   createAgentExecutorAdapter,
   runProcessWithStdin,
@@ -607,6 +609,99 @@ test('createAgentExecutorAdapter spawns child with sanitized env and project MCP
     if (prevPolicy === undefined) delete process.env.FLOW_KIT_MCP_TOOL_POLICY;
     else process.env.FLOW_KIT_MCP_TOOL_POLICY = prevPolicy;
   }
+});
+
+test('multi-model-family executor routing: gemini spec, routing priority, and per-node env isolation', async () => {
+  assert.deepEqual(parseExecutorSpec('gemini'), { kind: 'gemini' });
+  const geminiCli = buildHostCliInvocation('gemini', { prompt: 'hello', model: 'gemini-2.5-pro' });
+  assert.equal(geminiCli.command, 'gemini');
+  assert.deepEqual(geminiCli.args, ['--output-format', 'json', '-m', 'gemini-2.5-pro']);
+
+  const geminiEnv = buildWorkflowChildEnv({
+    target: makeTmp('gemini-env-'),
+    baseEnv: {
+      PATH: process.env.PATH || '/usr/bin',
+      ANTHROPIC_API_KEY: 'sk-ant-only',
+      OPENAI_API_KEY: 'sk-oai-only',
+      GEMINI_API_KEY: 'gem-key-only',
+    },
+    executorKind: 'gemini',
+  });
+  assert.equal(geminiEnv.GEMINI_API_KEY, 'gem-key-only');
+  assert.equal(geminiEnv.ANTHROPIC_API_KEY, undefined);
+  assert.equal(geminiEnv.OPENAI_API_KEY, undefined);
+
+  // parseExecutorRouting supports auto, inline family/role maps, and rejects malformed specs
+  const dir = initGitRepo('multi-exec-route-');
+  const dispatchCfg = loadDispatchConfig(dir);
+  const autoRouting = parseExecutorRouting('auto', { dispatchConfig: dispatchCfg });
+  assert.equal(autoRouting.mode, 'routing');
+  assert.equal(autoRouting.byFamily.claude.kind, 'claude');
+  assert.equal(autoRouting.byFamily.openai.kind, 'codex');
+  assert.equal(autoRouting.byFamily.gemini.kind, 'gemini');
+
+  const inlineRouting = parseExecutorRouting('claude=claude,openai=codex,role:reviewer=gemini,default=claude');
+  assert.equal(resolveNodeExecutor({ id: 'n1', role: 'coder', model: 'gpt-4o' }, inlineRouting).matchedBy, 'family');
+  assert.equal(resolveNodeExecutor({ id: 'n1', role: 'coder', model: 'gpt-4o' }, inlineRouting).parsedSpec.kind, 'codex');
+  assert.equal(resolveNodeExecutor({ id: 'n2', role: 'reviewer', model: 'claude-sonnet' }, inlineRouting).matchedBy, 'role');
+  assert.equal(resolveNodeExecutor({ id: 'n2', role: 'reviewer', model: 'claude-sonnet' }, inlineRouting).parsedSpec.kind, 'gemini');
+  assert.equal(resolveNodeExecutor({ id: 'n3', role: 'reviewer', executor: 'codex' }, inlineRouting).matchedBy, 'node');
+  assert.equal(resolveNodeExecutor({ id: 'n3', role: 'reviewer', executor: 'codex' }, inlineRouting).parsedSpec.kind, 'codex');
+
+  const noDefault = parseExecutorRouting('claude=claude');
+  const unrouted = resolveNodeExecutor({ id: 'n4', role: 'coder', model: 'gemini-pro' }, noDefault);
+  assert.equal(unrouted.ok, false);
+  assert.equal(unrouted.code, 'NO_EXECUTOR_ROUTE');
+
+  assert.throws(() => parseExecutorRouting('broken-route='), { code: 'BAD_ARGS' });
+
+  // End-to-end heterogeneous DAG run using two distinct cmd: adapters via family routing
+  const claudeStub = writeAgentScript(dir, '.agents/stub-claude.mjs', `
+    import fs from 'node:fs';
+    const env = JSON.parse(fs.readFileSync(0, 'utf8'));
+    console.log(JSON.stringify({
+      ok: true,
+      summary: 'claude-stub:' + env.dispatch.modelFamily,
+      outputs: { stub: 'claude', matchedBy: env.dispatch.matchedBy, executorKind: process.env.FLOW_KIT_EXECUTOR_KIND },
+      touchedFiles: [],
+    }));
+  `);
+  const geminiStub = writeAgentScript(dir, '.agents/stub-gemini.mjs', `
+    import fs from 'node:fs';
+    const env = JSON.parse(fs.readFileSync(0, 'utf8'));
+    console.log(JSON.stringify({
+      ok: true,
+      summary: 'gemini-stub:' + env.dispatch.modelFamily,
+      outputs: { stub: 'gemini', matchedBy: env.dispatch.matchedBy, executorKind: process.env.FLOW_KIT_EXECUTOR_KIND },
+      touchedFiles: [],
+    }));
+  `);
+
+  const routeSpec = [
+    `claude=cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(claudeStub)}`,
+    `gemini=cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(geminiStub)}`,
+  ].join(';');
+
+  const adapter = createAgentExecutorAdapter(routeSpec, { target: dir });
+  const dagEngine = new DagEngine({
+    target: dir,
+    dag: {
+      name: 'hetero-route-dag',
+      nodes: [
+        { id: 'impl', role: 'coder', action: 'work-order', model: 'claude-3-7-sonnet', dependsOn: [] },
+        { id: 'rev', role: 'reviewer', action: 'work-order', model: 'gemini-2.5-pro', dependsOn: ['impl'] },
+      ],
+    },
+    agentExecutor: adapter,
+  });
+  const res = await dagEngine.run();
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.equal(res.nodes.impl.outputs.stub, 'claude');
+  assert.equal(res.nodes.impl.outputs.matchedBy, 'family');
+  assert.equal(res.nodes.impl.executorMeta.modelFamily, 'claude');
+  assert.equal(res.nodes.rev.outputs.stub, 'gemini');
+  assert.equal(res.nodes.rev.outputs.matchedBy, 'family');
+  assert.equal(res.nodes.rev.executorMeta.modelFamily, 'gemini');
 });
 
 test('DagEngine run-script node runs with sanitized env and auto-injected MCP policy', async () => {

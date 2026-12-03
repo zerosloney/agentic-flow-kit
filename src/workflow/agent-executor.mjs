@@ -9,6 +9,7 @@ import { quoteCommandArg } from '../kernel/quote-command-arg.mjs';
 import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
 import { buildWorkflowChildEnv, resolveMcpToolPolicyPath } from './child-env.mjs';
+import { normalizeModelFamily } from '../governance/agent-gateway.mjs';
 
 export { buildWorkflowChildEnv, resolveMcpToolPolicyPath };
 
@@ -44,6 +45,15 @@ const DEFAULT_DISPATCH_CONFIG = Object.freeze({
   queuePolicy: {
     maxActiveRuns: 3,
     enforceQueueBrake: false,
+  },
+  executors: {
+    default: 'claude',
+    byFamily: {
+      claude: 'claude',
+      openai: 'codex',
+      gemini: 'gemini',
+    },
+    byRole: {},
   },
 });
 
@@ -113,6 +123,19 @@ export function loadDispatchConfig(target = process.cwd()) {
     queuePolicy: {
       ...DEFAULT_DISPATCH_CONFIG.queuePolicy,
       ...(loaded.queuePolicy && typeof loaded.queuePolicy === 'object' ? loaded.queuePolicy : {}),
+    },
+    executors: {
+      default: loaded.executors && typeof loaded.executors === 'object' && Object.prototype.hasOwnProperty.call(loaded.executors, 'default')
+        ? loaded.executors.default
+        : DEFAULT_DISPATCH_CONFIG.executors.default,
+      byFamily: {
+        ...DEFAULT_DISPATCH_CONFIG.executors.byFamily,
+        ...(loaded.executors?.byFamily && typeof loaded.executors.byFamily === 'object' ? loaded.executors.byFamily : {}),
+      },
+      byRole: {
+        ...DEFAULT_DISPATCH_CONFIG.executors.byRole,
+        ...(loaded.executors?.byRole && typeof loaded.executors.byRole === 'object' ? loaded.executors.byRole : {}),
+      },
     },
   };
 }
@@ -279,16 +302,17 @@ export function normalizeAgentReceipt(
 }
 
 /**
- * 解析 --executor 规格字符串（支持 claude | codex | cmd:<command> | stdio:<command>）。
+ * 解析单个 --executor 规格字符串（支持 claude | codex | gemini | cmd:<command> | stdio:<command>）。
  */
 export function parseExecutorSpec(spec) {
   if (typeof spec !== 'string' || !spec.trim()) {
-    throw createBadArgsError('Executor spec is required (expected: claude | codex | cmd:<command>)');
+    throw createBadArgsError('Executor spec is required (expected: claude | codex | gemini | cmd:<command>)');
   }
   const trimmed = spec.trim();
   const lower = trimmed.toLowerCase();
   if (lower === 'claude') return { kind: 'claude' };
   if (lower === 'codex') return { kind: 'codex' };
+  if (lower === 'gemini') return { kind: 'gemini' };
   if (lower.startsWith('cmd:') || lower.startsWith('stdio:')) {
     const prefixLen = lower.startsWith('cmd:') ? 4 : 6;
     const command = trimmed.slice(prefixLen).trim();
@@ -297,11 +321,213 @@ export function parseExecutorSpec(spec) {
     }
     return { kind: 'json-stdio', command };
   }
-  throw createBadArgsError(`Unsupported executor spec '${trimmed}' (expected: claude | codex | cmd:<command>)`);
+  throw createBadArgsError(`Unsupported executor spec '${trimmed}' (expected: claude | codex | gemini | cmd:<command>)`);
+}
+
+function normalizeExecutorRoutingObject(rawObj) {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) {
+    throw createBadArgsError('Executor routing configuration must be an object');
+  }
+  const resolvedDefault = rawObj.default ? parseExecutorSpec(String(rawObj.default)) : null;
+  const byFamily = {};
+  if (rawObj.byFamily && typeof rawObj.byFamily === 'object' && !Array.isArray(rawObj.byFamily)) {
+    for (const [familyKey, targetSpec] of Object.entries(rawObj.byFamily)) {
+      if (!targetSpec) continue;
+      const fam = normalizeModelFamily(familyKey);
+      if (!fam || fam === 'unknown') {
+        throw createBadArgsError(`Invalid model family key '${familyKey}' in executor routing`);
+      }
+      byFamily[fam] = parseExecutorSpec(String(targetSpec));
+    }
+  }
+  const byRole = {};
+  if (rawObj.byRole && typeof rawObj.byRole === 'object' && !Array.isArray(rawObj.byRole)) {
+    for (const [roleKey, targetSpec] of Object.entries(rawObj.byRole)) {
+      if (!targetSpec) continue;
+      const canonical = resolveCanonicalRole(roleKey) || String(roleKey || '').toLowerCase().trim();
+      if (!canonical) {
+        throw createBadArgsError(`Invalid role key '${roleKey}' in executor routing`);
+      }
+      byRole[canonical] = parseExecutorSpec(String(targetSpec));
+    }
+  }
+  if (!resolvedDefault && Object.keys(byFamily).length === 0 && Object.keys(byRole).length === 0) {
+    throw createBadArgsError('Executor routing configuration must specify at least one route (default, byFamily, or byRole)');
+  }
+  return {
+    mode: 'routing',
+    default: resolvedDefault,
+    byFamily,
+    byRole,
+  };
 }
 
 /**
- * 构造内置宿主 CLI（claude / codex）的非交互调用参数。
+ * 解析执行器或跨模型族路由表：
+ * 支持单执行器、'auto'（读取 dispatch.json executors）、路由对象、以及映射串（如 claude=claude,openai=codex,gemini=gemini）。
+ */
+export function parseExecutorRouting(specOrConfig, { dispatchConfig = null } = {}) {
+  if (specOrConfig && typeof specOrConfig === 'object' && !Array.isArray(specOrConfig)) {
+    return normalizeExecutorRoutingObject(specOrConfig);
+  }
+  if (typeof specOrConfig !== 'string' || !specOrConfig.trim()) {
+    throw createBadArgsError('Executor spec is required (expected: claude | codex | gemini | auto | cmd:<command> | <family>=<spec>,...)');
+  }
+  const trimmed = specOrConfig.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (lower === 'auto') {
+    const cfgExecutors = dispatchConfig?.executors;
+    if (!cfgExecutors || typeof cfgExecutors !== 'object') {
+      throw createBadArgsError("Executor 'auto' requires an 'executors' section in .agents/config/dispatch.json");
+    }
+    return normalizeExecutorRoutingObject(cfgExecutors);
+  }
+
+  // 单条外部命令执行器优先识别，避免命令内出现 '=' 或 ',' 时被误拆为路由表
+  if (lower.startsWith('cmd:') || lower.startsWith('stdio:')) {
+    return {
+      mode: 'single',
+      default: parseExecutorSpec(trimmed),
+      byFamily: {},
+      byRole: {},
+    };
+  }
+
+  if (trimmed.includes('=')) {
+    const delimiter = trimmed.includes(';') ? ';' : ',';
+    const parts = trimmed.split(delimiter).map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0) {
+      throw createBadArgsError(`Invalid executor routing spec '${trimmed}'`);
+    }
+    let resolvedDefault = null;
+    const byFamily = {};
+    const byRole = {};
+
+    for (const part of parts) {
+      const eqIdx = part.indexOf('=');
+      if (eqIdx <= 0 || eqIdx === part.length - 1) {
+        throw createBadArgsError(`Malformed executor route segment '${part}' (expected <family|role:name|default>=<spec>)`);
+      }
+      const rawKey = part.slice(0, eqIdx).trim();
+      const rawTarget = part.slice(eqIdx + 1).trim();
+      const targetSpec = parseExecutorSpec(rawTarget);
+      const keyLower = rawKey.toLowerCase();
+
+      if (keyLower === 'default' || keyLower === '*') {
+        resolvedDefault = targetSpec;
+      } else if (keyLower.startsWith('role:')) {
+        const roleName = rawKey.slice(5).trim();
+        const canonical = resolveCanonicalRole(roleName) || roleName.toLowerCase();
+        if (!canonical) {
+          throw createBadArgsError(`Empty role name in executor route '${part}'`);
+        }
+        byRole[canonical] = targetSpec;
+      } else {
+        const fam = normalizeModelFamily(rawKey);
+        if (!fam || fam === 'unknown') {
+          throw createBadArgsError(`Invalid model family '${rawKey}' in executor route '${part}'`);
+        }
+        byFamily[fam] = targetSpec;
+      }
+    }
+
+    return {
+      mode: 'routing',
+      default: resolvedDefault,
+      byFamily,
+      byRole,
+    };
+  }
+
+  return {
+    mode: 'single',
+    default: parseExecutorSpec(trimmed),
+    byFamily: {},
+    byRole: {},
+  };
+}
+
+/**
+ * 按优先级解析节点生效的执行器：node.executor > byRole > byFamily > default（未命中时 fail-closed）。
+ */
+export function resolveNodeExecutor(node = {}, routing = null, dispatchMeta = null) {
+  const canonicalRole = dispatchMeta?.canonicalRole || resolveCanonicalRole(node?.role || 'coder') || 'coder';
+  const model = node?.model ? String(node.model).trim() : null;
+  const modelFamily = model ? normalizeModelFamily(model) : 'unknown';
+
+  if (node?.executor) {
+    try {
+      const parsedSpec = parseExecutorSpec(String(node.executor));
+      return {
+        ok: true,
+        parsedSpec,
+        matchedBy: 'node',
+        modelFamily,
+        model,
+        role: canonicalRole,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        code: err.code || 'BAD_ARGS',
+        error: err.message,
+        modelFamily,
+        model,
+        role: canonicalRole,
+      };
+    }
+  }
+
+  if (routing?.byRole && Object.prototype.hasOwnProperty.call(routing.byRole, canonicalRole)) {
+    return {
+      ok: true,
+      parsedSpec: routing.byRole[canonicalRole],
+      matchedBy: 'role',
+      modelFamily,
+      model,
+      role: canonicalRole,
+    };
+  }
+
+  if (
+    modelFamily !== 'unknown'
+    && routing?.byFamily
+    && Object.prototype.hasOwnProperty.call(routing.byFamily, modelFamily)
+  ) {
+    return {
+      ok: true,
+      parsedSpec: routing.byFamily[modelFamily],
+      matchedBy: 'family',
+      modelFamily,
+      model,
+      role: canonicalRole,
+    };
+  }
+
+  if (routing?.default) {
+    return {
+      ok: true,
+      parsedSpec: routing.default,
+      matchedBy: 'default',
+      modelFamily,
+      model,
+      role: canonicalRole,
+    };
+  }
+
+  return {
+    ok: false,
+    code: 'NO_EXECUTOR_ROUTE',
+    error: `No executor route configured for node '${node?.id || 'unknown'}' (role='${canonicalRole}', model='${model || 'none'}', family='${modelFamily}')`,
+    modelFamily,
+    model,
+    role: canonicalRole,
+  };
+}
+
+/**
+ * 构造内置宿主 CLI（claude / codex / gemini）的非交互调用参数。
  */
 export function buildHostCliInvocation(kind, { prompt = '', cwd = process.cwd(), model = null } = {}) {
   const modelFlag = model ? ['--model', String(model)] : [];
@@ -316,6 +542,13 @@ export function buildHostCliInvocation(kind, { prompt = '', cwd = process.cwd(),
     return {
       command: 'codex',
       args: ['exec', '-', '-C', path.resolve(cwd || process.cwd()), ...modelFlag],
+      stdin: String(prompt || ''),
+    };
+  }
+  if (kind === 'gemini') {
+    return {
+      command: 'gemini',
+      args: ['--output-format', 'json', ...(model ? ['-m', String(model)] : [])],
       stdin: String(prompt || ''),
     };
   }
@@ -495,13 +728,41 @@ export function createAgentExecutorAdapter(
   spec,
   { target = process.cwd(), timeoutMs = 120000, dispatchConfig = null, sandboxConfig = null } = {},
 ) {
-  const parsedSpec = parseExecutorSpec(spec);
   const absTarget = path.resolve(target || process.cwd());
   const effectiveDispatch = dispatchConfig || loadDispatchConfig(absTarget);
+  const routing = parseExecutorRouting(spec, { dispatchConfig: effectiveDispatch });
 
   return async function agentExecutor(node, ctx = {}) {
     const cwd = path.resolve(ctx.cwd || ctx.worktree?.path || absTarget);
     const dispatchMeta = resolveNodeDispatchMeta(node, effectiveDispatch);
+    const route = resolveNodeExecutor(node, routing, dispatchMeta);
+
+    if (!route.ok) {
+      return {
+        ok: false,
+        fatal: true,
+        code: route.code,
+        exitCode: 1,
+        error: route.error,
+        touchedFiles: [],
+        artifacts: [],
+        evidence: {},
+        principleReceipts: [],
+        executorMeta: {
+          kind: null,
+          matchedBy: null,
+          modelFamily: route.modelFamily,
+          model: node?.model || null,
+        },
+        receiptMetrics: {
+          summaryChars: 0,
+          reportBudgetChars: dispatchMeta.reportBudgetChars,
+          overReportBudget: false,
+        },
+      };
+    }
+
+    const activeSpec = route.parsedSpec;
     const envelopeKind = resolveEnvelopeKind(node, ctx);
 
     const envelope = {
@@ -518,24 +779,31 @@ export function createAgentExecutorAdapter(
         title: node.title || null,
         command: node.command || null,
         model: node.model || null,
+        executor: node.executor || null,
         meta: node.meta || null,
       },
       ticket: ctx.ticket || null,
       ...(ctx.healingPlan ? { healingPlan: ctx.healingPlan } : {}),
       ...(ctx.diagResult ? { diagResult: ctx.diagResult } : {}),
-      dispatch: dispatchMeta,
+      dispatch: {
+        ...dispatchMeta,
+        executorKind: activeSpec.kind,
+        matchedBy: route.matchedBy,
+        modelFamily: route.modelFamily,
+      },
     };
 
     const childEnv = buildWorkflowChildEnv({
       target: absTarget,
       baseEnv: process.env,
-      executorKind: parsedSpec.kind,
+      executorKind: activeSpec.kind,
       sandboxConfig,
       extraEnv: {
         FLOW_KIT_DAG_RUN: String(ctx.runId || ''),
         FLOW_KIT_NODE_ID: String(node.id || ''),
         FLOW_KIT_NODE_ROLE: dispatchMeta.canonicalRole,
         FLOW_KIT_AGENT_ROLE: dispatchMeta.canonicalRole,
+        FLOW_KIT_EXECUTOR_KIND: activeSpec.kind,
         ...(ctx.worktree?.path ? { FLOW_KIT_WORKTREE_PATH: path.resolve(ctx.worktree.path) } : {}),
       },
     });
@@ -544,9 +812,9 @@ export function createAgentExecutorAdapter(
     const beforeGit = trackGitBaseline ? await getGitStatusPaths(cwd) : { ok: false, paths: new Set() };
 
     let procRes;
-    if (parsedSpec.kind === 'json-stdio') {
+    if (activeSpec.kind === 'json-stdio') {
       procRes = await runProcessWithStdin({
-        command: parsedSpec.command,
+        command: activeSpec.command,
         args: [],
         shell: true,
         cwd,
@@ -555,12 +823,12 @@ export function createAgentExecutorAdapter(
         timeoutMs,
       });
     } else {
-      const invocation = buildHostCliInvocation(parsedSpec.kind, {
+      const invocation = buildHostCliInvocation(activeSpec.kind, {
         prompt: formatHostPrompt(envelope),
         cwd,
         model: node.model || null,
       });
-      // win32 全局 claude/codex 是 .cmd shim，shell:false 无法解析；POSIX 保持数组 + shell:false 防注入。
+      // win32 全局 claude/codex/gemini 是 .cmd shim，shell:false 无法解析；POSIX 保持数组 + shell:false 防注入。
       const useWinShell = process.platform === 'win32';
       procRes = await runProcessWithStdin({
         command: useWinShell
@@ -576,10 +844,15 @@ export function createAgentExecutorAdapter(
     }
 
     let rawReceiptInput = procRes.stdout;
-    if (parsedSpec.kind === 'claude') {
+    if (activeSpec.kind === 'claude') {
       const outer = extractJsonPayload(procRes.stdout);
       if (outer && typeof outer.result === 'string' && outer.ok === undefined && outer.summary === undefined) {
         rawReceiptInput = outer.result;
+      }
+    } else if (activeSpec.kind === 'gemini') {
+      const outer = extractJsonPayload(procRes.stdout);
+      if (outer && typeof outer.response === 'string' && outer.ok === undefined && outer.summary === undefined) {
+        rawReceiptInput = outer.response;
       }
     }
 
@@ -588,6 +861,12 @@ export function createAgentExecutorAdapter(
       stderr: procRes.stderr,
       reportBudgetChars: dispatchMeta.reportBudgetChars,
     });
+    receipt.executorMeta = {
+      kind: activeSpec.kind,
+      matchedBy: route.matchedBy,
+      modelFamily: route.modelFamily,
+      model: node?.model || null,
+    };
 
     if (beforeGit.ok) {
       const afterGit = await getGitStatusPaths(cwd);

@@ -802,3 +802,140 @@ test('DagEngine: POSIX timeout kills the whole process tree (no orphaned grandch
   }
   assert.equal(alive, false, 'grandchild must die with the detached process group on timeout');
 });
+
+test('DagEngine: human-approval suspends run, blocks unapproved resume, and supports approve/reject lifecycle', async () => {
+  const tmp = makeTmp('flow-kit-dag-approval-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  let agentInvokedForApproval = false;
+  let coderInvoked = false;
+  const dag = parseDag({
+    name: 'approval-flow',
+    nodes: [
+      { id: 'design', role: 'architect', action: 'noop', dependsOn: [] },
+      {
+        id: 'gate-human',
+        role: 'governor',
+        title: 'Human Design Gate',
+        action: 'human-approval',
+        approval: {
+          prompt: 'Confirm design before coding',
+          requiredApprover: 'lead-dev',
+          artifacts: ['docs/spec.md'],
+        },
+        dependsOn: ['design'],
+      },
+      { id: 'code', role: 'coder', action: 'work-order', dependsOn: ['gate-human'] },
+    ],
+  });
+
+  // Render Mermaid hexagon for human-approval
+  const mermaid = renderMermaidGraph(dag);
+  assert.match(mermaid, /gate-human\{\{"Human Design Gate/);
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag,
+    agentExecutor: async (node) => {
+      if (node.id === 'gate-human') agentInvokedForApproval = true;
+      if (node.id === 'code') coderInvoked = true;
+      return { ok: true, summary: 'coded', touchedFiles: [] };
+    },
+  });
+
+  const first = await engine.run();
+  assert.equal(first.status, RUN_STATUS.SUSPENDED);
+  assert.equal(agentInvokedForApproval, false, 'human-approval must never be dispatched to AI executor');
+  assert.equal(coderInvoked, false);
+  assert.equal(first.nodes.design.status, NODE_STATUS.COMPLETED);
+  assert.equal(first.nodes['gate-human'].status, NODE_STATUS.AWAITING_APPROVAL);
+  assert.equal(first.nodes['gate-human'].approval.status, 'pending');
+  assert.equal(first.nodes['gate-human'].approval.requiredApprover, 'lead-dev');
+  assert.equal(first.nodes.code.status, NODE_STATUS.PENDING);
+
+  // Fail-closed: resume without approval decision stays SUSPENDED
+  const reloaded1 = DagEngine.load(tmp, engine.runId, null, {
+    agentExecutor: async () => {
+      coderInvoked = true;
+      return { ok: true, summary: 'coded', touchedFiles: [] };
+    },
+  });
+  const unapprovedResume = await reloaded1.resume();
+  assert.equal(unapprovedResume.status, RUN_STATUS.SUSPENDED);
+  assert.equal(unapprovedResume.nodes['gate-human'].status, NODE_STATUS.AWAITING_APPROVAL);
+  assert.equal(coderInvoked, false);
+
+  // requiredApprover mismatch throws BAD_ARGS
+  assert.throws(
+    () => reloaded1.approveNode('gate-human', { approver: 'someone-else' }),
+    { code: 'BAD_ARGS' },
+  );
+
+  // Approve and complete downstream
+  const approved = await reloaded1.resume({
+    approval: { decision: 'approve', approver: 'lead-dev', comment: 'Looks solid' },
+  });
+  assert.equal(approved.status, RUN_STATUS.COMPLETED);
+  assert.equal(coderInvoked, true);
+  assert.equal(approved.nodes['gate-human'].status, NODE_STATUS.COMPLETED);
+  assert.equal(approved.nodes['gate-human'].approval.status, 'approved');
+  assert.equal(approved.nodes['gate-human'].approval.approver, 'lead-dev');
+  assert.equal(approved.nodes['gate-human'].approval.comment, 'Looks solid');
+  assert.equal(approved.nodes.code.status, NODE_STATUS.COMPLETED);
+
+  // Rejection path: transitions to REJECTED, skips downstream, never triggers self-heal, blocks resume
+  let healCalled = false;
+  const rejEngine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'reject-flow',
+      nodes: [
+        { id: 'design', role: 'architect', action: 'noop', dependsOn: [] },
+        { id: 'gate-human', role: 'governor', action: 'human-approval', dependsOn: ['design'] },
+        { id: 'code', role: 'coder', action: 'noop', dependsOn: ['gate-human'] },
+      ],
+    }),
+    selfHeal: { enabled: true },
+    executor: async (node) => {
+      if (node.isDynamicHealing) healCalled = true;
+      return { ok: true, touchedFiles: [] };
+    },
+  });
+  const s2 = await rejEngine.run();
+  assert.equal(s2.status, RUN_STATUS.SUSPENDED);
+
+  const reloaded2 = DagEngine.load(tmp, rejEngine.runId);
+  const rejected = await reloaded2.resume({
+    approval: { decision: 'reject', approver: 'owner', comment: 'Out of scope' },
+  });
+  assert.equal(rejected.status, RUN_STATUS.REJECTED);
+  assert.equal(rejected.nodes['gate-human'].status, NODE_STATUS.REJECTED);
+  assert.match(rejected.nodes['gate-human'].error, /HUMAN_APPROVAL_REJECTED/);
+  assert.equal(rejected.nodes.code.status, NODE_STATUS.SKIPPED);
+  assert.equal(healCalled, false);
+
+  // Subsequent resume on REJECTED stays REJECTED
+  const afterReject = await DagEngine.load(tmp, rejEngine.runId).resume();
+  assert.equal(afterReject.status, RUN_STATUS.REJECTED);
+
+  // Transitive AI-to-AI handoff check across human-approval still blocks illegal transition (tester -> architect)
+  const badHandoffEngine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'bad-transitive-handoff',
+      nodes: [
+        { id: 't1', role: 'tester', action: 'noop', dependsOn: [] },
+        { id: 'gate', role: 'governor', action: 'human-approval', dependsOn: ['t1'] },
+        { id: 'a1', role: 'architect', action: 'noop', dependsOn: ['gate'] },
+      ],
+    }),
+  });
+  const bh1 = await badHandoffEngine.run();
+  assert.equal(bh1.status, RUN_STATUS.SUSPENDED);
+  const bh2 = await DagEngine.load(tmp, badHandoffEngine.runId).resume({
+    approval: { decision: 'approve', approver: 'owner' },
+  });
+  assert.equal(bh2.status, RUN_STATUS.FAILED);
+  assert.equal(bh2.nodes.a1.status, NODE_STATUS.BLOCKED);
+  assert.match(bh2.nodes.a1.blockReason, /Handoff/);
+});

@@ -116,8 +116,10 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
   const workflowImpaired = Boolean(workflowSnapshot) && (
     Number(workflowSnapshot.summary?.worktreeConflicts || 0) > 0
     || workflowSnapshot.status === 'FAILED'
+    || workflowSnapshot.status === 'REJECTED'
     || workflowSnapshot.status === 'SUSPENDED'
     || Number(workflowSnapshot.summary?.failed || 0) > 0
+    || Number(workflowSnapshot.summary?.rejected || 0) > 0
     || Number(workflowSnapshot.summary?.blocked || 0) > 0
   );
 
@@ -389,8 +391,10 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       });
     } else if (
       workflowSnapshot.status === 'FAILED'
+      || workflowSnapshot.status === 'REJECTED'
       || workflowSnapshot.status === 'SUSPENDED'
       || workflowSnapshot.summary.failed > 0
+      || workflowSnapshot.summary.rejected > 0
       || workflowSnapshot.summary.blocked > 0
     ) {
       gaps.push({

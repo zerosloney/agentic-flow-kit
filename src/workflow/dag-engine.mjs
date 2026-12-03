@@ -231,6 +231,8 @@ export class DagEngine {
         finishedAt: null,
         error: null,
         blockReason: null,
+        approval: null,
+        executorMeta: null,
         healed: false,
         healingPlanId: null,
         worktreePath: null,
@@ -287,6 +289,8 @@ export class DagEngine {
             action: n.action,
             command: n.command,
             model: n.model,
+            ...(n.executor ? { executor: n.executor } : {}),
+            ...(n.approval ? { approval: n.approval } : {}),
             ...(n.isolation ? { isolation: n.isolation } : {}),
             ...(n.gate ? { gate: n.gate } : {}),
             retry: {
@@ -377,6 +381,7 @@ export class DagEngine {
 
   _shouldIsolateNode(node) {
     if (!this.isolation.enabled) return false;
+    if (node.action === 'human-approval') return false;
     if (node.isolation === 'none') return false;
     if (node.isolation === 'worktree') return true;
     if (!this._customExecutor && !this._agentExecutor && (node.action === 'noop' || node.action === 'work-order')) {
@@ -391,6 +396,21 @@ export class DagEngine {
   async _defaultExecutor(node, ctx = {}) {
     if (node.action === 'noop') {
       return { ok: true, exitCode: 0, touchedFiles: [] };
+    }
+
+    // 人工审批节点永不派发给 AI 执行器，确保受控挂起
+    if (node.action === 'human-approval') {
+      return {
+        ok: false,
+        awaitingApproval: true,
+        approvalRequest: {
+          prompt: node.approval?.prompt || node.description || node.title,
+          requiredApprover: node.approval?.requiredApprover || null,
+          artifacts: Array.isArray(node.approval?.artifacts) ? [...node.approval.artifacts] : [],
+        },
+        reason: 'Awaiting human approval',
+        touchedFiles: [],
+      };
     }
 
     if (
@@ -601,7 +621,35 @@ export class DagEngine {
    * 调度前：跨节点角色交接校验与防漂移守卫
    */
   _verifyPreHandoff(node) {
-    const preds = this.dag.predecessorsMap.get(node.id) || [];
+    // 人工审批节点作为人在回路卡点，接受任意上游 AI 角色的产出供人类评审
+    if (node.action === 'human-approval') {
+      return { allowed: true, handoffIds: [] };
+    }
+
+    // 若直接前驱是 human-approval，穿透回溯其最近的非审批 AI 前驱节点，保留 AI-to-AI 边界校验
+    const collectEffectivePreds = (startIds) => {
+      const resolved = [];
+      const seen = new Set();
+      const visitedApproval = new Set();
+      const stack = [...startIds];
+      while (stack.length > 0) {
+        const pid = stack.shift();
+        const pNode = this.dag.nodeMap.get(pid);
+        if (!pNode) continue;
+        if (pNode.action === 'human-approval') {
+          if (visitedApproval.has(pid)) continue;
+          visitedApproval.add(pid);
+          const upIds = this.dag.predecessorsMap.get(pid) || [];
+          stack.push(...upIds);
+        } else if (!seen.has(pid)) {
+          seen.add(pid);
+          resolved.push(pid);
+        }
+      }
+      return resolved;
+    };
+
+    const preds = collectEffectivePreds(this.dag.predecessorsMap.get(node.id) || []);
     const handoffIds = [];
     for (const predId of preds) {
       const predNode = this.dag.nodeMap.get(predId);
@@ -885,17 +933,20 @@ export class DagEngine {
           predState
           && (
             predState.status === NODE_STATUS.FAILED
+            || predState.status === NODE_STATUS.REJECTED
             || predState.status === NODE_STATUS.BLOCKED
             || predState.status === NODE_STATUS.SKIPPED
           )
         ) {
-          hasFailed = true;
+          hasFailed = predState.status === NODE_STATUS.REJECTED ? 'rejected' : true;
         }
       }
 
       if (hasFailed) {
         state.status = NODE_STATUS.SKIPPED;
-        this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.SKIPPED, { reason: 'Upstream dependency failed' });
+        this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.SKIPPED, {
+          reason: hasFailed === 'rejected' ? 'Upstream approval rejected' : 'Upstream dependency failed',
+        });
       } else if (allCompleted) {
         state.status = NODE_STATUS.READY;
         this._recordTransition(id, NODE_STATUS.PENDING, NODE_STATUS.READY);
@@ -1056,16 +1107,47 @@ export class DagEngine {
         state.worktreePath = sandbox.worktreePath;
       }
 
-      const execResult = await this.executor(node, {
+      const execCtx = {
         ticket,
         runId: this.runId,
         target: this.target,
         cwd: sandbox ? sandbox.worktreePath : this.target,
         worktree: sandbox ? { path: sandbox.worktreePath, baseCommit: this.worktreeBaseCommit } : null,
         attempts: state.attempts,
-      });
+      };
+      // 人工审批节点始终由引擎内核确定性挂起，不允许任何自定义 executor 旁路自动放行
+      const execResult = node.action === 'human-approval'
+        ? await this._defaultExecutor(node, execCtx)
+        : await this.executor(node, execCtx);
 
       if (this.status === RUN_STATUS.ABORTED) {
+        return;
+      }
+
+      if (execResult?.executorMeta) {
+        state.executorMeta = execResult.executorMeta;
+      }
+
+      if (execResult.awaitingApproval) {
+        const requestedAt = new Date().toISOString();
+        const req = execResult.approvalRequest || {};
+        state.status = NODE_STATUS.AWAITING_APPROVAL;
+        state.approval = {
+          status: 'pending',
+          prompt: req.prompt || node.approval?.prompt || node.description || node.title,
+          requiredApprover: req.requiredApprover || node.approval?.requiredApprover || null,
+          artifacts: Array.isArray(req.artifacts) ? [...req.artifacts] : (node.approval?.artifacts || []),
+          requestedAt,
+          approver: null,
+          comment: null,
+          decidedAt: null,
+        };
+        this.status = RUN_STATUS.SUSPENDED;
+        this._recordTransition(nodeId, NODE_STATUS.RUNNING, NODE_STATUS.AWAITING_APPROVAL, {
+          awaitingApproval: true,
+          prompt: state.approval.prompt,
+          requiredApprover: state.approval.requiredApprover,
+        });
         return;
       }
 
@@ -1538,20 +1620,35 @@ export class DagEngine {
       }
 
       if (this.activeRunners.size === 0 && readyNodes.length === 0) {
+        let hasRejected = false;
         let hasFailedOrBlocked = false;
+        let hasAwaitingApproval = false;
         let allTerminal = true;
 
         for (const state of this.nodeStates.values()) {
+          if (state.status === NODE_STATUS.REJECTED) {
+            hasRejected = true;
+          }
           if (state.status === NODE_STATUS.FAILED || state.status === NODE_STATUS.BLOCKED) {
             hasFailedOrBlocked = true;
+          }
+          if (state.status === NODE_STATUS.AWAITING_APPROVAL) {
+            hasAwaitingApproval = true;
           }
           if (state.status === NODE_STATUS.PENDING || state.status === NODE_STATUS.READY || state.status === NODE_STATUS.RUNNING) {
             allTerminal = false;
           }
         }
 
-        this.status = allTerminal && !hasFailedOrBlocked ? RUN_STATUS.COMPLETED : RUN_STATUS.FAILED;
-        this.finishedAt = new Date().toISOString();
+        if (hasAwaitingApproval) {
+          this.status = RUN_STATUS.SUSPENDED;
+        } else if (hasRejected) {
+          this.status = RUN_STATUS.REJECTED;
+          this.finishedAt = new Date().toISOString();
+        } else {
+          this.status = allTerminal && !hasFailedOrBlocked ? RUN_STATUS.COMPLETED : RUN_STATUS.FAILED;
+          this.finishedAt = new Date().toISOString();
+        }
         this._persist();
         break;
       }
@@ -1564,6 +1661,11 @@ export class DagEngine {
         abortPollTicks = 0;
         if (this._pollExternalAbort()) break;
       }
+    }
+
+    if (this.inFlight.size > 0) {
+      await Promise.allSettled([...this.inFlight.values()]);
+      this._persist();
     }
 
     return {
@@ -1579,14 +1681,241 @@ export class DagEngine {
   }
 
   /**
+   * 列出当前处于等待人工审批状态的节点列表
+   */
+  getPendingApprovals() {
+    const pending = [];
+    for (const [nodeId, state] of this.nodeStates.entries()) {
+      if (state?.status === NODE_STATUS.AWAITING_APPROVAL) {
+        const node = this.dag.nodeMap.get(nodeId);
+        pending.push({
+          nodeId,
+          title: node?.title || nodeId,
+          role: state.role,
+          approval: state.approval || null,
+        });
+      }
+    }
+    return pending;
+  }
+
+  _requireAwaitingApprovalNode(nodeId) {
+    const state = this.nodeStates.get(nodeId);
+    if (!state) {
+      const err = new Error(`Node '${nodeId}' not found in DAG run '${this.runId}'`);
+      err.code = 'BAD_ARGS';
+      throw err;
+    }
+    if (state.status !== NODE_STATUS.AWAITING_APPROVAL) {
+      const err = new Error(`Node '${nodeId}' is in status '${state.status}', not '${NODE_STATUS.AWAITING_APPROVAL}'`);
+      err.code = 'BAD_ARGS';
+      throw err;
+    }
+    return { node: this.dag.nodeMap.get(nodeId), state };
+  }
+
+  /**
+   * 批准处于 AWAITING_APPROVAL 状态的节点
+   */
+  approveNode(nodeId, { approver = null, comment = null } = {}) {
+    const { node, state } = this._requireAwaitingApprovalNode(nodeId);
+    const requiredApprover = state.approval?.requiredApprover || node?.approval?.requiredApprover || null;
+    const trimmedApprover = approver ? String(approver).trim() : null;
+    if (requiredApprover) {
+      if (!trimmedApprover) {
+        const err = new Error(`Node '${nodeId}' requires explicit --approver '${requiredApprover}'`);
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+      if (trimmedApprover !== requiredApprover) {
+        const err = new Error(`Node '${nodeId}' requires approver '${requiredApprover}', got '${trimmedApprover}'`);
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const resolvedApprover = trimmedApprover || 'user';
+    const resolvedComment = comment ? String(comment).trim() : null;
+    state.approval = {
+      ...(state.approval || {}),
+      status: 'approved',
+      approver: resolvedApprover,
+      comment: resolvedComment,
+      decidedAt: now,
+    };
+    state.status = NODE_STATUS.COMPLETED;
+    state.finishedAt = now;
+    state.outputs = {
+      ...(state.outputs || {}),
+      approval: state.approval,
+    };
+
+    const ticket = this.tickets.get(nodeId);
+    if (ticket) {
+      ticket.status = TICKET_STATUS.COMPLETED;
+      ticket.deliverables = {
+        summary: resolvedComment
+          ? `Approved by ${resolvedApprover}: ${resolvedComment}`
+          : `Approved by ${resolvedApprover}`,
+        artifacts: state.approval.artifacts || [],
+        evidence: { approval: state.approval },
+        touchedFiles: [],
+        diff: null,
+      };
+      ticket.updatedAt = now;
+      this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+    }
+
+    this._recordTransition(nodeId, NODE_STATUS.AWAITING_APPROVAL, NODE_STATUS.COMPLETED, {
+      decision: 'approved',
+      approver: resolvedApprover,
+      ...(resolvedComment ? { comment: resolvedComment } : {}),
+    });
+
+    return {
+      runId: this.runId,
+      nodeId,
+      decision: 'approved',
+      approval: state.approval,
+    };
+  }
+
+  /**
+   * 驳回处于 AWAITING_APPROVAL 状态的节点，阻断下游并将流水线置为 REJECTED 终态
+   */
+  rejectNode(nodeId, { approver = null, comment = null } = {}) {
+    const { state } = this._requireAwaitingApprovalNode(nodeId);
+    const now = new Date().toISOString();
+    const resolvedApprover = approver ? String(approver).trim() : 'user';
+    const resolvedComment = comment ? String(comment).trim() : null;
+    state.approval = {
+      ...(state.approval || {}),
+      status: 'rejected',
+      approver: resolvedApprover,
+      comment: resolvedComment,
+      decidedAt: now,
+    };
+    state.status = NODE_STATUS.REJECTED;
+    state.error = resolvedComment
+      ? `HUMAN_APPROVAL_REJECTED: ${resolvedComment}`
+      : 'HUMAN_APPROVAL_REJECTED: Rejected by human approval';
+    state.finishedAt = now;
+    state.outputs = {
+      ...(state.outputs || {}),
+      approval: state.approval,
+    };
+
+    const ticket = this.tickets.get(nodeId);
+    if (ticket) {
+      ticket.status = TICKET_STATUS.REJECTED;
+      ticket.rejection = {
+        rejectedByRole: 'human-approval',
+        rejectedByNode: nodeId,
+        reason: state.error,
+        defectFingerprints: ['HUMAN_APPROVAL_REJECTED'],
+        timestamp: now,
+      };
+      ticket.updatedAt = now;
+      this.ticketRouter.saveTicket(this.target, this.runId, ticket);
+    }
+
+    this._step();
+    this.status = RUN_STATUS.REJECTED;
+    this.finishedAt = now;
+    this._recordTransition(nodeId, NODE_STATUS.AWAITING_APPROVAL, NODE_STATUS.REJECTED, {
+      code: 'HUMAN_APPROVAL_REJECTED',
+      decision: 'rejected',
+      approver: resolvedApprover,
+      ...(resolvedComment ? { comment: resolvedComment } : {}),
+    });
+
+    return {
+      runId: this.runId,
+      nodeId,
+      status: this.status,
+      decision: 'rejected',
+      approval: state.approval,
+    };
+  }
+
+  /**
    * 断点恢复执行（Resume）
    */
-  async resume() {
+  async resume(opts = {}) {
     if (this.status === RUN_STATUS.COMPLETED) {
       return {
         runId: this.runId,
         status: this.status,
         message: 'Pipeline already completed',
+        persistError: this.persistError,
+      };
+    }
+
+    if (this.status === RUN_STATUS.REJECTED) {
+      return {
+        runId: this.runId,
+        status: this.status,
+        message: 'Pipeline was rejected by human approval and cannot be resumed',
+        nodes: Object.fromEntries(this.nodeStates.entries()),
+        isolation: this.getIsolationSummary(),
+        history: this.history,
+        persistError: this.persistError,
+      };
+    }
+
+    const approval = opts?.approval && typeof opts.approval === 'object' ? opts.approval : null;
+    if (approval && approval.decision) {
+      const pending = this.getPendingApprovals();
+      let targetNodeId = approval.nodeId ? String(approval.nodeId).trim() : null;
+      if (!targetNodeId) {
+        if (pending.length === 1) {
+          targetNodeId = pending[0].nodeId;
+        } else if (pending.length === 0) {
+          const err = new Error(`DAG run '${this.runId}' has no node awaiting human approval`);
+          err.code = 'BAD_ARGS';
+          throw err;
+        } else {
+          const err = new Error(`DAG run '${this.runId}' has multiple nodes awaiting approval (${pending.map((p) => p.nodeId).join(', ')}); specify --node <id>`);
+          err.code = 'BAD_ARGS';
+          throw err;
+        }
+      }
+
+      if (approval.decision === 'approve') {
+        this.approveNode(targetNodeId, { approver: approval.approver, comment: approval.comment });
+      } else if (approval.decision === 'reject') {
+        this.rejectNode(targetNodeId, { approver: approval.approver, comment: approval.comment });
+        return {
+          runId: this.runId,
+          status: this.status,
+          startedAt: this.startedAt,
+          finishedAt: this.finishedAt,
+          nodes: Object.fromEntries(this.nodeStates.entries()),
+          isolation: this.getIsolationSummary(),
+          history: this.history,
+          persistError: this.persistError,
+        };
+      } else {
+        const err = new Error(`Invalid approval decision '${approval.decision}' (expected: approve | reject)`);
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+    }
+
+    const remainingPending = this.getPendingApprovals();
+    if (remainingPending.length > 0) {
+      this.status = RUN_STATUS.SUSPENDED;
+      this._persist();
+      return {
+        runId: this.runId,
+        status: this.status,
+        pendingApprovals: remainingPending,
+        startedAt: this.startedAt,
+        finishedAt: this.finishedAt,
+        nodes: Object.fromEntries(this.nodeStates.entries()),
+        isolation: this.getIsolationSummary(),
+        history: this.history,
         persistError: this.persistError,
       };
     }

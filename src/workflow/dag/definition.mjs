@@ -113,14 +113,46 @@ export function parseDag(definition) {
       ? 500
       : Number(rawBackoffMs);
 
+    const rawAction = String(raw.action || 'noop').trim();
+    if (raw.executor !== undefined && raw.executor !== null) {
+      if (typeof raw.executor !== 'string' || !raw.executor.trim()) {
+        const err = new Error(`DAG node '${id}' executor must be a non-empty string`);
+        err.code = 'INVALID_DAG_DEFINITION';
+        throw err;
+      }
+    }
+    if (raw.approval !== undefined && raw.approval !== null) {
+      if (typeof raw.approval !== 'object' || Array.isArray(raw.approval)) {
+        const err = new Error(`DAG node '${id}' approval must be a JSON object`);
+        err.code = 'INVALID_DAG_DEFINITION';
+        throw err;
+      }
+    }
+
+    const title = String(raw.title || id).trim();
+    const description = raw.description ? String(raw.description).trim() : null;
+    const normalizedApproval = raw.approval
+      ? {
+          prompt: raw.approval.prompt ? String(raw.approval.prompt).trim() : (description || title),
+          requiredApprover: raw.approval.requiredApprover ? String(raw.approval.requiredApprover).trim() : null,
+          artifacts: Array.isArray(raw.approval.artifacts)
+            ? raw.approval.artifacts.map((a) => String(a).trim()).filter(Boolean)
+            : [],
+        }
+      : (rawAction === 'human-approval'
+          ? { prompt: description || title, requiredApprover: null, artifacts: [] }
+          : null);
+
     const node = {
       id,
       role,
-      title: String(raw.title || id).trim(),
-      description: raw.description ? String(raw.description).trim() : null,
-      action: String(raw.action || 'noop').trim(),
+      title,
+      description,
+      action: rawAction,
       command: raw.command ? String(raw.command).trim() : null,
       model: raw.model ? String(raw.model).trim() : null,
+      executor: raw.executor ? String(raw.executor).trim() : null,
+      approval: normalizedApproval,
       isolation: raw.isolation ? String(raw.isolation).toLowerCase().trim() : null,
       gate: raw.gate && typeof raw.gate === 'object' && !Array.isArray(raw.gate)
         ? {

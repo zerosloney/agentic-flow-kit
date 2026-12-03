@@ -40,12 +40,34 @@ function tmpRepo() {
 
 test('all built-in DAG presets parse cleanly and conform to DEFAULT_AGENT_CONTRACTS', () => {
   const presets = listDagPresets();
-  assert.equal(presets.length, 4);
+  assert.equal(presets.length, 5);
   const names = new Set(presets.map((p) => p.name));
   assert.ok(names.has('feature-delivery'));
   assert.ok(names.has('parallel-refactor'));
   assert.ok(names.has('security-audit'));
   assert.ok(names.has('bugfix-self-heal'));
+  assert.ok(names.has('approved-delivery'));
+
+  const resolveEffectiveUpstreams = (parsed, startIds) => {
+    const res = [];
+    const seen = new Set();
+    const visitedApproval = new Set();
+    const q = [...startIds];
+    while (q.length > 0) {
+      const pid = q.shift();
+      const pn = parsed.nodeMap.get(pid);
+      if (!pn) continue;
+      if (pn.action === 'human-approval') {
+        if (visitedApproval.has(pid)) continue;
+        visitedApproval.add(pid);
+        q.push(...pn.dependsOn);
+      } else if (!seen.has(pid)) {
+        seen.add(pid);
+        res.push(pn);
+      }
+    }
+    return res;
+  };
 
   const validRoles = new Set(Object.keys(DEFAULT_AGENT_CONTRACTS.roles));
   for (const p of presets) {
@@ -53,16 +75,18 @@ test('all built-in DAG presets parse cleanly and conform to DEFAULT_AGENT_CONTRA
     const parsed = parseDag(full.definition);
     assert.ok(parsed.topologicalOrder.length >= 4);
 
-    // 验证所有节点角色注册以及上游 -> 下游流转均满足 DEFAULT_AGENT_CONTRACTS
+    // 验证所有节点角色注册以及非审批 AI 上游 -> 下游流转均满足 DEFAULT_AGENT_CONTRACTS
     for (const node of parsed.nodes) {
       assert.ok(validRoles.has(node.role), `Unknown role '${node.role}' in preset '${p.name}'`);
-      for (const upId of node.dependsOn) {
-        const upNode = parsed.nodeMap.get(upId);
-        const allowed = DEFAULT_AGENT_CONTRACTS.roles[upNode.role].allowedDownstream || [];
-        assert.ok(
-          allowed.includes(node.role),
-          `Preset '${p.name}': transition ${upNode.role} (${upId}) -> ${node.role} (${node.id}) not in allowedDownstream`,
-        );
+      if (node.action !== 'human-approval') {
+        for (const upNode of resolveEffectiveUpstreams(parsed, node.dependsOn)) {
+          if (upNode.role === node.role) continue;
+          const allowed = DEFAULT_AGENT_CONTRACTS.roles[upNode.role].allowedDownstream || [];
+          assert.ok(
+            allowed.includes(node.role),
+            `Preset '${p.name}': transition ${upNode.role} (${upNode.id}) -> ${node.role} (${node.id}) not in allowedDownstream`,
+          );
+        }
       }
 
       // 预设命令必须指向已发布的 npm 包名 agentic-flow-kit（npx 按包名解析，bin 名 flow-kit 不可解析）
@@ -230,7 +254,7 @@ test('CLI workflow dag presets, init, and ci-report work end-to-end', () => {
   assert.equal(rPresets.status, 0);
   const presetsData = JSON.parse(rPresets.stdout);
   assert.equal(presetsData.ok, true);
-  assert.equal(presetsData.count, 4);
+  assert.equal(presetsData.count, 5);
 
   // 2. init --preset bugfix-self-heal
   const rInit = runCli(['workflow', 'dag', 'init', '--preset', 'bugfix-self-heal', '--with-contracts', '--target', repo, '--json'], repo);
@@ -290,4 +314,41 @@ test('CLI workflow dag presets, init, and ci-report work end-to-end', () => {
   const rGateMd = runCli(['gate', '--markdown', '--target', repo], repo);
   assert.match(rGateMd.stdout, /多智能体 DAG 流水线门禁报告/);
   assert.doesNotMatch(rGateMd.stdout, /Multi-Agent DAG Pipeline Gate/);
+});
+
+test('evaluateDagRunForCi reports FAIL with DAG_NODE_REJECTED and DAG_AWAITING_APPROVAL', () => {
+  const repo = tmpRepo();
+  const runsDir = path.join(repo, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+
+  fs.writeFileSync(path.join(runsDir, 'dag-await.json'), JSON.stringify({
+    runId: 'dag-await',
+    pipeline: 'approved-delivery',
+    status: 'SUSPENDED',
+    nodes: {
+      plan: { id: 'plan', role: 'architect', status: 'COMPLETED' },
+      'approve-plan': { id: 'approve-plan', role: 'governor', status: 'AWAITING_APPROVAL' },
+    },
+  }), 'utf8');
+  const awaitReport = evaluateDagRunForCi(repo, { runId: 'dag-await' });
+  assert.equal(awaitReport.ok, false);
+  assert.equal(awaitReport.verdict, 'FAIL');
+  assert.equal(awaitReport.metrics.nodesAwaitingApproval, 1);
+  assert.ok(awaitReport.findings.some((f) => f.code === 'DAG_AWAITING_APPROVAL'));
+
+  fs.writeFileSync(path.join(runsDir, 'dag-reject.json'), JSON.stringify({
+    runId: 'dag-reject',
+    pipeline: 'approved-delivery',
+    status: 'REJECTED',
+    nodes: {
+      plan: { id: 'plan', role: 'architect', status: 'COMPLETED' },
+      'approve-plan': { id: 'approve-plan', role: 'governor', status: 'REJECTED', error: 'HUMAN_APPROVAL_REJECTED: scope too wide' },
+      implement: { id: 'implement', role: 'coder', status: 'SKIPPED' },
+    },
+  }), 'utf8');
+  const rejectReport = evaluateDagRunForCi(repo, { runId: 'dag-reject' });
+  assert.equal(rejectReport.ok, false);
+  assert.equal(rejectReport.verdict, 'FAIL');
+  assert.equal(rejectReport.metrics.nodesRejected, 1);
+  assert.ok(rejectReport.findings.some((f) => f.code === 'DAG_NODE_REJECTED'));
 });

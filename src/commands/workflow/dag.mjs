@@ -167,6 +167,64 @@ export async function dagCommand(ctx) {
     }
   };
 
+  const printPendingApprovals = (runId, nodes) => {
+    const pending = Object.values(nodes || {}).filter((n) => n && n.status === 'AWAITING_APPROVAL');
+    for (const n of pending) {
+      console.log(t('workflow.dagAwaitingApprovalHint', {
+        runId,
+        nodeId: n.id,
+        prompt: n.approval?.prompt || n.id,
+      }));
+    }
+  };
+
+  const resolveResumeRunId = (explicitRunId) => {
+    if (explicitRunId) return String(explicitRunId);
+    const runs = listDagRuns();
+    if (runs.length === 0) {
+      const err = new Error(t('workflow.dagNoRunsToResume', { dir: DAG_RUNS_DIR_REL }));
+      err.code = 'BAD_ARGS';
+      throw err;
+    }
+    return String(runs[runs.length - 1].runId || '');
+  };
+
+  const executeResume = async (runId, approvalOpt = null) => {
+    readDagRun(target, runId);
+    const agentExecutor = args.executor
+      ? createAgentExecutorAdapter(String(args.executor), { target })
+      : null;
+    const engine = DagEngine.load(target, runId, null, agentExecutor ? { agentExecutor } : {});
+    const resolvedApprovalNodeId = approvalOpt?.decision
+      ? (approvalOpt.nodeId || (engine.getPendingApprovals().length === 1 ? engine.getPendingApprovals()[0].nodeId : '-'))
+      : null;
+    const result = await engine.resume(approvalOpt ? { approval: approvalOpt } : {});
+    const ok = result.status === RUN_STATUS.COMPLETED || result.status === RUN_STATUS.SUSPENDED;
+    if (isJson) {
+      console.log(JSON.stringify({ ok: result.status === RUN_STATUS.COMPLETED, ...result }, null, 2));
+      return dagRunExitCode(result);
+    }
+    if (approvalOpt?.decision === 'approve' && result.status !== RUN_STATUS.REJECTED) {
+      console.log(t('workflow.dagApprovedDone', {
+        runId: result.runId || runId,
+        nodeId: resolvedApprovalNodeId,
+      }));
+    } else if (approvalOpt?.decision === 'reject') {
+      console.log(t('workflow.dagRejectedDone', {
+        runId: result.runId || runId,
+        nodeId: resolvedApprovalNodeId,
+      }));
+    }
+    printDagNodeStates(result.nodes);
+    if (result.status === RUN_STATUS.SUSPENDED) {
+      printPendingApprovals(result.runId || runId, result.nodes);
+    } else if (ok) {
+      console.log(t('workflow.dagRunDone'));
+    }
+    console.log(t('workflow.dagRunFinalStatus', { status: result.status }));
+    return dagRunExitCode(result);
+  };
+
   switch (action) {
     case 'graph': {
       const format = String(args.format || 'ascii').toLowerCase();
@@ -269,7 +327,11 @@ export async function dagCommand(ctx) {
         return dagRunExitCode(result);
       }
       printDagNodeStates(result.nodes);
-      console.log(t('workflow.dagRunDone'));
+      if (result.status === RUN_STATUS.SUSPENDED) {
+        printPendingApprovals(result.runId, result.nodes);
+      } else {
+        console.log(t('workflow.dagRunDone'));
+      }
       console.log(t('workflow.dagRunFinalStatus', { status: result.status }));
       return dagRunExitCode(result);
     }
@@ -314,31 +376,34 @@ export async function dagCommand(ctx) {
     }
 
     case 'resume': {
-      let runId = args.run ? String(args.run) : null;
-      if (!runId) {
-        const runs = listDagRuns();
-        if (runs.length === 0) {
-          const err = new Error(t('workflow.dagNoRunsToResume', { dir: DAG_RUNS_DIR_REL }));
-          err.code = 'BAD_ARGS';
-          throw err;
-        }
-        runId = String(runs[runs.length - 1].runId || '');
+      const wantApprove = Boolean(flag(args, 'approve'));
+      const wantReject = Boolean(flag(args, 'reject'));
+      if (wantApprove && wantReject) {
+        const err = new Error(t('workflow.dagApprovalConflictFlags'));
+        err.code = 'BAD_ARGS';
+        throw err;
       }
-      readDagRun(target, runId);
-      const agentExecutor = args.executor
-        ? createAgentExecutorAdapter(String(args.executor), { target })
+      const runId = resolveResumeRunId(args.run ? String(args.run) : (dagActionArgs[0] ? String(dagActionArgs[0]) : null));
+      const approvalOpt = (wantApprove || wantReject)
+        ? {
+            nodeId: args.node ? String(args.node) : null,
+            decision: wantApprove ? 'approve' : 'reject',
+            approver: args.approver ? String(args.approver) : null,
+            comment: args.comment ? String(args.comment) : null,
+          }
         : null;
-      const engine = DagEngine.load(target, runId, null, agentExecutor ? { agentExecutor } : {});
-      const result = await engine.resume();
-      const ok = result.status === RUN_STATUS.COMPLETED;
-      if (isJson) {
-        console.log(JSON.stringify({ ok, ...result }, null, 2));
-        return dagRunExitCode(result);
-      }
-      printDagNodeStates(result.nodes);
-      console.log(t('workflow.dagRunDone'));
-      console.log(t('workflow.dagRunFinalStatus', { status: result.status }));
-      return dagRunExitCode(result);
+      return executeResume(runId, approvalOpt);
+    }
+
+    case 'approve':
+    case 'reject': {
+      const runId = resolveResumeRunId(args.run ? String(args.run) : (dagActionArgs[0] ? String(dagActionArgs[0]) : null));
+      return executeResume(runId, {
+        nodeId: args.node ? String(args.node) : null,
+        decision: action,
+        approver: args.approver ? String(args.approver) : null,
+        comment: args.comment ? String(args.comment) : null,
+      });
     }
 
     case 'inspect': {

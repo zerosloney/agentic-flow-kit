@@ -229,6 +229,84 @@ const DAG_PRESET_DEFS = {
       ],
     },
   },
+
+  'approved-delivery': {
+    name: 'approved-delivery',
+    descriptionZh: '人机协同审批交付流水线：架构设计 → 方案人工审批 → 编码实现 → 单元测试 → 异构审查 → 发布人工审批 → 合规门禁',
+    descriptionEn: 'Human-in-the-loop gated delivery: architecture -> plan approval -> implementation -> unit tests -> heterogeneous review -> release approval -> governor gate',
+    recommendedFlags: ['--executor', 'auto', '--isolate', '--self-heal'],
+    definition: {
+      name: 'approved-delivery',
+      version: 1,
+      description: 'Human-in-the-loop gated multi-agent delivery pipeline with plan/release approvals and heterogeneous review.',
+      defaultRole: 'coder',
+      maxConcurrency: 2,
+      nodes: [
+        {
+          id: 'plan',
+          role: 'architect',
+          title: 'Architecture & Task Spec',
+          action: 'work-order',
+          dependsOn: [],
+        },
+        {
+          id: 'approve-plan',
+          role: 'governor',
+          title: 'Human Plan Approval Gate',
+          action: 'human-approval',
+          approval: {
+            prompt: '确认架构设计与实现范围后放行编码',
+            artifacts: [],
+          },
+          dependsOn: ['plan'],
+        },
+        {
+          id: 'implement',
+          role: 'coder',
+          title: 'Implement Feature & Unit Tests',
+          action: 'work-order',
+          model: 'claude-sonnet',
+          retry: { maxAttempts: 1, backoffMs: 500 },
+          dependsOn: ['approve-plan'],
+        },
+        {
+          id: 'unit-test',
+          role: 'tester',
+          title: 'Run Test Suite & Verify Acceptance',
+          action: 'run-script',
+          command: 'npm test',
+          dependsOn: ['implement'],
+        },
+        {
+          id: 'review',
+          role: 'reviewer',
+          title: 'Heterogeneous Code & Security Review',
+          action: 'work-order',
+          model: 'gemini-pro',
+          dependsOn: ['implement', 'unit-test'],
+        },
+        {
+          id: 'approve-release',
+          role: 'governor',
+          title: 'Human Release Approval Gate',
+          action: 'human-approval',
+          approval: {
+            prompt: '确认测试与异构审查结论后放行最终合规门禁',
+            artifacts: [],
+          },
+          dependsOn: ['review'],
+        },
+        {
+          id: 'gate-check',
+          role: 'governor',
+          title: 'Zero-Trust Quality Gate Signoff',
+          action: 'gate',
+          command: 'npx --yes agentic-flow-kit gate --strict',
+          dependsOn: ['approve-release'],
+        },
+      ],
+    },
+  },
 };
 
 /**

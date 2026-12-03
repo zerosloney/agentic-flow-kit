@@ -45,8 +45,11 @@ function statusToGateVerdict(status) {
     case 'COMPLETED':
       return GATE_VERDICTS.ALLOW;
     case 'FAILED':
+    case 'REJECTED':
     case 'BLOCKED':
       return GATE_VERDICTS.BLOCK;
+    case 'AWAITING_APPROVAL':
+      return GATE_VERDICTS.WARN;
     case 'SKIPPED':
       return GATE_VERDICTS.SKIP;
     default:
@@ -168,6 +171,8 @@ export function buildWorkflowFactsSnapshot(runSnapshot) {
     totalNodes: facts.length,
     completed: facts.filter((f) => f.status === 'COMPLETED').length,
     failed: facts.filter((f) => f.status === 'FAILED').length,
+    rejected: facts.filter((f) => f.status === 'REJECTED').length,
+    awaitingApproval: facts.filter((f) => f.status === 'AWAITING_APPROVAL').length,
     blocked: facts.filter((f) => f.status === 'BLOCKED').length,
     skipped: facts.filter((f) => f.status === 'SKIPPED').length,
     healed: rawNodes.filter((n) => Boolean(n?.healed)).length,
@@ -221,6 +226,8 @@ export function readWorkflowFactsSnapshot(target) {
         totalNodes: toSafeNonNegInt(s.totalNodes, facts.length),
         completed: toSafeNonNegInt(s.completed, facts.filter((f) => f.status === 'COMPLETED').length),
         failed: toSafeNonNegInt(s.failed, facts.filter((f) => f.status === 'FAILED').length),
+        rejected: toSafeNonNegInt(s.rejected, facts.filter((f) => f.status === 'REJECTED').length),
+        awaitingApproval: toSafeNonNegInt(s.awaitingApproval, facts.filter((f) => f.status === 'AWAITING_APPROVAL').length),
         blocked: toSafeNonNegInt(s.blocked, facts.filter((f) => f.status === 'BLOCKED').length),
         skipped: toSafeNonNegInt(s.skipped, facts.filter((f) => f.status === 'SKIPPED').length),
         healed: toSafeNonNegInt(s.healed, 0),

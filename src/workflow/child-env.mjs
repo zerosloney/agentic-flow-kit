@@ -12,6 +12,7 @@ import { MCP_PROJECT_REL, MCP_TEMPLATE } from '../install/mcp.mjs';
 export const EXECUTOR_EXTRA_PASS_ENV = Object.freeze({
   claude: Object.freeze(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_*']),
   codex: Object.freeze(['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_*']),
+  gemini: Object.freeze(['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'GEMINI_*']),
   'json-stdio': Object.freeze([]),
   script: Object.freeze([]),
 });

@@ -450,15 +450,17 @@ Aliases:
 
   if (sub === 'dag') {
     return isEn
-      ? `Usage: flow-kit workflow dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [options]
-  flow-kit pipeline dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [options]
+      ? `Usage: flow-kit workflow dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [options]
+  flow-kit pipeline dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [options]
 
-Declarative multi-agent DAG pipeline engine: parse pipeline definitions, execute nodes with bounded concurrency, resume interrupted runs, scaffold presets, and generate CI gate reports.
+Declarative multi-agent DAG pipeline engine: parse pipeline definitions, execute nodes with bounded concurrency, pause at human-approval gates, resume interrupted runs, scaffold presets, and generate CI gate reports.
 
 Sub-actions:
   run <pipeline.json>       Parse and execute a DAG pipeline (--dry-run validates topology only)
   status [--run <id>]       List all DAG runs, or show the status board for one run (default)
-  resume [--run <id>]       Resume a run from its on-disk snapshot (default: latest run)
+  resume [--run <id>]       Resume a run from its on-disk snapshot (supports --approve / --reject)
+  approve [--run <id>]      Approve a pending human-approval node and resume downstream execution
+  reject [--run <id>]       Reject a pending human-approval node and transition run to REJECTED
   graph <pipeline.json>     Render the pipeline topology graph (--format ascii|mermaid)
   inspect <id>              Show snapshot details for a run (--node <nid> for a single node)
   abort --run <id>          Terminate a DAG run (--reason <r> records why)
@@ -467,8 +469,12 @@ Sub-actions:
   ci-report [--run <id>]    Evaluate a DAG run for CI gate verdict (--strict, --markdown, --out)
 
 Options:
-  --run <id>        Target run ID (used by status/resume/abort/run/ci-report)
-  --node <nid>      Inspect a single node (used by inspect)
+  --run <id>        Target run ID (used by status/resume/approve/reject/abort/run/ci-report)
+  --node <nid>      Target node ID (used by inspect/approve/reject/resume)
+  --approve         Approve pending human-approval node on resume
+  --reject          Reject pending human-approval node on resume
+  --approver <name> Approver identity recorded in approval audit ledger
+  --comment <text>  Approval or rejection comment recorded in audit ledger
   --preset <name>   Preset template name (used by init, default: feature-delivery)
   --out <path>      Output file path (used by init/ci-report)
   --with-contracts  Also initialize default agent-contracts.json if missing (used by init)
@@ -481,7 +487,7 @@ Options:
   --self-heal             Enable autonomous self-healing & dynamic replanning on node failure (used by run)
   --max-healing-depth <n> Max self-healing attempts per node (default: 1)
   --max-healing-budget <n> Max total self-healing attempts across pipeline (default: 3)
-  --executor <spec>       External agent executor adapter for work-order and healing nodes: claude | codex | cmd:<command> (used by run/resume)
+  --executor <spec>       External agent executor or multi-family routing: claude | codex | gemini | auto | claude=claude,openai=codex,gemini=gemini | cmd:<command> (used by run/resume/approve)
   --isolate               Run concurrent nodes in isolated git worktrees with merge arbitration (alias: --worktree)
   --merge-strategy <mode> Merge conflict strategy: fail-fast (default), ours, theirs
   --keep-worktrees        Retain all node worktrees after run for inspection
@@ -502,15 +508,17 @@ Examples:
   flow-kit workflow dag graph pipeline.json --format mermaid
   flow-kit workflow dag inspect dag-1730-abc123
   flow-kit pipeline dag abort --run dag-1730-abc123 --reason "requirement changed"`
-      : `用法：flow-kit workflow dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [选项]
-  flow-kit pipeline dag <run|status|resume|graph|inspect|abort|presets|init|ci-report> [选项]
+      : `用法：flow-kit workflow dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [选项]
+  flow-kit pipeline dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [选项]
 
-声明式多智能体 DAG 流水线引擎：解析流水线定义、按并发上限调度节点执行、断点续跑、预置模板脚手架与 CI 门禁桥接报告。
+声明式多智能体 DAG 流水线引擎：解析流水线定义、按并发上限调度节点执行、人工审批门挂起/放行、断点续跑、预置模板脚手架与 CI 门禁桥接报告。
 
 子动作：
   run <pipeline.json>       解析并执行 DAG 流水线（--dry-run 仅校验拓扑不执行）
   status [--run <id>]       列出全部 DAG 运行，或查看指定 Run 状态看板（缺省）
-  resume [--run <id>]       从磁盘快照断点续跑指定 Run（缺省取最新 Run）
+  resume [--run <id>]       从磁盘快照断点续跑指定 Run（支持 --approve / --reject）
+  approve [--run <id>]      批准处于等待审批状态的节点并续跑下游
+  reject [--run <id>]       驳回处于等待审批状态的节点并将流水线置为 REJECTED
   graph <pipeline.json>     渲染流水线拓扑图（--format ascii|mermaid）
   inspect <id>              查看指定 Run 快照详情（--node <nid> 查看单节点）
   abort --run <id>          终止指定 DAG 运行（--reason <r> 记录原因）
@@ -519,8 +527,12 @@ Examples:
   ci-report [--run <id>]    评估 DAG 运行产出 CI 门禁裁决（--strict、--markdown、--out）
 
 选项：
-  --run <id>        目标 Run ID（status/resume/abort/run/ci-report 使用）
-  --node <nid>      查看单节点详情（inspect 使用）
+  --run <id>        目标 Run ID（status/resume/approve/reject/abort/run/ci-report 使用）
+  --node <nid>      目标节点 ID（inspect/approve/reject/resume 使用）
+  --approve         续跑时批准待审批节点
+  --reject          续跑时驳回待审批节点
+  --approver <name> 审批人身份标识（写入审批台账）
+  --comment <text>  批准或驳回意见（写入审批台账）
   --preset <name>   预置模板名称（init 使用，缺省 feature-delivery）
   --out <path>      输出文件路径（init/ci-report 使用）
   --with-contracts  缺失时同步生成默认 agent-contracts.json（init 使用）
@@ -533,7 +545,7 @@ Examples:
   --self-heal             节点失败时启用自主自愈与动态重规划（run 使用）
   --max-healing-depth <n> 单节点最大自愈重试深度（缺省：1）
   --max-healing-budget <n> 整条流水线总自愈预算上限（缺省：3）
-  --executor <spec>       子智能体外部执行器适配器，驱动 work-order 与自愈节点：claude | codex | cmd:<command>（run/resume 使用）
+  --executor <spec>       子智能体外部执行器或跨模型族路由表：claude | codex | gemini | auto | claude=claude,openai=codex,gemini=gemini | cmd:<command>（run/resume/approve 使用）
   --isolate               启用节点级 Git worktree 并发沙箱隔离与合并仲裁（别名：--worktree）
   --merge-strategy <策略> 并发文件合并冲突仲裁策略：fail-fast（缺省）、ours、theirs
   --keep-worktrees        运行结束后保留全部节点 worktree 目录供事后排查

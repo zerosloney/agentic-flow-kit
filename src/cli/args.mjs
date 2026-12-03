@@ -9,13 +9,13 @@ export const EVOLUTION_COMMAND_FLAGS = Object.freeze({
 
 // 已知纯布尔开关闭集：紧邻位置参数（如 `remove-host --dry-run claude`、`gate --strict check`）时不吞后继 token。
 export const BOOLEAN_FLAGS = new Set([
-  'all', 'allow-network', 'attest', 'auto-hosts',
+  'all', 'allow-network', 'approve', 'attest', 'auto-hosts',
   'badge', 'baseline', 'baseline-only', 'deep',
   'devcontainer', 'diff', 'dry-run', 'execute', 'explain-policy', 'fix',
   'force', 'git-config', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
   'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
-  'permissions', 'probe-models', 'require-dag', 'sandbox',
+  'permissions', 'probe-models', 'reject', 'require-dag', 'sandbox',
   'staged', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
   ...Object.values(EVOLUTION_COMMAND_FLAGS).flat(),
 ]);
@@ -68,7 +68,7 @@ export const VALUE_FLAGS = new Set([
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event',
-  'todos', 'summary',
+  'todos', 'summary', 'node', 'approver', 'comment',
   'write-matcher', 'shell-matcher', 'shell-tool', 'model-field', 'root-memory',
   'badge-out', 'badge-format', 'max-cfr', 'max-mttr', 'max-rework', 'min-pass-rate',
 ]);

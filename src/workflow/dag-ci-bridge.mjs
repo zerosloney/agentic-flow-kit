@@ -55,6 +55,8 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
           nodesTotal: 0,
           nodesCompleted: 0,
           nodesFailed: 0,
+          nodesRejected: 0,
+          nodesAwaitingApproval: 0,
           nodesBlocked: 0,
           nodesSkipped: 0,
           ticketsTotal: 0,
@@ -89,6 +91,8 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
     nodesTotal: nodes.length,
     nodesCompleted: nodes.filter((n) => n.status === NODE_STATUS.COMPLETED).length,
     nodesFailed: nodes.filter((n) => n.status === NODE_STATUS.FAILED).length,
+    nodesRejected: nodes.filter((n) => n.status === NODE_STATUS.REJECTED).length,
+    nodesAwaitingApproval: nodes.filter((n) => n.status === NODE_STATUS.AWAITING_APPROVAL).length,
     nodesBlocked: nodes.filter((n) => n.status === NODE_STATUS.BLOCKED).length,
     nodesSkipped: nodes.filter((n) => n.status === NODE_STATUS.SKIPPED).length,
     ticketsTotal: tickets.length,
@@ -119,6 +123,20 @@ export function evaluateDagRunForCi(target, { runId = null, strict = false } = {
         code: n.status === NODE_STATUS.BLOCKED ? 'DAG_NODE_BLOCKED' : 'DAG_NODE_FAILED',
         nodeId: n.id,
         message: `Node '${n.id}' (${n.role}) ${n.status}: ${n.blockReason || n.error || 'execution failure'}`,
+      });
+    } else if (n.status === NODE_STATUS.REJECTED) {
+      findings.push({
+        severity: 'error',
+        code: 'DAG_NODE_REJECTED',
+        nodeId: n.id,
+        message: `Node '${n.id}' (${n.role}) REJECTED: ${n.error || 'Rejected by human approval'}`,
+      });
+    } else if (n.status === NODE_STATUS.AWAITING_APPROVAL) {
+      findings.push({
+        severity: 'error',
+        code: 'DAG_AWAITING_APPROVAL',
+        nodeId: n.id,
+        message: `Node '${n.id}' (${n.role}) is awaiting human approval`,
       });
     }
   }
