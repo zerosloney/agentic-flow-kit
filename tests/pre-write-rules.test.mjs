@@ -500,3 +500,91 @@ test('pre-write hook protects runtime ledger files from direct writes even under
     assert.match(r.stdout, /执法面自保护/);
   }
 });
+
+// ── 运行时防御配置保护 / 损坏台账 / 子目录根发现 回归 ─────────────────────────
+
+test('pre-write hook blocks writes to runtime-defense, sandbox, and mcp-gateway configs', () => {
+  const dir = fixture();
+  for (const rel of [
+    '.agents/config/runtime-defense.json',
+    '.agents/config/sandbox.json',
+    '.agents/config/mcp-gateway.json',
+  ]) {
+    const r = runHookWith(dir, rel, '{"disabled":true}\n');
+    assert.equal(denied(r), true, `${rel}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /执法面自保护/, rel);
+  }
+});
+
+test('pre-write hook fails closed when the taint ledger is corrupt', () => {
+  const dir = fixture();
+  write(dir, '.agents/runtime/taint-ledger.json', '{ broken json');
+  const r = runHookWith(dir, 'src/a.js', 'export const a = 1;\n');
+  assert.equal(denied(r), true, r.stdout + r.stderr);
+  assert.match(r.stdout, /TAINT_LEDGER_CORRUPT/);
+});
+
+test('pre-write hook honors circuitBreaker.enabled:false while corrupt state still fails closed', () => {
+  const dir = fixture();
+  write(dir, '.agents/config/runtime-defense.json', json({ circuitBreaker: { enabled: false } }));
+  write(dir, '.agents/runtime/circuit-state.json', json({
+    state: 'OPEN',
+    failures: [],
+    halfOpenSuccesses: 0,
+    lastTransition: new Date().toISOString(),
+    reason: 'manual trip',
+  }));
+  write(dir, 'src/a.js', 'export const a = 0;\n');
+  const allowed = runHookWith(dir, 'src/a.js', 'export const a = 1;\n');
+  assert.equal(denied(allowed), false, allowed.stdout + allowed.stderr);
+
+  write(dir, '.agents/runtime/circuit-state.json', '[]\n');
+  const corrupt = runHookWith(dir, 'src/a.js', 'export const a = 2;\n');
+  assert.equal(denied(corrupt), true, corrupt.stdout + corrupt.stderr);
+  assert.match(corrupt.stdout, /CIRCUIT_OPEN/);
+});
+
+test('pre-write hook discovers parent .agents/runtime state when cwd is a subdirectory', () => {
+  const dir = fixture();
+  const sub = path.join(dir, 'src', 'nested');
+  fs.mkdirSync(sub, { recursive: true });
+  write(dir, '.agents/runtime/taint-ledger.json', '{ broken json');
+  const r = runHookWith(sub, 'note.txt', 'hello\n', { envExtra: { FLOW_KIT_PROJECT_ROOT: '' } });
+  assert.equal(denied(r), true, r.stdout + r.stderr);
+  assert.match(r.stdout, /TAINT_LEDGER_CORRUPT/);
+});
+
+// ── git 链接工作树：主工作区运行时状态必须可见 ─────────────────────────────
+// worktree 的 `.git` 是文件（gitdir 指向主仓 .git/worktrees/<name>）；只盯 worktree 根会
+// 看到空白状态而静默绕过熔断，钩子须把主仓根并入 runtimeRoots。
+test('pre-write hook sees main workspace CIRCUIT_OPEN state from a linked worktree', () => {
+  const main = makeTmp('pre-write-wt-main-');
+  const git = (...args) => spawnSync(
+    'git',
+    ['-c', 'user.email=kit@example.com', '-c', 'user.name=kit', ...args],
+    { cwd: main, encoding: 'utf8' }
+  );
+  assert.equal(git('init', '-q').status, 0);
+  fs.writeFileSync(path.join(main, 'README.md'), 'x\n');
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('commit', '-qm', 'init').status, 0);
+
+  // 熔断状态在主工作区（未跟踪，不会进入 worktree 检出）。
+  write(main, '.agents/runtime/circuit-state.json', json({
+    state: 'OPEN',
+    failures: [],
+    halfOpenSuccesses: 0,
+    lastTransition: new Date().toISOString(),
+    reason: 'linked-worktree-test',
+  }));
+
+  const wt = path.join(makeTmp('pre-write-wt-linked-'), 'wt');
+  const add = git('worktree', 'add', '--detach', wt);
+  assert.equal(add.status, 0, add.stderr);
+
+  const r = runHookWith(wt, 'src/a.js', 'export const a = 1;\n', {
+    envExtra: { FLOW_KIT_PROJECT_ROOT: '' },
+  });
+  assert.equal(denied(r), true, r.stdout + r.stderr);
+  assert.match(r.stdout, /CIRCUIT_OPEN/);
+});

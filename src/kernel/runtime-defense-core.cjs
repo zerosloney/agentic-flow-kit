@@ -85,6 +85,7 @@ const HIGH_RISK_SINK_PATTERNS = [
   /^\.githooks\//i,
   /^\.agents\/config\/mcp-gateway\.json$/i,
   /^\.agents\/config\/runtime-defense\.json$/i,
+  /^\.agents\/runtime\/(?:taint-ledger|circuit-state)\.json$/i,
 ];
 
 function readRuntimeDefenseConfig(target) {
@@ -139,24 +140,48 @@ function scanContentForTaint(content) {
 
 function isHighRiskSink(relPath) {
   if (!relPath || typeof relPath !== 'string') return false;
-  const normalized = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  // 路径判定前先归一：反斜杠折成正斜杠，posix.normalize 折叠 `.` / `..` 与重复分隔符，
+  // 再去掉前导 `./` 或 `/`——`subdir/../.agents/keys/key`、`.agents/./keys/key`
+  // 必须与 `.agents/keys/key` 同判，换个拼法不得绕过。
+  const normalized = path.posix
+    .normalize(relPath.replace(/\\/g, '/'))
+    .replace(/^\.\/+/, '')
+    .replace(/^\/+/, '');
   return HIGH_RISK_SINK_PATTERNS.some((re) => re.test(normalized));
 }
 
+/**
+ * 单源判定一条污点事件是否为未决 critical（顶层 severity 或 findings 嵌套 severity）。
+ */
+function isCriticalTaintEvent(ev) {
+  if (!ev || typeof ev !== 'object' || ev.resolved) return false;
+  if (String(ev.severity || '').toLowerCase() === 'critical') return true;
+  return Array.isArray(ev.findings)
+    && ev.findings.some((f) => String(f?.severity || '').toLowerCase() === 'critical');
+}
+
 function readTaintLedger(target) {
-  if (!target) return { events: [], activeCount: 0 };
+  if (!target) return { events: [], activeCount: 0, corrupt: false };
   const ledgerFile = path.join(target, TAINT_LEDGER_REL);
   if (!fs.existsSync(ledgerFile)) {
-    return { events: [], activeCount: 0 };
+    return { events: [], activeCount: 0, corrupt: false };
   }
   try {
     const raw = fs.readFileSync(ledgerFile, 'utf8');
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+      || (parsed.events !== undefined && !Array.isArray(parsed.events))) {
+      return { version: 1, events: [], corrupt: true };
+    }
     const events = Array.isArray(parsed.events) ? parsed.events : [];
+    // events 元素必须是对象：null / 数组 / 原始值无法判定 resolved/severity，按损坏 fail-closed。
+    if (events.some((e) => !e || typeof e !== 'object' || Array.isArray(e))) {
+      return { version: 1, events: [], corrupt: true };
+    }
     const activeCount = events.filter((e) => !e.resolved).length;
-    return { events, activeCount };
+    return { events, activeCount, corrupt: false };
   } catch {
-    return { events: [], activeCount: 0 };
+    return { version: 1, events: [], corrupt: true };
   }
 }
 
@@ -194,7 +219,9 @@ function peekCircuitState(target, { now = Date.now() } = {}) {
     const cbConfig = config.circuitBreaker;
 
     if (stateObj.state === 'OPEN') {
-      const cooldownMs = (cbConfig.cooldownMinutes || 10) * 60_000;
+      const rawMinutes = Number(cbConfig.cooldownMinutes);
+      const cooldownMinutes = Number.isFinite(rawMinutes) && rawMinutes > 0 ? rawMinutes : 10;
+      const cooldownMs = cooldownMinutes * 60_000;
       const openedAt = new Date(stateObj.lastTransition).getTime();
       if (Number.isFinite(openedAt) && now - openedAt >= cooldownMs) {
         return {
@@ -227,8 +254,9 @@ function evaluateRuntimeGateReadOnly(target, { sinkPath = null, taskId = null, n
     return { allowed: true, circuitState: 'CLOSED' };
   }
 
+  const config = readRuntimeDefenseConfig(target);
   const circuit = peekCircuitState(target, { now });
-  if (circuit.state === 'OPEN') {
+  if (circuit.invalid || (config.circuitBreaker?.enabled !== false && circuit.state === 'OPEN')) {
     return {
       allowed: false,
       code: 'CIRCUIT_OPEN',
@@ -238,10 +266,16 @@ function evaluateRuntimeGateReadOnly(target, { sinkPath = null, taskId = null, n
   }
 
   const ledger = readTaintLedger(target);
-  const unresolvedCritical = ledger.events.filter(
-    (e) => !e.resolved && String(e.severity || '').toLowerCase() === 'critical',
-  );
-  if (unresolvedCritical.length > 0) {
+  if (ledger.corrupt) {
+    return {
+      allowed: false,
+      code: 'TAINT_LEDGER_CORRUPT',
+      reason: 'Taint ledger file is unreadable/corrupt',
+      circuit,
+    };
+  }
+  const unresolvedCritical = ledger.events.filter(isCriticalTaintEvent);
+  if (unresolvedCritical.length > 0 && config.taintTracking?.autoQuarantineOnCriticalTaint !== false) {
     return {
       allowed: false,
       code: 'UNRESOLVED_CRITICAL_TAINT',
@@ -252,7 +286,6 @@ function evaluateRuntimeGateReadOnly(target, { sinkPath = null, taskId = null, n
   }
 
   if (sinkPath && isHighRiskSink(sinkPath)) {
-    const config = readRuntimeDefenseConfig(target);
     const hasUnresolvedTaint = ledger.events.some(
       (e) => !e.resolved && (taskId ? e.taskId === taskId : true),
     );
@@ -283,6 +316,7 @@ module.exports = {
   readRuntimeDefenseConfig,
   scanContentForTaint,
   isHighRiskSink,
+  isCriticalTaintEvent,
   readTaintLedger,
   peekCircuitState,
   evaluateRuntimeGateReadOnly,

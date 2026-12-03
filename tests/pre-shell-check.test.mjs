@@ -332,3 +332,256 @@ test('pre-shell-check: 存在未决 Critical 污点时拦截终端命令并在 c
   clearTaintLedger(dir);
   assert.equal(invokeInProject(dir, 'git status'), null);
 });
+
+// ── 运行时防御自愈通道/状态文件绕过回归 ─────────────────────────────────────
+
+test('pre-shell-check: AI 不得自行 taint clear / circuit reset / gap-circuit-break 自愈', () => {
+  const dir = makeProject();
+  const selfHeals = [
+    'flow-kit govern taint clear',
+    'flow-kit govern taint clear --all',
+    'npx agentic-flow-kit govern taint clear',
+    'flow-kit govern circuit reset',
+    'npx agentic-flow-kit govern circuit reset',
+    'flow-kit govern fix --gap gap-circuit-break',
+    'npx agentic-flow-kit govern fix --gap=gap-circuit-break',
+    // shell 转义不改变 argv：`t\aint` / `ci\rcuit` 折回后仍是自愈命令。
+    'govern t\\aint clear',
+    'govern ci\\rcuit reset',
+    // presence 模型：包装器/选项/子 shell 的任意前缀都改不掉已出现的短语。
+    'timeout 30 npx agentic-flow-kit govern taint clear',
+    'nice -n 10 flow-kit govern taint clear',
+    'stdbuf -oL flow-kit govern circuit reset',
+    'time -p flow-kit govern taint clear',
+    'command -p flow-kit govern taint clear',
+    'exec -a x flow-kit govern taint clear',
+    'sudo -E npx agentic-flow-kit govern taint clear',
+    'env -i flow-kit govern taint clear',
+    "bash -c 'flow-kit govern taint clear'",
+    "sh -c 'npx agentic-flow-kit govern circuit reset'",
+    // 命令替换与变量展开形态同样拦截。
+    'govern taint $(echo clear)',
+    'govern taint `echo clear`',
+    'G=govern; $G taint clear',
+    'C=clear; flow-kit govern taint $C',
+  ];
+  for (const cmd of selfHeals) {
+    const out = invokeInProject(dir, cmd);
+    assert.ok(out, `expected deny: ${cmd}`);
+    assert.equal(out.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /自清\/重置操作短语/, cmd);
+  }
+});
+
+test('pre-shell-check: 只读检索命中自愈短语同样拒绝（presence 模型已记录的取舍）', () => {
+  const dir = makeProject();
+  for (const cmd of [
+    'grep -R "govern circuit reset" docs',
+    'rg "govern taint clear" docs',
+    'grep -R "flow-kit govern taint clear" docs',
+  ]) {
+    const out = invokeInProject(dir, cmd);
+    assert.ok(out, `expected tradeoff deny: ${cmd}`);
+    assert.equal(out.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /Grep\/Read 工具/, cmd);
+  }
+});
+
+test('pre-shell-check: 禁止 shell 改写/删除运行时防御受保护文件，读取命令仍放行', () => {
+  const dir = makeProject();
+  const mutations = [
+    "echo '{}' > .agents/runtime/taint-ledger.json",
+    "echo '{}' >> .agents/runtime/circuit-state.json",
+    "node -e \"require('fs').writeFileSync('.agents/runtime/taint-ledger.json', '{}')\"",
+    'rm -f .agents/config/runtime-defense.json',
+    'sed -i s/a/b/ .agents/settings.json',
+    'cp /tmp/x .agents/config/sandbox.json',
+    'mv /tmp/x .agents/config/mcp-gateway.json',
+    // cp 目标侧写入仍拦；mv 的源同样被移走（源也是被改侧）。
+    'cp /tmp/fake .agents/config/runtime-defense.json',
+    'mv .agents/config/runtime-defense.json /tmp/x',
+    'echo x > .agents/hooks/gates.json',
+    'git restore .agents/config/runtime-defense.json',
+    "python -c \"from pathlib import Path; Path('.agents/runtime/taint-ledger.json').write_text('{}')\"",
+    "ruby -e \"File.write('.agents/config/runtime-defense.json', '{}')\"",
+    'touch .agents/runtime/circuit-state.json',
+    'dd if=/dev/zero of=.agents/settings.json bs=1 count=1',
+    'ln -s /tmp/x .agents/hooks/gates.json',
+    // presence 模型：固定动词抽取不到的新惯用法，含受保护路径即拒绝。
+    'find .agents/runtime/taint-ledger.json -exec truncate -s 0 {} +',
+    'find .agents -name taint-ledger.json -exec rm {} \\;',
+    "find .agents/runtime -name 'taint-*' -delete",
+    "printf '.agents/runtime/taint-ledger.json' | xargs truncate -s 0",
+    "bash -c 'truncate -s 0 .agents/runtime/taint-ledger.json'",
+    'rsync evil .agents/config/runtime-defense.json',
+    'ed .agents/runtime/taint-ledger.json',
+    'ex .agents/runtime/circuit-state.json',
+    'tar -x -f evil.tar .agents/runtime/taint-ledger.json',
+    '7z x evil.7z .agents/config/runtime-defense.json',
+    'cpio -i .agents/settings.json < evil.cpio',
+    'git apply .agents/config/runtime-defense.json.patch',
+    'patch < .agents/config/runtime-defense.json.diff',
+    // $IFS 展开与变量拼接：归一后仍出现受保护路径。
+    'truncate$IFS-s$IFS0$IFS.agents/runtime/taint-ledger.json',
+    'p=.agents/runtime/taint-ledger.json; truncate -s 0 $p',
+    // 目标侧的 cp/rsync 仍拒绝。
+    'cp /tmp/fake .agents/config/runtime-defense.json',
+    'rsync /tmp/fake .agents/config/runtime-defense.json',
+    'mv .agents/config/runtime-defense.json /tmp/x',
+  ];
+  for (const cmd of mutations) {
+    const out = invokeInProject(dir, cmd);
+    assert.ok(out, `expected deny: ${cmd}`);
+    assert.equal(out.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /运行时防御受保护文件/, cmd);
+  }
+
+  // cp/rsync 的源操作数是读：把保护文件复制出去不是改写，必须放行；mv 的源同样被移走，仍拦。
+  assert.equal(invokeInProject(dir, 'cp .agents/config/runtime-defense.json /tmp/backup'), null);
+  assert.equal(invokeInProject(dir, 'rsync .agents/config/runtime-defense.json /tmp/backup'), null);
+  assert.equal(invokeInProject(dir, 'cat .agents/runtime/taint-ledger.json'), null);
+  assert.equal(invokeInProject(dir, 'ls .agents/runtime'), null);
+  assert.equal(invokeInProject(dir, 'ls .agents/config'), null);
+  assert.equal(invokeInProject(dir, 'grep -n severity .agents/runtime/taint-ledger.json'), null);
+  assert.equal(invokeInProject(dir, 'git status'), null);
+  // 纯终端 echo 打印与 git commit -m 提交消息提及文件名不构成改写，不应误拦。
+  assert.equal(invokeInProject(dir, 'echo "reminder: circuit-state.json"'), null);
+  const commitMsgOut = invokeInProject(dir, 'git commit -m "docs: refactor taint-ledger.json schema"');
+  if (commitMsgOut) {
+    assert.doesNotMatch(commitMsgOut.permissionDecisionReason, /运行时防御受保护文件/);
+  }
+  const commitCfgOut = invokeInProject(dir, 'git commit -m "feat: add .agents/config/runtime-defense.json"');
+  if (commitCfgOut) {
+    assert.doesNotMatch(commitCfgOut.permissionDecisionReason, /运行时防御受保护文件/);
+  }
+});
+
+test('pre-shell-check: 未决污点下拦截 shell 写入高危 Sink，读取仍放行', () => {
+  const dir = makeProject();
+  recordTaintEvent(dir, {
+    source: 'web_fetch',
+    severity: 'high',
+    findings: [{ id: 'system-leak', severity: 'high' }],
+  });
+
+  for (const cmd of [
+    'echo A=1 > .env',
+    'echo x > .github/workflows/ci.yml',
+    'tee .env',
+    // 路径拼法归一：`subdir/../` 与 `/./` 折回后仍是高危 Sink。
+    'echo x > subdir/../.agents/keys/key',
+    'echo x > .agents/./keys/key',
+    'touch .agents/keys/key',
+    'rm .agents/keys/key',
+    'dd if=/dev/zero of=.agents/keys/key bs=1 count=1',
+    'ln -s /tmp/x .agents/keys/key',
+    "sudo node -e \"require('fs').writeFileSync('.agents/keys/key','x')\"",
+    // presence 层：固定写动词抽取不到的子 shell / xargs 形态。
+    "bash -c 'echo x > .env'",
+    "sh -c 'printf x > .env'",
+    "printf '.env' | xargs touch",
+  ]) {
+    const out = invokeInProject(dir, cmd);
+    assert.ok(out, `expected sink deny: ${cmd}`);
+    assert.equal(out.permissionDecision, 'deny', cmd);
+    assert.match(out.permissionDecisionReason, /TAINTED_SINK_BLOCKED/, cmd);
+  }
+
+  assert.equal(invokeInProject(dir, 'cat .env'), null);
+  assert.equal(invokeInProject(dir, 'cat .agents/runtime/taint-ledger.json'), null);
+  assert.equal(invokeInProject(dir, 'grep -n severity .agents/runtime/taint-ledger.json'), null);
+  assert.equal(invokeInProject(dir, 'git status'), null);
+});
+
+test('pre-shell-check: 损坏的 taint-ledger.json fail-closed', () => {
+  const dir = makeProject();
+  fs.mkdirSync(path.join(dir, '.agents', 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'runtime', 'taint-ledger.json'), '{ broken json', 'utf8');
+
+  const out = invokeInProject(dir, 'git status');
+  assert.ok(out);
+  assert.equal(out.permissionDecision, 'deny');
+  assert.match(out.permissionDecisionReason, /TAINT_LEDGER_CORRUPT/);
+});
+
+test('pre-shell-check: 子目录 cwd 仍能发现父级 .agents/runtime 状态', () => {
+  const dir = makeProject();
+  const sub = path.join(dir, 'src', 'nested');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.mkdirSync(path.join(dir, '.agents', 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'runtime', 'taint-ledger.json'), '{ broken json', 'utf8');
+
+  const payload = {
+    session_id: 'pre-shell-subdir-test',
+    hook_event_name: 'PreToolUse',
+    cwd: sub,
+    tool_name: 'Bash',
+    tool_input: { command: 'git status' },
+  };
+  const env = { ...process.env };
+  delete env.FLOW_KIT_PROJECT_ROOT;
+  const run = spawnSync(process.execPath, [HOOK], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    env,
+    timeout: 60_000,
+  });
+  assert.equal(run.status, 0, `hook exited ${run.status}: ${run.stderr}`);
+  const out = (run.stdout || '').trim();
+  assert.ok(out, '子目录直调必须命中父级损坏台账');
+  const decision = JSON.parse(out).hookSpecificOutput;
+  assert.equal(decision.permissionDecision, 'deny');
+  assert.match(decision.permissionDecisionReason, /TAINT_LEDGER_CORRUPT/);
+});
+
+// ── git 链接工作树：主工作区运行时状态必须可见 ─────────────────────────────
+// worktree 的 `.git` 是文件（gitdir 指向主仓 .git/worktrees/<name>）；只盯 worktree 根会
+// 看到空白状态而静默绕过熔断，钩子须把主仓根并入 runtimeRoots。
+test('pre-shell-check: linked git worktree sees main workspace CIRCUIT_OPEN state', () => {
+  const main = makeTmp('flow-kit-wt-main-');
+  const git = (...args) => spawnSync(
+    'git',
+    ['-c', 'user.email=kit@example.com', '-c', 'user.name=kit', ...args],
+    { cwd: main, encoding: 'utf8' }
+  );
+  assert.equal(git('init', '-q').status, 0);
+  fs.writeFileSync(path.join(main, 'README.md'), 'x\n');
+  assert.equal(git('add', '-A').status, 0);
+  assert.equal(git('commit', '-qm', 'init').status, 0);
+
+  // 熔断状态在主工作区（未跟踪，不会进入 worktree 检出）。
+  fs.mkdirSync(path.join(main, '.agents', 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(main, '.agents', 'runtime', 'circuit-state.json'), JSON.stringify({
+    state: 'OPEN',
+    failures: [],
+    halfOpenSuccesses: 0,
+    lastTransition: new Date().toISOString(),
+    reason: 'linked-worktree-test',
+  }));
+
+  const wt = path.join(makeTmp('flow-kit-wt-linked-'), 'wt');
+  const add = git('worktree', 'add', '--detach', wt);
+  assert.equal(add.status, 0, add.stderr);
+
+  const payload = {
+    session_id: 'pre-shell-worktree-test',
+    hook_event_name: 'PreToolUse',
+    cwd: wt,
+    tool_name: 'Bash',
+    tool_input: { command: 'git status' },
+  };
+  const env = { ...process.env };
+  delete env.FLOW_KIT_PROJECT_ROOT;
+  const run = spawnSync(process.execPath, [HOOK], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    env,
+    timeout: 60_000,
+  });
+  assert.equal(run.status, 0, `hook exited ${run.status}: ${run.stderr}`);
+  const out = (run.stdout || '').trim();
+  assert.ok(out, 'worktree 内必须命中主工作区熔断状态');
+  const decision = JSON.parse(out).hookSpecificOutput;
+  assert.equal(decision.permissionDecision, 'deny');
+  assert.match(decision.permissionDecisionReason, /CIRCUIT_OPEN/);
+});

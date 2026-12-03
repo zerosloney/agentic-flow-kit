@@ -911,64 +911,91 @@ export function checkQueueBrake(ctx, opts = {}) {
 }
 
 // ── 运行时防御熔断门禁（与治理层 .agents/runtime/ 状态共享） ──────────────────
+// 自包含实现：本脚本会随引擎安装到目标项目，不能 require 仓库内的 kernel 源；
+// 判定口径须与 src/kernel/runtime-defense-core.cjs#evaluateRuntimeGateReadOnly 保持一致。
+function isCriticalTaintEvent(ev) {
+  if (!ev || typeof ev !== 'object' || ev.resolved) return false;
+  if (String(ev.severity || '').toLowerCase() === 'critical') return true;
+  return Array.isArray(ev.findings)
+    && ev.findings.some((f) => String(f?.severity || '').toLowerCase() === 'critical');
+}
+
 export function checkRuntimeDefenseGate(root) {
   if (!root) return { allowed: true };
+
+  // 配置损坏或非对象时按默认值（防线启用）处理，绝不因配置读不出而放空。
+  let config = {};
+  const cfgFile = path.join(root, '.agents', 'config', 'runtime-defense.json');
+  if (fs.existsSync(cfgFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed;
+    } catch {
+      /* 配置损坏时沿用默认（熔断/隔离启用） */
+    }
+  }
+
   const circuitFile = path.join(root, '.agents', 'runtime', 'circuit-state.json');
   if (fs.existsSync(circuitFile)) {
+    let circuit;
     try {
-      const circuit = JSON.parse(fs.readFileSync(circuitFile, 'utf8'));
-      let cooldownMinutes = 10;
-      const cfgFile = path.join(root, '.agents', 'config', 'runtime-defense.json');
-      if (fs.existsSync(cfgFile)) {
-        try {
-          const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
-          const m = Number(cfg?.circuitBreaker?.cooldownMinutes);
-          if (Number.isFinite(m) && m > 0) cooldownMinutes = m;
-        } catch {
-          /* 配置损坏时沿用默认 10 分钟冷却期 */
-        }
-      }
-      const openedAt = circuit?.lastTransition ? Date.parse(circuit.lastTransition) : NaN;
-      const inCooldown = Number.isNaN(openedAt) || (Date.now() - openedAt < cooldownMinutes * 60_000);
-      if (circuit?.state === 'OPEN' && inCooldown) {
-        return {
-          allowed: false,
-          code: 'CIRCUIT_OPEN',
-          message: `[runtime-defense] 运行时熔断器处于 OPEN 状态（${circuit.reason || 'quarantined'}），已阻断 pipeline 推进。请先排查安全事件后执行 flow-kit govern circuit reset。`,
-        };
-      }
+      circuit = JSON.parse(fs.readFileSync(circuitFile, 'utf8'));
     } catch {
+      circuit = undefined;
+    }
+    if (!circuit || typeof circuit !== 'object' || Array.isArray(circuit)) {
       return {
         allowed: false,
         code: 'CIRCUIT_STATE_CORRUPT',
-        message: '[runtime-defense] .agents/runtime/circuit-state.json 损坏，fail-closed 阻断 pipeline 推进。',
+        message: '[runtime-defense] .agents/runtime/circuit-state.json 损坏（非对象 JSON 或解析失败），fail-closed 阻断 pipeline 推进。',
+      };
+    }
+    let cooldownMinutes = 10;
+    const m = Number(config?.circuitBreaker?.cooldownMinutes);
+    if (Number.isFinite(m) && m > 0) cooldownMinutes = m;
+    const openedAt = circuit.lastTransition ? Date.parse(circuit.lastTransition) : NaN;
+    const inCooldown = Number.isNaN(openedAt) || (Date.now() - openedAt < cooldownMinutes * 60_000);
+    if (config?.circuitBreaker?.enabled !== false && circuit.state === 'OPEN' && inCooldown) {
+      return {
+        allowed: false,
+        code: 'CIRCUIT_OPEN',
+        message: `[runtime-defense] 运行时熔断器处于 OPEN 状态（${circuit.reason || 'quarantined'}），已阻断 pipeline 推进。请先排查安全事件；冷却期届满会自动转入 HALF_OPEN 试探，否则须用户手动执行 npx agentic-flow-kit govern circuit reset。`,
       };
     }
   }
 
   const taintFile = path.join(root, '.agents', 'runtime', 'taint-ledger.json');
   if (fs.existsSync(taintFile)) {
+    let ledger;
     try {
-      const ledger = JSON.parse(fs.readFileSync(taintFile, 'utf8'));
-      const events = Array.isArray(ledger?.events) ? ledger.events : [];
-      const unresolvedCritical = events.filter(
-        (e) => e && !e.resolved && (
-          e.severity === 'critical'
-          || (Array.isArray(e.findings) && e.findings.some((f) => f?.severity === 'critical'))
-        ),
-      );
-      if (unresolvedCritical.length > 0) {
-        return {
-          allowed: false,
-          code: 'UNRESOLVED_CRITICAL_TAINT',
-          message: `[runtime-defense] 存在 ${unresolvedCritical.length} 条未解决的 critical 污点事件，已阻断 pipeline 推进。请先排查并清理污点台账。`,
-        };
-      }
+      ledger = JSON.parse(fs.readFileSync(taintFile, 'utf8'));
     } catch {
+      ledger = undefined;
+    }
+    if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)
+      || (ledger.events !== undefined && !Array.isArray(ledger.events))) {
       return {
         allowed: false,
         code: 'TAINT_LEDGER_CORRUPT',
-        message: '[runtime-defense] .agents/runtime/taint-ledger.json 损坏，fail-closed 阻断 pipeline 推进。',
+        message: '[runtime-defense] .agents/runtime/taint-ledger.json 损坏（非对象 JSON、events 非数组或解析失败），fail-closed 阻断 pipeline 推进。',
+      };
+    }
+    const events = Array.isArray(ledger.events) ? ledger.events : [];
+    // 与 runtime-defense-core.cjs#readTaintLedger 同口径：events 元素必须是对象，
+    // null / 数组 / 原始值无法判定 resolved/severity，按损坏 fail-closed。
+    if (events.some((e) => !e || typeof e !== 'object' || Array.isArray(e))) {
+      return {
+        allowed: false,
+        code: 'TAINT_LEDGER_CORRUPT',
+        message: '[runtime-defense] .agents/runtime/taint-ledger.json 损坏（events 含非对象元素），fail-closed 阻断 pipeline 推进。',
+      };
+    }
+    const unresolvedCritical = events.filter(isCriticalTaintEvent);
+    if (unresolvedCritical.length > 0 && config?.taintTracking?.autoQuarantineOnCriticalTaint !== false) {
+      return {
+        allowed: false,
+        code: 'UNRESOLVED_CRITICAL_TAINT',
+        message: `[runtime-defense] 存在 ${unresolvedCritical.length} 条未解决的 critical 污点事件，已阻断 pipeline 推进。请先排查并清理污点台账（用户终端执行 npx agentic-flow-kit govern taint clear）。`,
       };
     }
   }

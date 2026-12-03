@@ -21,6 +21,7 @@ export const {
   readRuntimeDefenseConfig,
   scanContentForTaint,
   isHighRiskSink,
+  isCriticalTaintEvent,
   readTaintLedger,
   peekCircuitState,
   evaluateRuntimeGateReadOnly,
@@ -108,49 +109,17 @@ export function clearTaintLedger(target, { filter = null } = {}) {
  * 读取熔断器状态
  */
 export function readCircuitState(target) {
-  const stateFile = path.join(target, CIRCUIT_STATE_REL);
-  const now = Date.now();
+  const circuit = peekCircuitState(target);
+  if (circuit.invalid || !circuit.cooldownElapsed) return circuit;
 
-  if (!fs.existsSync(stateFile)) {
-    return {
-      state: 'CLOSED',
-      failures: [],
-      halfOpenSuccesses: 0,
-      lastTransition: new Date(now).toISOString(),
-      reason: null,
-    };
-  }
-
-  try {
-    const raw = fs.readFileSync(stateFile, 'utf8');
-    const stateObj = JSON.parse(raw);
-    const config = readRuntimeDefenseConfig(target);
-    const cbConfig = config.circuitBreaker;
-
-    // 检查 OPEN 是否超过冷却期 -> 自动转为 HALF_OPEN
-    if (stateObj.state === 'OPEN') {
-      const cooldownMs = (cbConfig.cooldownMinutes || 10) * 60_000;
-      const openedAt = new Date(stateObj.lastTransition).getTime();
-      if (now - openedAt >= cooldownMs) {
-        stateObj.state = 'HALF_OPEN';
-        stateObj.halfOpenSuccesses = 0;
-        stateObj.lastTransition = new Date(now).toISOString();
-        stateObj.reason = 'Cooldown elapsed; transitioned to HALF_OPEN for trial operations';
-        writeCircuitState(target, stateObj);
-      }
-    }
-
-    return stateObj;
-  } catch {
-    return {
-      state: 'OPEN',
-      failures: [],
-      halfOpenSuccesses: 0,
-      lastTransition: new Date(now).toISOString(),
-      reason: 'Circuit state file is unreadable',
-      invalid: true,
-    };
-  }
+  // 冷却期已在 peekCircuitState 单源判定，这里只负责把 HALF_OPEN 试探态落盘。
+  const { cooldownElapsed, ...stateObj } = circuit;
+  stateObj.state = 'HALF_OPEN';
+  stateObj.halfOpenSuccesses = 0;
+  stateObj.lastTransition = new Date().toISOString();
+  stateObj.reason = 'Cooldown elapsed; transitioned to HALF_OPEN for trial operations';
+  writeCircuitState(target, stateObj);
+  return stateObj;
 }
 
 /**
@@ -282,12 +251,36 @@ export function evaluateExecutionAllowed(target, {
   const config = readRuntimeDefenseConfig(target);
   const circuit = readCircuitState(target);
 
-  // 1. 检查熔断器状态：若为 OPEN，坚决短路阻断所有写/执行操作
-  if (circuit.state === 'OPEN') {
+  // 1. 检查熔断器状态：损坏状态一律 fail-closed；正常 OPEN 在熔断器启用时短路阻断。
+  if (circuit.invalid || (config.circuitBreaker?.enabled !== false && circuit.state === 'OPEN')) {
     return {
       allowed: false,
       decision: 'CIRCUIT_OPEN',
       reason: `Execution blocked: Circuit breaker is OPEN (${circuit.reason || 'quarantined'}). Run 'flow-kit govern circuit reset' after inspection.`,
+      circuit,
+    };
+  }
+
+  // 1b. 污点台账损坏时 fail-closed，禁止继续执行并防止写入路径静默重建台账。
+  const ledger = readTaintLedger(target);
+  if (ledger.corrupt) {
+    return {
+      allowed: false,
+      decision: 'TAINT_LEDGER_CORRUPT',
+      code: 'TAINT_LEDGER_CORRUPT',
+      reason: 'Execution blocked: Taint ledger file is unreadable/corrupt. Audit or repair .agents/runtime/taint-ledger.json before retrying.',
+      circuit,
+    };
+  }
+
+  // 1c. 全局未决 critical 污点一律阻断（与 core/governance 其余消费者同口径），
+  // 否则 sink 未命中的执行路径会在 autoQuarantine 开启时被放行。
+  const unresolvedCritical = ledger.events.filter(isCriticalTaintEvent);
+  if (unresolvedCritical.length > 0 && config.taintTracking?.autoQuarantineOnCriticalTaint !== false) {
+    return {
+      allowed: false,
+      decision: 'UNRESOLVED_CRITICAL_TAINT',
+      reason: `Execution blocked: ${unresolvedCritical.length} unresolved critical taint incident(s) in the ledger. Inspect and run the recovery command from a human terminal.`,
       circuit,
     };
   }
@@ -322,7 +315,6 @@ export function evaluateExecutionAllowed(target, {
 
   // 3. 高危 Sink 拦截检查
   if (sinkPath && isHighRiskSink(sinkPath)) {
-    const ledger = readTaintLedger(target);
     const hasUnresolvedTaint = ledger.events.some((e) => !e.resolved && (taskId ? e.taskId === taskId : true));
 
     if (hasUnresolvedTaint && config.taintTracking.strictSinkEnforcement) {

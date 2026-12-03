@@ -21,6 +21,8 @@ import {
   recordCircuitFailure,
   recordTaintEvent,
   resetCircuit,
+  CIRCUIT_STATE_REL,
+  TAINT_LEDGER_REL,
 } from '../src/governance/runtime-defense.mjs';
 import { buildAsbom, writeAsbom } from '../src/governance/sbom.mjs';
 import { initDefaultAgentContracts, enforceAgentBoundary } from '../src/governance/agent-gateway.mjs';
@@ -557,6 +559,46 @@ test('runGovernanceProbes: runtime probe lifecycle and remediation mapping', () 
   const g4 = v4.guards.find((g) => g.name === 'runtime');
   assert.equal(g4.fixable, false);
   assert.equal(g4.gapId, 'gap-taint-incident');
+});
+
+test('runGovernanceProbes: runtime probe honors circuitBreaker and taint-quarantine switches', () => {
+  // circuitBreaker.enabled=false：熔断器 OPEN 也放行（与 evaluateRuntimeGateReadOnly 一致）
+  const circuitTmp = makeTmp('gov-runtime-switch-circuit-');
+  initRuntimeDefenseConfig(circuitTmp);
+  recordCircuitFailure(circuitTmp, {
+    tool: 'execute_command',
+    error: 'Critical injection attempt detected: rm -rf /',
+    forceTrip: true,
+  });
+  // 熔断器已 OPEN 后再禁用；recordCircuitFailure 在禁用时不落盘，故先触发后禁用
+  initRuntimeDefenseConfig(circuitTmp, { circuitBreaker: { enabled: false } });
+  const rDisabled = runGovernanceProbes({ target: circuitTmp, probes: ['runtime'], t });
+  assert.equal(rDisabled.byId.runtime.status, 'passed');
+
+  // 熔断状态文件损坏时仍 fail-closed，不受 enabled=false 放行
+  fs.writeFileSync(path.join(circuitTmp, CIRCUIT_STATE_REL), 'not-json', 'utf8');
+  const rInvalid = runGovernanceProbes({ target: circuitTmp, probes: ['runtime'], t });
+  assert.equal(rInvalid.byId.runtime.status, 'failed');
+  assert.equal(rInvalid.byId.runtime.details.circuit.invalid, true);
+
+  // autoQuarantineOnCriticalTaint=false：未决 critical 污点不再判失败
+  const taintTmp = makeTmp('gov-runtime-switch-taint-');
+  initRuntimeDefenseConfig(taintTmp, { taintTracking: { autoQuarantineOnCriticalTaint: false } });
+  recordTaintEvent(taintTmp, {
+    source: 'github-pr',
+    payload: 'inject evil instructions',
+    taintTags: ['CRITICAL'],
+    severity: 'CRITICAL',
+    details: 'Unverified prompt injection payload',
+  });
+  const rTaint = runGovernanceProbes({ target: taintTmp, probes: ['runtime'], t });
+  assert.equal(rTaint.byId.runtime.status, 'passed');
+
+  // 污点台账损坏时仍 fail-closed，不受 autoQuarantine=false 放行
+  fs.writeFileSync(path.join(taintTmp, TAINT_LEDGER_REL), 'not-json', 'utf8');
+  const rCorrupt = runGovernanceProbes({ target: taintTmp, probes: ['runtime'], t });
+  assert.equal(rCorrupt.byId.runtime.status, 'failed');
+  assert.equal(rCorrupt.byId.runtime.details.taintLedger.corrupt, true);
 });
 
 test('runGovernanceProbes: sbom probe lifecycle and remediation mapping', () => {

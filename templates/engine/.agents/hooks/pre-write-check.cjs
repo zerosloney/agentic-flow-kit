@@ -73,6 +73,53 @@ function isWithinDir(baseReal, targetReal) {
 const UNLOCK_MARKER = path.join('.agents', 'tmp', 'write-gate-until');
 const OUT_MAX = 900; // 单门输出截断，deny reason 总量控制
 
+// 从起点向上找最近含 .agents/.git 的祖先：宿主从子目录直调本钩子时，
+// 不能只盯子目录而漏掉仓库根的运行时熔断/污点状态（否则构成静默绕过）。
+function findRuntimeRoot(start) {
+  if (!start) return null;
+  let cur = path.resolve(start);
+  while (true) {
+    if (fs.existsSync(path.join(cur, '.agents')) || fs.existsSync(path.join(cur, '.git'))) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+// git 链接工作树（git worktree add）里 `.git` 是**文件**，内容 `gitdir: <path>` 指向
+// 主仓的 `.git/worktrees/<name>`。运行时状态（熔断/污点/配置）归主工作区所有——只盯
+// worktree 根会看到空白状态而静默绕过熔断，故另解析主仓根并并入 runtimeRoots。
+function findGitMainWorkspace(start) {
+  if (!start) return null;
+  let cur = path.resolve(start);
+  while (true) {
+    const dotGit = path.join(cur, '.git');
+    try {
+      if (fs.existsSync(dotGit) && fs.statSync(dotGit).isFile()) {
+        const m = /^\s*gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'));
+        if (!m) return null;
+        let gitdir = m[1].replace(/^["']|["']$/g, '');
+        if (!path.isAbsolute(gitdir)) gitdir = path.resolve(cur, gitdir);
+        const commonFile = path.join(gitdir, 'commondir');
+        const isWorktree = /[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i.test(gitdir);
+        if (!isWorktree && !fs.existsSync(commonFile)) return null;
+        // commondir 指向共享的 .git 目录（通常 ../..），其父目录即主仓根；缺失时按
+        // `<main>/.git/worktrees/<name>` 上溯三级兜底。
+        if (fs.existsSync(commonFile)) {
+          const common = fs.readFileSync(commonFile, 'utf8').trim();
+          const commonDir = path.isAbsolute(common) ? common : path.resolve(gitdir, common);
+          return path.resolve(commonDir, '..');
+        }
+        return path.resolve(gitdir, '..', '..', '..');
+      }
+      if (fs.existsSync(dotGit)) return null; // 普通仓库（.git 目录）没有额外主工作区
+    } catch { /* 解析失败：按无链接工作树处理 */ }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
 // ── CLI: --unlock <分钟> ───────────────────────────────
 if (process.argv[2] === '--unlock') {
   // 标记只能由用户在终端亲手创建：AI 会话内 shell / node 直调都没有 TTY，不能自行解绳。
@@ -179,7 +226,7 @@ try {
 } catch { /* 标记读取失败按未解锁处理 */ }
 
 // ── 1) 执法面自保护 ───────────────────────────────────
-const WIRING_RE = /^(\.zcode\/config\.json|\.trae\/hooks\.json|\.codebuddy\/settings\.json|\.qoder\/settings\.json|\.qwen\/settings\.json|\.commandcode\/settings\.json|\.claude\/settings(\.local)?\.json|\.grok\/hooks\/.+\.json|\.github\/hooks\/.+\.json|\.agents\/hooks\/gates\.json|\.agents\/settings\.json)$/;
+const WIRING_RE = /^(\.zcode\/config\.json|\.trae\/hooks\.json|\.codebuddy\/settings\.json|\.qoder\/settings\.json|\.qwen\/settings\.json|\.commandcode\/settings\.json|\.claude\/settings(\.local)?\.json|\.grok\/hooks\/.+\.json|\.github\/hooks\/.+\.json|\.agents\/hooks\/gates\.json|\.agents\/settings\.json|\.agents\/config\/(?:runtime-defense|sandbox|mcp-gateway)\.json)$/;
 if (!unlocked && (WIRING_RE.test(relKey) || WIRING_RE.test(realKey))) {
   deny(`执法面自保护：${rel} 是门禁接线/权限基线，AI 不得自行改写。如系用户明示的引擎变更：请用户执行 flow-kit hook pre-write-check.cjs --unlock <分钟> 临时放行（或用户手动改本文件），完成后删除解锁标记。`);
 }
@@ -192,7 +239,15 @@ if (/^flow-kit\.(cmd|bat|exe)$/i.test(relKey) || /^flow-kit\.(cmd|bat|exe)$/i.te
 }
 
 // ── 1b-rt) 运行时熔断与高危 Sink 污点联动急停（不享 unlocked 豁免）──
-const runtimeRoots = [...new Set([root, process.env.FLOW_KIT_PROJECT_ROOT].filter(Boolean).map((p) => path.resolve(p)))];
+const runtimeRoots = [...new Set([
+  root,
+  data.cwd,
+  process.env.FLOW_KIT_PROJECT_ROOT,
+  findRuntimeRoot(root),
+  findRuntimeRoot(data.cwd),
+  findGitMainWorkspace(root),
+  findGitMainWorkspace(data.cwd),
+].filter(Boolean).map((p) => path.resolve(p)))];
 const sinkCandidate = wtRealRoot && isWithinDir(wtRealRoot, realAbs)
   ? path.relative(wtRealRoot, realAbs).replace(/\\/g, '/')
   : (realRel || rel);
@@ -200,10 +255,13 @@ for (const rtRoot of runtimeRoots) {
   const rtGate = evaluateRuntimeGateReadOnly(rtRoot, { sinkPath: sinkCandidate });
   if (!rtGate.allowed) {
     if (rtGate.code === 'CIRCUIT_OPEN') {
-      deny(`运行时熔断隔离拦截（CIRCUIT_OPEN）：${rtGate.reason}。禁止写入 ${rel}——请用户在自己的终端核查安全事件后执行 flow-kit govern circuit reset 解除隔离。`);
+      deny(`运行时熔断隔离拦截（CIRCUIT_OPEN）：${rtGate.reason}。禁止写入 ${rel}——请用户在自己的终端核查安全事件后执行 npx agentic-flow-kit govern circuit reset（或 flow-kit govern circuit reset）解除隔离；冷却期（默认 10 分钟）届满会自动转 HALF_OPEN 试探，否则须手动 reset。`);
     }
     if (rtGate.code === 'UNRESOLVED_CRITICAL_TAINT') {
-      deny(`运行时污点隔离拦截（UNRESOLVED_CRITICAL_TAINT）：${rtGate.reason}。禁止写入 ${rel}——请用户在自己的终端审计 .agents/runtime/taint-ledger.json 并执行 flow-kit govern taint clear 解除隔离。`);
+      deny(`运行时污点隔离拦截（UNRESOLVED_CRITICAL_TAINT）：${rtGate.reason}。禁止写入 ${rel}——请用户在自己的终端审计 .agents/runtime/taint-ledger.json 并执行 npx agentic-flow-kit govern taint clear（或 flow-kit govern taint clear）解除隔离。`);
+    }
+    if (rtGate.code === 'TAINT_LEDGER_CORRUPT') {
+      deny(`运行时污点台账损坏（TAINT_LEDGER_CORRUPT）：.agents/runtime/taint-ledger.json 无法解析或结构非法，fail-closed 禁止写入 ${rel}。请用户在自己的终端审计该文件；确认无需保留后由用户手动修复或移走，再执行 npx agentic-flow-kit govern taint clear（或 flow-kit govern taint clear）重建台账。`);
     }
     deny(`高危 Sink 污点拦截（${rtGate.code}）：当前工作区存在未决污点，禁止写入高危敏感路径 ${rel}。请用户在终端核查并清理污点台账后重试。`);
   }

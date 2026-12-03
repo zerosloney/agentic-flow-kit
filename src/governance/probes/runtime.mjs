@@ -5,6 +5,7 @@ import {
   readCircuitState,
   readTaintLedger,
   evaluateSandboxEgressPolicy,
+  readRuntimeDefenseConfig,
 } from '../runtime-defense.mjs';
 
 export default {
@@ -12,15 +13,35 @@ export default {
   defaultTitle: 'Runtime Defense & Dynamic Taint Tracking Guard',
   diffTouches: () => true, // 运行时动态防线与熔断状态始终参与评估
   diffSkipReason: () => '',
-  evaluate(target, { t }) {
-    const configPath = path.join(target, RUNTIME_CONFIG_REL);
+  evaluate(target, ctx = {}) {
+    const { t = (k) => k } = ctx;
+    // 在 git worktree 中执行门禁时，运行时状态（配置/熔断/污点台账）归属主工作区：
+    // 调用方通过 runtimeRoot 指向主仓根，缺省仍使用当前目标目录。
+    const rtTarget = ctx?.runtimeRoot || target;
+    const configPath = path.join(rtTarget, RUNTIME_CONFIG_REL);
     const hasConfig = fs.existsSync(configPath);
-    const circuit = readCircuitState(target);
-    const taintLedger = readTaintLedger(target);
-    const egress = evaluateSandboxEgressPolicy(target);
+    const config = readRuntimeDefenseConfig(rtTarget);
+    const circuit = readCircuitState(rtTarget);
+    const taintLedger = readTaintLedger(rtTarget);
+    const egress = evaluateSandboxEgressPolicy(rtTarget);
 
-    // 1. 致命失败：熔断器处于 OPEN 状态
-    if (circuit.state === 'OPEN') {
+    // 0. 致命失败：污点台账损坏时无法判定是否存在未决污染，fail-closed。
+    if (taintLedger.corrupt) {
+      const detail = t('gate.runtimeTaintCorrupt')
+        || 'Taint ledger is corrupt and cannot be parsed (fail-closed)';
+      const hint = t('gate.runtimeTaintClearHint') || 'Audit security incidents and run `flow-kit govern taint clear`';
+      return {
+        status: 'failed',
+        reason: detail,
+        hint,
+        details: { taintLedger },
+        doctorChecks: [{ ok: false, name: 'runtime-taint-ledger', detail, fix: hint, warn: false }],
+      };
+    }
+
+    // 1. 致命失败：熔断器处于 OPEN 状态（状态文件损坏时始终 fail-closed；
+    //    circuitBreaker.enabled=false 时与 core / pipeline-run 同款开关放行）
+    if (circuit.invalid || (config.circuitBreaker?.enabled !== false && circuit.state === 'OPEN')) {
       const detail = t('gate.runtimeCircuitOpen', { reason: circuit.reason || 'quarantined' })
         || `Runtime circuit breaker is OPEN (${circuit.reason || 'quarantined'})`;
       const hint = t('gate.runtimeCircuitResetHint') || 'Inspect security incidents and run `flow-kit govern circuit reset`';
@@ -33,9 +54,15 @@ export default {
       };
     }
 
-    // 2. 致命失败：存在未决的关键级污染注入事件
-    const unresolvedCritical = taintLedger.events.filter((e) => !e.resolved && String(e.severity || '').toLowerCase() === 'critical');
-    if (unresolvedCritical.length > 0) {
+    // 2. 致命失败：存在未决的关键级污染注入事件（顶层 severity 或嵌套 findings 均需识别；
+    //    autoQuarantineOnCriticalTaint=false 时与 core / pipeline-run 同款开关放行，台账损坏仍在上方无条件 fail-closed）
+    const unresolvedCritical = taintLedger.events.filter((e) => {
+      if (e.resolved) return false;
+      if (String(e.severity || '').toLowerCase() === 'critical') return true;
+      return Array.isArray(e.findings)
+        && e.findings.some((f) => String(f?.severity || '').toLowerCase() === 'critical');
+    });
+    if (unresolvedCritical.length > 0 && config.taintTracking?.autoQuarantineOnCriticalTaint !== false) {
       const detail = t('gate.runtimeCriticalTaint', { count: unresolvedCritical.length })
         || `Found ${unresolvedCritical.length} unresolved critical taint/injection incident(s)`;
       const hint = t('gate.runtimeTaintClearHint') || 'Audit security incidents and run `flow-kit govern taint clear`';

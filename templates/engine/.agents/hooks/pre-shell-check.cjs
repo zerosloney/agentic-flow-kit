@@ -11,6 +11,9 @@
  * hooksPath 指向 .githooks 且本命令涉及的钩子文件存在可执行 → 放行（门禁由 git 原生钩子执行）；
  * 不在岗 → fail-loud 拦截（宿主侧兜底语义不变，不是放空），修复入口 check-local-gates --fix。
  *
+ * 运行时防御（自清短语 / 受保护状态文件 / 未决污点 Sink）采用保守 presence 模型：命令归一后只判
+ * 短语或受保护路径是否出现，不解析具体命令形态；已知取舍是只读检索命中同样拒绝（检索请用 Grep/Read 工具）。
+ *
  * 单源纪律（2026-10-29 owner 指示）：hook 实现只养在 .agents/hooks/，宿主壳（.trae/hooks.json /
  * .zcode/config.json / .codebuddy/settings.json）只留接线配置指向本文件，禁止在宿主层复制脚本。
  *
@@ -32,7 +35,12 @@ const {
   MUTATING_GIT_SUBCOMMANDS,
   resolveActiveRole,
 } = require('../../../../src/governance/readonly-roles.cjs');
-const { evaluateRuntimeGateReadOnly } = require('../../../../src/kernel/runtime-defense-core.cjs');
+const {
+  evaluateRuntimeGateReadOnly,
+  isHighRiskSink,
+  readTaintLedger,
+  readRuntimeDefenseConfig,
+} = require('../../../../src/kernel/runtime-defense-core.cjs');
 
 // --- 读取 stdin ---
 let raw = '';
@@ -106,16 +114,373 @@ function ask(reason) {
   process.exit(0);
 }
 
+// 从起点向上找最近含 .agents/.git 的祖先：宿主从子目录直调本钩子时，
+// 不能只盯子目录而漏掉仓库根的运行时熔断/污点状态（否则构成静默绕过）。
+function findRuntimeRoot(start) {
+  if (!start) return null;
+  let cur = path.resolve(start);
+  while (true) {
+    if (fs.existsSync(path.join(cur, '.agents')) || fs.existsSync(path.join(cur, '.git'))) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+// git 链接工作树（git worktree add）里 `.git` 是**文件**，内容 `gitdir: <path>` 指向
+// 主仓的 `.git/worktrees/<name>`。运行时状态（熔断/污点/配置）归主工作区所有——只盯
+// worktree 根会看到空白状态而静默绕过熔断，故另解析主仓根并并入 runtimeRoots。
+function findGitMainWorkspace(start) {
+  if (!start) return null;
+  let cur = path.resolve(start);
+  while (true) {
+    const dotGit = path.join(cur, '.git');
+    try {
+      if (fs.existsSync(dotGit) && fs.statSync(dotGit).isFile()) {
+        const m = /^\s*gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'));
+        if (!m) return null;
+        let gitdir = m[1].replace(/^["']|["']$/g, '');
+        if (!path.isAbsolute(gitdir)) gitdir = path.resolve(cur, gitdir);
+        const commonFile = path.join(gitdir, 'commondir');
+        const isWorktree = /[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i.test(gitdir);
+        if (!isWorktree && !fs.existsSync(commonFile)) return null;
+        // commondir 指向共享的 .git 目录（通常 ../..），其父目录即主仓根；缺失时按
+        // `<main>/.git/worktrees/<name>` 上溯三级兜底。
+        if (fs.existsSync(commonFile)) {
+          const common = fs.readFileSync(commonFile, 'utf8').trim();
+          const commonDir = path.isAbsolute(common) ? common : path.resolve(gitdir, common);
+          return path.resolve(commonDir, '..');
+        }
+        return path.resolve(gitdir, '..', '..', '..');
+      }
+      if (fs.existsSync(dotGit)) return null; // 普通仓库（.git 目录）没有额外主工作区
+    } catch { /* 解析失败：按无链接工作树处理 */ }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+// ── 0) 运行时防御存在性封锁：自清/重置短语与受保护状态文件（presence-based）──
+// 不再按「首词 / 启动器 / 固定动词」逐形态解析：每段命令先按 shell argv 语义归一（去引号与
+// 转义、$IFS→空格、折叠空白），再只看短语或受保护路径是否出现。包装器、选项拼写、变量展开
+// 与新的 shell 惯用法都改不掉已出现的文本；代价是只读检索命中短语/路径时同样拒绝（已知取舍）。
+function shellUnescape(text) {
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) { quote = ''; continue; }
+      if (quote === '"' && ch === '\\' && i + 1 < text.length) {
+        out += text[i + 1];
+        i += 1;
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '\\' && i + 1 < text.length) {
+      out += text[i + 1];
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+const SELF_CLEAR_PRESENCE_RE = /(?:(?:agentic-flow-kit\s+)?(?:flow-kit\s+)?govern\s+(?:taint\s+clear|circuit\s+reset|fix\s+--gap(?:=|\s+)gap-circuit-break)\b|\b(?:taint\s+clear|circuit\s+reset)\b|\bgovern\s+(?:taint|circuit)\b[^\n;|&]*[\$`]|\b(?:taint|circuit)\s+(?:\$\(|`|\$[a-z_]))/i;
+
+function normalizeShellText(text) {
+  return shellUnescape(String(text || ''))
+    .replace(/\$\{?ifs\}?/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// 路径视图：反斜杠折正斜杠并折叠 . / .. / 重复分隔符（PowerShell 路径与 ./ 前缀同判）。
+function pathViewOf(text) {
+  return path.posix.normalize(String(text || '').toLowerCase().replace(/\\/g, '/'));
+}
+
+// 受保护路径的「存在性」判据：.agents/runtime 下任意文件、两个状态文件名（find -name 形态
+// 没有完整路径）、各配置文件的完整路径。
+const PROTECTED_PATH_RE = /(?:\.agents[\\/]+runtime(?:[\\/]|\b)|(?:taint-ledger|circuit-state)\.json\b|\.agents[\\/]+config[\\/]+(?:runtime-defense|sandbox|mcp-gateway)\.json\b|\.agents[\\/]+hooks[\\/]+gates\.json\b|\.agents[\\/]+settings\.json\b)/i;
+
+function isProtectedPathPresent(text) {
+  return PROTECTED_PATH_RE.test(text) || PROTECTED_PATH_RE.test(pathViewOf(text));
+}
+
+const READ_ONLY_HEADS = new Set(['cat', 'ls', 'head', 'tail', 'grep', 'rg', 'wc', 'stat', 'file', 'diff', 'less']);
+const READ_ONLY_GIT_SUBS = new Set(['status', 'log', 'diff', 'show']);
+
+// 跳过 sudo/env/nohup/timeout <n>/nice/stdbuf/command/exec 等包装器，取真实命令词。
+function splitWrappedHead(text) {
+  const words = text.split(' ').filter(Boolean);
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i].toLowerCase();
+    if (w === 'sudo' || w === 'env' || w === 'nohup' || w === 'command') {
+      i += 1;
+      while (i < words.length && words[i].startsWith('-')) i += 1;
+      continue;
+    }
+    if (w === 'timeout') {
+      i += 1;
+      if (i < words.length && /^\d+(?:\.\d+)?[smhd]?$/i.test(words[i])) i += 1;
+      while (i < words.length && words[i].startsWith('-')) {
+        i += /^-[a-z]*s$/i.test(words[i]) ? 2 : 1;
+      }
+      continue;
+    }
+    if (w === 'nice') {
+      i += 1;
+      if (i < words.length && words[i] === '-n') i += 2;
+      else if (i < words.length && /^-\d+$/.test(words[i])) i += 1;
+      continue;
+    }
+    if (w === 'stdbuf') {
+      i += 1;
+      while (i < words.length && words[i].startsWith('-')) i += 1;
+      continue;
+    }
+    if (w === 'exec') {
+      i += 1;
+      if (i < words.length && words[i] === '-a') i += 2;
+      else while (i < words.length && words[i].startsWith('-')) i += 1;
+      continue;
+    }
+    break;
+  }
+  return { words, index: i, head: (words[i] || '').toLowerCase() };
+}
+
+// 方向明确的只读复制：保护路径只能出现在源操作数，目标非保护路径
+// （cp 保护文件 /tmp/backup 放行；cp /tmp/fake 保护文件 仍拒绝）。
+function isProtectedSourceOnlyCopy(words, index) {
+  if (words.some((w) => /^--target-directory\b/i.test(w))) return false;
+  const head = (words[index] || '').toLowerCase();
+  // cp/install 的 -t<dir> 是目标目录；rsync 的 -t 是保留时间戳，不能当目标。
+  const shortTarget = head === 'cp' || head === 'install'
+    ? words.findIndex((w) => !w.startsWith('--') && /^-[a-z]*t[a-z]*$/i.test(w))
+    : -1;
+  if (shortTarget >= 0 && isProtectedPathPresent(words[shortTarget + 1] || '')) return false;
+  const operands = words.slice(index + 1).filter((w) => !w.startsWith('-'));
+  if (operands.length < 2) return false;
+  const dest = operands[operands.length - 1];
+  if (isProtectedPathPresent(dest)) return false;
+  return operands.slice(0, -1).some((w) => isProtectedPathPresent(w));
+}
+
+// 该段是否可判定为只读：只读命令 / 只读 git 子命令 / find 无执行类动作 / 方向明确的复制。
+function isReadOnlySegment(text) {
+  const { words, index, head } = splitWrappedHead(text);
+  if (!head) return false;
+  if (/>>?/.test(text)) return false;
+  if (READ_ONLY_HEADS.has(head)) return true;
+  if (head === 'find') {
+    return !/(?:^|\s)-(?:exec|execdir|delete|fprint|fprintf|ok|okdir)\b/i.test(text);
+  }
+  if (head === 'git') return READ_ONLY_GIT_SUBS.has((words[index + 1] || '').toLowerCase());
+  if (head === 'cp' || head === 'rsync' || head === 'install') {
+    return isProtectedSourceOnlyCopy(words, index);
+  }
+  return false;
+}
+
+// 仅剥离 git commit/tag 的 -m/--message 消息文本，避免提交说明提及文件名时被受保护路径规则误拦。
+function stripGitCommitMsg(rawText) {
+  const norm = normalizeShellText(rawText);
+  const { words, index, head } = splitWrappedHead(norm);
+  const sub = (words[index + 1] || '').toLowerCase();
+  if (head !== 'git' || (sub !== 'commit' && sub !== 'tag')) return rawText;
+  return String(rawText || '')
+    .replace(/(^|\s)(?:-m|--message)(?:\s+|=)"[^"]*"(?=\s|$)/g, ' ')
+    .replace(/(^|\s)(?:-m|--message)(?:\s+|=)'[^']*'(?=\s|$)/g, ' ')
+    .replace(/(^|\s)(?:-m|--message)(?:\s+|=)\S+(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// 纯终端打印（整条命令无重定向/管道/串联/命令替换，且首命令是 echo）不会修改任何文件。
+function isPureEchoCommand(fullCmd, segText) {
+  if (/[><|;&`]|(?:\$\()/.test(String(fullCmd || ''))) return false;
+  const { head } = splitWrappedHead(segText);
+  return head === 'echo';
+}
+
+for (const rawSeg of splitShellSegments(command)) {
+  const segText = normalizeShellText(rawSeg);
+  if (!segText) continue;
+  // 自清/重置短语：静态覆盖包装器、引号拼写、$IFS 及常见命令替换/变量展开；不透明编码载荷仍属静态分析边界。
+  if (SELF_CLEAR_PRESENCE_RE.test(segText)) {
+    deny('该命令文本包含运行时防御的自清/重置操作短语，已拒绝；如需检索文档请改用 Grep/Read 工具，人工核查请在自己的终端执行。');
+  }
+  // 受保护路径：只允许清单内的只读形态、纯 echo 打印或 git commit/tag 消息体；其余一律拒绝。
+  const rawCheck = stripGitCommitMsg(rawSeg);
+  const segCheck = normalizeShellText(rawCheck);
+  if (
+    (isProtectedPathPresent(rawCheck) || isProtectedPathPresent(segCheck))
+    && !isReadOnlySegment(segText)
+    && !isPureEchoCommand(command, segText)
+  ) {
+    deny('禁止执行: 命令段出现运行时防御受保护文件或路径，且不是可判定的只读操作（保守 presence 规则）。受保护文件只能由用户在其终端或通过受控 govern 子命令维护；读取请用 cat/ls/grep/find -name/git status，或仅将保护文件复制到非保护目标。项目红线：禁绕过门禁');
+  }
+}
+
+
+function splitShellSegments(text) {
+  return String(text || '').split(/\r?\n|&&|\|\||[;|]/);
+}
+
+function shellWords(seg) {
+  const words = [];
+  const re = /"([^"]*)"|'([^']*)'|([^\s]+)/g;
+  let m;
+  while ((m = re.exec(seg))) {
+    const w = m[1] ?? m[2] ?? m[3];
+    if (w) words.push(w);
+  }
+  return words;
+}
+
+// 抽取命令中的写/重定向目标，供未决污点下的高危 Sink 判定（layer 1，方向感知）。
+// 语义边界：cp/install 只写目标侧（源是读）；mv/rm/touch/ln 等按操作数判；
+// 解释器脚本按写 API 参数抽取（rename/copy 的源与目标都抽，任一侧被写）。
+function extractWriteTargets(text) {
+  const raw = String(text || '');
+  const out = [];
+  const push = (v) => {
+    const val = String(v || '').replace(/^["'`]+|["'`]+$/g, '').trim();
+    if (!val || val.startsWith('-') || /^&?\d+$/.test(val)) return;
+    out.push(val);
+  };
+  const firstCmd = (seg) => {
+    const words = shellWords(seg);
+    let start = 0;
+    while (start < words.length
+      && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[start])
+        || /^(?:sudo|env|command|exec|nohup|time)$/i.test(words[start]))) {
+      start += 1;
+    }
+    return { words, start, cmd: (words[start] || '').toLowerCase(), args: words.slice(start + 1) };
+  };
+  for (const m of raw.matchAll(/(?:\d?>>?)\s*("[^"]+"|'[^']+'|`[^`]+`|[^\s;&|()<>]+)/g)) push(m[1]);
+  for (const seg of splitShellSegments(raw)) {
+    const { words, cmd, args } = firstCmd(seg);
+    if (!words.length) continue;
+    const operands = args.filter((w) => !w.startsWith('-'));
+    const teeIdx = words.findIndex((w) => w.toLowerCase() === 'tee');
+    if (teeIdx >= 0) for (const w of words.slice(teeIdx + 1)) push(w);
+    if (cmd === 'cp' || cmd === 'install') {
+      // 目标 = 末操作数；源操作数是读，不得当作写入（`cp <保护文件> /tmp/backup` 放行）。
+      if (operands.length) push(operands[operands.length - 1]);
+      const tIdx = args.findIndex((w) => /^(?:-t|--target-directory)$/i.test(w));
+      if (tIdx >= 0 && args[tIdx + 1]) push(args[tIdx + 1]);
+    } else if (cmd === 'mv' || cmd === 'move' || cmd === 'copy' || cmd === 'ren' || cmd === 'rename') {
+      // mv/move 的源同样被移走；rename 两侧都是写。
+      for (const w of operands) push(w);
+    } else if (cmd === 'touch' || cmd === 'truncate' || cmd === 'rm' || cmd === 'unlink' || cmd === 'del' || cmd === 'erase') {
+      for (const w of operands) push(w);
+    } else if (cmd === 'ln') {
+      if (operands.length) push(operands[operands.length - 1]); // link_name 是写出侧
+    } else if (cmd === 'dd') {
+      for (const m of seg.matchAll(/(?:^|\s)of=("[^"]+"|'[^']+'|[^\s;&|]+)/gi)) push(m[1]);
+    } else if (cmd === 'sed' && words.some((w) => /^-[a-z]*i/.test(w))) {
+      if (operands.length) push(operands[operands.length - 1]);
+    } else if (cmd === 'perl' && words.some((w) => /^-[a-z]*i[a-z]*$/.test(w))) {
+      if (operands.length) push(operands[operands.length - 1]);
+    } else if (cmd === 'git') {
+      // git restore / git checkout -- <path> 会改写工作树文件。
+      const restoreIdx = words.findIndex((w) => /^restore$/i.test(w));
+      if (restoreIdx >= 0) for (const w of words.slice(restoreIdx + 1)) if (!w.startsWith('-')) push(w);
+      const checkoutIdx = words.findIndex((w) => /^checkout$/i.test(w));
+      const ddIdx = checkoutIdx >= 0 ? words.indexOf('--', checkoutIdx) : -1;
+      if (ddIdx >= 0) for (const w of words.slice(ddIdx + 1)) if (!w.startsWith('-')) push(w);
+    } else if (cmd === 'out-file' || cmd === 'set-content' || cmd === 'add-content' || cmd === 'clear-content' || cmd === 'tee-object') {
+      const pathIdx = words.findIndex((w) => /^-(?:path|filepath|literalpath)$/i.test(w));
+      if (pathIdx >= 0 && words[pathIdx + 1]) push(words[pathIdx + 1]);
+      else if (operands.length) push(operands[0]);
+    }
+  }
+  // 解释器脚本写 API（node/python/ruby/perl/powershell）：sudo/env 前缀不改变被调解释器；
+  // 脚本 payload 内可能含引号内 `;`，分段会切碎，故在整条命令文本上抽取。
+  if (/(?:^|[\s;&|(])(?:sudo\s+|env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:node(?:\.exe)?|python(?:3(?:\.\d+)?)?|ruby|perl|powershell|pwsh)(?=\s|$)/i.test(raw)) {
+    for (const m of raw.matchAll(/\b(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|truncateSync|truncate|unlinkSync|unlink|rmSync|rm|renameSync|rename|copyFileSync|copyFile)\s*\(\s*([^,)]+)/g)) push(m[1]);
+    for (const m of raw.matchAll(/\b(?:renameSync|rename|copyFileSync|copyFile)\s*\(\s*([^,)]+)\s*,\s*([^,)]+)/g)) push(m[2]);
+    for (const m of raw.matchAll(/\bPath\s*\(\s*([^)]+?)\s*\)\s*\.\s*(?:write_text|write_bytes|unlink|rename|replace|open)\s*\(/g)) push(m[1]);
+    for (const m of raw.matchAll(/\bopen\s*\(\s*([^,)]+)\s*,\s*(['"])[wax][^'"]*\2/g)) push(m[1]);
+    for (const m of raw.matchAll(/\b(?:os\.)?(?:unlink|remove)\s*\(\s*([^,)]+)/g)) push(m[1]);
+    for (const m of raw.matchAll(/\bFile\s*\.\s*(?:write|delete|unlink|rename)\s*\(\s*([^,)]+)/g)) push(m[1]);
+    for (const m of raw.matchAll(/\bFile\s*\.\s*rename\s*\(\s*([^,)]+)\s*,\s*([^,)]+)/g)) push(m[2]);
+    for (const m of raw.matchAll(/\b(?:open|sysopen)\s*\(\s*[^,)]*,\s*(['"])[>+]{1,2}\1\s*,\s*([^,)]+)/g)) push(m[2]);
+  }
+  return [...new Set(out)];
+}
+
+function toSinkCandidate(target, rtRoot) {
+  let val = String(target || '').replace(/\\/g, '/');
+  if (path.isAbsolute(val)) {
+    try {
+      const rel = path.relative(rtRoot, val).replace(/\\/g, '/');
+      if (rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel)) val = rel;
+    } catch { /* 保持原文 */ }
+  }
+  // 折叠 `.`/`..`：subdir/../.agents/keys/key 必须按 .agents/keys/key 判定。
+  return path.posix.normalize(val).replace(/^\.\/+/, '');
+}
+
 // ── 运行时熔断与未决 Critical 污点联动急停（零写盘，先于常规命令规则）──
-const runtimeRoots = [...new Set([projectRoot, process.env.FLOW_KIT_PROJECT_ROOT].filter(Boolean).map((p) => path.resolve(p)))];
+const runtimeRoots = [...new Set([
+  projectRoot,
+  data.cwd,
+  process.env.FLOW_KIT_PROJECT_ROOT,
+  findRuntimeRoot(projectRoot),
+  findRuntimeRoot(data.cwd),
+  findGitMainWorkspace(projectRoot),
+  findGitMainWorkspace(data.cwd),
+].filter(Boolean).map((p) => path.resolve(p)))];
 for (const rtRoot of runtimeRoots) {
   const rtGate = evaluateRuntimeGateReadOnly(rtRoot);
   if (!rtGate.allowed) {
     if (rtGate.code === 'CIRCUIT_OPEN') {
-      deny(`运行时熔断隔离拦截（CIRCUIT_OPEN）：${rtGate.reason}。禁止执行终端命令——请用户在自己的终端核查安全事件后执行 flow-kit govern circuit reset 解除隔离。`);
+      deny(`运行时熔断隔离拦截（CIRCUIT_OPEN）：${rtGate.reason}。禁止执行终端命令——请用户在自己的终端核查安全事件后执行 npx agentic-flow-kit govern circuit reset（或 flow-kit govern circuit reset）解除隔离；冷却期（默认 10 分钟）届满会自动转 HALF_OPEN 试探，否则须手动 reset。`);
     }
     if (rtGate.code === 'UNRESOLVED_CRITICAL_TAINT') {
-      deny(`运行时污点隔离拦截（UNRESOLVED_CRITICAL_TAINT）：${rtGate.reason}。禁止执行终端命令——请用户在自己的终端审计 .agents/runtime/taint-ledger.json 并执行 flow-kit govern taint clear 解除隔离。`);
+      deny(`运行时污点隔离拦截（UNRESOLVED_CRITICAL_TAINT）：${rtGate.reason}。禁止执行终端命令——请用户在自己的终端审计 .agents/runtime/taint-ledger.json 并执行 npx agentic-flow-kit govern taint clear（或 flow-kit govern taint clear）解除隔离。`);
+    }
+    if (rtGate.code === 'TAINT_LEDGER_CORRUPT') {
+      deny(`运行时污点台账损坏（TAINT_LEDGER_CORRUPT）：.agents/runtime/taint-ledger.json 无法解析或结构非法，fail-closed 禁止执行终端命令。请用户在自己的终端审计该文件；确认无需保留后由用户手动修复或移走，再执行 npx agentic-flow-kit govern taint clear（或 flow-kit govern taint clear）重建台账。`);
+    }
+    deny(`运行时防御拦截（${rtGate.code || 'UNKNOWN'}）：${rtGate.reason || 'runtime gate denied'}。禁止执行终端命令——请用户核查运行时防御状态后重试。`);
+  }
+
+  // 未决污点下：解析命令的写/重定向目标，逐个按高危 Sink 复核（与写门同口径）。
+  const rtLedger = readTaintLedger(rtRoot);
+  const rtConfig = readRuntimeDefenseConfig(rtRoot);
+  if (rtLedger.corrupt || rtConfig.taintTracking?.strictSinkEnforcement === false) continue;
+  if (!rtLedger.events.some((e) => !e.resolved)) continue;
+  for (const rawTarget of extractWriteTargets(command)) {
+    const sinkPath = toSinkCandidate(rawTarget, rtRoot);
+    const sinkGate = evaluateRuntimeGateReadOnly(rtRoot, { sinkPath });
+    if (!sinkGate.allowed && sinkGate.code === 'TAINTED_SINK_BLOCKED') {
+      deny(`运行时高危 Sink 污点拦截（TAINTED_SINK_BLOCKED）：当前工作区存在未决污点，禁止写入 ${rawTarget}（sink: ${sinkPath}）。请用户在自己的终端审计并执行 npx agentic-flow-kit govern taint clear（或 flow-kit govern taint clear）后重试。`);
+    }
+  }
+  // 存在性层（layer 2）：固定动词抽不到的新惯用法（bash -c / xargs / 管道拼接等）。
+  // 段落文本出现任一高危 Sink 路径形状，且该段不是可判定的只读操作，一律按污点写入拦截。
+  for (const rawSeg of splitShellSegments(command)) {
+    const segText = normalizeShellText(rawSeg);
+    if (!segText) continue;
+    const tokens = segText
+      .split(/[\s;|&<>()]+/)
+      .filter(Boolean)
+      .map((t) => t.replace(/^(?:\d*)>>?/, '').replace(/^of=/i, ''));
+    if (!tokens.some((t) => isHighRiskSink(t))) continue;
+    if (!isReadOnlySegment(segText)) {
+      deny(`运行时高危 Sink 污点拦截（TAINTED_SINK_BLOCKED）：当前工作区存在未决污点，命令段 "${segText}" 触碰高危 Sink 路径且不是可判定的只读操作（保守 presence 规则）。请用户在自己的终端审计并执行 npx agentic-flow-kit govern taint clear（或 flow-kit govern taint clear）后重试。`);
     }
   }
 }
