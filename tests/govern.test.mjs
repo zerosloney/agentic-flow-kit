@@ -16,6 +16,13 @@ import {
 } from '../src/governance/posture.mjs';
 import { runGovernanceProbes } from '../src/governance/probes.mjs';
 import { fixGovernanceGaps, GAP_FIXERS } from '../src/governance/fixer.mjs';
+import {
+  createWorkflowFact,
+  readWorkflowFactsSnapshot,
+  WORKFLOW_FACTS_CACHE_REL,
+  WORKFLOW_FACTS_SNAPSHOT_SCHEMA,
+} from '../src/governance/workflow-fact.mjs';
+import { recordCircuitFailure, TAINT_LEDGER_REL } from '../src/governance/runtime-defense.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -562,5 +569,150 @@ test('CLI: flow-kit govern gateway lifecycle (status, init, validate, audit)', (
   const rAuditViolations = run(['govern', 'gateway', 'audit', '--target', tmp, '--violations']);
   assert.equal(rAuditViolations.status, 0);
   assert.match(rAuditViolations.stdout, /BLOCK.*coder.*agent-contracts\.json/);
+});
+
+// ---- 工作流事实数值校验：损坏的 summary 不得把 NaN 泄漏进态势评分 ----
+
+test('readWorkflowFactsSnapshot: malformed summary values fall back to finite non-negative integers', () => {
+  const tmp = makeTmp('gov-workflow-fact-bad-summary-');
+  const file = path.join(tmp, WORKFLOW_FACTS_CACHE_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({
+    schema: WORKFLOW_FACTS_SNAPSHOT_SCHEMA,
+    runId: 'run-corrupt-summary',
+    status: 'failed',
+    summary: {
+      totalNodes: 'not-a-number',
+      completed: null,
+      failed: -3,
+      blocked: '12.9',
+      skipped: '',
+      healed: 'NaN',
+      worktreeConflicts: {},
+    },
+    facts: [],
+  }), 'utf8');
+
+  const snap = readWorkflowFactsSnapshot(tmp);
+  assert.ok(snap);
+  for (const [key, value] of Object.entries(snap.summary)) {
+    assert.ok(Number.isInteger(value), `${key} must be an integer, got ${value}`);
+    assert.ok(value >= 0, `${key} must be non-negative, got ${value}`);
+  }
+  assert.equal(snap.summary.totalNodes, 0);
+  assert.equal(snap.summary.completed, 0);
+  assert.equal(snap.summary.failed, 0);
+  assert.equal(snap.summary.blocked, 0); // '12.9' 不是纯整数字符串，回退到 facts 推导计数
+  assert.equal(snap.summary.skipped, 0);
+  assert.equal(snap.summary.healed, 0);
+  assert.equal(snap.summary.worktreeConflicts, 0);
+
+  // 态势评分消费同一快照时也不得出现 NaN
+  const posture = evaluateGovernancePosture(tmp, { t });
+  assert.ok(Number.isFinite(posture.compositeScore));
+  assert.ok(Number.isFinite(posture.workflow.summary.totalNodes));
+  assert.ok(posture.gaps.some((g) => g.id === 'gap-dag-failed' && g.probe === 'dag-pipeline'));
+});
+
+test('readWorkflowFactsSnapshot: booleans, arrays and whitespace strings are not coerced', () => {
+  const tmp = makeTmp('gov-workflow-fact-coercion-');
+  const file = path.join(tmp, WORKFLOW_FACTS_CACHE_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+
+  // facts 推导出的回退值刻意偏离隐式转换结果（7 / 1 / 0）以便断言真正走了 fallback
+  const facts = [
+    createWorkflowFact({ runId: 'run-malformed-coercion', nodeId: 'n1', role: 'coder', status: 'COMPLETED' }),
+    createWorkflowFact({ runId: 'run-malformed-coercion', nodeId: 'n2', role: 'coder', status: 'BLOCKED' }),
+    createWorkflowFact({ runId: 'run-malformed-coercion', nodeId: 'n3', role: 'coder', status: 'BLOCKED' }),
+  ];
+  fs.writeFileSync(file, JSON.stringify({
+    schema: WORKFLOW_FACTS_SNAPSHOT_SCHEMA,
+    runId: 'run-malformed-coercion',
+    status: 'failed',
+    summary: {
+      totalNodes: [7],
+      failed: true,
+      blocked: '   ',
+      completed: -1,
+      skipped: 'abc',
+    },
+    facts,
+  }), 'utf8');
+
+  const snap = readWorkflowFactsSnapshot(tmp);
+  assert.ok(snap);
+  assert.equal(snap.summary.totalNodes, 3); // [7] 不得转换为 7
+  assert.equal(snap.summary.failed, 0); // true 不得转换为 1
+  assert.equal(snap.summary.blocked, 2); // '   ' 不得转换为 0
+  assert.equal(snap.summary.completed, 1);
+  assert.equal(snap.summary.skipped, 0);
+  assert.equal(snap.summary.healed, 0);
+  assert.equal(snap.summary.worktreeConflicts, 0);
+
+  // 对照组：纯十进制整数字符串（允许首尾空白）仍被接受
+  fs.writeFileSync(file, JSON.stringify({
+    schema: WORKFLOW_FACTS_SNAPSHOT_SCHEMA,
+    runId: 'run-malformed-coercion',
+    status: 'failed',
+    summary: { totalNodes: ' 4 ', blocked: '12' },
+    facts: [],
+  }), 'utf8');
+  const snap2 = readWorkflowFactsSnapshot(tmp);
+  assert.ok(snap2);
+  assert.equal(snap2.summary.totalNodes, 4);
+  assert.equal(snap2.summary.blocked, 12);
+});
+
+// ---- worktree 门禁：运行时状态归属主工作区 ----
+
+test('runGovernanceProbes: runtimeRoot reads circuit state from the main workspace instead of the worktree', () => {
+  const mainDir = makeTmp('gov-runtime-root-main-');
+  const worktreeDir = makeTmp('gov-runtime-root-worktree-');
+
+  recordCircuitFailure(mainDir, { reason: 'critical incident', forceTrip: true });
+
+  // 无 runtimeRoot：worktree 内没有 .agents/runtime/，探针按基线跳过
+  const isolated = runGovernanceProbes({ target: worktreeDir, probes: ['runtime'], t });
+  assert.equal(isolated.byId.runtime.status, 'skipped');
+
+  // 指定 runtimeRoot：即使 worktree 无运行时状态，也必须读到主仓的 OPEN 熔断
+  const shared = runGovernanceProbes({
+    target: worktreeDir,
+    runtimeRoot: mainDir,
+    probes: ['runtime'],
+    t,
+  });
+  assert.equal(shared.byId.runtime.status, 'failed');
+  assert.equal(shared.byId.runtime.details.circuit.state, 'OPEN');
+  assert.match(shared.byId.runtime.reason, /OPEN|熔断/i);
+});
+
+test('runGovernanceProbes: corrupt taint ledger fails closed through the runtime probe', () => {
+  const tmp = makeTmp('gov-runtime-taint-corrupt-');
+  const ledgerFile = path.join(tmp, TAINT_LEDGER_REL);
+  fs.mkdirSync(path.dirname(ledgerFile), { recursive: true });
+  fs.writeFileSync(ledgerFile, '{not-json', 'utf8');
+
+  const res = runGovernanceProbes({ target: tmp, probes: ['runtime'], t });
+  assert.equal(res.byId.runtime.status, 'failed');
+  assert.equal(res.byId.runtime.reason, t('gate.runtimeTaintCorrupt'));
+});
+
+test('runGovernanceProbes: nested critical taint findings fail the runtime probe', () => {
+  const tmp = makeTmp('gov-runtime-taint-nested-');
+  const ledgerFile = path.join(tmp, TAINT_LEDGER_REL);
+  fs.mkdirSync(path.dirname(ledgerFile), { recursive: true });
+  fs.writeFileSync(ledgerFile, JSON.stringify({
+    events: [{
+      id: 'taint-nested-1',
+      resolved: false,
+      severity: 'high',
+      findings: [{ id: 'prompt-injection', severity: 'critical' }],
+    }],
+  }), 'utf8');
+
+  const res = runGovernanceProbes({ target: tmp, probes: ['runtime'], t });
+  assert.equal(res.byId.runtime.status, 'failed');
+  assert.equal(res.byId.runtime.details.unresolvedCriticalCount, 1);
 });
 

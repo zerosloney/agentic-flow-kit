@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { allowProbeQuestion, projectShapeFlow, stackItems } from '../src/tui/flows.mjs';
 import { makeT } from '../src/i18n.mjs';
 import { BASELINE_DIR } from '../src/install/baseline.mjs';
+import { runGateChecks } from '../src/ci/gate.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -694,4 +695,41 @@ test('en fresh install passes full verify.mjs before and after initial commit', 
   const afterOut = `${afterCommit.stdout}\n${afterCommit.stderr}`;
   assert.match(afterOut, /Wiki three-way consistency passed/);
   assert.match(afterOut, /all green/);
+});
+
+// ---- 治理工作流 i18n：缺失 key 曾导致 en 输出泄漏原始 key / 中文 ----
+
+test('en govern posture localizes workflow gaps without raw i18n keys or CJK text', () => {
+  const dir = tmpRepo();
+  const cacheFile = path.join(dir, '.agents', 'cache', 'workflow-facts.json');
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+  fs.writeFileSync(cacheFile, JSON.stringify({
+    schema: 'agentic-flow-kit/workflow-facts-snapshot/v1',
+    runId: 'run-en-wf-1',
+    pipeline: 'gate-failed-flow',
+    status: 'FAILED',
+    updatedAt: new Date().toISOString(),
+    summary: { totalNodes: 2, completed: 0, failed: 1, blocked: 1, skipped: 0, healed: 0, worktreeConflicts: 2 },
+    facts: [],
+  }), 'utf8');
+
+  const r = run(['govern', 'posture', '--lang', 'en', '--target', dir], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const out = `${r.stdout}\n${r.stderr}`;
+  assert.match(out, /Workflow Facts/);
+  assert.match(out, /run-en-wf-1/);
+  assert.doesNotMatch(out, /\b(?:govern|gate)\.[A-Za-z][\w.]*/, 'raw i18n keys must not leak');
+  assert.doesNotMatch(out, /[\u3400-\u9fff]/, 'en output must not contain CJK characters');
+});
+
+test('en gate require-dag remediation renders translated English instead of raw gate.remedyDag keys', () => {
+  const dir = tmpRepo();
+  const res = runGateChecks({ target: dir, strict: true, requireDag: true, t: makeT('en') });
+  const dagGuard = res.guards.find((g) => g.name === 'dag-pipeline');
+  assert.ok(dagGuard);
+  assert.equal(dagGuard.status, 'failed');
+  assert.equal(dagGuard.gapId, 'gap-dag-no-runs');
+  assert.ok(dagGuard.remedyInstruction);
+  assert.doesNotMatch(dagGuard.remedyInstruction, /^gate\.remedyDag/);
+  assert.match(dagGuard.remedyInstruction, /Run a DAG pipeline/);
 });

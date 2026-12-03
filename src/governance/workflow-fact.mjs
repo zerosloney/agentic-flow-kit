@@ -24,6 +24,22 @@ function toUniqueStrings(list) {
   return [...new Set(list.map((v) => String(v || '').trim()).filter(Boolean))];
 }
 
+/**
+ * 将快照中的计数字段收敛为非负整数：仅接受有限非负数字或去除空白后的纯十进制整数字符串；
+ * 布尔、数组、对象、空白串等一律回退到 fallback，避免隐式类型转换
+ * （true -> 1、[7] -> 7、'   ' -> 0）与 NaN 泄漏进治理态势评分。
+ */
+function toSafeNonNegInt(val, fallback) {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val >= 0 ? Math.floor(val) : fallback;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    return /^\d+$/.test(trimmed) ? Number(trimmed) : fallback;
+  }
+  return fallback;
+}
+
 function statusToGateVerdict(status) {
   switch (String(status || '').toUpperCase()) {
     case 'COMPLETED':
@@ -202,13 +218,13 @@ export function readWorkflowFactsSnapshot(target) {
       status: String(parsed.status || 'UNKNOWN').toUpperCase(),
       updatedAt: parsed.updatedAt || null,
       summary: {
-        totalNodes: Number(s.totalNodes ?? facts.length),
-        completed: Number(s.completed ?? facts.filter((f) => f.status === 'COMPLETED').length),
-        failed: Number(s.failed ?? facts.filter((f) => f.status === 'FAILED').length),
-        blocked: Number(s.blocked ?? facts.filter((f) => f.status === 'BLOCKED').length),
-        skipped: Number(s.skipped ?? facts.filter((f) => f.status === 'SKIPPED').length),
-        healed: Number(s.healed ?? 0),
-        worktreeConflicts: Number(s.worktreeConflicts ?? 0),
+        totalNodes: toSafeNonNegInt(s.totalNodes, facts.length),
+        completed: toSafeNonNegInt(s.completed, facts.filter((f) => f.status === 'COMPLETED').length),
+        failed: toSafeNonNegInt(s.failed, facts.filter((f) => f.status === 'FAILED').length),
+        blocked: toSafeNonNegInt(s.blocked, facts.filter((f) => f.status === 'BLOCKED').length),
+        skipped: toSafeNonNegInt(s.skipped, facts.filter((f) => f.status === 'SKIPPED').length),
+        healed: toSafeNonNegInt(s.healed, 0),
+        worktreeConflicts: toSafeNonNegInt(s.worktreeConflicts, 0),
       },
       facts,
     };

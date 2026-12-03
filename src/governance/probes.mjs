@@ -42,6 +42,7 @@ const PROBE_DEFS = {
  */
 export function runGovernanceProbes({
   target = process.cwd(),
+  runtimeRoot = null,
   probes = null,
   rules = null,
   diffScoping = null,
@@ -108,7 +109,17 @@ export function runGovernanceProbes({
           doctorChecks: [],
         };
       } else {
-        res = def.evaluate(absTarget, { thresholds, notary, policy, secrets, changedFiles, diffScoping, t });
+        res = def.evaluate(absTarget, {
+          thresholds,
+          notary,
+          policy,
+          secrets,
+          changedFiles,
+          diffScoping,
+          t,
+          // git worktree 中的门禁读取主工作区的运行时状态（.agents/runtime/）
+          runtimeRoot: runtimeRoot ? path.resolve(runtimeRoot) : absTarget,
+        });
       }
     } catch (err) {
       res = {

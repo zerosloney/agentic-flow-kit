@@ -110,6 +110,17 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
 
   const gaps = [];
 
+  // 工作流事实：最近一次 DAG 运行的失败/阻塞/合流冲突会作用于研发效能维度与等级封顶。
+  // 快照缺失（未启用 DAG）时保持既有评分行为不变。
+  const workflowSnapshot = readWorkflowFactsSnapshot(absTarget);
+  const workflowImpaired = Boolean(workflowSnapshot) && (
+    Number(workflowSnapshot.summary?.worktreeConflicts || 0) > 0
+    || workflowSnapshot.status === 'FAILED'
+    || workflowSnapshot.status === 'SUSPENDED'
+    || Number(workflowSnapshot.summary?.failed || 0) > 0
+    || Number(workflowSnapshot.summary?.blocked || 0) > 0
+  );
+
   // 维度 1: 架构与边界防线 (Architecture & Boundary Guard) - 25%
   // 关联探针: arch
   const archEval = probeScoreAndGap(byId.arch, {
@@ -322,7 +333,9 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       fixable: false,
     });
   }
-  const dim4Score = Math.round(skillsEval.score * 0.35 + policyEval.score * 0.35 + metricsEval.score * 0.3);
+  const dim4BaseScore = Math.round(skillsEval.score * 0.35 + policyEval.score * 0.35 + metricsEval.score * 0.3);
+  // 有界惩罚：最近一次 DAG 运行异常时，研发效能维度固定扣 8 分，不击穿其它维度。
+  const dim4Score = Math.max(0, dim4BaseScore - (workflowImpaired ? 8 : 0));
 
   // 综合总分计算 (等权 25% * 4)
   const compositeScore = Math.round(dim1Score * 0.25 + dim2Score * 0.25 + dim3Score * 0.25 + dim4Score * 0.25);
@@ -344,9 +357,14 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
     tierKey = 'L1';
   }
 
+  // 等级封顶：最近一次 DAG 运行失败/阻塞/合流冲突时不得评为 L4，
+  // 零信任闭环要求最近一次流水线运行无异常。
+  if (workflowImpaired && tierKey === 'L4') {
+    tierKey = 'L3';
+  }
+
   const tierMeta = MATURITY_TIERS[tierKey];
 
-  const workflowSnapshot = readWorkflowFactsSnapshot(absTarget);
   let workflow = null;
   if (workflowSnapshot) {
     workflow = {
@@ -363,7 +381,10 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
         dimension: 'evolution',
         probe: 'dag-pipeline',
         severity: 'high',
-        message: `最近一次 DAG 运行 (${workflowSnapshot.runId}) 存在 ${workflowSnapshot.summary.worktreeConflicts} 处 Worktree 合流冲突`,
+        message: t('govern.gapDagConflict', {
+          runId: workflowSnapshot.runId,
+          count: workflowSnapshot.summary.worktreeConflicts,
+        }),
         fixable: false,
       });
     } else if (
@@ -377,7 +398,12 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
         dimension: 'evolution',
         probe: 'dag-pipeline',
         severity: 'high',
-        message: `最近一次 DAG 运行 (${workflowSnapshot.runId}) 状态异常 (${workflowSnapshot.status}，failed=${workflowSnapshot.summary.failed}, blocked=${workflowSnapshot.summary.blocked})`,
+        message: t('govern.gapDagFailed', {
+          runId: workflowSnapshot.runId,
+          status: workflowSnapshot.status,
+          failed: workflowSnapshot.summary.failed,
+          blocked: workflowSnapshot.summary.blocked,
+        }),
         fixable: false,
       });
     }
