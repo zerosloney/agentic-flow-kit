@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseMechanismRegistry } from '../templates/engine/.agents/scripts/policy.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -239,4 +240,42 @@ test('explain rejects --fix with usage exit code', () => {
   const r = policy(dir, ['explain', '--fix']);
   assert.equal(r.status, 2);
   assert.match(r.stderr, /用法/);
+});
+
+// ---- BACKLOG #54：门禁位置单元格含转义竖线（如 PreToolUse(Edit\|Write\|MultiEdit)）时，
+// 切列不得把 \| 当分隔符；整行仍须解析为 7 个字段，且单元格文本原样保留。----
+
+test('parseMechanismRegistry treats escaped pipes as cell content', () => {
+  const text = [
+    '| 机制 | 门禁位置 | 判据 | 阈值 | 最近触发 | 状态[类型] | 处置期限 |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| 转义门 | PreToolUse(Edit\\|Write\\|MultiEdit) | `a\\|b` 计数 | 月 | 2026-12-01 建 | 现役 [检出型] | — |',
+  ].join('\n');
+  const rows = parseMechanismRegistry(text);
+  assert.equal(rows.length, 1);
+  const row = rows[0];
+  assert.deepEqual(
+    [row.name, row.gate, row.criterion, row.threshold, row.lastTrigger, row.statusRaw, row.deadline],
+    ['转义门', 'PreToolUse(Edit\\|Write\\|MultiEdit)', '`a\\|b` 计数', '月', '2026-12-01 建', '现役 [检出型]', '—'],
+  );
+  assert.equal(row.status, '现役');
+  assert.equal(row.tag, '检出型');
+});
+
+test('kit template registry parses every human-readable body row and matches policy.json required', () => {
+  const text = fs.readFileSync(TEMPLATE_REGISTRY, 'utf8');
+  const rows = parseMechanismRegistry(text);
+  const bodyRows = text.split(/\r?\n/).filter((line) => {
+    if (!line.startsWith('|')) return false;
+    if (/^\|[\s:|-]+\|?\s*$/.test(line)) return false;
+    return registryRowName(line) !== '机制';
+  });
+  assert.equal(rows.length, bodyRows.length, `parseMechanismRegistry ${rows.length} 行，人读表体 ${bodyRows.length} 行`);
+
+  const cfg = JSON.parse(fs.readFileSync(path.join(KIT, 'templates', 'engine', '.agents', 'config', 'policy.json'), 'utf8'));
+  const required = new Set(cfg.mechanisms.required);
+  const names = new Set(rows.map((row) => row.name));
+  assert.equal(names.size, required.size);
+  for (const name of names) assert.ok(required.has(name), `policy.json required 缺机制: ${name}`);
+  for (const name of required) assert.ok(names.has(name), `机制台账缺 required 机制: ${name}`);
 });

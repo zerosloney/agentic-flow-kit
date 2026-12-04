@@ -273,13 +273,17 @@ const mechanismTagOf = (raw) => {
   return m ? m[1].trim() : '';
 };
 
+// 机制登记表的单元格可含转义竖线（如 PreToolUse(Edit\|Write\|MultiEdit)）：按「前面不是反斜杠
+// 的 |」切列，\| 当普通字符原样保留（不做反转义——渲染与其他读取方依赖该文本）。
+const registryCells = (line) => line.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim());
+
 // parseMechanismRegistry：7 列管道表 → 行对象数组；列序固定（与 gen-engine-map 共用单源）。
 export function parseMechanismRegistry(text) {
   const rows = [];
   for (const line of String(text).split(/\r?\n/)) {
     if (!/^\|/.test(line)) continue;
     if (/^\|[\s:|-]+\|?\s*$/.test(line)) continue;
-    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    const cells = registryCells(line);
     if (cells.length !== 7 || cells[0] === '机制') continue;
     const [name, gate, criterion, threshold, lastTrigger, statusRaw, deadline] = cells;
     rows.push({
@@ -304,7 +308,7 @@ function kitTemplateRow(name) {
   }
   for (const line of text.split(/\r?\n/)) {
     if (!line.startsWith('|')) continue;
-    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    const cells = registryCells(line);
     if (cells.length !== 7 || cells[0] === '机制') continue;
     if (cells[0] === name) return line.trimEnd();
   }
@@ -745,7 +749,7 @@ function insertRegistryRows(text, newRows) {
     const line = lines[i];
     if (!line.startsWith('|')) continue;
     if (/^\|[\s:|-]+\|?\s*$/.test(line)) continue;
-    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    const cells = registryCells(line);
     if (cells.length !== 7 || cells[0] === '机制') continue;
     lastIdx = i;
   }
