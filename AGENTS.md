@@ -8,7 +8,6 @@ This file provides guidance to the AI agent when working with code in this repos
 
 - 测试：`npm test`（`node --test tests/*.test.mjs`）。单文件：`node --test tests/install.test.mjs`；单用例：`node --test --test-name-pattern="claude" tests/install.test.mjs`。
 - 没有 build / lint / format 步骤，也没有依赖安装步骤。不要引入运行时依赖或测试框架（只用 Node 内置模块）。
-- `npm run doctor:self` 对本仓库会告警/失败：本仓库未自安装引擎（无 `.agents/`）。验证安装行为请用临时目录 `--target <tmp>`。
 
 ## 硬性约定
 
