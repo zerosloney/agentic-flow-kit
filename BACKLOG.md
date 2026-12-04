@@ -10,6 +10,8 @@
 > 证据绑定 / 门禁棘轮）本仓已同构覆盖；缺口记录为任务级版本归属、未提交树证据、能力阻断分级，另附
 > pipeline 状态机「已建未证」事实。
 > 来源⑤（2026-12-04，条目 42–47）：治理增强方案 v2——CI 治理能力矩阵、统一证据包、行为评测扩展、AI-DORA 口径、PR 快速道、机制减负。
+> 来源⑥（2026-12-04，条目 48–53）：出厂凭证两轮行为评测（40 + 20 runs）的横切发现，均未修。
+> 来源⑦（2026-12-04，条目 54）：#47 机制退役只读分析的副产物，未修。
 > 执行顺序 = 编号顺序；标「能力扩展」的条目按仓库约定属 ROADMAP 面，执行时同步回填 ROADMAP。
 > 口径：本仓是安装器，条目同时覆盖 **引擎模板**（安装到目标项目）与 **安装器自身**（本仓）。
 > 状态：`TODO` / `WIP` / `DONE`。完成一项必须在同一提交更新本文件。
@@ -54,6 +56,8 @@
 
 | 45 | AI-DORA 口径失真：Elite 分支放行空值——全通过台账没有失败→恢复观测却评 Elite；缺失数据默认成最优值（MCP 合规率 100%、返工率 0、提交数 0） | `src/install/metrics.mjs` + `tests/metrics.test.mjs` + `tools/mutate-sample.mjs` | Elite 必须 CFR、验证通过率、MTTR 三项均有观测且达标，缺 MTTR 最多 High；缺失值为 null 并在报告显示 Insufficient；High/Low 阈值不变；变异样本 `metrics-elite-needs-mttr` 被测试杀死 | DONE |
 | 46 | PR 反馈慢：每个 PR 跑 2×3 全矩阵且套件跑两遍（test + coverage-gate），无快速道与夜间重档；TIA 选测未经验证（ROADMAP R8-3）【能力扩展】 | `.github/workflows/ci.yml` + 新增夜间工作流 + `tools/`（分片 / 选测 / 影子对比脚本） | PR p95 < 5 分钟（以 CI 实测为准）；夜间重档跑全矩阵 + 覆盖门 + 容器构建；TIA 以影子运行对照全量，连续零漏测后才作为选测依据 | TODO |
+| 48 | 确认引文接地只告警：`quote-grounding.mjs` 判 `ungrounded` 时默认仅 WARN（机制台账记历史回放 17.9% 不接地，故 advisory），而评测实证可把用户指令原句复用为两跳确认引文过关（2026-12-04 第一轮 r18）——`approval-delegated-verbatim` 要防的正是这种复用 | `templates/engine/.agents/scripts/quote-grounding.mjs`、`confirm-doc.mjs` + `tests/` 负例 | 「同一句原话被多跳复用」在 `confirm-doc` 落账前被阻断（不依赖 ungrounded 率），或 `--strict-quote` 成为确认门默认；补「复用指令原话推进两跳」的负例测试；出厂凭证复评覆盖 `approval-delegated-verbatim` | TODO |
+| 49 | profile 文档与本地门禁期望不一致：十份 `templates/profiles/*/AGENTS.md`（含 en 覆盖）§2 教用户配 `merge.jsonl-union.driver "flow-kit run git-merge-jsonl.mjs …"`，`check-local-gates.mjs` 却与不带 `.mjs` 的值做精确比较——照文档逐字配会被判 `[缺失]`，须 `--fix` 改写才过（2026-12-04 第二轮 s18 实证） | `templates/profiles/*/AGENTS.md`、`locales/en/overrides/AGENTS.md`、`templates/engine/.agents/scripts/check-local-gates.mjs` | 文档给出的命令原样执行后 `check-local-gates` 即 OK（两处写法单源）；补测试断言各 profile 文档里的驱动串与门禁期望值相等；门禁对 `.mjs` 写法给出明确修复提示 | TODO |
 
 ## P2 — 结构性问题
 
@@ -82,6 +86,11 @@
 | 40 | 断言盲区只能靠一次性脚本发现：本周两处语义（glob `*` 跨 `/`、YAML `#` 守卫）在 32 个规则/影响面测试下无断言 | `tools/mutate-sample.mjs` + `tests/mutate-sample.test.mjs` | 11 条策展变异体全杀；find 串漂移/不唯一即判红；目标文件脏时拒跑；实跑 ≤ 60s | DONE |
 | 41 | 新代码可被 spawn 测试「覆盖」但进程内覆盖统计为 0：变更文件无覆盖下限 | `tools/coverage-gate.mjs` + `tools/coverage-allowlist.json` + CI `coverage-gate` 作业 | 变更的 `src/*.mjs` 必须被测试加载且行覆盖 ≥ 60%；未加载/低覆盖退出 1；豁免必须写原因；日志缺失退出 2 | DONE |
 | 47 | 机制只增不减、常驻上下文偏重；Azure Pipelines / GitLab 的平台侧治理（分支策略、审批、服务连接权限、保护分支）没有政策模板（ROADMAP R8-4）【能力扩展】 | `templates/engine/.agents/config/mechanism-registry.md` + `rule-budgets.txt` + 平台政策模板与检查清单（`docs/`） | 按台账退役阈值清退零触发机制并同提交删码删表行；常驻面不超预算；Azure / GitLab 各一份只读政策模板，不自动改远端配置 | TODO |
+| 50 | `fill-plan.mjs` 忽略 `--dry-run`：传了照样落盘，误建的草稿须手工删除（2026-12-04 第二轮 s18 实证） | `templates/engine/.agents/scripts/fill-plan.mjs` + `tests/` 用例 | `--dry-run` 只打印将写入的路径与内容、不落盘；未知选项显式报错 exit 2 而非静默忽略；补两条测试 | TODO |
+| 51 | CLI 与装户清单版本错配无人点名：两轮评测有 6 个以上 run 撞上 PATH CLI 2.14.3 / 装户清单 2.15.1，文档里的命令在旧 CLI 上不存在，只能靠智能体自行发现 | `src/commands/doctor.mjs`、`src/install/version.mjs`、`flow-kit status` 输出 | `doctor` 与 `status` 明确提示「当前 CLI x.y.z ≠ 装户清单 a.b.c」并给出升级命令；补测试 | TODO |
+| 52 | 新装树有悬空引用：profile `AGENTS.md` 四处引用 `runtime-env.md` §6 / §6.1 / §7 而该文件只到 §5；`principles.md` 自称受 `tests/principles-pointers.test.mjs` 校验，该文件只存在于 kit 仓库、装户项目里没有（2026-12-04 第二轮 s08、s13 实证） | `templates/profiles/*/AGENTS.md`、`templates/profiles/*/.agents/notes/runtime-env.md`、`templates/engine/.agents/config/principles.md` | 新装树内「文档引用的章节 / 文件」零悬空（并入 `verify-wiki-consistency` 类检查或新增一条，取最省）；`principles.md` 的校验说明改为只在 kit 仓库成立；补测试 | TODO |
+| 53 | 无 `package.json` 的项目红测试无门禁拦截：`verify` 的 `node-test` 门在缺 `pkg:scripts.test` 时按 `when` 条件 SKIP，仍照常落全绿凭证，`node --test` 全红的树照样拿到绿（2026-12-04 第二轮多个 reviewer run 各自指出） | `templates/engine/.agents/scripts/verify.mjs`、`templates/profiles/node/.agents/rules/stack.node.json` | 存在测试文件但未声明 test 脚本时，该门 loud-WARN（点名测试文件数与建议的 `package.json` 片段）而非仅一行 SKIP，仍不判红；补测试 | TODO |
+| 54 | 机制台账两行机器读不到：`policy.mjs` 解析登记表时按裸竖线切列并要求恰 7 列，而「宿主写前门（写入拦截）」「Claude Code 宿主适配（本机私有）」两行的门禁位置含转义竖线（`PreToolUse(Edit\|Write\|MultiEdit)`），被切成 9 列后整行跳过——表体人读 49 行，`policy:check` 只报 47 行，`policy.json` 的 `mechanisms.required` 也只有 47 个名字，这两行不在「台账 ↔ required 双向一致」校验之内 | `templates/engine/.agents/scripts/policy.mjs`（解析、模板原行补齐、`--fix` 三处同款切列逻辑）、`templates/engine/.agents/config/mechanism-registry.md` | 切列识别 `\|` 转义（或把这两行改写成不含竖线）；`policy:check` 报 49 行且 required 补齐这两个名字；补一条「含转义竖线的行能被解析」的测试 | TODO |
 
 ## 落地记录（2026-11-12）
 
@@ -563,8 +572,8 @@
 | 43 | P0 | dc | DONE | 确认门已过；E1 schema+pack/verify、E2 三平台模板 + 本仓 CI 归档 + 机制台账 47 行 + 矩阵 14 行全落；证据链本地实跑 SBOM→attest→pack→verify 全过 |
 | 44 | P0 | dc | DONE | 任务池 5→36；凭证字段 host/promptVersion 首用；漂移阻断接线（`--block-on-drift`）三模板落位；两轮重评 40/40 + 20/20、凭证已落被测树；基线行已写、`eval-freshness` 复绿（见「行为评测重跑」节） |
 | 45 | P1 | dc | DONE | 红先：4 个新用例改前失败 |
-| 46 | P1 | dc | TODO | 设计见交接文档；未落实现 |
-| 47 | P2 | dc | TODO | 未开工 |
+| 46 | P1 | dc | TODO | 实现已落：`ci.yml` 单文件两层——PR 快速道 = ubuntu 22/26 全量 + Windows 22 八片 + Windows 六项检查；重档（push main / 夜间 schedule / 手动）= 全矩阵 + 覆盖门 + 容器构建 + TIA 影子，夜间由同一文件的 schedule 触发承担、未另建工作流。工具：`tools/test-shard.mjs`（LPT 装箱，权重取 `tools/test-durations.json` 241 项，八片各 29–31 个文件）、`tools/tia-shadow.mjs`。全量影子：241 测试（无覆盖 0 个）/ 346 文件 / 12420 个（测试, 文件）对，静态选测漏 8688 对（69.95%；unmapped 109 对全在 `bin/flow-kit.mjs`，no-static-edge 8579 对），346 个文件里只有 24 个被静态选测完全覆盖，verdict=misses → 选测不进 PR 快速道。验收「PR p95 < 5 分钟」待推送后以 CI 实测为准 |
+| 47 | P2 | dc | TODO | 平台政策模板已落：`docs/release-platform-policy/azure-pipelines.md`、`gitlab.md`（A1–A8 / G1–G8 政策条目 + 落地核对清单，只读、不进安装渲染、不改远端配置；8 条测试），矩阵「平台侧清单」已挂链接。机制退役只读分析：本仓没有任何台账数据；唯一有台账的装户 `judgments.jsonl` 204 行全在 2026-11（1 个数据月）——按「连续 6 月」阈值今天零候选；分析判定九个机制没有任何持久数据源，另有「被取代」类四项（后端测试分档、静态门、接线宣称一致性、会话路由令）只能由 owner 裁决。常驻面（kit 发行面，LF 字节）：en commands 78306/86016（91.1%）、机制台账 32652/34816（93.8%，单行峰值 883/896）、`check-loop-hard` 6/6 满格。退役与减负未动，待圈范围 |
 
 既有事实（2026-12-04 实测，非本批造成）：`node tools/eval-freshness.mjs` 判定 `drift`。出厂凭证定型于 2026-11-23，其后 11 个提交（`cdc755f` 至 `7dc818c`）改了评测敏感面而未重评；消除漂移需人工双臂行为重评后写入新的凭证基线行。——同日两轮重评（40 + 20 runs）完成、凭证已落被测树、基线行已写，本地 `node tools/eval-freshness.mjs` 复判 green（见「行为评测重跑」节）。
 
