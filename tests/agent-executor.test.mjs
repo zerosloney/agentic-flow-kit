@@ -10,8 +10,6 @@ import {
   DISPATCH_CONFIG_REL,
   loadDispatchConfig,
   resolveNodeDispatchMeta,
-  extractJsonPayload,
-  extractProviderUsage,
   normalizeAgentReceipt,
   parseExecutorSpec,
   parseExecutorRouting,
@@ -22,6 +20,7 @@ import {
   buildWorkflowChildEnv,
   resolveMcpToolPolicyPath,
 } from '../src/workflow/agent-executor.mjs';
+import { extractJsonPayload, extractProviderUsage } from '../src/workflow/provider-usage.mjs';
 import { MCP_PROJECT_REL, MCP_TEMPLATE } from '../src/install/mcp.mjs';
 import { SANDBOX_CONFIG_REL } from '../src/install/sandbox.mjs';
 import { DagEngine, RUN_STATUS, NODE_STATUS } from '../src/workflow/dag-engine.mjs';
