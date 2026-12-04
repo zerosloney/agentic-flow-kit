@@ -353,7 +353,8 @@ if (isMain) {
     });
     if (!reused) return false;
     console.error(`❌ ${doc} 未过跨文档引文复用门：这句原话已于 ${reused.ts || '未知时间'} 用于另一份文档 ${reused.doc}——同一句有实义的原话不能换一份文档再用（本份未落账、未写盘）`);
-    console.error('   就本文档另行取得用户原话，或改走 TTY 确认；L1 多份确属同一次放行的，须在首次确认时就用 --batch 一次代录（已用过的原话不能再并入批次）');
+    console.error('   已落账的确认不可回退：不要手改状态行或删除台账分片来「重来」，已确认的文档保持现状');
+    console.error('   就本文档向用户另行取得原话，或改走 TTY 确认；L1 多份属同一次放行的，应在首次确认时就用 --batch 一次代录');
     refused++;
     return true;
   };

@@ -309,7 +309,8 @@ test('cross-doc quote reuse: a third document is still refused, single and --bat
   r = run(['run', 'confirm-doc.mjs', '--', docC, '--delegated', quote, '--root', root], root);
   assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /跨文档引文复用门/);
-  assert.match(r.stderr, /须在首次确认时就用 --batch 一次代录/);
+  assert.match(r.stderr, /应在首次确认时就用 --batch 一次代录/);
+  assert.match(r.stderr, /不要手改状态行或删除台账分片/);
   assert.ok(!r.stderr.includes('用 --batch 一次代录；或改走 TTY 确认'), `提示不应再给死路：\n${r.stderr}`);
   assert.match(fs.readFileSync(path.join(root, docC), 'utf8'), /^状态: draft$/m);
 
