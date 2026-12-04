@@ -1,5 +1,5 @@
 // fill-plan：起草 plan 草稿（L1 五节或 --lite 三节且 plan 即入口 / L2-L3 完整 4 节）
-// 用法：flow-kit run fill-plan.mjs --level L1 --topic "test" --output /tmp/x.md [--lite] [--root <仓库根>]
+// 用法：flow-kit run fill-plan.mjs --level L1 --topic "test" --output /tmp/x.md [--lite] [--root <仓库根>] [--dry-run]
 // L1：入口 + 改动方案 + 约束与风险 + 验证计划 + 验收标准（不另立 intent）
 // L1 --lite：入口 + 改动方案 + 验证与验收（三节；适用条件：检索无 incident 命中且红线全不勾）
 // L2/L3：改动方案 + 任务拆解 + 执行顺序 + 验证计划
@@ -13,7 +13,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
 const LEVELS = ENUMS['level.all']; // 级别词表单源（.agents/config/workflow-enums.txt）
 
 function parseArgs(argv) {
-  const out = { topic: null, level: 'L1', output: null, root: null, lite: false };
+  const out = { topic: null, level: 'L1', output: null, root: null, lite: false, dryRun: false, unknown: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => { const v = argv[++i]; if (v === undefined) return null; return v; };
@@ -22,9 +22,13 @@ function parseArgs(argv) {
     else if (a === '--output') out.output = next();
     else if (a === '--root') out.root = next();
     else if (a === '--lite') out.lite = true;
+    else if (a === '--dry-run') out.dryRun = true;
+    else out.unknown.push(a);
   }
   return out;
 }
+
+const USAGE = '用法：flow-kit run fill-plan.mjs --topic <主题> --output <路径> [--level L0|L1|L2|L3] [--lite] [--root <仓库根>] [--dry-run]';
 
 function fail(msg) { console.error('❌ ' + msg); process.exit(1); }
 
@@ -82,7 +86,12 @@ export function renderPlan({ topic, level = 'L1', date = TODAY, lite = false }) 
 const isMain = process.argv[1] && process.argv[1].endsWith('fill-plan.mjs');
 if (isMain) {
   const a = parseArgs(process.argv.slice(2));
-  if (!a.topic || !a.output) fail('必填：--topic / --output；选填：--level（默认 L1）/ --root');
+  if (a.unknown.length) {
+    console.error('❌ 未知选项：' + a.unknown.join(' '));
+    console.error('   ' + USAGE);
+    process.exit(2);
+  }
+  if (!a.topic || !a.output) fail('必填：--topic / --output；选填：--level（默认 L1）/ --root / --dry-run');
   if (!LEVELS.includes(a.level)) fail('level 必须在 ' + LEVELS.join('|') + '：' + a.level);
   if (a.lite && a.level !== 'L1' && a.level !== 'L0') fail('--lite 仅支持 --level L0 或 L1');
   const ws = resolveWorkspace(a.output, a.root);
@@ -97,8 +106,16 @@ if (isMain) {
     console.error('ℹ️  未定位到工作区（output 路径不含 workflow/ 段）——按仓外草稿处理，跳过起草门前置校验');
   }
   const { body } = renderPlan(a);
-  const w = writeDraftDoc(a.output, body);
-  if (!w.ok) fail(w.reason);
-  console.log('✅ 已生成 plan 草稿：' + a.output + '（状态 draft / 级别 ' + a.level + ' / ' + ((a.level === 'L0' || a.level === 'L1') ? ((a.lite || a.level === 'L0') ? (a.level + '-lite 三节（plan 即入口）') : 'L1 五节（plan 即入口）') : '完整 4 节') + '）');
+  if (a.dryRun) {
+    // --dry-run：只打印将写入的路径与内容，不创建/修改任何文件（BACKLOG #50）。
+    console.log('[fill-plan] --dry-run（不落盘）将写入：' + a.output);
+    console.log('----- 内容开始 -----');
+    console.log(body.endsWith('\n') ? body.slice(0, -1) : body);
+    console.log('----- 内容结束 -----');
+  } else {
+    const w = writeDraftDoc(a.output, body);
+    if (!w.ok) fail(w.reason);
+    console.log('✅ 已生成 plan 草稿：' + a.output + '（状态 draft / 级别 ' + a.level + ' / ' + ((a.level === 'L0' || a.level === 'L1') ? ((a.lite || a.level === 'L0') ? (a.level + '-lite 三节（plan 即入口）') : 'L1 五节（plan 即入口）') : '完整 4 节') + '）');
+  }
 }
 export default renderPlan;
