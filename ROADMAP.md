@@ -63,6 +63,7 @@
 | R7-7 | 受控无头驱动与隔离影子试跑 | 7 | M | `headless-driver.mjs`、`src/commands/shadow-run.mjs`（`flow-kit shadow-run`） | DONE |
 | R7-8 | 技能自优化飞轮与多维效能评估 | 7 | M | `skill-optimizer.mjs`、`agent-evaluator.mjs`（`optimize-skill` / `eval`） | DONE |
 | R7-9 | 多层声明式规则引擎与演进命令顶层化 | 7 | M | `src/commands/rules.mjs`、`src/cli/main.mjs`、中英文 CLI 契约 | DONE |
+| R8-1 | 跨仓控制面与本地 HTTP API | 8 | M | `src/workflow/control-plane.mjs`、`src/commands/platform.mjs` | DONE |
 
 ## 3. Wave 1 — 生命周期闭环
 

@@ -28,6 +28,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **动态工作流 IR 与宿主编译**：`workflow compile` 把同一份 JSON IR 编译为 Claude Code JS、ZCode `.dwf.ts` 或 DeepSeek Harness `{meta, script}` 包；原生能力不足时回退便携 DAG。`workflow journal` 统一登记原生 run、产物与便携 DAG 快照。
 - **一致性与证据链**：`workflow conformance` 用确定性假运行时对比三宿主脚本 trace；`workflow compile --all-hosts --report` 输出能力矩阵与降级建议；journal 采用追加式哈希链事件日志，支持校验、重放和节点级文件/命令证据绑定。
 - **原生运行与调度增强**：`workflow bridge` 归一化导入 Claude/ZCode/DSH 原生运行快照；`workflow verify-plan` 生成风险感知验证计划；`workflow schedule` 估算成本、时延与关键路径并推荐模型档位；`workflow approvals` 提供跨运行审批工作台。
+- **平台化控制面**：`platform snapshot/status` 聚合 Workspace 成员仓、DAG 运行、审批与事件链；`platform serve` 提供仅绑定 `127.0.0.1` 的零依赖 HTTP API，支持 Bearer Token 和审批操作。
 - **证据链**：确认台账（原话代录 + 对质）、独立复核落盘、verify 证据绑定 runId、Spec / Tasks / Verify 三件套（`check-spec-packages` 可入 CI）。
 - **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。
 
@@ -134,6 +135,7 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `hook <hook>` | 执行包内宿主 hook 适配器，支持 `list`/`check`/`status`/`test` 门禁测试与诊断（stdin 与参数透传） |
 | `skills` | `skills lint` 准入检查；`skills audit` 分层/退火审计；`add-skill` / `remove-skill` 管理外部技能与 lockfile |
 | `workspace` | `workspace init` / `status`：多仓安装聚合 |
+| `platform` | `platform snapshot` / `status` / `serve`：跨仓控制面快照与本地 HTTP API |
 | `new-host <name>` | 生成可安装的宿主插件（后续命令自动发现） |
 
 完整选项与退出码见各命令 `--help`。

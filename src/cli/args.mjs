@@ -67,7 +67,7 @@ export const VALUE_FLAGS = new Set([
   'subdir', 'inherit', 'mcp', 'enforce', 'dataset', 'threshold', 'range',
   'native-run', 'workflow', 'script', 'ir', 'state', 'backend', 'path',
   'hosts', 'fixtures', 'command', 'exit-code', 'producer', 'report',
-  'base', 'level', 'fallback', 'objective',
+  'base', 'level', 'fallback', 'objective', 'token',
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event',

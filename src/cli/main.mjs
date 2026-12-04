@@ -13,7 +13,7 @@ const SUPPORTED_LANGS = new Set(LANGUAGES);
 // 顶层命令全集（run/hook 在 parseArgs 前分派，help 在短路块处理），unknown command 时提示候选。
 const COMMANDS = [
   'install', 'add-host', 'upgrade', 'adopt', 'prune', 'remove-host', 'uninstall',
-  'doctor', 'diff', 'status', 'workspace', 'devcontainer', 'add-skill', 'remove-skill',
+  'doctor', 'diff', 'status', 'workspace', 'platform', 'devcontainer', 'add-skill', 'remove-skill',
   'skills', 'new-host', 'explain', 'list-hosts', 'policy', 'bundle', 'sbom',
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
   'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
@@ -35,6 +35,7 @@ const COMMAND_TABLE = {
   diff: ['diff', 'diffCommand', false],
   status: ['diff', 'statusCommand', false],
   workspace: ['workspace', 'workspaceCommand', false],
+  platform: ['platform', 'platformCommand', false],
   devcontainer: ['devcontainer', 'devcontainerCommand', false],
   'add-skill': ['skills', 'addSkillCommand', true],
   'remove-skill': ['skills', 'removeSkillCommand', false],
@@ -80,6 +81,7 @@ const MODULE_LOADERS = {
   'doctor': () => import('../commands/doctor.mjs'),
   'diff': () => import('../commands/diff.mjs'),
   'workspace': () => import('../commands/workspace.mjs'),
+  'platform': () => import('../commands/platform.mjs'),
   'devcontainer': () => import('../commands/devcontainer.mjs'),
   'skills': () => import('../commands/skills.mjs'),
   'new-host': () => import('../commands/new-host.mjs'),
