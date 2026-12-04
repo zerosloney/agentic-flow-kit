@@ -9,7 +9,7 @@ import { readInjectedModels } from '../models/resolve.mjs';
 import { derivedModeOf, detectAnchorTextOverwritten } from '../install/derived.mjs';
 import { makeT } from '../i18n.mjs';
 import { resolveTarget } from '../install/target.mjs';
-import { readKitVersion } from '../install/version.mjs';
+import { readKitVersion, kitVersionDrift } from '../install/version.mjs';
 import { planInputsFromManifest, varsInputsFromManifest } from './replay.mjs';
 import { resolveInside } from '../install/path-guard.mjs';
 
@@ -247,11 +247,14 @@ export async function statusCommand({ args, t }) {
   const tt = args.lang ? t : makeT(manifest.language || 'zh-CN');
 
   const result = buildDiff({ target, manifest });
+  const drift = kitVersionDrift(result.kitVersion, result.manifest.version || '');
+  const driftHint = drift ? tt(drift.cliOlder ? 'versionDrift.cliOlderHint' : 'versionDrift.manifestOlderHint', drift) : null;
   if (flag(args, 'json')) {
     console.log(JSON.stringify({
       target: result.target,
       kitVersion: result.kitVersion,
       manifest: result.manifest,
+      versionDrift: drift ? { ...drift, hint: driftHint } : null,
       summary: result.summary,
     }, null, 2));
     return strictExit(args, result);
@@ -260,6 +263,10 @@ export async function statusCommand({ args, t }) {
   console.log(tt('status.title', { target }));
   console.log(tt('status.kit', { version: result.kitVersion }));
   console.log(tt('status.manifest', { version: m.version || '?', installedAt: m.installedAt || '?' }));
+  if (drift) {
+    console.log(tt('versionDrift.detail', drift));
+    console.log(driftHint);
+  }
   console.log(tt('status.project', {
     language: m.language || '?',
     stack: m.stack || '?',

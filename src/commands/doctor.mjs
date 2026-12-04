@@ -17,6 +17,7 @@ import { buildAttestation, writeAttestation } from '../install/attest.mjs';
 import { compilePermissions, permissionDrift } from '../install/permissions.mjs';
 import { ROLE_NAMES, readInjectedModels, readLocalModelRoles } from '../models/resolve.mjs';
 import { resolveTarget } from '../install/target.mjs';
+import { readKitVersion, kitVersionDrift } from '../install/version.mjs';
 import { computeEnterprise, GIT_HOOKS, PROOF_CHAIN_FILES } from './install.mjs';
 import { verifySbom } from './sbom.mjs';
 import { parseJsonc } from '../rules/jsonc.mjs';
@@ -71,11 +72,8 @@ function listLegacyRuntime(target) {
 // PATH 上的 flow-kit 与安装清单各自演进，而钩子与 MCP 实际执行的是 PATH 上那个：
 // 两侧各取第一段 x.y.z 比对。任一侧解析不出（如旧版输出任意文本）就返回 null，维持旧的仅探测可运行行为。
 export function flowKitVersionDrift(cliOutput, manifestVersion) {
-  const pick = (text) => (String(text || '').match(/\d+\.\d+\.\d+/) || [])[0] || null;
-  const cli = pick(cliOutput);
-  const manifest = pick(manifestVersion);
-  if (!cli || !manifest || cli === manifest) return null;
-  return { cli, manifest };
+  const drift = kitVersionDrift(cliOutput, manifestVersion);
+  return drift ? { cli: drift.cli, manifest: drift.manifest } : null;
 }
 
 export function doctorCommand({ args, t }) {
@@ -95,6 +93,14 @@ export function doctorCommand({ args, t }) {
     add(false, 'install-manifest', t('doctor.manifestMissing'));
   } else {
     add(true, 'install-manifest', `.agents/install-manifest.json (v${manifest.version || '?'})`);
+    // BACKLOG #51：当前 CLI 与清单版本错配只提示不判红——CLI 旧时文档命令可能不存在，装户旧时可用 upgrade 补齐。
+    const versionDrift = kitVersionDrift(readKitVersion(), manifest.version || '');
+    if (versionDrift) {
+      const hintKey = versionDrift.cliOlder ? 'versionDrift.cliOlderHint' : 'versionDrift.manifestOlderHint';
+      add(true, 'cli-version',
+        t('versionDrift.line', { detail: t('versionDrift.detail', versionDrift), hint: t(hintKey, versionDrift) }),
+        t(hintKey, versionDrift), { warn: true });
+    }
     for (const rel of Object.keys(manifest.files || {})) {
       if (!fs.existsSync(path.join(target, rel))) add(false, `file ${rel}`, t('doctor.fileMissing'));
     }

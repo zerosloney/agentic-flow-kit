@@ -11,6 +11,20 @@ export function readKitVersion() {
   }
 }
 
+// BACKLOG #51：当前 CLI 与装户清单各自演进时点名错配。两端各取第一段 x.y.z；
+// 任一侧缺失 / 无法解析或版本相等时返回 null。cliOlder 供调用方选择升级方向。
+export function kitVersionDrift(cliVersion, manifestVersion) {
+  const pick = (text) => (String(text || '').match(/\d+\.\d+\.\d+/) || [])[0] || null;
+  const cli = pick(cliVersion);
+  const manifest = pick(manifestVersion);
+  if (!cli || !manifest) return null;
+  const cliParts = cli.split('.').map(Number);
+  const manifestParts = manifest.split('.').map(Number);
+  const cmp = cliParts[0] - manifestParts[0] || cliParts[1] - manifestParts[1] || cliParts[2] - manifestParts[2];
+  if (cmp === 0) return null;
+  return { cli, manifest, cliOlder: cmp < 0 };
+}
+
 export function readNodeMinimum() {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));

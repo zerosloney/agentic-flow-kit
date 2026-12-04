@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { doctorCommand, flowKitVersionDrift } from '../src/commands/doctor.mjs';
+import { kitVersionDrift } from '../src/install/version.mjs';
 import { parseArgs } from '../src/cli/args.mjs';
 import { makeT } from '../src/i18n.mjs';
 
@@ -27,8 +28,19 @@ function runIn(args, dir, extraEnv = {}) {
   });
 }
 
-function install(dir) {
-  return runIn(['install', '--agent', 'trae', '--stack', 'node', '--target', '.'], dir);
+function install(dir, extra = []) {
+  return runIn(['install', '--agent', 'trae', '--stack', 'node', '--target', '.', ...extra], dir);
+}
+
+function setManifestVersion(dir, version) {
+  const file = path.join(dir, '.agents/install-manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  manifest.version = version;
+  fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+}
+
+function cliVersionCheck(json) {
+  return json.checks.find((check) => check.name === 'cli-version');
 }
 
 // 假 flow-kit 命令两种平台都要有（CI 跑 ubuntu 和 windows）：
@@ -181,4 +193,84 @@ test('doctor reports a manifest entry outside the target as a failed check', () 
   } finally {
     fs.rmSync(victim, { force: true });
   }
+});
+
+test('kitVersionDrift compares numeric segments and reports the stale side', () => {
+  assert.deepEqual(kitVersionDrift('2.9.0', '2.10.0'), { cli: '2.9.0', manifest: '2.10.0', cliOlder: true });
+  assert.deepEqual(kitVersionDrift('2.15.1', '2.14.3'), { cli: '2.15.1', manifest: '2.14.3', cliOlder: false });
+  assert.equal(kitVersionDrift('2.15.1', '2.15.1'), null, 'equal versions must not drift');
+  assert.equal(kitVersionDrift('unknown', '2.15.1'), null, 'an unparseable CLI version skips the comparison');
+  assert.equal(kitVersionDrift('2.15.1', ''), null, 'an absent manifest version skips the comparison');
+});
+
+test('doctor and status point at the CLI upgrade when the manifest is newer', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir).status, 0, 'install must succeed');
+  setManifestVersion(dir, '9.9.9');
+
+  const json = runIn(['doctor', '--target', '.', '--json'], dir);
+  assert.equal(json.status, 0, json.stderr);
+  const out = JSON.parse(json.stdout);
+  const item = cliVersionCheck(out);
+  assert.ok(item, `checks: ${JSON.stringify(out.checks.map((check) => check.name))}`);
+  assert.equal(item.ok, true, 'a version mismatch must not fail the check');
+  assert.equal(item.warn, true);
+  assert.ok(item.detail.includes(`当前 CLI ${PKG_VERSION} ≠ 装户清单 9.9.9`), item.detail);
+  assert.ok(item.detail.includes('npm install -g agentic-flow-kit@9.9.9'), item.detail);
+  assert.equal(out.ok, true, 'a warn-only check must not turn doctor red');
+
+  const human = runIn(['doctor', '--target', '.'], dir);
+  assert.equal(human.status, 0, human.stderr);
+  assert.ok(human.stdout.includes(`当前 CLI ${PKG_VERSION} ≠ 装户清单 9.9.9`), human.stdout);
+  assert.ok(human.stdout.includes('npm install -g agentic-flow-kit@9.9.9'), human.stdout);
+
+  const status = runIn(['status', '--target', '.'], dir);
+  assert.equal(status.status, 0, status.stderr);
+  assert.ok(status.stdout.includes(`当前 CLI ${PKG_VERSION} ≠ 装户清单 9.9.9`), status.stdout);
+  assert.ok(status.stdout.includes('npm install -g agentic-flow-kit@9.9.9'), status.stdout);
+
+  const statusJson = runIn(['status', '--target', '.', '--json'], dir);
+  assert.equal(statusJson.status, 0, statusJson.stderr);
+  const parsed = JSON.parse(statusJson.stdout);
+  assert.deepEqual(
+    { cli: parsed.versionDrift.cli, manifest: parsed.versionDrift.manifest, cliOlder: parsed.versionDrift.cliOlder },
+    { cli: PKG_VERSION, manifest: '9.9.9', cliOlder: true },
+  );
+  assert.ok(parsed.versionDrift.hint.includes('npm install -g agentic-flow-kit@9.9.9'), parsed.versionDrift.hint);
+});
+
+test('doctor and status point at the install upgrade when the manifest is older (en)', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir, ['--lang', 'en']).status, 0, 'install must succeed');
+  setManifestVersion(dir, '0.0.1');
+
+  const json = runIn(['doctor', '--target', '.', '--lang', 'en', '--json'], dir);
+  assert.equal(json.status, 0, json.stderr);
+  const item = cliVersionCheck(JSON.parse(json.stdout));
+  assert.ok(item);
+  assert.equal(item.warn, true);
+  assert.ok(item.detail.includes(`Current CLI ${PKG_VERSION} ≠ install manifest 0.0.1`), item.detail);
+  assert.ok(item.detail.includes('run flow-kit upgrade'), item.detail);
+
+  const status = runIn(['status', '--target', '.', '--lang', 'en'], dir);
+  assert.equal(status.status, 0, status.stderr);
+  assert.ok(status.stdout.includes(`Current CLI ${PKG_VERSION} ≠ install manifest 0.0.1`), status.stdout);
+  assert.ok(status.stdout.includes('Upgrade the install: run flow-kit upgrade'), status.stdout);
+});
+
+test('doctor and status omit the drift hint when the CLI matches the manifest version', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir).status, 0, 'install must succeed');
+
+  const doctor = runIn(['doctor', '--target', '.', '--json'], dir);
+  assert.equal(doctor.status, 0, doctor.stderr);
+  assert.equal(cliVersionCheck(JSON.parse(doctor.stdout)), undefined);
+
+  const status = runIn(['status', '--target', '.', '--json'], dir);
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(JSON.parse(status.stdout).versionDrift, null);
+
+  const human = runIn(['status', '--target', '.'], dir);
+  assert.equal(human.status, 0, human.stderr);
+  assert.ok(!human.stdout.includes('≠ 装户清单'), human.stdout);
 });
