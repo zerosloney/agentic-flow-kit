@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { DagEngine } from '../src/workflow/dag-engine.mjs';
 import {
   collectControlPlaneSnapshot,
-  findControlPlaneApproval,
   readControlPlaneRun,
+  readControlPlaneSection,
 } from '../src/workflow/control-plane.mjs';
 import { startControlPlaneServer } from '../src/workflow/control-plane-server.mjs';
 import { makeTmp } from './helpers/tmp.mjs';
@@ -106,11 +106,83 @@ test('control-plane snapshot aggregates workspace repos, runs and approvals', as
   assert.equal(snapshot.approvals[0].repo, 'api');
   assert.equal(snapshot.approvals[0].requiredApprover, 'lead');
 
-  const approval = findControlPlaneApproval(root, 'dag-api-1', 'gate');
+  const approval = snapshot.approvals.find((item) => item.runId === 'dag-api-1' && item.nodeId === 'gate');
   assert.equal(approval.repo, 'api');
   const detail = readControlPlaneRun(root, 'api', 'dag-api-1');
   assert.equal(detail.kind, 'dag');
   assert.equal(detail.run.runId, 'dag-api-1');
+});
+
+test('control-plane section reads match snapshot fields without touching event journals', async () => {
+  const root = makeTmp('flow-kit-control-plane-sections-');
+  workspace(root);
+  await memberApprovalRun(root);
+  writeJson(path.join(root, '.flow-kit', 'workspace-runs', 'ws-section-1.json'), {
+    runId: 'ws-section-1',
+    name: 'ws-section',
+    status: 'COMPLETED',
+    startedAt: '2026-12-03T00:00:00.000Z',
+    updatedAt: '2026-12-03T00:01:00.000Z',
+    steps: { build: { status: 'COMPLETED' } },
+  });
+  const journalFile = path.join(root, 'api', '.agents', 'cache', 'workflow-runs', 'dag-api-1.events.jsonl');
+  fs.mkdirSync(path.dirname(journalFile), { recursive: true });
+  fs.writeFileSync(journalFile, `${JSON.stringify({ seq: 1, type: 'fixture', at: '2026-12-03T00:00:00.000Z', hash: 'deadbeef' })}\n`);
+  const journalStat = fs.statSync(journalFile);
+  const journalContent = fs.readFileSync(journalFile, 'utf8');
+  const snapshot = collectControlPlaneSnapshot(root);
+  assert.equal(snapshot.events.length, 1);
+  assert.equal(snapshot.workspaceRuns.length, 1);
+
+  const readFiles = [];
+  const originalReadFileSync = fs.readFileSync;
+  fs.readFileSync = function trackedReadFileSync(file, ...args) {
+    readFiles.push(String(file));
+    return originalReadFileSync.call(this, file, ...args);
+  };
+  let sections;
+  try {
+    sections = {
+      repos: readControlPlaneSection(root, 'repos'),
+      runs: readControlPlaneSection(root, 'runs'),
+      workspaceRuns: readControlPlaneSection(root, 'workspaceRuns'),
+      approvals: readControlPlaneSection(root, 'approvals'),
+    };
+  } finally {
+    fs.readFileSync = originalReadFileSync;
+  }
+
+  assert.deepEqual(sections.repos, snapshot.repos);
+  assert.deepEqual(sections.runs, snapshot.runs);
+  assert.deepEqual(sections.workspaceRuns, snapshot.workspaceRuns);
+  assert.deepEqual(sections.approvals, snapshot.approvals);
+  assert.ok(!readFiles.some((file) => file.endsWith('.events.jsonl')), `sections read event journals: ${readFiles.join(', ')}`);
+  assert.equal(fs.readFileSync(journalFile, 'utf8'), journalContent);
+  assert.equal(fs.statSync(journalFile).mtimeMs, journalStat.mtimeMs);
+});
+
+test('control-plane HTTP API rejects repo paths escaping the workspace', async () => {
+  const root = makeTmp('flow-kit-control-plane-escape-');
+  workspace(root);
+  await memberApprovalRun(root, 'dag-api-escape');
+  const service = await startControlPlaneServer(root, { port: 0, token: 'escape-token' });
+  try {
+    const headers = { authorization: 'Bearer escape-token' };
+
+    const read = await fetch(`${service.url}/api/runs/dag-api-escape?repo=../outside`, { headers });
+    assert.equal(read.status, 400);
+    assert.equal((await read.json()).error, 'BAD_REPO');
+
+    const write = await fetch(`${service.url}/api/approvals/dag-api-escape/gate`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ repo: '../outside', decision: 'approve' }),
+    });
+    assert.equal(write.status, 400);
+    assert.equal((await write.json()).error, 'BAD_REPO');
+  } finally {
+    await service.close();
+  }
 });
 
 test('control-plane HTTP API enforces bearer auth and supports approval writes', async () => {

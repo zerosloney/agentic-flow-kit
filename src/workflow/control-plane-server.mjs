@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
-import path from 'node:path';
 import {
+  CONTROL_PLANE_SCHEMA_VERSION,
   collectControlPlaneSnapshot,
-  readControlPlaneRun,
   readControlPlaneEvents,
+  readControlPlaneRun,
+  readControlPlaneSection,
+  safeRepoPath,
 } from './control-plane.mjs';
 import { decideApproval } from './approval-workbench.mjs';
 
@@ -97,22 +99,22 @@ export function createControlPlaneServer(root, { token = null } = {}) {
       if (req.method !== 'GET' && !sameOrigin(req)) return sendJson(res, 403, { ok: false, error: 'cross_origin_forbidden' });
 
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        return sendJson(res, 200, { ok: true, service: 'flow-kit-control-plane', schemaVersion: 1, root: rootAbs });
+        return sendJson(res, 200, { ok: true, service: 'flow-kit-control-plane', schemaVersion: CONTROL_PLANE_SCHEMA_VERSION, root: rootAbs });
       }
       if (req.method === 'GET' && url.pathname === '/api/snapshot') {
         return sendJson(res, 200, collectControlPlaneSnapshot(rootAbs));
       }
       if (req.method === 'GET' && url.pathname === '/api/repos') {
-        return sendJson(res, 200, { repos: collectControlPlaneSnapshot(rootAbs, { eventLimit: 1 }).repos });
+        return sendJson(res, 200, { repos: readControlPlaneSection(rootAbs, 'repos') });
       }
       if (req.method === 'GET' && url.pathname === '/api/runs') {
-        return sendJson(res, 200, { runs: collectControlPlaneSnapshot(rootAbs, { eventLimit: 1 }).runs });
+        return sendJson(res, 200, { runs: readControlPlaneSection(rootAbs, 'runs') });
       }
       if (req.method === 'GET' && url.pathname === '/api/workspace-runs') {
-        return sendJson(res, 200, { runs: collectControlPlaneSnapshot(rootAbs, { eventLimit: 1 }).workspaceRuns });
+        return sendJson(res, 200, { runs: readControlPlaneSection(rootAbs, 'workspaceRuns') });
       }
       if (req.method === 'GET' && url.pathname === '/api/approvals') {
-        return sendJson(res, 200, { approvals: collectControlPlaneSnapshot(rootAbs, { eventLimit: 1 }).approvals });
+        return sendJson(res, 200, { approvals: readControlPlaneSection(rootAbs, 'approvals') });
       }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         const repo = url.searchParams.get('repo') || '.';
@@ -140,7 +142,7 @@ export function createControlPlaneServer(root, { token = null } = {}) {
         const repo = body.repo || '.';
         const decision = body.decision;
         if (!['approve', 'reject'].includes(decision)) return sendJson(res, 400, { ok: false, error: 'invalid_decision' });
-        const result = await decideApproval(rootAbsForRepo(rootAbs, repo), runId, nodeId, {
+        const result = await decideApproval(safeRepoPath(rootAbs, repo).abs, runId, nodeId, {
           decision,
           approver: body.approver || null,
           comment: body.comment || null,
@@ -154,15 +156,6 @@ export function createControlPlaneServer(root, { token = null } = {}) {
       return sendJson(res, err.statusCode || statusForError(err), { ok: false, error: err.code || 'INTERNAL_ERROR', message: err.message });
     }
   });
-}
-
-function rootAbsForRepo(rootAbs, repoRel) {
-  const abs = path.resolve(rootAbs, String(repoRel || '.'));
-  const rel = path.relative(rootAbs, abs);
-  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-    throw Object.assign(new Error('repository path escapes workspace'), { code: 'BAD_REPO' });
-  }
-  return abs;
 }
 
 export async function startControlPlaneServer(root, { port = 8934, token = null } = {}) {

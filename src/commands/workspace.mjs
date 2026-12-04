@@ -4,6 +4,7 @@ import { flag } from '../cli/args.mjs';
 import { exitCodeForError } from '../cli/exit.mjs';
 import { readManifest } from '../install/manifest.mjs';
 import { readKitVersion } from '../install/version.mjs';
+import { WORKSPACE_REL } from '../workflow/control-plane.mjs';
 import {
   parseWorkspaceDag,
   renderWorkspaceDagGraph,
@@ -15,7 +16,7 @@ import {
 
 // 多仓 Workspace：显式清单 + 各仓安装摘要。只读聚合，不隐式发现仓库，
 // 也不把 workspace 配置混入单仓的 install-manifest。
-export const WORKSPACE_REL = '.flow-kit/workspace.json';
+export { WORKSPACE_REL };
 
 function fail(code, message) {
   const err = new Error(message);

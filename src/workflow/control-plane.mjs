@@ -5,7 +5,7 @@ import { listDagRunSummaries, readDagRun } from './dag/run-store.mjs';
 import { WORKFLOW_RUNS_DIR_REL } from './dag/constants.mjs';
 import { readWorkflowEvents } from './run-journal.mjs';
 import { listPendingApprovals } from './approval-workbench.mjs';
-import { listWorkspaceDagRuns, readWorkspaceDagRun, WORKSPACE_RUNS_DIR_REL } from './workspace-dag.mjs';
+import { listWorkspaceDagRuns, readWorkspaceDagRun } from './workspace-dag.mjs';
 
 export const CONTROL_PLANE_SCHEMA_VERSION = 1;
 export const WORKSPACE_REL = '.flow-kit/workspace.json';
@@ -16,7 +16,7 @@ function makeError(code, message) {
   return err;
 }
 
-function safeRepoPath(root, rel) {
+export function safeRepoPath(root, rel) {
   const normalized = String(rel || '.').replace(/\\/g, '/');
   const abs = path.resolve(root, normalized);
   const local = path.relative(root, abs).replace(/\\/g, '/');
@@ -80,12 +80,15 @@ function summarizeWorkspaceRuns(root) {
   }));
 }
 
-export function collectControlPlaneSnapshot(root, { eventLimit = 100 } = {}) {
+function resolveRoot(root) {
   const rootAbs = path.resolve(root || process.cwd());
   if (!fs.existsSync(rootAbs) || !fs.statSync(rootAbs).isDirectory()) {
     throw makeError('TARGET_MISSING', `workspace root not found: ${rootAbs}`);
   }
-  const config = workspaceConfig(rootAbs);
+  return rootAbs;
+}
+
+function readReposSection(rootAbs, config = workspaceConfig(rootAbs)) {
   const configured = config?.repos?.length
     ? config.repos.map((repo) => inspectRepo(rootAbs, repo, 'member'))
     : [];
@@ -94,21 +97,59 @@ export function collectControlPlaneSnapshot(root, { eventLimit = 100 } = {}) {
     name: path.basename(rootAbs),
     installed: Boolean(readManifest(rootAbs)),
   }, 'workspace');
-  const repos = [rootEntry, ...configured.filter((repo) => repo.path !== '.')];
+  return [rootEntry, ...configured.filter((repo) => repo.path !== '.')];
+}
 
+function readRunsSection(repos) {
   const runs = [];
-  const approvals = [];
-  const events = [];
   for (const repo of repos) {
     if (!repo.exists) continue;
     for (const run of listDagRunSummaries(repo._abs, 50)) runs.push({ repo: repo.path, ...run });
-    for (const approval of listPendingApprovals(repo._abs, 50)) approvals.push({ repo: repo.path, ...approval });
-    events.push(...repoJournalEvents(repo._abs, repo, eventLimit));
   }
   runs.sort((a, b) => String(b.updatedAt || b.startedAt || '').localeCompare(String(a.updatedAt || a.startedAt || '')));
-  approvals.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
-  events.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  return runs;
+}
 
+function readApprovalsSection(repos) {
+  const approvals = [];
+  for (const repo of repos) {
+    if (!repo.exists) continue;
+    for (const approval of listPendingApprovals(repo._abs, 50)) approvals.push({ repo: repo.path, ...approval });
+  }
+  approvals.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return approvals;
+}
+
+export function readControlPlaneSection(root, section) {
+  const rootAbs = resolveRoot(root);
+  switch (section) {
+    case 'repos':
+      return readReposSection(rootAbs);
+    case 'runs':
+      return readRunsSection(readReposSection(rootAbs));
+    case 'approvals':
+      return readApprovalsSection(readReposSection(rootAbs));
+    case 'workspaceRuns':
+      return summarizeWorkspaceRuns(rootAbs);
+    default:
+      throw makeError('BAD_ARGS', `unknown control plane section: ${section}`);
+  }
+}
+
+export function collectControlPlaneSnapshot(root, { eventLimit = 100 } = {}) {
+  const rootAbs = resolveRoot(root);
+  const config = workspaceConfig(rootAbs);
+  const repos = readReposSection(rootAbs, config);
+  const runs = readRunsSection(repos);
+  const approvals = readApprovalsSection(repos);
+  const events = [];
+  for (const repo of repos) {
+    if (!repo.exists) continue;
+    events.push(...repoJournalEvents(repo._abs, repo, eventLimit));
+  }
+  events.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+
+  const workspaceRuns = summarizeWorkspaceRuns(rootAbs);
   const statusCounts = runs.reduce((acc, run) => {
     acc[run.status] = (acc[run.status] || 0) + 1;
     return acc;
@@ -119,7 +160,7 @@ export function collectControlPlaneSnapshot(root, { eventLimit = 100 } = {}) {
     root: rootAbs,
     workspace: config ? { path: WORKSPACE_REL, ...config } : null,
     repos,
-    workspaceRuns: summarizeWorkspaceRuns(rootAbs),
+    workspaceRuns,
     runs,
     approvals,
     events: events.slice(0, eventLimit),
@@ -132,7 +173,7 @@ export function collectControlPlaneSnapshot(root, { eventLimit = 100 } = {}) {
       suspended: runs.filter((run) => run.status === 'SUSPENDED').length,
       approvals: approvals.length,
       statusCounts,
-      workspaceRuns: summarizeWorkspaceRuns(rootAbs).length,
+      workspaceRuns: workspaceRuns.length,
     },
   };
 }
@@ -157,12 +198,3 @@ export function readControlPlaneEvents(root, repoRel, runId) {
   const repo = safeRepoPath(path.resolve(root), repoRel || '.');
   return readWorkflowEvents(repo.abs, runId);
 }
-
-export function findControlPlaneApproval(root, runId, nodeId) {
-  const snapshot = collectControlPlaneSnapshot(root, { eventLimit: 1 });
-  const item = snapshot.approvals.find((approval) => approval.runId === runId && approval.nodeId === nodeId);
-  if (!item) throw makeError('APPROVAL_NOT_FOUND', `approval not found: ${runId}/${nodeId}`);
-  return item;
-}
-
-export { WORKSPACE_RUNS_DIR_REL };
