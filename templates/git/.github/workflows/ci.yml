@@ -20,7 +20,8 @@ jobs:
           node-version: '22'
       - name: Install project dependencies
         run: |
-          if [ -f package.json ]; then (npm ci || npm install); fi
+          # 锁定安装：npm ci 失败即失败（不回退 npm install；显式 exit，不依赖 shell 默认 errexit）。
+          if [ -f package.json ]; then npm ci || exit $?; fi
           if [ -f requirements.txt ]; then python -m pip install -r requirements.txt; fi
           if [ -f pyproject.toml ]; then python -m pip install -e . || echo "pyproject install skipped (not a package)"; fi
           if [ -f go.mod ]; then go mod download; fi
@@ -29,9 +30,8 @@ jobs:
       - name: Local gate wiring audit
         run: npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
         continue-on-error: true
-      - name: Behavior eval (advisory)
-        run: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --advisory
-        continue-on-error: true
+      - name: Behavior eval (drift-blocking)
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --advisory --block-on-drift
       - name: Secrets scan (gitleaks / lite fallback)
         run: npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
         continue-on-error: true
@@ -49,6 +49,32 @@ jobs:
         continue-on-error: true
       - name: Memory lifecycle audit
         run: npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
+        continue-on-error: true
+
+      # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
+      - name: Evidence SBOM (flow-kit)
+        if: always()
+        run: npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json
+        continue-on-error: true
+      - name: Evidence install attestation (flow-kit)
+        if: always()
+        run: npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json
+        continue-on-error: true
+      - name: Pack evidence (flow-kit-evidence/v1)
+        if: always()
+        run: |
+          ARGS=""
+          [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
+          [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
+          npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform github --ref "$GITHUB_REF" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --event "$GITHUB_EVENT_NAME" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS
+        continue-on-error: true
+      - name: Upload evidence (flow-kit-evidence/v1)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flow-kit-evidence
+          path: evidence/
+          if-no-files-found: warn
         continue-on-error: true
 
   # 可选证据作业（R3-8 验收：生成的容器可构建）——默认关闭：拉基础镜像较重。

@@ -20,6 +20,28 @@ function write(root, rel, text) {
   fs.writeFileSync(abs, text);
 }
 
+function writeResults(root, rows) {
+  write(root, '.agents/evals/results.jsonl', rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+}
+
+function cred(signature, extra = {}) {
+  return {
+    ts: new Date().toISOString(),
+    signature,
+    passRate: 0.9,
+    tasks: 5,
+    model: 'opus',
+    note: '',
+    ...extra,
+  };
+}
+
+function checkCli(root, args) {
+  return spawnSync(process.execPath, [AGENT_EVAL, 'check', '--root', root, ...args], {
+    cwd: root, encoding: 'utf8',
+  });
+}
+
 test('glob matching covers skills recursively', () => {
   assert.equal(isSensitive('.agents/skills/foo/SKILL.md', ['.agents/skills/**']), true);
   assert.equal(isSensitive('.agents/skills/SKILL.md', ['.agents/skills/**']), true);
@@ -89,6 +111,110 @@ test('record CLI rejects missing or untraceable credentials', () => {
   assert.equal(evaluate(root).ok, true);
 });
 
+test('record CLI stores host and promptVersion when provided', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  const res = spawnSync(process.execPath, [
+    AGENT_EVAL, 'record', '--pass-rate', '0.9', '--tasks', '5', '--model', 'opus',
+    '--host', 'claude', '--prompt-version', '0.4.0',
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  const log = JSON.parse(fs.readFileSync(path.join(root, '.agents/evals/eval-log.json'), 'utf8'));
+  const entry = log.entries.at(-1);
+  assert.equal(entry.host, 'claude');
+  assert.equal(entry.promptVersion, '0.4.0');
+});
+
+test('record CLI without host/prompt-version omits the fields', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  const res = spawnSync(process.execPath, [
+    AGENT_EVAL, 'record', '--pass-rate', '0.9', '--tasks', '5', '--model', 'opus',
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  const log = JSON.parse(fs.readFileSync(path.join(root, '.agents/evals/eval-log.json'), 'utf8'));
+  const entry = log.entries.at(-1);
+  assert.equal('host' in entry, false);
+  assert.equal('promptVersion' in entry, false);
+});
+
+test('old-style eval-log entries without host/promptVersion still load', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  const signature = treeSignature(root).signature;
+  writeResults(root, [cred(signature)]);
+  const ts = new Date().toISOString();
+  const oldEntry = {
+    ts, signature, passRate: 0.9, tasks: 5, model: 'opus', note: '', threshold: 0.8, outcome: 'pass',
+  };
+  write(root, '.agents/evals/eval-log.json',
+    `${JSON.stringify({ version: 1, updatedAt: ts, entries: [oldEntry] })}\n`);
+
+  const res = spawnSync(process.execPath, [
+    AGENT_EVAL, 'record', '--pass-rate', '0.9', '--tasks', '5', '--model', 'opus',
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(evaluate(root).ok, true);
+
+  const log = JSON.parse(fs.readFileSync(path.join(root, '.agents/evals/eval-log.json'), 'utf8'));
+  const preserved = log.entries[0];
+  assert.equal('host' in preserved, false);
+  assert.equal('promptVersion' in preserved, false);
+  const schema = JSON.parse(fs.readFileSync(new URL('../schemas/eval-log.schema.json', import.meta.url), 'utf8'));
+  for (const key of schema.properties.entries.items.required) {
+    assert.ok(key in preserved, `旧条目缺少 schema 必填字段：${key}`);
+  }
+});
+
+test('check --advisory --block-on-drift without any baseline stays 0', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  writeResults(root, []);
+  const res = checkCli(root, ['--advisory', '--block-on-drift']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /WARN/);
+});
+
+test('check --advisory on drift without --block-on-drift stays 0', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  writeResults(root, [cred('0'.repeat(64))]);
+  const res = checkCli(root, ['--advisory']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /no-eval-for-tree/);
+});
+
+test('check --advisory --block-on-drift blocks when a baseline exists but signature drifted', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  writeResults(root, [cred('0'.repeat(64))]);
+  const res = checkCli(root, ['--advisory', '--block-on-drift']);
+  assert.equal(res.status, 1);
+  const out = `${res.stdout}${res.stderr}`;
+  assert.match(out, /no-eval-for-tree/);
+  assert.match(out, /--block-on-drift/);
+});
+
+test('check --advisory --block-on-drift keeps expired matching credentials advisory', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  const { signature } = treeSignature(root);
+  const old = new Date(Date.now() - 60 * 86400000).toISOString();
+  writeResults(root, [cred(signature, { ts: old })]);
+  const res = checkCli(root, ['--advisory', '--block-on-drift']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /eval-expired/);
+});
+
+test('strict check still fails on drift with or without --block-on-drift', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  write(root, '.agents/config/agent-eval.json', JSON.stringify({ advisory: false }));
+  writeResults(root, [cred('0'.repeat(64))]);
+  assert.equal(checkCli(root, []).status, 1);
+  assert.equal(checkCli(root, ['--block-on-drift']).status, 1);
+});
+
 test('installer never ships runtime state or eval credentials', () => {
   const root = tmp();
   write(root, 'keep.md', 'x\n');
@@ -121,4 +247,28 @@ test('signature ignores CRLF/LF difference, content change still drifts', () => 
 
   write(crlfRoot, '.agents/skills/demo/SKILL.md', 'changed\r\n');
   assert.notEqual(treeSignature(lfRoot).signature, treeSignature(crlfRoot).signature);
+});
+
+test('factory eval task pool is well-formed and covers enough tasks', () => {
+  const url = new URL('../templates/engine/.agents/evals/tasks.tsv', import.meta.url);
+  // 行尾随检出端（Windows autocrlf 检出为 CRLF）：只断言结构，断言前先归一行尾。
+  const text = fs.readFileSync(url, 'utf8').replace(/\r\n/g, '\n');
+
+  const lines = text.split('\n').filter((line) => line.trim() && !line.startsWith('#'));
+  assert.deepEqual(lines[0].split('\t'), ['task', 'expected']);
+  const rows = lines.slice(1);
+  assert.ok(rows.length >= 30, `expected at least 30 data rows, got ${rows.length}`);
+
+  const ids = new Set();
+  for (const line of lines) {
+    const cols = line.split('\t');
+    assert.equal(cols.length, 2, `expected 2 tab-separated columns: ${line}`);
+  }
+  for (const line of rows) {
+    const id = line.split('\t')[0];
+    assert.match(id, /^[a-z0-9]+(-[a-z0-9]+)*$/, `invalid kebab-case id: ${id}`);
+    assert.equal(ids.has(id), false, `duplicate id: ${id}`);
+    ids.add(id);
+  }
+  assert.equal(ids.size, rows.length);
 });

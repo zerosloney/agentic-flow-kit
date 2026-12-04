@@ -14,8 +14,8 @@
 // 本脚本负责把「跑过没有、跑的是不是当前配置」变成机器可判的门。
 //
 // 用法：
-//   flow-kit run agent-eval.mjs check [--advisory] [--json]
-//   flow-kit run agent-eval.mjs record --pass-rate 0.9 --tasks 10 --model opus [--note "..."]
+//   flow-kit run agent-eval.mjs check [--advisory] [--block-on-drift] [--json]
+//   flow-kit run agent-eval.mjs record --pass-rate 0.9 --tasks 10 --model opus [--host claude] [--prompt-version <ver>] [--note "..."]
 //   flow-kit run agent-eval.mjs status [--json]
 //   flow-kit run agent-eval.mjs signature
 //
@@ -26,6 +26,9 @@
 //   --max-age-days <N>  凭证有效期（默认取配置）
 //   --eval-log <path>   record 时覆盖证据日志路径（默认 .agents/evals/eval-log.json）
 //   --no-eval-log       record 时不写证据日志（仅保留 results.jsonl）
+//   --host <name>       record 时记录执行评测的宿主名（registry 宿主名，如 claude）
+//   --prompt-version <ver> record 时记录提示词材料的版本标识（kit 版本或双臂标记）
+//   --block-on-drift    advisory 下「有基线但签名不匹配」也判红（试点期逐步收紧）
 //
 // 退出码：check 通过 0；无凭证/过期/不达标 1（--advisory 时仍为 0 并打 WARN）。
 import fs from 'node:fs';
@@ -197,14 +200,15 @@ export function evaluate(root, { now = Date.now(), only = null } = {}) {
     return { ok: true, reason: 'no-sensitive-files', signature, files: [], cfg };
   }
   const rows = readResults(root, cfg);
+  const hasBaseline = rows.length > 0;
   const hits = rows.filter((r) => r && r.signature === signature);
   const fresh = hits.filter((r) => ageDays(r.ts, now) <= cfg.maxAgeDays);
   const passing = fresh.filter((r) => Number(r.passRate) >= cfg.threshold);
-  if (!hits.length) return { ok: false, reason: 'no-eval-for-tree', signature, files, cfg };
-  if (!fresh.length) return { ok: false, reason: 'eval-expired', signature, files, cfg };
-  if (!passing.length) return { ok: false, reason: 'eval-below-threshold', signature, files, cfg };
+  if (!hits.length) return { ok: false, reason: 'no-eval-for-tree', signature, files, cfg, hasBaseline };
+  if (!fresh.length) return { ok: false, reason: 'eval-expired', signature, files, cfg, hasBaseline };
+  if (!passing.length) return { ok: false, reason: 'eval-below-threshold', signature, files, cfg, hasBaseline };
   const latest = passing.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
-  return { ok: true, reason: 'pass', signature, files, cfg, record: latest };
+  return { ok: true, reason: 'pass', signature, files, cfg, hasBaseline, record: latest };
 }
 
 export function writeEvalLog(root, rel, entry) {
@@ -222,7 +226,7 @@ export function writeEvalLog(root, rel, entry) {
 }
 
 export function recordEval(root, {
-  passRate, tasks = 0, model = '', note = '', skill = '', signature = null, now = new Date(), evalLog = undefined,
+  passRate, tasks = 0, model = '', note = '', skill = '', host = '', promptVersion = '', signature = null, now = new Date(), evalLog = undefined,
 } = {}) {
   const rate = Number(passRate);
   if (!Number.isFinite(rate) || rate < 0 || rate > 1) throw new Error('pass-rate 必须是 0..1');
@@ -232,6 +236,8 @@ export function recordEval(root, {
     ts: now.toISOString(),
     signature: sig,
     ...(skill ? { skill: String(skill) } : {}),
+    ...(host ? { host: String(host) } : {}),
+    ...(promptVersion ? { promptVersion: String(promptVersion) } : {}),
     passRate: rate,
     tasks: Number(tasks) || 0,
     model: String(model || ''),
@@ -305,12 +311,24 @@ function main() {
         return 2;
       }
     }
+    const rawHost = argOf(argv, 'host');
+    if (rawHost != null && (rawHost === true || !/^[a-z0-9][a-z0-9-]*$/.test(String(rawHost)))) {
+      console.error('record 的 --host 需要 kebab-case 宿主名');
+      return 2;
+    }
+    const rawPromptVersion = argOf(argv, 'prompt-version');
+    if (rawPromptVersion != null && (rawPromptVersion === true || !String(rawPromptVersion).trim())) {
+      console.error('record 的 --prompt-version 需要非空版本标识');
+      return 2;
+    }
     const row = recordEval(root, {
       passRate: Number(rawRate),
       tasks,
       model: String(rawModel).trim(),
       note: noteArg === true ? '' : String(noteArg),
       skill,
+      host: rawHost ? String(rawHost) : '',
+      promptVersion: rawPromptVersion ? String(rawPromptVersion).trim() : '',
       evalLog: argv.includes('--no-eval-log')
         ? false
         : (typeof logArg === 'string' ? logArg : undefined),
@@ -339,6 +357,12 @@ function main() {
   }
   const msg = `agent-eval: ${result.reason}（签名 ${result.signature.slice(0, 12)}，${result.files.length} 个敏感文件）`;
   if (advisory) {
+    // 有基线却一条都不匹配 = 漂移；--block-on-drift 允许试点期把这一步单独收紧。
+    // 无基线（从未评测）仍只告警，避免新装项目被直接判红。
+    if (argv.includes('--block-on-drift') && result.reason === 'no-eval-for-tree' && result.hasBaseline) {
+      console.error(`✗ ${msg}；检测到评测面漂移（有基线但签名不匹配），--block-on-drift 在 advisory 模式下判红`);
+      return 1;
+    }
     console.log(`⚠ WARN ${msg}；按 .agents/skills/eval/SKILL.md 跑一次并用 record 落凭证`);
     return 0;
   }

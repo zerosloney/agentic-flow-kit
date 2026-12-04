@@ -46,11 +46,36 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Collect coverage
-        run: node --test --experimental-test-coverage tests/*.test.mjs > coverage.log 2>&1
+        run: >-
+          mkdir -p evidence-src &&
+          node --test --experimental-test-coverage
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=junit --test-reporter-destination=evidence-src/junit.xml
+          tests/*.test.mjs > coverage.log 2>&1
       - name: Changed-file coverage gate
         run: >-
           node tools/coverage-gate.mjs --log coverage.log
           --since ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}
+      - name: Evidence (flow-kit-evidence/v1)
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p evidence-src
+          npm sbom --sbom-format cyclonedx > evidence-src/sbom.json
+          T=$(mktemp -d) && git -C "$T" init -q
+          FLOW_KIT_TEST=1 node bin/flow-kit.mjs install --agent claude --stack node --target "$T"
+          FLOW_KIT_TEST=1 node bin/flow-kit.mjs doctor --target "$T" --attest --out evidence-src/attest.json
+          node tools/eval-freshness.mjs --json > evidence-src/eval-freshness.json || true
+          node templates/engine/.agents/scripts/evidence.mjs pack --out evidence --platform github --ref "${GITHUB_REF:-}" --commit "${GITHUB_SHA:-}" --run-id "${GITHUB_RUN_ID:-}" --event "${GITHUB_EVENT_NAME:-}" --test-report evidence-src/junit.xml --sbom evidence-src/sbom.json --attestation evidence-src/attest.json --eval evidence-src/eval-freshness.json
+          node templates/engine/.agents/scripts/evidence.mjs verify --dir evidence
+      - name: Upload evidence (flow-kit-evidence/v1)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flow-kit-evidence
+          path: evidence/
+          if-no-files-found: warn
+        continue-on-error: true
 
   # R3-8 验收证据：生成的容器**真能构建**（不只是声明校验）。
   # 静态层（npm run devcontainer:check）已在 test 作业覆盖全部 8 栈；这里做真 docker build + 冒烟 run。

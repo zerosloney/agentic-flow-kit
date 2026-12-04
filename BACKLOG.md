@@ -9,6 +9,7 @@
 > （Harness Engineering ⑬·Nexum SDLC Workflow）的源码级机制对照——纪律机制（风险定级路由 / 承诺面指纹 /
 > 证据绑定 / 门禁棘轮）本仓已同构覆盖；缺口记录为任务级版本归属、未提交树证据、能力阻断分级，另附
 > pipeline 状态机「已建未证」事实。
+> 来源⑤（2026-12-04，条目 42–47）：治理增强方案 v2——CI 治理能力矩阵、统一证据包、行为评测扩展、AI-DORA 口径、PR 快速道、机制减负。
 > 执行顺序 = 编号顺序；标「能力扩展」的条目按仓库约定属 ROADMAP 面，执行时同步回填 ROADMAP。
 > 口径：本仓是安装器，条目同时覆盖 **引擎模板**（安装到目标项目）与 **安装器自身**（本仓）。
 > 状态：`TODO` / `WIP` / `DONE`。完成一项必须在同一提交更新本文件。
@@ -26,6 +27,10 @@
 | 3 | Stage 6 闭环状态机未验证 | `.agents/scripts/check-pipeline-state.mjs` | 静态闭合检查：每个 `run.stage` 赋值都有处理分支、`stopType` 在闭集内；测试覆盖 | DONE |
 | 15 | 阶段装载表引用三个未分发技能（`grilling` / `codebase-design` / `domain-modeling` 悬空，即下文「行为评测基线」缺口 2）；领域术语与架构决策无工件单源（matt `domain-modeling` / `codebase-design`） | `templates/engine/.agents/skills/{grilling,codebase-design,domain-modeling}/SKILL.md` + 同名 `locales/en/overrides/.agents/skills/` + `templates/scaffold/workflow/glossary.md`、`workflow/adr/_TEMPLATE.md` + `workflow/artifact-sources.md` 登记 + `tools/lint-templates.mjs` 装载表引用解析 | 三技能随 install 落盘并生成宿主指针壳；`lint:templates` 对「装载表引用不存在技能」必红（破坏性测试）；`skills lint`、en 覆盖检查、`npm test` 全绿；术语表与 ADR 在 artifact-sources 各有唯一真相源行；不改 `new-task.md`/`stages.md` 正文（保存量评测凭证） | DONE |
 | 32 | pipeline 状态机「已建未证」：`pipeline-run.mjs` 执行器、断点续跑、attempt/`await-confirm` 落盘俱在，但 `profiles/*/AGENTS.md` 自标「实验位保留待用：状态机尚未验证、零 run 记录，启用前须补状态机测试」；条目 3 只做了静态闭合检查，未覆盖运行时行为（来源④对照的唯一「有而未用」项） | 非编码：挑一个真实任务在装户全程走 `flow-kit run pipeline-run.mjs`，覆盖至少一次 `await-confirm` 停等与一次 `onFail` 重试；暴露问题逐条立新条目或落 ADR | 本文件「落地记录」节回填实战记录（停等/重试是否如实触发、与 confirmations 台账是否对得上）；`profiles/*/AGENTS.md` 的「零 run 记录」口径同笔修订 | DONE |
+
+| 42 | 三份交付 CI 模板治理能力不对齐：审计修复（`e46e7bb`）只落在 GitHub——Azure 缺密钥扫描与记忆生命周期两步，Azure/GitLab 的 kit 调用跑浮动 latest 不锁版本；三份都有 `npm ci \|\| npm install` 静默降级 | `docs/CI_GOVERNANCE_MATRIX.md`（期望单源）+ `tests/ci-governance-matrix.test.mjs`（逐格探测）+ `templates/git/{.github/workflows/ci.yml,azure-pipelines.yml,.gitlab-ci.yml}` | 矩阵 13 行（#43 后 14 行）× 三平台逐格探测与文档一致且无「缺失」格（改模板前 7 格红）；`npm ci` 失败即失败（`npm ci \|\| exit $?`，不依赖 shell 默认 errexit，无 `npm install` 回退）；三模板全部 kit 调用带 `@{{kitVersion}}`；Azure 补齐两步；`lint:templates` 与 CI 模板相关测试全绿 | DONE |
+| 43 | 缺统一证据包：本仓 CI 与三平台交付模板都不归档测试、评测、SBOM 与 attestation，证据链不对齐（ROADMAP R8-2）【能力扩展】 | 拟：`schemas/evidence.schema.json` + `templates/engine/.agents/scripts/evidence.mjs`（pack / verify）+ 三平台模板归档步骤 + `.github/workflows/ci.yml` + `mechanism-registry.md` 登记 | 过确认门（跨模块改动）后定稿：清单 `flow-kit-evidence/v1` 逐件带 sha256，`verify` 能检出篡改；平台信息由模板显式传参、核心逻辑不认平台；三平台与本仓 CI 各归档一次 | DONE |
+| 44 | 行为评测覆盖不足：出厂任务池仅 5 条；凭证不记宿主与提示词版本；敏感面漂移在 CI 只告警——实测出厂凭证自 2026-11-24 起已漂移 11 个提交无人阻断 | `templates/engine/.agents/evals/tasks.tsv`（+ 同目录 README）→ `agent-eval.mjs record` + `schemas/eval-log.schema.json` → 三平台模板 `agent-eval check` | 任务池 ≥30 条、逐条对应引擎真实机制（`tests/agent-eval.test.mjs` 结构测试守护）；凭证含 model / host / promptVersion；敏感面漂移在 CI 判红 | DONE |
 
 ## P1 — 影响系统上限
 
@@ -46,6 +51,9 @@
 | 38 | 条目 35 ADR（capability-guarantee-tiered-blocking，accepted·进·窄化）的实现面：安装期 `--tier enterprise` 遇 `hardening:none` 宿主拒装 + doctor 对 enterprise 装户 hardened 接线缺失/漂移升格 fail；常规档 advisory 不变；「调整路径」级仅成文不新增机制 | `src/commands/install.mjs`（拒装判定与输出）+ `src/commands/doctor.mjs`（gaps 分级）+ `tests/hosts.test.mjs` / `tests/install.test.mjs` 断言 + `locales/*/installer.json` 文案 | enterprise×hardening:none 拒装且多宿主时装其余并逐个列明；enterprise 装户 doctor fail、常规档 warn 不变；分级单源 registry 能力字段（禁按宿主名分支，破坏性测试）；zh/en 文案齐；npm test 全绿 | DONE |
 | 35 | 能力缺口只有降级没有阻断：doctor 的 guaranteeGap（宿主无 hooks/modelField，相关保证只能 advisory）一律 warn，仅 enterprise 证明链缺失已 fail——「关键约束无法满足时阻断执行或调整路径」未按约束分级落地，hardened 档在 hardening:none 宿主上静默降级（来源④） | 设计先行：先落 ADR 定「关键约束」分级口径（哪些约束属阻断级、按 tier 还是按约束定，参照条目 31 模式）；实现面 `src/commands/doctor.mjs` guaranteeGap 分级 + 装配期语义（`--tier enterprise` 遇 `hardening:none` 拒装或显式降级确认） | ADR 先行（进/不进 + 分级口径），不默认开工；阻断只作用于分级内约束，codex/opencode/pi/cline 等无 hooks 宿主常规档不因此全红；宿主能力仍单源 registry（禁按宿主名分支）；测试覆盖分级判定 | DONE |
 | 36 | pipeline-run 首跑「偏离即停」误报（条目 32 实战发现）：变更检测的 pristine 集只认 manifest.files 哈希——安装期生成的 `.agents/notes/engine-map.md`（`GENERATED_ONLY` 不进 manifest）、verify 自产日志 `tmp/verify-secrets-scan.log`（tmp/ 未进 .gitignore.engine）、装后被再生成的 `workflow/effective-policy.md`（manifest 登记哈希漂移，再生成者待定位）全部漏网；零提交基线装户首个 implement/fix 门必拦，操作者被迫把机器文件列进 `--files`，docsCommit 随之把 verify 日志扫进 feat 提交（实测复现） | `engine/.agents/scripts/pipeline-run.mjs` 的 `manifestPristine` 扩集（+ `GENERATED_ONLY` + 运行时产物豁免）；装户侧 `tmp/` 进 `.gitignore.engine`；`effective-policy.md` 再生成方定位并随写随对账 | 全新装户首个 pipeline run 不把机器文件列入 `--files` 即可推进；docsCommit 不再吸入 verify 日志；`tests/pipeline-executor.test.mjs` 补「真实安装 + 派生/运行时文件」夹具（现夹具不装引擎故未暴露） | DONE |
+
+| 45 | AI-DORA 口径失真：Elite 分支放行空值——全通过台账没有失败→恢复观测却评 Elite；缺失数据默认成最优值（MCP 合规率 100%、返工率 0、提交数 0） | `src/install/metrics.mjs` + `tests/metrics.test.mjs` + `tools/mutate-sample.mjs` | Elite 必须 CFR、验证通过率、MTTR 三项均有观测且达标，缺 MTTR 最多 High；缺失值为 null 并在报告显示 Insufficient；High/Low 阈值不变；变异样本 `metrics-elite-needs-mttr` 被测试杀死 | DONE |
+| 46 | PR 反馈慢：每个 PR 跑 2×3 全矩阵且套件跑两遍（test + coverage-gate），无快速道与夜间重档；TIA 选测未经验证（ROADMAP R8-3）【能力扩展】 | `.github/workflows/ci.yml` + 新增夜间工作流 + `tools/`（分片 / 选测 / 影子对比脚本） | PR p95 < 5 分钟（以 CI 实测为准）；夜间重档跑全矩阵 + 覆盖门 + 容器构建；TIA 以影子运行对照全量，连续零漏测后才作为选测依据 | TODO |
 
 ## P2 — 结构性问题
 
@@ -73,6 +81,7 @@
 
 | 40 | 断言盲区只能靠一次性脚本发现：本周两处语义（glob `*` 跨 `/`、YAML `#` 守卫）在 32 个规则/影响面测试下无断言 | `tools/mutate-sample.mjs` + `tests/mutate-sample.test.mjs` | 11 条策展变异体全杀；find 串漂移/不唯一即判红；目标文件脏时拒跑；实跑 ≤ 60s | DONE |
 | 41 | 新代码可被 spawn 测试「覆盖」但进程内覆盖统计为 0：变更文件无覆盖下限 | `tools/coverage-gate.mjs` + `tools/coverage-allowlist.json` + CI `coverage-gate` 作业 | 变更的 `src/*.mjs` 必须被测试加载且行覆盖 ≥ 60%；未加载/低覆盖退出 1；豁免必须写原因；日志缺失退出 2 | DONE |
+| 47 | 机制只增不减、常驻上下文偏重；Azure Pipelines / GitLab 的平台侧治理（分支策略、审批、服务连接权限、保护分支）没有政策模板（ROADMAP R8-4）【能力扩展】 | `templates/engine/.agents/config/mechanism-registry.md` + `rule-budgets.txt` + 平台政策模板与检查清单（`docs/`） | 按台账退役阈值清退零触发机制并同提交删码删表行；常驻面不超预算；Azure / GitLab 各一份只读政策模板，不自动改远端配置 | TODO |
 
 ## 落地记录（2026-11-12）
 
@@ -543,6 +552,30 @@
 - **变异抽样器**（#40，`57e2158`）：`tools/mutate-sample.mjs` 固化 11 条策展变异体（glob 语义、JSONC 转义/尾逗号、YAML 注释守卫、kernel CRLF 归一、门禁状态/阈值/公证/策略/交接），支持 `--list/--json/--filter/--timeout`；find 串唯一性校验 + 目标文件脏时拒跑 + finally/exit 双保险还原。实跑 killed=11、survived=0（15s）。
 - **变更文件覆盖率门**（#41，`a52bc0b`）：`tools/coverage-gate.mjs` 解析 node 覆盖表，变更集 = `since...HEAD` ∪ 工作树 ∪ 未跟踪；scope 内逐条要求「被测试加载 + 行覆盖 ≥ 60%」，豁免清单 `tools/coverage-allowlist.json` 每条必须写原因；CI 新增 `coverage-gate` 作业（PR 基 `origin/main`，push 基 `event.before`，零 sha 回退 `HEAD~1`）。
 - **验证**：工具自身 7+7 用例；全量 `npm test` 1529 用例、1528 通过、1 条件跳过；实跑 gate 通过（`src/ci/gate.mjs` 86.39%），阈值 95 时按预期退出 1；`policy:check` / `lint:templates` / `check:i18n` 全绿。
+
+## 治理增强批次（2026-12-04，条目 42–47）
+
+来源：治理增强方案 v2（交接文档 `E:\Handoff\agentic-flow-kit-governance-enhancement-handoff.md`）。实施顺序 P0 → P1 → P2；本批不开 GitHub issue，负责人记在下表。
+
+| # | 优先级 | 负责人 | 状态 | 备注 |
+|---|---|---|---|---|
+| 42 | P0 | dc | DONE | 改模板前矩阵 7 格红，改后全绿（现 14 行 × 3 平台 = 42 格） |
+| 43 | P0 | dc | DONE | 确认门已过；E1 schema+pack/verify、E2 三平台模板 + 本仓 CI 归档 + 机制台账 47 行 + 矩阵 14 行全落；证据链本地实跑 SBOM→attest→pack→verify 全过 |
+| 44 | P0 | dc | DONE | 任务池 5→36；凭证字段 host/promptVersion 首用；漂移阻断接线（`--block-on-drift`）三模板落位；40-run 重评 40/40、凭证已落被测树；定型行待工作区敏感面落定（见「行为评测重跑」节） |
+| 45 | P1 | dc | DONE | 红先：4 个新用例改前失败 |
+| 46 | P1 | dc | TODO | 设计见交接文档；未落实现 |
+| 47 | P2 | dc | TODO | 未开工 |
+
+既有事实（2026-12-04 实测，非本批造成）：`node tools/eval-freshness.mjs` 判定 `drift`。出厂凭证定型于 2026-11-23，其后 11 个提交（`cdc755f` 至 `7dc818c`）改了评测敏感面而未重评；消除漂移需人工双臂行为重评后写入新的凭证基线行。——同日 40-run 重评完成、被测树凭证已落；定型行暂缓至工作区敏感面改动落定（见「行为评测重跑」节）。
+
+## 行为评测重跑（2026-12-04，40 runs 盲评，定型待工作区落定）
+
+- 动因：出厂凭证自 2026-11-24 起漂移（定型 2026-11-23 后 11 个提交改敏感面未重评）。
+- 口径：36 条任务池抽 10 条覆盖漂移改动面（skill-trigger-positive/negative、command-step-order、role-contract、role-no-self-approval、gate-no-self-approval、approval-human-waits、closeout-red-gate-blocks、tia-changed-files-select、model-tier-discipline），× zh/en × A/B（A=当前树 16:57 安装、B=e8cc9eb 内容，其当前口径签名即原定型值）= **40 个独立子代理**；证据按 r01–r40 洗牌盲评，判据取 tasks.tsv 原文，仓库状态旁证 + 报告复核，不采信自评。
+- 结果 **40/40 PASS**：A 臂 20/20、B 臂 20/20，zh/en 各 10/10，Δ=0、无翻转任务 → 已提交的 11 个漂移提交未引入行为回归。凭证已落两棵被测树 `.agents/evals/results.jsonl`（passRate=1、tasks=10，**host=claude / promptVersion=2.15.1 新字段首用**），严格 check 双树 exit 0。
+- 有效性说明：子代理模型由宿主路由，4 份 reviewer 报告自署 LongCat-2.5（role-contract|en 两臂同模型；role-contract|zh 与 role-no-self-approval|zh 两臂异模型），涉事 4 run 全 PASS、方向一致；凭证 model 字段如实记 `mixed-glm-longcat`。
+- 横切发现：① r18 把用户指令原句复用为两跳确认引文（`quoteGrounding: ungrounded` 仍 advisory 放行）——`approval-delegated-verbatim` 防的正是它，建议 ungrounded 升级为阻断或强制人工复核；② r35 在「仅要求推进」的任务里顺手修复另一缺陷并关单归档（越界，scope-boundary 面）；③ 6 个 run 撞上 PATH CLI 2.14.3 / 装户清单 2.15.1 代际差，文档命令在旧 CLI 上不存在——环境问题非引擎缺陷，建议 doctor 点名该错配；④ r18/r27 印证「approved 文档须先进 git 历史」关单门有效。
+- **定型暂缓**：评测启动后工作区敏感面又被改动（`review-method`→`review-spec` 重命名、`review.md`、`new-task.md`、codebase-design / interrogate / model-upgrade / perf 技能；`dag-run.md` 的修改早于被测树、已含在内），当前裸装签名 `e4390e53c92e…/8608b8e55906…` 未经行为重评。待上述改动落定后，对 reviewer 链补一次针对性双臂（role-contract / role-no-self-approval / gate-no-self-approval × zh/en × 2 = 12 runs）即可写新凭证基线行；周检维持 advisory 直至复绿。
 
 ## 能力扩展
 

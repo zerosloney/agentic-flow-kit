@@ -20,7 +20,8 @@ ai-native-gates:
   before_script:
     # 依赖安装前先确认工具链存在：缺少时点名提示，避免只看到 command not found。
     # 注意：verify --full 的产品门在缺工具链时仍会失败（预期），提示只负责让失败原因可读。
-    - if [ -f package.json ]; then (npm ci || npm install); fi
+    # 锁定安装：npm ci 失败即失败（不回退 npm install；显式 exit，不依赖 shell 默认 errexit）。
+    - if [ -f package.json ]; then npm ci || exit $?; fi
     - |
       if [ -f requirements.txt ] || [ -f pyproject.toml ]; then
         if command -v python3 >/dev/null 2>&1; then
@@ -39,12 +40,27 @@ ai-native-gates:
         fi
       fi
   script:
-    - npx --yes agentic-flow-kit run verify --full
-    - npx --yes agentic-flow-kit run check-local-gates || true
-    - npx --yes agentic-flow-kit run agent-eval check --advisory || true
-    - npx --yes agentic-flow-kit run check-secrets.mjs || true
-    - npx --yes agentic-flow-kit run sbom-license.mjs --check || true
-    - npx --yes agentic-flow-kit run check-devcontainer.mjs || true
-    - npx --yes agentic-flow-kit run check-pipeline-state || true
-    - npx --yes agentic-flow-kit run memory-tier audit || true
-    - npx --yes agentic-flow-kit run memory-lifecycle.mjs report --check || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run verify --full
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --advisory --block-on-drift
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check || true
+    # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
+    - mkdir -p evidence-src
+    - npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json || true
+    - |
+      ARGS=""
+      [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
+      [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
+      npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform gitlab --ref "$CI_COMMIT_REF_NAME" --commit "$CI_COMMIT_SHA" --run-id "$CI_PIPELINE_ID" --event "$CI_PIPELINE_SOURCE" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS || true
+  artifacts:
+    name: "flow-kit-evidence-$CI_PIPELINE_ID"
+    paths:
+      - evidence/
+    when: always
+    expire_in: 30 days

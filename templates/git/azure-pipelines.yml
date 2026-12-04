@@ -21,35 +21,71 @@ steps:
     displayName: 'Use Node 22'
 
   - script: |
-      if [ -f package.json ]; then (npm ci || npm install); fi
+      # 锁定安装：npm ci 失败即失败（不回退 npm install；显式 exit，不依赖 shell 默认 errexit）。
+      if [ -f package.json ]; then npm ci || exit $?; fi
       if [ -f requirements.txt ]; then python -m pip install -r requirements.txt; fi
       if [ -f pyproject.toml ]; then python -m pip install -e . || echo "pyproject install skipped (not a package)"; fi
       if [ -f go.mod ]; then go mod download; fi
     displayName: 'Install project dependencies'
 
-  - script: npx --yes agentic-flow-kit run verify --full
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run verify --full
     displayName: 'Static gates (verify --full)'
 
-  - script: npx --yes agentic-flow-kit run check-local-gates
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
     displayName: 'Local gate wiring audit'
     continueOnError: true
 
-  - script: npx --yes agentic-flow-kit run agent-eval check --advisory
-    displayName: 'Behavior eval (advisory; remove --advisory after baseline)'
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --advisory --block-on-drift
+    displayName: 'Behavior eval (drift-blocking)'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
+    displayName: 'Secrets scan (gitleaks / lite fallback)'
     continueOnError: true
 
-  - script: npx --yes agentic-flow-kit run check-pipeline-state
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state
     displayName: 'Pipeline state closure'
     continueOnError: true
 
-  - script: npx --yes agentic-flow-kit run sbom-license.mjs --check
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
     displayName: 'SBOM & license policy (advisory)'
     continueOnError: true
 
-  - script: npx --yes agentic-flow-kit run check-devcontainer.mjs
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs
     displayName: 'Devcontainer declaration (advisory)'
     continueOnError: true
 
-  - script: npx --yes agentic-flow-kit run memory-tier audit
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit
     displayName: 'Injected memory budget'
     continueOnError: true
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
+    displayName: 'Memory lifecycle audit'
+    continueOnError: true
+
+  # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json
+    displayName: 'Evidence SBOM (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json
+    displayName: 'Evidence install attestation (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: |
+      ARGS=""
+      [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
+      [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
+      npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform azure --ref "$(Build.SourceBranch)" --commit "$(Build.SourceVersion)" --run-id "$(Build.BuildId)" --event "$(Build.Reason)" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS
+    displayName: 'Pack evidence (flow-kit-evidence/v1)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - task: PublishPipelineArtifact@1
+    displayName: 'Upload evidence (flow-kit-evidence/v1)'
+    condition: succeededOrFailed()
+    continueOnError: true
+    inputs:
+      targetPath: evidence
+      artifact: flow-kit-evidence

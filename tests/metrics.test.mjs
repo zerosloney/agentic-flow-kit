@@ -347,6 +347,164 @@ test('gen-workflow-metrics --check still accepts a valid METRICS_MAX_AGE_DAYS', 
   assert.match(res.stdout, /快照新鲜/);
 });
 
+// 安全修复批 2026-12-04：缺失观测值不得冒充达标——Elite 必须有 MTTR 与通过率观测
+function writeVerificationLedger(tmp, rows) {
+  fs.mkdirSync(path.join(tmp, '.agents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmp, '.agents', 'verifications.jsonl'),
+    rows.map((v) => JSON.stringify(v)).join('\n') + '\n',
+    'utf8',
+  );
+}
+
+function passRows(now, hoursAgo, count) {
+  const rows = [];
+  for (let i = 0; i < count; i += 1) {
+    rows.push({ ts: new Date(now - (hoursAgo + i) * 3600000).toISOString(), exitCode: 0 });
+  }
+  return rows;
+}
+
+test('AI-DORA Elite requires observed MTTR: all-pass ledger rates High', () => {
+  const tmp = makeTmp();
+  const now = Date.now();
+  writeVerificationLedger(tmp, passRows(now, 1, 12));
+
+  const res = computeAiDoraMetrics(tmp, { days: 14, now });
+
+  assert.equal(res.dora.changeFailureRate, 0);
+  assert.equal(res.aiEngineering.passRate, 100);
+  assert.equal(res.dora.mttrSeconds, null);
+  assert.notEqual(res.doraTier, 'Elite');
+  assert.equal(res.doraTier, 'High');
+});
+
+test('AI-DORA Elite is denied when a failure is never recovered', () => {
+  const tmp = makeTmp();
+  const now = Date.now();
+  const rows = passRows(now, 1, 11);
+  rows.push({ ts: new Date(now - 1800000).toISOString(), exitCode: 1 });
+  writeVerificationLedger(tmp, rows);
+
+  const res = computeAiDoraMetrics(tmp, { days: 14, now });
+
+  assert.equal(res.dora.changeFailureRate, 8.3);
+  assert.equal(res.aiEngineering.passRate, 91.7);
+  assert.equal(res.dora.mttrSeconds, null);
+  assert.notEqual(res.doraTier, 'Elite');
+  assert.equal(res.doraTier, 'High');
+});
+
+test('AI-DORA Elite is awarded when a failure recovers within an hour', () => {
+  const tmp = makeTmp();
+  const now = Date.now();
+  const rows = passRows(now, 3, 10);
+  rows.push({ ts: new Date(now - 2 * 3600000).toISOString(), exitCode: 1 });
+  rows.push({ ts: new Date(now - 1.5 * 3600000).toISOString(), exitCode: 0 });
+  writeVerificationLedger(tmp, rows);
+
+  const res = computeAiDoraMetrics(tmp, { days: 14, now });
+
+  assert.equal(res.dora.changeFailureRate, 8.3);
+  assert.equal(res.aiEngineering.passRate, 91.7);
+  assert.equal(res.dora.mttrSeconds, 1800);
+  assert.equal(res.doraTier, 'Elite');
+});
+
+test('AI-DORA Elite is denied when a failure recovers after more than an hour', () => {
+  const tmp = makeTmp();
+  const now = Date.now();
+  const rows = passRows(now, 4, 10);
+  rows.push({ ts: new Date(now - 3 * 3600000).toISOString(), exitCode: 1 });
+  rows.push({ ts: new Date(now - 3600000).toISOString(), exitCode: 0 });
+  writeVerificationLedger(tmp, rows);
+
+  const res = computeAiDoraMetrics(tmp, { days: 14, now });
+
+  assert.equal(res.dora.changeFailureRate, 8.3);
+  assert.equal(res.aiEngineering.passRate, 91.7);
+  assert.equal(res.dora.mttrSeconds, 7200);
+  assert.notEqual(res.doraTier, 'Elite');
+  assert.equal(res.doraTier, 'High');
+});
+
+test('computeAiDoraMetrics reports missing git data as null instead of zero', () => {
+  const tmp = makeTmp();
+  const res = computeAiDoraMetrics(tmp, { days: 14 });
+
+  assert.equal(res.aiEngineering.toolComplianceRate, null);
+  assert.equal(res.dora.deploymentsPerDay, null);
+  assert.equal(res.aiEngineering.reworkRate, null);
+  assert.equal(res.aiEngineering.totalCommits, null);
+  assert.equal(res.doraTier, 'Insufficient');
+  assert.ok(res.missingSources.includes('git log'));
+});
+
+test('computeAiDoraMetrics reports a measured zero rework rate for a real git history', () => {
+  const tmp = makeTmp();
+  const git = (args) => spawnSync('git', args, { cwd: tmp, encoding: 'utf8' });
+  git(['init', '-q']);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'feat: add a']);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'docs: update b']);
+
+  const res = computeAiDoraMetrics(tmp, { days: 7 });
+
+  assert.equal(res.aiEngineering.totalCommits, 2);
+  assert.equal(res.aiEngineering.reworkRate, 0);
+  assert.equal(res.dora.deploymentsPerDay, 0.3);
+  assert.ok(!res.missingSources.includes('git log'));
+});
+
+test('exportOpenTelemetryMetrics omits null gauges', () => {
+  const mockMetrics = {
+    windowDays: 30,
+    since: '2026-11-01T00:00:00.000Z',
+    doraTier: 'High',
+    dora: {
+      changeFailureRate: 10.0,
+      mttrSeconds: 1200,
+      deploymentsPerDay: 1.0,
+      leadTimeHours: null,
+    },
+    aiEngineering: {
+      totalVerifications: 10,
+      passedVerifications: 9,
+      failedVerifications: 1,
+      passRate: 90.0,
+      aiAcceptanceRate: 50.0,
+      toolComplianceRate: null,
+      reworkRate: 0,
+      totalCommits: 5,
+      openIncidents: 0,
+      mcpAuditSummary: { totalCalls: 0, allowedCalls: 0, deniedCalls: 0 },
+    },
+    missingSources: [],
+  };
+
+  const metrics = exportOpenTelemetryMetrics(mockMetrics, '2.11.0').resourceMetrics[0].scopeMetrics[0].metrics;
+  const names = metrics.map((m) => m.name);
+  assert.ok(!names.includes('ai_dora.tool_compliance_rate'));
+  assert.ok(names.includes('ai_dora.change_failure_rate'));
+  assert.ok(names.includes('ai_dora.rework_rate'));
+});
+
+test('renderMetricsMarkdown renders Insufficient for null metrics', () => {
+  const tmp = makeTmp();
+  const metrics = computeAiDoraMetrics(tmp, { days: 14 });
+  const md = renderMetricsMarkdown(metrics);
+
+  assert.doesNotMatch(md, /100%/);
+  assert.doesNotMatch(md, /—/);
+  assert.match(md, /\| 变更失败率 \(CFR\) \|[^\n]*Insufficient/);
+  assert.match(md, /\| 自愈平均耗时 \(MTTR\) \|[^\n]*Insufficient/);
+  assert.match(md, /\| 交付\/合流频次 \(DF\) \|[^\n]*Insufficient/);
+  assert.match(md, /\| 前置准备时间 \(Lead Time\) \|[^\n]*Insufficient/);
+  assert.match(md, /\| 验证首次通过率 \|[^\n]*Insufficient/);
+  assert.match(md, /\| AI 建议采纳率 \|[^\n]*Insufficient/);
+  assert.match(md, /\| MCP 工具安全合规率 \|[^\n]*Insufficient/);
+  assert.match(md, /\| 返工提交占比 \|[^\n]*Insufficient/);
+});
+
 test('computeAiDoraMetrics, exportOpenTelemetryMetrics, and renderMetricsMarkdown aggregate DAG runtime metrics', () => {
   const tmp = makeTmp();
   const runsDir = path.join(tmp, '.agents', 'cache', 'dag-runs');

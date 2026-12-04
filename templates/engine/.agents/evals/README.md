@@ -9,12 +9,13 @@
 
 ## 跑一次
 
-1. 按 `.agents/skills/eval/SKILL.md` 准备任务集：5–10 条，有已知判据，正负例都有。
+1. 按 `.agents/skills/eval/SKILL.md` 准备任务集：5–10 条，有已知判据，正负例都有。仓库自带 `tasks.tsv` 是工厂任务池（30+ 条）：单次技能级评测从中挑 5–10 条覆盖本次改动面，工厂基线复评跑整池。
 2. 用新子代理跑两臂（A=新配置，B=旧配置），同模型、同上下文、盲评。
 3. 用 `eval-score.mjs` 算通过率，然后落凭证：
 
 ```bash
 flow-kit run agent-eval.mjs record --pass-rate 0.9 --tasks 8 --model opus --note "skill x v2"
+flow-kit run agent-eval.mjs record --pass-rate 0.9 --tasks 8 --model opus --host claude --prompt-version 0.4.0  # 可选：记录宿主与提示词版本
 ```
 
 4. 门禁检查：
@@ -47,3 +48,4 @@ flow-kit run agent-eval.mjs check --advisory # 试点：只告警
 
 `templates/git/azure-pipelines.yml` 与 `templates/git/.github/workflows/ci.yml`
 在 `verify --full` 之后调用 `check --advisory`。稳定后去掉 `--advisory`。
+`--block-on-drift` 让 `--advisory` 在「有基线但签名不匹配」（漂移）时也判红，用于试点期逐步收紧；无基线与凭证过期仍只告警。

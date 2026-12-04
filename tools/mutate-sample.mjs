@@ -79,6 +79,14 @@ export const MUTANTS = [
     why: "阈值已声明而指标缺失必须 fail-closed，不得静默跳过",
   },
   {
+    id: "metrics-elite-needs-mttr",
+    file: "src/install/metrics.mjs",
+    find: "cfr <= 15 && passRate != null && passRate >= 80 && mttrSeconds != null && mttrSeconds <= 3600",
+    replace: "cfr <= 15 && passRate != null && passRate >= 80 && mttrSeconds == null && mttrSeconds <= 3600",
+    tests: ["tests/metrics.test.mjs"],
+    why: "Elite 必须观测到 MTTR（null MTTR 不得冒充自愈达标）",
+  },
+  {
     id: "gate-notary-missing-key",
     file: "src/governance/probes/notary.mjs",
     find: "      if (!pubKey) {\n        violations.push(t('gate.notaryMissingKey', { file: 'attestation.sig' })",

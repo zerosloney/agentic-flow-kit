@@ -22,6 +22,15 @@
             "pattern": "^[a-z0-9][a-z0-9-]*$",
             "description": "R3-4 技能粒度凭证：该条评测对应的技能名（缺省为整体评测）。"
           },
+          "host": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "执行评测的宿主（registry 宿主名，如 claude）；缺省为未记录。"
+          },
+          "promptVersion": {
+            "type": "string",
+            "description": "评测所用提示词材料的版本标识（如 kit 版本或双臂标记）；缺省为未记录。"
+          },
           "passRate": { "type": "number", "minimum": 0, "maximum": 1 },
           "tasks": { "type": "integer", "minimum": 0 },
           "model": { "type": "string" },

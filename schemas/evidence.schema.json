@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/evidence.schema.json",
+  "title": "agentic-flow-kit evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "kit", "generatedAt", "subject", "artifacts"],
+  "properties": {
+    "version": { "const": "flow-kit-evidence/v1" },
+    "kit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "const": "agentic-flow-kit" },
+        "version": { "type": "string" }
+      }
+    },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "ref", "commit", "runId", "event"],
+      "properties": {
+        "platform": { "enum": ["local", "github", "azure", "gitlab"] },
+        "ref": { "type": ["string", "null"] },
+        "commit": { "type": ["string", "null"] },
+        "runId": { "type": ["string", "null"] },
+        "event": { "type": ["string", "null"] }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "format", "path", "sha256", "bytes"],
+        "properties": {
+          "kind": { "enum": ["test-report", "gate-report", "eval", "sbom", "attestation"] },
+          "format": {
+            "enum": ["junit", "cyclonedx", "flow-kit-sbom", "spdx", "jsonl", "attestation", "json", "text", "binary"]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\\\]+$",
+            "description": "相对证据包根目录的路径，正斜杠分隔。"
+          },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "artifacts 数组规范化序列化（键递归排序、无多余空白）后的 sha256。"
+    }
+  }
+}

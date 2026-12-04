@@ -62,9 +62,9 @@ function gitSubjects(root, since) {
 }
 
 function reworkStats(subjects) {
-  if (!subjects || !subjects.length) return { commits: 0, rework: 0, rate: 0 };
+  if (!subjects || !subjects.length) return { commits: 0, rework: 0, rate: null };
   const rework = subjects.filter((s) => /^(fix|revert)(\(|:|!)/i.test(s)).length;
-  return { commits: subjects.length, rework, rate: pct(rework, subjects.length) || 0 };
+  return { commits: subjects.length, rework, rate: pct(rework, subjects.length) };
 }
 
 function collectDagRuntimeMetrics(root, sinceMs) {
@@ -175,8 +175,9 @@ export function computeAiDoraMetrics(root, options = {}) {
 
   // 4. 交付与合流频次 (Deployment Frequency - DF)
   const subjects = gitSubjects(root, since);
-  const commits = subjects ? subjects.length : 0;
-  const deploymentsPerDay = Math.round((commits / Math.max(1, days)) * 10) / 10;
+  if (!subjects) missing.push('git log');
+  const commits = subjects ? subjects.length : null;
+  const deploymentsPerDay = subjects ? Math.round((commits / Math.max(1, days)) * 10) / 10 : null;
   const rework = subjects ? reworkStats(subjects) : null;
 
   // 5. 复核意见采纳率 (AI Acceptance Rate)
@@ -198,15 +199,16 @@ export function computeAiDoraMetrics(root, options = {}) {
   const auditRes = queryMcpAudit(root, { days });
   const toolComplianceRate = auditRes.summary.totalCalls > 0
     ? pct(auditRes.summary.allowedCalls, auditRes.summary.totalCalls)
-    : 100;
+    : null;
 
   // 7. 综合评级 (DORA Performance Tier)
   // 安全修复批 2026-11-23（fail-closed）：窗口内无任何可判数据时不评 Elite/High，
-  // tier 标记 Insufficient（cfr 为 null 时不参与数值比较）
+  // tier 标记 Insufficient（cfr 为 null 时不参与数值比较）；
+  // 缺少 MTTR 或通过率观测值同样不通过 Elite
   let doraTier = 'Medium';
   if (!hasJudgableData) {
     doraTier = 'Insufficient';
-  } else if (cfr <= 15 && (passRate == null || passRate >= 80) && (mttrSeconds == null || mttrSeconds <= 3600)) {
+  } else if (cfr <= 15 && passRate != null && passRate >= 80 && mttrSeconds != null && mttrSeconds <= 3600) {
     doraTier = 'Elite';
   } else if (cfr <= 30 && (passRate == null || passRate >= 65)) {
     doraTier = 'High';
@@ -310,8 +312,8 @@ export function exportOpenTelemetryMetrics(metrics, serviceVersion = KIT_VERSION
 }
 
 export function renderMetricsMarkdown(m) {
-  const fmtPct = (v) => (v == null ? '—' : `${v}%`);
-  const fmtSec = (v) => (v == null ? '—' : `${v}s`);
+  const fmtPct = (v) => (v == null ? 'Insufficient' : `${v}%`);
+  const fmtSec = (v) => (v == null ? 'Insufficient' : `${v}s`);
 
   const lines = [
     `# AI-DORA 研发效能度量大盘（过去 ${m.windowDays} 天）`,
@@ -324,8 +326,8 @@ export function renderMetricsMarkdown(m) {
     '|---|---|---|---|',
     `| 变更失败率 (CFR) | 验证中断与未关闭缺陷占比 | **${fmtPct(m.dora.changeFailureRate)}** | Elite ≤ 15% / High ≤ 30% |`,
     `| 自愈平均耗时 (MTTR) | 失败红灯到重新验证绿灯耗时 | **${fmtSec(m.dora.mttrSeconds)}** | Elite ≤ 3600s / High ≤ 14400s |`,
-    `| 交付/合流频次 (DF) | 日均成功交付与合流提交 | **${m.dora.deploymentsPerDay} 次/日** | 按日持续交付 |`,
-    '| 前置准备时间 (Lead Time) | 意图提出到验收归档平均周期 | — | 视任务复杂度 |',
+    `| 交付/合流频次 (DF) | 日均成功交付与合流提交 | **${m.dora.deploymentsPerDay == null ? 'Insufficient' : `${m.dora.deploymentsPerDay} 次/日`}** | 按日持续交付 |`,
+    '| 前置准备时间 (Lead Time) | 意图提出到验收归档平均周期 | Insufficient | 视任务复杂度 |',
     '',
     '## 2. AI 原生人机协同与质量深度指标',
     '',
