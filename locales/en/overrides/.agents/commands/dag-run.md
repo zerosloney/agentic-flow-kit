@@ -15,7 +15,7 @@ flow-kit workflow dag presets
 flow-kit workflow dag init --preset feature-delivery --with-contracts
 flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json --isolate --self-heal
 ```
-- Presets: `feature-delivery`, `parallel-refactor`, `security-audit`, `bugfix-self-heal`; live cockpit via `flow-kit workflow board` (`#view-dag`).
+- Presets: `feature-delivery`, `parallel-refactor`, `security-audit`, `bugfix-self-heal`, `approved-delivery`, `smart-delivery`; live cockpit via `flow-kit workflow board` (`#view-dag`).
 
 ## 2. Worktree Sandbox & Three-Way Merge
 - `--isolate` runs write nodes in detached Git worktrees and enforces path boundaries before merging (zero main-workspace pollution).

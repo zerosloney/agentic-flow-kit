@@ -15,7 +15,7 @@ flow-kit workflow dag presets
 flow-kit workflow dag init --preset feature-delivery --with-contracts
 flow-kit workflow dag run .agents/pipelines/dag-feature-delivery.json --isolate --self-heal
 ```
-- 内置 4 套模板：`feature-delivery`、`parallel-refactor`、`security-audit`、`bugfix-self-heal`；实时观测走 `flow-kit workflow board`（`#view-dag`）。
+- 内置 6 套模板：`feature-delivery`、`parallel-refactor`、`security-audit`、`bugfix-self-heal`、`approved-delivery`、`smart-delivery`；实时观测走 `flow-kit workflow board`（`#view-dag`）。
 
 ## 2. Worktree 并发沙箱与三方合并仲裁
 - `--isolate` 在独立 detached Git Worktree 执行写节点，先过写边界审计再合入主工作区（越界零污染）。
