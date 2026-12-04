@@ -37,5 +37,6 @@
 
 - Azure Pipelines：分支策略、合并队列、环境审批、服务连接权限在平台侧配置，YAML 模板无法表达；交付模板只保证流水线内门禁。
 - GitLab CI/CD：保护分支、批准规则、环境与受保护 CI/CD 变量属于平台侧治理；交付模板只保证流水线内门禁。
+- 可照着配置的政策模板与核对清单：`docs/release-platform-policy/azure-pipelines.md`、`docs/release-platform-policy/gitlab.md`。
 
 本清单只作只读说明，绝不修改远端的平台配置。
