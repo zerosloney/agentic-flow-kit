@@ -370,6 +370,43 @@ const showWhen = (when) => {
   }
   return String(when || '');
 };
+// BACKLOG #53：node-test 门因「package.json 未声明 test 脚本」跳过时，一行 SKIP 会让
+// 「有测试文件但全红」的项目照样全绿——就地升格为 loud-WARN（点名测试文件数与建议脚本片段），
+// 仍不计失败、不判红、不改变门表/凭证语义。
+const TEST_FILE_RE = /\.test\.(?:mjs|js|cjs|ts)$/i;
+const TEST_SCAN_SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', 'out', 'target', 'vendor']);
+const findTestFiles = (dir, acc = [], depth = 0) => {
+  if (depth > 12) return acc;
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return acc; }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      // 隐藏目录（.git / .agents / .next…）与依赖、产物目录不属于项目测试面
+      if (e.name.startsWith('.') || TEST_SCAN_SKIP_DIRS.has(e.name)) continue;
+      findTestFiles(path.join(dir, e.name), acc, depth + 1);
+    } else if (e.isFile() && TEST_FILE_RE.test(e.name)) {
+      acc.push(path.relative(ROOT, path.join(dir, e.name)).split(path.sep).join('/'));
+    }
+  }
+  return acc;
+};
+const warnWhenTestScriptMissing = (s, print) => {
+  const whens = Array.isArray(s.whenRaw) ? s.whenRaw : [s.whenRaw];
+  const missingTestScript = whens.some((w) => (w && typeof w === 'object' ? `pkg:${w.pkg}` : String(w)) === 'pkg:scripts.test');
+  if (!missingTestScript) return;
+  const files = findTestFiles(ROOT);
+  if (!files.length) return;
+  const preview = files.slice(0, 5).join(t('、', ', ', ROOT)) + (files.length > 5 ? t(' 等', ' …', ROOT) : '');
+  print(t(
+    `[verify] ⚠️ WARN: ${s.id} 门因 package.json 未声明 test 脚本而跳过，但项目内发现 ${files.length} 个测试文件（${preview}）。建议在 package.json 补上（不判红，仅提示）：\n  "scripts": { "test": "node --test" }`,
+    `[verify] ⚠️ WARN: gate ${s.id} was skipped because package.json declares no test script, but ${files.length} test file(s) were found (${preview}). Add this to package.json (advisory, not a failure):\n  "scripts": { "test": "node --test" }`,
+    ROOT));
+};
+const printWhenSkipped = (s, print) => {
+  print(t(`SKIP: ${s.id}（未找到 ${s.when}，跳过——配置好后自动启用）`, `SKIP: ${s.id} (${s.when} not found; skipped — enabled automatically once configured)`, ROOT));
+  warnWhenTestScriptMissing(s, print);
+};
 const whenSkippedGates = [];
 let totalConfiguredProductGates = 0;
 {
@@ -454,7 +491,7 @@ let totalConfiguredProductGates = 0;
   totalConfiguredProductGates = configured.length;
   for (const { gate, when, whenFolder } of configured) {
     if (whenSatisfied(when, whenFolder)) GATES.push(gate);
-    else whenSkippedGates.push({ id: gate.id, when: showWhen(when) });
+    else whenSkippedGates.push({ id: gate.id, when: showWhen(when), whenRaw: when });
   }
 }
 const pushProduct = (id, name, cmd) => {
@@ -927,7 +964,7 @@ async function run() {
     // stderr 一行说明执行期将裁两门（secrets-scan 挂载 check-secrets.mjs，随门一并跳过）。
     if (engineAssetsAbsent) console.error(t(`[verify] ⏭️ 未安装引擎资产（无 .agents/config/engine.json）——跳过 ${[...ASSET_GATE_IDS].join('、')} 门（check-secrets.mjs 密钥扫描随 secrets-scan 一并跳过；外部编排消费方；issue #73）`, `[verify] ⏭️ engine assets not installed (no .agents/config/engine.json) — skipping gates ${[...ASSET_GATE_IDS].join(', ')} (the check-secrets.mjs secret scan is skipped together with secrets-scan; external orchestration consumers; issue #73)`, ROOT));
     // when 未满足的项目产品门：不进清单，SKIP 行走 stderr（stdout 保持纯 id 可管道）。
-    for (const s of whenSkippedGates) console.error(t(`SKIP: ${s.id}（未找到 ${s.when}，跳过——配置好后自动启用）`, `SKIP: ${s.id} (${s.when} not found; skipped — enabled automatically once configured)`, ROOT));
+    for (const s of whenSkippedGates) printWhenSkipped(s, (m) => console.error(m));
     if (totalConfiguredProductGates > 0 && whenSkippedGates.length >= totalConfiguredProductGates) {
       console.error(t('[verify] 💡 提示：所有已配置的项目产品门因 when 条件未满足已全部跳过（当前无业务代码检查执行）。', '[verify] 💡 Advisory: all configured project product gates were skipped due to unmet "when" conditions (no business checks ran).', ROOT));
     }
@@ -980,7 +1017,7 @@ async function run() {
   console.log(t(`[verify] 🚀 开始全量静态门验证 (共 ${gates.length} 项，并发 ${JOBS}${modeSuffix})\n`, `[verify] 🚀 starting full static gate verification (${gates.length} items, concurrency ${JOBS}${modeSuffix})\n`, ROOT));
   // when 未满足的项目产品门：门清单处显式 SKIP（跳过可见，与 fail-loud 对称）；不计失败、不落凭证。
   if (!testCmd && !stubCmd && !engineOnly) {
-    for (const s of whenSkippedGates) console.log(t(`SKIP: ${s.id}（未找到 ${s.when}，跳过——配置好后自动启用）`, `SKIP: ${s.id} (${s.when} not found; skipped — enabled automatically once configured)`, ROOT));
+    for (const s of whenSkippedGates) printWhenSkipped(s, (m) => console.log(m));
     if (totalConfiguredProductGates > 0 && whenSkippedGates.length >= totalConfiguredProductGates) {
       console.log(t('[verify] 💡 提示：所有已配置的项目产品门因 when 条件未满足已全部跳过（当前无业务代码检查执行）。', '[verify] 💡 Advisory: all configured project product gates were skipped due to unmet "when" conditions (no business checks ran).', ROOT));
     }

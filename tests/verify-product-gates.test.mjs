@@ -297,3 +297,27 @@ test('--stub-gate 绿行带 stub 标记，且不被当作增量锚点', () => {
   assert.doesNotMatch(out, /scope=diff/, out);
   assert.match(out, /无 origin 远端/, out);
 });
+
+// BACKLOG #53：node-test 门因「未声明 test 脚本」跳过时，若项目里确有测试文件，
+// 单行 SKIP 会掩盖「测试全红却全绿」——须升格为 loud-WARN（文件数 + 建议片段），仍不判红。
+test('node-test 跳过：有测试文件但未声明 test 脚本 → loud-WARN（不判红）', () => {
+  const dir = tmpRepo();
+  install(dir, 'node');
+  fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tests', 'demo.test.mjs'), '// test\n');
+  const r = run(['run', 'verify.mjs', '--face', 'backend', '--root', dir], dir);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, /⚠️ WARN/, r.stdout);
+  assert.match(r.stdout, /发现 1 个测试文件/, r.stdout);
+  assert.match(r.stdout, /tests\/demo\.test\.mjs/, r.stdout);
+  assert.ok(r.stdout.includes('"scripts": { "test": "node --test" }'), r.stdout);
+});
+
+test('node-test 跳过：无测试文件且未声明 test 脚本 → 保持单行 SKIP，无 loud-WARN', () => {
+  const dir = tmpRepo();
+  install(dir, 'node');
+  const r = run(['run', 'verify.mjs', '--face', 'backend', '--root', dir], dir);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, /SKIP: node-test/);
+  assert.doesNotMatch(`${r.stdout}${r.stderr}`, /⚠️ WARN/);
+});
