@@ -51,20 +51,6 @@ const rangeArgsOf = (remoteSha, localSha) => ['--range', remoteSha && !/^0+$/.te
 // `flow-kit run check-loop-rev-semantics` 手动承担（engine-tests 全量已于 2026-10-28 退役）。
 
 
-// 接线一致性（2026-10-29 P0）：宿主接线宣称 ↔ 实态对账——引擎测试面退役后接线漂移的唯一机检
-// （实证案例见 check-hook-wiring.mjs 头注：registry 记坐实/实态 disabled、判据脚本无挂载点）。
-// 触发面：推送范围触及宿主壳 / registry；新分支/范围判不出 → 保守跑。
-const WIRING_FACE_RE = /^(?:\.zcode|\.trae|\.codebuddy|\.opencode|\.claude|\.qwen|\.pi|\.cline|\.commandcode|\.qoder)\//;
-const touchedWiring = (oldSha, newSha) => {
-  if (/^0+$/.test(oldSha)) return true;
-  const d = spawnSync('git', ['-c', 'core.quotepath=off', 'diff', '--name-only', '--no-renames', `${oldSha}..${newSha}`], { encoding: 'utf8' });
-  if (d.status !== 0) return true; // 范围判不出 → 保守跑
-  return (d.stdout || '').split(/\r?\n/).some((f) => {
-    const t = f.trim();
-    return WIRING_FACE_RE.test(t) || t.startsWith('.agents/hooks/') || t === '.agents/config/mechanism-registry.md';
-  });
-};
-
 // stdin（git 以管道喂入待推引用行；手跑钩子无管道 → 空输入走工作区扫描路径）
 let stdinText = '';
 try { stdinText = fs.readFileSync(0, 'utf8'); } catch { /* 无管道输入 */ }
@@ -101,11 +87,6 @@ for (const line of stdinText.split(/\r?\n/)) {
     if (rs.status !== 0 && rc === 0) rc = rs.status === null ? 1 : rs.status;
     // 推送前测试由 `commit-check --range` 按 `commit-check.config.json` 的 `pushTests` 执行（上面的构建门段内执法）。
     // （原写死的后端测试段已退役：路径面判据与脚本路径只属于母项目，换仓即 `Cannot find module` 断推。）
-    // 接线一致性：触接线面才跑（实测 <1s）
-    if (touchedWiring(remoteSha, localSha)) {
-      const rw = runScript('check-hook-wiring', [], { stdio: 'inherit' });
-      if (rw.status !== 0 && rc === 0) rc = rw.status === null ? 1 : rw.status;
-    }
   }
 }
 

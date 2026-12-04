@@ -198,8 +198,7 @@ console.log(browserPath
   ? `  [echo] UI 浏览器 → ${browserPath}`
   : '  [echo] UI 浏览器 → 未解析到（env CHROME_PATH / runtime-env.local.md browser 行 / 标准位置均未命中有效路径；UI 实测前设其一）');
 // ⑧-advisory PI 宿主接线（本机私有）：只读对账，不进硬项判定、不改退出码。
-// 为何 advisory：.pi/ 不入 git、不随 clone 传播；列为硬检查会让他机恒红
-// （同 .agents/scripts/check-hook-wiring.mjs:20-21 的入库宿主白名单口径）。
+// 为何 advisory：.pi/ 不入 git、不随 clone 传播；列为硬检查会让他机恒红（只有入库宿主壳才适合列硬检查）。
 const piWiringFiles = [
   '.pi/extensions/flow-kit-gates.ts',
   '.pi/extensions/lib/gates-core.cjs',
@@ -222,7 +221,7 @@ if (piHostAbsent) {
 }
 
 // ⑧-advisory Cline 宿主适配（本机私有）：只读对账，不进硬项判定、不改退出码。
-// 为何 advisory：.cline/ 不入 git、不随 clone 传播（同 .pi/ 口径，见 check-hook-wiring.mjs:20-21）。
+// 为何 advisory：.cline/ 不入 git、不随 clone 传播（同 .pi/ 口径）。
 // 对账内容：7+8 指针壳齐备性 + 两门 hook 在位（PreToolUse.cjs 协议适配层）。
 // 权威源在 .agents/，本目录不入库不损失契约；缺失只影响本机 cline 宿主的阶段路由 / 角色委派 / 命令门 / 写前门。
 const clineWorkflows = [
