@@ -1,13 +1,105 @@
 name: CI
 
+# 两层结构（BACKLOG #46）：PR 走快速道（ubuntu 全量 × 2 版本 + Windows 8 片 + Windows 检查面），
+# 目标 p95 < 5 分钟；push main / 夜间 / 手动走重档（全矩阵 + 覆盖门 + 容器构建 + TIA 影子）。
+# 单文件内用作业级 if 按事件分流，避免维护两份重复的作业定义。
 on:
   push:
     branches:
       - main
   pull_request:
+  schedule:
+    # 每日 18:00 UTC（北京时间 02:00）跑重档，夜间捕捉宿主 / 工具链漂移。
+    - cron: "0 18 * * *"
+  workflow_dispatch:
 
 jobs:
+  # PR 快速道：全量套件在 Windows 上约 15 分钟，是此前 PR 时长的长杆；
+  # 这里按测试文件切成 8 片并行，Node 版本只保留最低支持的 22。
+  # ubuntu 两档（22 / 26）跑全量，保留现行 LTS 与最新 LTS 的行为覆盖
+  # （26 的钩子路径弃用警告需持续可见）。
+  pr-test:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node-version: 22
+            shard: all
+          - os: ubuntu-latest
+            node-version: 26
+            shard: all
+          - os: windows-latest
+            node-version: 22
+            shard: 0
+          - os: windows-latest
+            node-version: 22
+            shard: 1
+          - os: windows-latest
+            node-version: 22
+            shard: 2
+          - os: windows-latest
+            node-version: 22
+            shard: 3
+          - os: windows-latest
+            node-version: 22
+            shard: 4
+          - os: windows-latest
+            node-version: 22
+            shard: 5
+          - os: windows-latest
+            node-version: 22
+            shard: 6
+          - os: windows-latest
+            node-version: 22
+            shard: 7
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0 # changelog --check 需要 tag 区间（默认浅克隆拉不到 tag）
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm ci
+      - name: Run tests
+        shell: bash # Windows 上也需要 bash 承载 $() 命令替换
+        # 分片脚本逐行输出测试文件路径（路径无空格），展开成 node --test 的参数；
+        # shard=all 的 ubuntu 腿照旧跑全量。先赋值再展开：步骤带 -e，分片脚本失败即中止，
+        # 不会退化成「node --test 无参数 → 发现并跑完全量」。
+        run: |
+          if [ "${{ matrix.shard }}" = "all" ]; then
+            npm test
+          else
+            files=$(node tools/test-shard.mjs --count 8 --index ${{ matrix.shard }})
+            node --test $files
+          fi
+
+  # Windows 检查面留在 PR 快速道：六个检查都很快，且 Windows 的路径 / 换行差异在 ubuntu 上覆盖不到；
+  # 与分片测试并行执行，不占关键路径。npm test 已由 pr-test 的分片承担，这里不重复跑。
+  pr-checks-windows:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0 # changelog --check 需要 tag 区间（默认浅克隆拉不到 tag）
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check:i18n
+      - run: npm run lint:templates
+      - run: npm run policy:check
+      - run: npm run changelog -- --check
+      - run: npm run devcontainer:check
+      - run: npm pack --dry-run
+
+  # 重档（push 到 main / 夜间 schedule / workflow_dispatch）：保留全矩阵与全部检查，是完整回归；
+  # PR 不再触发，由 pr-test / pr-checks-windows 快速道承担。
   test:
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     # OS × Node 矩阵：Windows 是开发机平台，此前 CI 从不执行 win32 分支；
     # 22/24/26 覆盖最低支持、现行 LTS 与最新 LTS；26 的钩子路径弃用警告需持续可见。
@@ -53,6 +145,9 @@ jobs:
           --test-reporter=junit --test-reporter-destination=evidence-src/junit.xml
           tests/*.test.mjs > coverage.log 2>&1
       - name: Changed-file coverage gate
+        # 只有 PR / push 有可比基线；schedule 与 workflow_dispatch 的 event.before 为空或零 sha，
+        # 不做门禁判定（覆盖收集与证据归档照旧执行）。
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: >-
           node tools/coverage-gate.mjs --log coverage.log
           --since ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}
@@ -78,8 +173,10 @@ jobs:
         continue-on-error: true
 
   # R3-8 验收证据：生成的容器**真能构建**（不只是声明校验）。
-  # 静态层（npm run devcontainer:check）已在 test 作业覆盖全部 8 栈；这里做真 docker build + 冒烟 run。
+  # 静态层（npm run devcontainer:check）已在 test / pr-checks-windows 作业覆盖全部 8 栈；这里做真 docker build + 冒烟 run。
   # 矩阵选代表性栈（node / dotnet 覆盖两类工具链），其余栈本地用 --stacks 扩展。
+  # PR 上仅在改动 devcontainer 相关文件时构建（docker build 慢且与逻辑改动无关）；
+  # push main / 夜间 / 手动照旧两栈全构建，保证容器产物持续可用。
   devcontainer-build:
     runs-on: ubuntu-latest
     strategy:
@@ -88,8 +185,65 @@ jobs:
         stack: [node, dotnet]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # 三点 diff 需要 origin/main 的完整历史作为合并基；仓库小，全量克隆成本可忽略。
+          fetch-depth: 0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
+      - name: Detect devcontainer-related changes
+        id: devcontainer-paths
+        # 以 origin/main 为基做三点 diff；拿不到 origin/main 时回退 HEAD~1（单提交历史等）。
+        run: |
+          if git rev-parse --verify --quiet origin/main >/dev/null; then
+            changed=$(git diff --name-only origin/main...HEAD || true)
+          else
+            changed=$(git diff --name-only HEAD~1...HEAD || true)
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^(templates/devcontainer/|tools/devcontainer-build\.mjs$|\.devcontainer/|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Generated devcontainer must build and run
+        if: github.event_name != 'pull_request' || steps.devcontainer-paths.outputs.run == 'true'
         run: node tools/devcontainer-build.mjs --stacks ${{ matrix.stack }}
+
+  # TIA 影子运行（ROADMAP R8-3）：逐个测试文件带覆盖跑一遍，把「测试实际执行到的仓库文件」
+  # 与引擎静态依赖图（dynamic-test-impact.mjs）按变更选测的结果对照，漏测对数写进报告留档。
+  # 工具只报告不拦截（有漏测也 exit 0，工具自身故障才非 0），
+  # 因此在重档上连续零漏测之前不要把选测接入 PR 快速道。
+  tia-shadow:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Run TIA shadow comparison
+        run: node tools/tia-shadow.mjs --out evidence-src/tia-shadow.json --concurrency 4
+      - name: Append TIA shadow summary
+        if: always()
+        # 把报告里的 summary 渲染成 markdown 追加到运行摘要，方便夜间巡检直接看漏测情况。
+        # 上一步失败时报告可能不存在，只写一行说明。
+        run: |
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const file = "evidence-src/tia-shadow.json";
+          const lines = fs.existsSync(file)
+            ? Object.entries(JSON.parse(fs.readFileSync(file, "utf8")).summary).map(([key, value]) => `- ${key}: ${value}`)
+            : ["_report not found (tia-shadow failed before writing output)_"];
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ["### TIA shadow comparison", "", ...lines].join("\n") + "\n");
+          NODE
+      - name: Upload TIA shadow report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tia-shadow-report
+          path: evidence-src/tia-shadow.json
+          if-no-files-found: warn
+        continue-on-error: true
