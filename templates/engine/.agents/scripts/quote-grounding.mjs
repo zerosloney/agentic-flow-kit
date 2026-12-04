@@ -178,25 +178,27 @@ export function groundQuote({ quote, docText, familyTexts = [] } = {}) {
 }
 
 // findReusedDelegatedQuote(rows, {quote, doc, excludeBatch})：跨文档引用复用检测（BACKLOG 48，纯函数）。
-// 判据：既有 chat-delegated 行的 quote 与本次引文归一后**完全相同**（逐字同句，不做模糊匹配），且
-// 两文档**基名不同**（基名相同 = 同一份文档：归档移位 / 两跳 / --reconfirm 的既有放行口径），且该引文
-// **不是纯放行语**（与 groundQuote ③ 同源：stripRelease 后残余 ≤ RESIDUAL_TOLERANCE，不另立判据），
+// 判据：既有 chat-delegated 行的 quote 与本次引文归一后**完全相同**（逐字同句，不做模糊匹配），
+// 且该引文**不是纯放行语**（与 groundQuote ③ 同源：stripRelease 后残余 ≤ RESIDUAL_TOLERANCE，不另立判据），
 // 且不属于本次调用同一 batch（--batch 一次代录多份共用一句话的既有通道）。
-// 命中返回该既有行（调用方据此点名文档与时间），未命中返回 null。
+// 基名（同基名 = 同一份文档：归档移位 / 两跳 / --reconfirm 的既有放行口径）的判定顺序：
+//   ① 本次文档自身已有同句行 → 视为同一份文档的后续跳，放行（即使其他基名文档也用过这句，
+//      如 --batch 首跳多份共用同一句话）；
+//   ② 本次文档自身没有同句行、其他基名文档有 → 判为换文档复用，返回该既有行（调用方据此点名文档与时间）。
+// 未命中返回 null。
 export function findReusedDelegatedQuote(rows, { quote, doc, excludeBatch = null } = {}) {
   const q = normalizeQuote(quote);
   if (!q) return null;
   if (stripRelease(q).length <= RESIDUAL_TOLERANCE) return null; // 纯放行语不指涉具体文档
   const base = path.basename(String(doc ?? '').replace(/\\/g, '/'), '.md');
   if (!base) return null;
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (!row || row.source !== 'chat-delegated' || typeof row.quote !== 'string') continue;
-    if (excludeBatch != null && row.batch === excludeBatch) continue;
-    if (normalizeQuote(row.quote) !== q) continue;
-    if (path.basename(String(row.doc ?? '').replace(/\\/g, '/'), '.md') === base) continue;
-    return row;
-  }
-  return null;
+  const sameQuote = (Array.isArray(rows) ? rows : []).filter((row) =>
+    row && row.source === 'chat-delegated' && typeof row.quote === 'string'
+    && !(excludeBatch != null && row.batch === excludeBatch)
+    && normalizeQuote(row.quote) === q);
+  const rowBase = (row) => path.basename(String(row.doc ?? '').replace(/\\/g, '/'), '.md');
+  if (sameQuote.some((row) => rowBase(row) === base)) return null;
+  return sameQuote.find((row) => rowBase(row) !== base) ?? null;
 }
 
 // resolveDocText(root, doc)：目标文档正文；活跃路径缺失时回落到同名归档件。

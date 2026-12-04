@@ -257,3 +257,65 @@ test('findReusedDelegatedQuote: exact normalized match; basename / batch / gener
     quote: '原话：按第三点扣减口径', doc: 'workflow/plans/2026-11-18-beta.md',
   }), null);
 });
+
+test('findReusedDelegatedQuote: a document with its own same-quote row passes even when another doc shares the quote', () => {
+  const S = '原话：按第三点扣减口径';
+  const rows = [
+    { ts: '2026-12-01T00:00:00.000Z', doc: 'workflow/plans/a.md', source: 'chat-delegated', quote: S, batch: 'x' },
+    { ts: '2026-12-01T00:00:01.000Z', doc: 'workflow/plans/b.md', source: 'chat-delegated', quote: S, batch: 'x' },
+  ];
+  // 本文档自身已有同句行（--batch 首跳多份共用后，同一份做下一跳）→ 放行
+  assert.equal(findReusedDelegatedQuote(rows, { quote: S, doc: 'workflow/plans/a.md', excludeBatch: 'y' }), null);
+  // 基名相同（目录不同 / 归档移位）→ 放行
+  assert.equal(findReusedDelegatedQuote(rows, { quote: S, doc: 'workflow/incidents/a.md', excludeBatch: 'y' }), null);
+  // 本文档没有同句行、其他基名有 → 仍判复用并回传既有行
+  assert.equal(findReusedDelegatedQuote(rows, { quote: S, doc: 'workflow/plans/c.md', excludeBatch: 'y' })?.doc, 'workflow/plans/a.md');
+  // 非批量调用同样拦
+  assert.equal(findReusedDelegatedQuote(rows, { quote: S, doc: 'workflow/plans/c.md' })?.doc, 'workflow/plans/a.md');
+});
+
+test('cross-doc quote reuse: --batch first hop does not block the next hop on a participating document', () => {
+  const root = tmpRoot();
+  const docA = 'workflow/plans/2026-11-18-batch-hop-a.md';
+  const docB = 'workflow/plans/2026-11-18-batch-hop-b.md';
+  writePlan(root, docA, 'draft', { acceptance: true });
+  writePlan(root, docB, 'draft', { acceptance: true });
+  const quote = '原话：这两份 L1 档一次性放行，扣减口径照第三点';
+
+  let r = run(['run', 'confirm-doc.mjs', '--', docA, docB, '--delegated', quote, '--batch', '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  commitAll(root, 'chore(confirm): batch approved 留痕');
+
+  r = run(['run', 'confirm-doc.mjs', '--', docA, '--delegated', quote, '--root', root], root);
+  assert.ok(!`${r.stdout}${r.stderr}`.includes('跨文档引文复用门'), `同一份文档的后续跳不应被复用门拒绝：\n${r.stdout}\n${r.stderr}`);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, docA), 'utf8'), /^状态: done$/m);
+  assert.equal(readLedger(root).filter((row) => row.doc === docA && row.quote === quote).length, 2);
+});
+
+test('cross-doc quote reuse: a third document is still refused, single and --batch; refusal points to a viable path', () => {
+  const root = tmpRoot();
+  const docA = 'workflow/plans/2026-11-18-batch-third-a.md';
+  const docB = 'workflow/plans/2026-11-18-batch-third-b.md';
+  const docC = 'workflow/plans/2026-11-18-batch-third-c.md';
+  writePlan(root, docA);
+  writePlan(root, docB);
+  writePlan(root, docC);
+  const quote = '原话：这两份 L1 档一次性放行，扣减口径照第三点';
+
+  let r = run(['run', 'confirm-doc.mjs', '--', docA, docB, '--delegated', quote, '--batch', '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+
+  r = run(['run', 'confirm-doc.mjs', '--', docC, '--delegated', quote, '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /跨文档引文复用门/);
+  assert.match(r.stderr, /须在首次确认时就用 --batch 一次代录/);
+  assert.ok(!r.stderr.includes('用 --batch 一次代录；或改走 TTY 确认'), `提示不应再给死路：\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, docC), 'utf8'), /^状态: draft$/m);
+
+  r = run(['run', 'confirm-doc.mjs', '--', docC, '--delegated', quote, '--batch', '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /跨文档引文复用门/);
+  assert.match(fs.readFileSync(path.join(root, docC), 'utf8'), /^状态: draft$/m);
+  assert.ok(!readLedger(root).some((row) => row.doc === docC && row.quote === quote));
+});
