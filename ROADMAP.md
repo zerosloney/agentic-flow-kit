@@ -66,7 +66,7 @@
 | R8-1 | 跨仓控制面与本地 HTTP API | 8 | M | `src/workflow/control-plane.mjs`、`src/commands/platform.mjs` | DONE |
 | R8-2 | 统一证据包（`flow-kit-evidence/v1`） | 8 | M | `schemas/evidence.schema.json`、`templates/engine/.agents/scripts/evidence.mjs`、三平台 CI 模板归档步骤 | DONE · BACKLOG #43 |
 | R8-3 | PR 快速道与夜间重档（TIA 影子验证） | 8 | M | `.github/workflows/ci.yml`、夜间工作流、`tools/` 分片 / 选测 / 影子对比脚本 | TODO · BACKLOG #46 |
-| R8-4 | 机制退役与上下文减负 + 发布平台政策模板 | 8 | L | `mechanism-registry.md`、`rule-budgets.txt`、平台政策模板与检查清单 | TODO · BACKLOG #47 |
+| R8-4 | 机制退役与上下文减负 + 发布平台政策模板 | 8 | L | `mechanism-registry.md`、`rule-budgets.txt`、平台政策模板与检查清单 | DONE · BACKLOG #47 |
 
 ## 3. Wave 1 — 生命周期闭环
 
