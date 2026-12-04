@@ -1,10 +1,9 @@
-export function getWorkflowHelp(subcommand, lang = 'zh-CN') {
-  const isEn = lang === 'en';
-  const sub = String(subcommand || '').toLowerCase();
+import { WORKFLOW_SUBCOMMAND_ALIASES } from './subcommands.mjs';
 
-  if (sub === 'check' || sub === 'verify' || sub === 'lint') {
-    return isEn
-      ? `Usage: flow-kit workflow check [--target <dir>] [--strict] [--json]
+// 子命令帮助文案：canonical 子命令 → { en, zh }。
+const HELP_TEXTS = {
+  check: {
+    en: `Usage: flow-kit workflow check [--target <dir>] [--strict] [--json]
 
 Verify orchestration specs (.agents/pipelines/*.md), pipeline state machine closure, and workflow/INDEX.md consistency.
 
@@ -12,8 +11,8 @@ Options:
   --target <dir>  Target project root (default: current directory)
   --strict        Strict mode: fail on advisory warnings (W1-W4)
   --json          Output verification results as structured JSON
-  -h, --help      Show help for check subcommand`
-      : `用法：flow-kit workflow check [--target <dir>] [--strict] [--json]
+  -h, --help      Show help for check subcommand`,
+    zh: `用法：flow-kit workflow check [--target <dir>] [--strict] [--json]
 
 校验编排脚本规范（.agents/pipelines/*.md）、pipeline 状态机闭包契约与 workflow/INDEX.md 一致性。
 
@@ -21,12 +20,10 @@ Options:
   --target <dir>  目标项目根目录（缺省为当前目录）
   --strict        严格模式：存在告警（W1-W4）时判红返回非零
   --json          以结构化 JSON 格式输出校验结果
-  -h, --help      显示 check 子命令帮助`;
-  }
-
-  if (sub === 'build' || sub === 'gen' || sub === 'index') {
-    return isEn
-      ? `Usage: flow-kit workflow build [--target <dir>] [--dry-run] [--json]
+  -h, --help      显示 check 子命令帮助`,
+  },
+  build: {
+    en: `Usage: flow-kit workflow build [--target <dir>] [--dry-run] [--json]
 
 Regenerate workflow/INDEX.md active layers and task projections (aggregating intents, specs, plans, incidents, and confirmations).
 
@@ -34,8 +31,8 @@ Options:
   --target <dir>  Target project root (default: current directory)
   --dry-run       Preview diff without writing files to disk
   --json          Output build summary as JSON
-  -h, --help      Show help for build subcommand`
-      : `用法：flow-kit workflow build [--target <dir>] [--dry-run] [--json]
+  -h, --help      Show help for build subcommand`,
+    zh: `用法：flow-kit workflow build [--target <dir>] [--dry-run] [--json]
 
 重新生成 workflow/INDEX.md 活跃层索引与任务投影（聚合 intents、specs、plans、incidents 与确认台账）。
 
@@ -43,32 +40,28 @@ Options:
   --target <dir>  目标项目根目录（缺省为当前目录）
   --dry-run       仅预览生成摘要与差异，不写盘
   --json          以 JSON 格式输出生成摘要
-  -h, --help      显示 build 子命令帮助`;
-  }
-
-  if (sub === 'status') {
-    return isEn
-      ? `Usage: flow-kit workflow status [--target <dir>] [--json]
+  -h, --help      显示 build 子命令帮助`,
+  },
+  status: {
+    en: `Usage: flow-kit workflow status [--target <dir>] [--json]
 
 Display workflow active documents, task projections, and pipeline execution status.
 
 Options:
   --target <dir>  Target project root (default: current directory)
   --json          Output status details as JSON
-  -h, --help      Show help for status subcommand`
-      : `用法：flow-kit workflow status [--target <dir>] [--json]
+  -h, --help      Show help for status subcommand`,
+    zh: `用法：flow-kit workflow status [--target <dir>] [--json]
 
 查看目标项目中 workflow 活跃文档、任务投影与 pipeline 流水线执行状态。
 
 选项：
   --target <dir>  目标项目根目录（缺省为当前目录）
   --json          以 JSON 格式输出状态详情
-  -h, --help      显示 status 子命令帮助`;
-  }
-
-  if (sub === 'board') {
-    return isEn
-      ? `Usage: flow-kit workflow board [--target <dir>] [--port <port>] [--no-open] [--json]
+  -h, --help      显示 status 子命令帮助`,
+  },
+  board: {
+    en: `Usage: flow-kit workflow board [--target <dir>] [--port <port>] [--no-open] [--json]
 
 Launch or connect to the workflow live visual dashboard (read-only web board).
 
@@ -77,8 +70,8 @@ Options:
   --port <port>   Explicit base port (default: 8933 or slot-based)
   --no-open       Do not automatically open browser on fresh start
   --json          Output connection info as JSON
-  -h, --help      Show help for board subcommand`
-      : `用法：flow-kit workflow board [--target <dir>] [--port <port>] [--no-open] [--json]
+  -h, --help      Show help for board subcommand`,
+    zh: `用法：flow-kit workflow board [--target <dir>] [--port <port>] [--no-open] [--json]
 
 启动或接入 workflow 实时可视化看板（本地只读 Web 服务）。
 
@@ -87,12 +80,10 @@ Options:
   --port <port>   显式指定基准端口（缺省为 8933 或槽位偏移）
   --no-open       全新启动时不自动打开本地浏览器
   --json          以 JSON 格式输出连接与状态信息
-  -h, --help      显示 board 子命令帮助`;
-  }
-
-  if (sub === 'archive') {
-    return isEn
-      ? `Usage: flow-kit workflow archive [--target <dir>] [--window <days>] [--execute] [--json]
+  -h, --help      显示 board 子命令帮助`,
+  },
+  archive: {
+    en: `Usage: flow-kit workflow archive [--target <dir>] [--window <days>] [--execute] [--json]
 
 Batch archive closed workflow documents by family into workflow/archive/<month>/.
 
@@ -101,8 +92,8 @@ Options:
   --window <days>   Cooling window in days before archiving (default: 21)
   --execute         Perform git mv archive actions (default: dry-run preview)
   --json            Output archive candidates and results as JSON
-  -h, --help        Show help for archive subcommand`
-      : `用法：flow-kit workflow archive [--target <dir>] [--window <days>] [--execute] [--json]
+  -h, --help        Show help for archive subcommand`,
+    zh: `用法：flow-kit workflow archive [--target <dir>] [--window <days>] [--execute] [--json]
 
 按同名家族将已关单（终态）的 workflow 任务文档批量归档至 workflow/archive/<月份>/。
 
@@ -111,12 +102,10 @@ Options:
   --window <days>   归档冷却窗口天数（缺省为 21 天）
   --execute         实际执行 git mv 归档操作（缺省为 dry-run 预览）
   --json            以 JSON 格式输出候选与执行结果
-  -h, --help        显示 archive 子命令帮助`;
-  }
-
-  if (sub === 'new' || sub === 'init-task' || sub === 'create') {
-    return isEn
-      ? `Usage: flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite] [--target <dir>] [--dry-run] [--force] [--json]
+  -h, --help        显示 archive 子命令帮助`,
+  },
+  new: {
+    en: `Usage: flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite] [--target <dir>] [--dry-run] [--force] [--json]
 
 Scaffold a standardized workflow task document with automated frontmatter, date stamping, and English kebab-case validation.
 
@@ -134,8 +123,8 @@ Options:
 
 Aliases:
   flow-kit workflow init-task ...
-  flow-kit workflow create ...`
-      : `用法：flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite] [--target <dir>] [--dry-run] [--force] [--json]
+  flow-kit workflow create ...`,
+    zh: `用法：flow-kit workflow new --topic <kebab-case> [--level <L0|L1|L2|L3>] [--type <plan|intent|spec|incident>] [--module <name>] [--lite] [--target <dir>] [--dry-run] [--force] [--json]
 
 脚手架自动化创建标准化 workflow 任务文档，自动注入 frontmatter 结构、日期与模块，并强制校验纯英文连字符命名。
 
@@ -153,12 +142,10 @@ Aliases:
 
 别名：
   flow-kit workflow init-task ...
-  flow-kit workflow create ...`;
-  }
-
-  if (sub === 'step' || sub === 'next') {
-    return isEn
-      ? `Usage: flow-kit pipeline step [--run <id>] [--target <dir>] [--triage <triage>] [--delegated <quote>] [--files <files>] [--parallel <list>] [--retry <n>] [--gate <script>] [--done] [--json]
+  flow-kit workflow create ...`,
+  },
+  step: {
+    en: `Usage: flow-kit pipeline step [--run <id>] [--target <dir>] [--triage <triage>] [--delegated <quote>] [--files <files>] [--parallel <list>] [--retry <n>] [--gate <script>] [--done] [--json]
 
 Advance the pipeline execution state machine to the next phase boundary or resume with instructions.
 
@@ -179,8 +166,8 @@ Options:
 Aliases:
   flow-kit pipeline next ...
   flow-kit workflow step ...
-  flow-kit workflow next ...`
-      : `用法：flow-kit pipeline step [--run <id>] [--target <dir>] [--triage <工单>] [--delegated <原话>] [--files <文件>] [--parallel <列表>] [--retry <上限>] [--gate <门脚本>] [--done] [--json]
+  flow-kit workflow next ...`,
+    zh: `用法：flow-kit pipeline step [--run <id>] [--target <dir>] [--triage <工单>] [--delegated <原话>] [--files <文件>] [--parallel <列表>] [--retry <上限>] [--gate <门脚本>] [--done] [--json]
 
 推进 pipeline 闭环状态机单步执行至下一阶段边界，或携带参数恢复断点继续执行。
 
@@ -201,12 +188,10 @@ Aliases:
 别名：
   flow-kit pipeline next ...
   flow-kit workflow step ...
-  flow-kit workflow next ...`;
-  }
-
-  if (sub === 'start') {
-    return isEn
-      ? `Usage: flow-kit pipeline start "<requirement>" [--hint <hint>] [--step] [--force-queue] [--target <dir>] [--json]
+  flow-kit workflow next ...`,
+  },
+  start: {
+    en: `Usage: flow-kit pipeline start "<requirement>" [--hint <hint>] [--step] [--force-queue] [--target <dir>] [--json]
 
 Start a new pipeline run for a requirement string and initialize execution state machine.
 
@@ -220,8 +205,8 @@ Options:
   -h, --help          Show help for start subcommand
 
 Aliases:
-  flow-kit workflow start ...`
-      : `用法：flow-kit pipeline start "<需求原文>" [--hint <提示>] [--step] [--force-queue] [--target <dir>] [--json]
+  flow-kit workflow start ...`,
+    zh: `用法：flow-kit pipeline start "<需求原文>" [--hint <提示>] [--step] [--force-queue] [--target <dir>] [--json]
 
 针对输入的需求原文创建新的流水线 Run，并初始化闭环状态机。
 
@@ -235,12 +220,10 @@ Aliases:
   -h, --help          显示 start 子命令帮助
 
 别名：
-  flow-kit workflow start ...`;
-  }
-
-  if (sub === 'abort') {
-    return isEn
-      ? `Usage: flow-kit pipeline abort --run <id> [--to <superseded|cancelled>] [--delegated <quote>] [--target <dir>] [--json]
+  flow-kit workflow start ...`,
+  },
+  abort: {
+    en: `Usage: flow-kit pipeline abort --run <id> [--to <superseded|cancelled>] [--delegated <quote>] [--target <dir>] [--json]
 
 Safely abort an active pipeline run and mark associated approved documents.
 
@@ -253,8 +236,8 @@ Options:
   -h, --help          Show help for abort subcommand
 
 Aliases:
-  flow-kit workflow abort ...`
-      : `用法：flow-kit pipeline abort --run <id> [--to <superseded|cancelled>] [--delegated <原话>] [--target <dir>] [--json]
+  flow-kit workflow abort ...`,
+    zh: `用法：flow-kit pipeline abort --run <id> [--to <superseded|cancelled>] [--delegated <原话>] [--target <dir>] [--json]
 
 安全放弃活跃中的流水线任务，并将相关已批准文档置为放弃态。
 
@@ -267,12 +250,10 @@ Aliases:
   -h, --help          显示 abort 子命令帮助
 
 别名：
-  flow-kit workflow abort ...`;
-  }
-
-  if (sub === 'watchdog') {
-    return isEn
-      ? `Usage: flow-kit pipeline watchdog [--target <dir>] [--strict] [--circuit-break <runId>] [--reason <reason>] [--to <to>] [--json]
+  flow-kit workflow abort ...`,
+  },
+  watchdog: {
+    en: `Usage: flow-kit pipeline watchdog [--target <dir>] [--strict] [--circuit-break <runId>] [--reason <reason>] [--to <to>] [--json]
 
 Inspect pipeline health, detect deadlock / oscillation / heartbeat timeout, or execute emergency circuit breaking.
 
@@ -286,8 +267,8 @@ Options:
   -h, --help                  Show help for watchdog subcommand
 
 Aliases:
-  flow-kit workflow watchdog ...`
-      : `用法：flow-kit pipeline watchdog [--target <dir>] [--strict] [--circuit-break <runId>] [--reason <原因>] [--to <状态>] [--json]
+  flow-kit workflow watchdog ...`,
+    zh: `用法：flow-kit pipeline watchdog [--target <dir>] [--strict] [--circuit-break <runId>] [--reason <原因>] [--to <状态>] [--json]
 
 巡检流水线健康状态，检测死循环震荡、心跳超时、全局停机信号，或对失控任务执行紧急熔断。
 
@@ -301,12 +282,10 @@ Aliases:
   -h, --help                  显示 watchdog 子命令帮助
 
 别名：
-  flow-kit workflow watchdog ...`;
-  }
-
-  if (sub === 'scope' || sub === 'diff-scope' || sub === 'check-scope') {
-    return isEn
-      ? `Usage: flow-kit workflow scope [plan-path] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
+  flow-kit workflow watchdog ...`,
+  },
+  scope: {
+    en: `Usage: flow-kit workflow scope [plan-path] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
   flow-kit pipeline diff-scope [plan-path] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
 
 Reconcile change scope and semantic sandbox against plan declarations to prevent scope creep.
@@ -323,8 +302,8 @@ Options:
 
 Aliases:
   flow-kit workflow diff-scope ...
-  flow-kit pipeline diff-scope ...`
-      : `用法：flow-kit workflow scope [计划路径] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
+  flow-kit pipeline diff-scope ...`,
+    zh: `用法：flow-kit workflow scope [计划路径] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
   flow-kit pipeline diff-scope [计划路径] [--base <sha>] [--staged] [--strict] [--target <dir>] [--json]
 
 对账计划声明改动面与 Git 实际变更集，结合语义沙箱检测未声明越界文件与符号级破坏，防止改动蔓延。
@@ -341,12 +320,10 @@ Aliases:
 
 别名：
   flow-kit workflow diff-scope ...
-  flow-kit pipeline diff-scope ...`;
-  }
-
-  if (sub === 'test-impact' || sub === 'impact-tests' || sub === 'test-target') {
-    return isEn
-      ? `Usage: flow-kit workflow test-impact [--plan <path>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
+  flow-kit pipeline diff-scope ...`,
+  },
+  'test-impact': {
+    en: `Usage: flow-kit workflow test-impact [--plan <path>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
   flow-kit pipeline test-impact [--plan <path>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
 
 Analyze dependency topology against changes or plan scope to compute and selectively run impacted tests.
@@ -365,8 +342,8 @@ Options:
 Aliases:
   flow-kit workflow impact-tests ...
   flow-kit workflow test-target ...
-  flow-kit pipeline test-impact ...`
-      : `用法：flow-kit workflow test-impact [--plan <路径>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
+  flow-kit pipeline test-impact ...`,
+    zh: `用法：flow-kit workflow test-impact [--plan <路径>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
   flow-kit pipeline test-impact [--plan <路径>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
 
 分析源码与测试依赖拓扑，基于实际 Git 改动或 Plan 声明改动面逆向计算受影响测试集并支持动态执行。
@@ -385,12 +362,10 @@ Aliases:
 别名：
   flow-kit workflow impact-tests ...
   flow-kit workflow test-target ...
-  flow-kit pipeline test-impact ...`;
-  }
-
-  if (sub === 'handoff' || sub === 'card' || sub === 'sheet') {
-    return isEn
-      ? `Usage: flow-kit workflow handoff [create|list|show] [--plan <path>] [--from <role>] [--to <role>] [--task <name>] [--summary <text>] [--run <id>] [--out <path>] [--strict] [--dry-run] [--target <dir>] [--json]
+  flow-kit pipeline test-impact ...`,
+  },
+  handoff: {
+    en: `Usage: flow-kit workflow handoff [create|list|show] [--plan <path>] [--from <role>] [--to <role>] [--task <name>] [--summary <text>] [--run <id>] [--out <path>] [--strict] [--dry-run] [--target <dir>] [--json]
   flow-kit pipeline handoff [create|list|show] [options]
 
 Extract task context, touch-set, and open checklist items into a structured handoff card for seamless session resumption.
@@ -417,8 +392,8 @@ Options:
 
 Aliases:
   flow-kit workflow card ...
-  flow-kit pipeline handoff ...`
-      : `用法：flow-kit workflow handoff [create|list|show] [--plan <路径>] [--from <角色>] [--to <角色>] [--task <名称>] [--summary <摘要>] [--run <id>] [--out <路径>] [--strict] [--dry-run] [--target <dir>] [--json]
+  flow-kit pipeline handoff ...`,
+    zh: `用法：flow-kit workflow handoff [create|list|show] [--plan <路径>] [--from <角色>] [--to <角色>] [--task <名称>] [--summary <摘要>] [--run <id>] [--out <路径>] [--strict] [--dry-run] [--target <dir>] [--json]
   flow-kit pipeline handoff [create|list|show] [选项]
 
 将当前活跃任务上下文、代码触碰集与遗留待办自动萃取为符合规范的任务交接卡片，一键衔接新会话。
@@ -445,12 +420,10 @@ Aliases:
 
 别名：
   flow-kit workflow card ...
-  flow-kit pipeline handoff ...`;
-  }
-
-  if (sub === 'compile') {
-    return isEn
-      ? `Usage: flow-kit workflow compile <workflow.json> --host <zcode|claude|dsh> [options]
+  flow-kit pipeline handoff ...`,
+  },
+  compile: {
+    en: `Usage: flow-kit workflow compile <workflow.json> --host <zcode|claude|dsh> [options]
 
 Compile host-neutral Workflow IR into a native dynamic-workflow script.
 
@@ -463,8 +436,8 @@ Options:
   --dry-run       Validate and render without writing
   --json          Output structured JSON (includes content on dry-run)
   --target <dir>  Target project root (default: current directory)
-  -h, --help      Show help for compile subcommand`
-      : `用法：flow-kit workflow compile <workflow.json> --host <zcode|claude|dsh> [选项]
+  -h, --help      Show help for compile subcommand`,
+    zh: `用法：flow-kit workflow compile <workflow.json> --host <zcode|claude|dsh> [选项]
 
 将宿主无关 Workflow IR 编译为原生动态工作流脚本。
 
@@ -477,12 +450,10 @@ Options:
   --dry-run       仅校验和预览，不写盘
   --json          输出结构化 JSON（dry-run 时包含脚本内容）
   --target <目录> 目标项目根目录（缺省为当前目录）
-  -h, --help      显示 compile 子命令帮助`;
-  }
-
-  if (sub === 'approvals') {
-    return isEn
-      ? `Usage: flow-kit workflow approvals <list|show|approve|reject> [options]
+  -h, --help      显示 compile 子命令帮助`,
+  },
+  approvals: {
+    en: `Usage: flow-kit workflow approvals <list|show|approve|reject> [options]
 
 Cross-run approval workbench for DAG human-approval nodes.
 
@@ -501,8 +472,8 @@ Options:
   --executor <spec> Executor used when resuming
   --json           Output structured JSON
   --target <dir>   Target project root (default: current directory)
-  -h, --help       Show help for approvals subcommand`
-      : `用法：flow-kit workflow approvals <list|show|approve|reject> [选项]
+  -h, --help       Show help for approvals subcommand`,
+    zh: `用法：flow-kit workflow approvals <list|show|approve|reject> [选项]
 
 跨运行的 DAG 人工审批工作台。
 
@@ -521,12 +492,10 @@ Options:
   --executor <spec> 恢复时使用的执行器
   --json           输出结构化 JSON
   --target <目录>  目标项目根目录（缺省为当前目录）
-  -h, --help       显示 approvals 子命令帮助`;
-  }
-
-  if (sub === 'schedule') {
-    return isEn
-      ? `Usage: flow-kit workflow schedule <pipeline.json> [options]
+  -h, --help       显示 approvals 子命令帮助`,
+  },
+  schedule: {
+    en: `Usage: flow-kit workflow schedule <pipeline.json> [options]
 
 Estimate node cost, latency and critical path, and recommend model tiers under a scheduling objective.
 
@@ -535,8 +504,8 @@ Options:
   --out <path>                        Write the schedule report as JSON
   --json                              Output the report as JSON
   --target <dir>                      Target project root (default: current directory)
-  -h, --help                          Show help for schedule subcommand`
-      : `用法：flow-kit workflow schedule <pipeline.json> [选项]
+  -h, --help                          Show help for schedule subcommand`,
+    zh: `用法：flow-kit workflow schedule <pipeline.json> [选项]
 
 估算节点成本、时延和关键路径，并按调度目标推荐模型档位。
 
@@ -545,12 +514,10 @@ Options:
   --out <路径>                        将调度报告写入 JSON
   --json                              以 JSON 输出报告
   --target <目录>                     目标项目根目录（缺省为当前目录）
-  -h, --help                          显示 schedule 子命令帮助`;
-  }
-
-  if (sub === 'verify-plan') {
-    return isEn
-      ? `Usage: flow-kit workflow verify-plan [options]
+  -h, --help                          显示 schedule 子命令帮助`,
+  },
+  'verify-plan': {
+    en: `Usage: flow-kit workflow verify-plan [options]
 
 Build a risk-aware verification plan from changed files, test impact, package scripts and review requirements.
 
@@ -563,8 +530,8 @@ Options:
   --out <path>     Write the plan as JSON
   --json           Output the plan as JSON
   --target <dir>   Target project root (default: current directory)
-  -h, --help       Show help for verify-plan subcommand`
-      : `用法：flow-kit workflow verify-plan [选项]
+  -h, --help       Show help for verify-plan subcommand`,
+    zh: `用法：flow-kit workflow verify-plan [选项]
 
 根据改动文件、测试影响、包脚本和复核要求生成风险感知验证计划。
 
@@ -577,12 +544,10 @@ Options:
   --out <路径>     将计划写入 JSON
   --json           以 JSON 输出计划
   --target <目录>  目标项目根目录（缺省为当前目录）
-  -h, --help       显示 verify-plan 子命令帮助`;
-  }
-
-  if (sub === 'bridge') {
-    return isEn
-      ? `Usage: flow-kit workflow bridge import <snapshot.json> --host <claude|zcode|dsh> [options]
+  -h, --help       显示 verify-plan 子命令帮助`,
+  },
+  bridge: {
+    en: `Usage: flow-kit workflow bridge import <snapshot.json> --host <claude|zcode|dsh> [options]
 
 Import a host-native workflow run snapshot into the canonical journal. Host-specific fields are normalized; repeated imports are idempotent.
 
@@ -591,8 +556,8 @@ Options:
   --run <id>      Override the canonical workflow run id
   --json          Output the canonical run as JSON
   --target <dir>  Target project root (default: current directory)
-  -h, --help      Show help for bridge subcommand`
-      : `用法：flow-kit workflow bridge import <snapshot.json> --host <claude|zcode|dsh> [选项]
+  -h, --help      Show help for bridge subcommand`,
+    zh: `用法：flow-kit workflow bridge import <snapshot.json> --host <claude|zcode|dsh> [选项]
 
 将宿主原生工作流运行快照导入统一台账。宿主字段会被归一化，重复导入幂等。
 
@@ -601,12 +566,10 @@ Options:
   --run <id>      覆盖统一工作流运行 ID
   --json          以 JSON 输出统一运行记录
   --target <目录> 目标项目根目录（缺省为当前目录）
-  -h, --help      显示 bridge 子命令帮助`;
-  }
-
-  if (sub === 'conformance') {
-    return isEn
-      ? `Usage: flow-kit workflow conformance <workflow.json> [options]
+  -h, --help      显示 bridge 子命令帮助`,
+  },
+  conformance: {
+    en: `Usage: flow-kit workflow conformance <workflow.json> [options]
 
 Compile Workflow IR for native hosts and execute the generated scripts against a deterministic fake runtime to compare semantic traces.
 
@@ -616,8 +579,8 @@ Options:
   --out <path>       Write the full conformance report as JSON
   --json             Output the full report as JSON
   --target <dir>     Target project root (default: current directory)
-  -h, --help         Show help for conformance subcommand`
-      : `用法：flow-kit workflow conformance <workflow.json> [选项]
+  -h, --help         Show help for conformance subcommand`,
+    zh: `用法：flow-kit workflow conformance <workflow.json> [选项]
 
 将 Workflow IR 编译到原生宿主，并用确定性假运行时执行生成脚本，对比语义 trace。
 
@@ -627,12 +590,10 @@ Options:
   --out <路径>      将完整一致性报告写入 JSON
   --json            以 JSON 输出完整报告
   --target <目录>   目标项目根目录（缺省为当前目录）
-  -h, --help        显示 conformance 子命令帮助`;
-  }
-
-  if (sub === 'journal') {
-    return isEn
-      ? `Usage: flow-kit workflow journal <list|status|events|verify|replay|record|artifact|evidence|sync-dag> [options]
+  -h, --help        显示 conformance 子命令帮助`,
+  },
+  journal: {
+    en: `Usage: flow-kit workflow journal <list|status|events|verify|replay|record|artifact|evidence|sync-dag> [options]
 
 Canonical journal for native and portable workflow runs.
 
@@ -666,8 +627,8 @@ Options:
   --producer <id>  Evidence producer
   --json           Output structured JSON
   --target <dir>   Target project root (default: current directory)
-  -h, --help       Show help for journal subcommand`
-      : `用法：flow-kit workflow journal <list|status|events|verify|replay|record|artifact|evidence|sync-dag> [选项]
+  -h, --help       Show help for journal subcommand`,
+    zh: `用法：flow-kit workflow journal <list|status|events|verify|replay|record|artifact|evidence|sync-dag> [选项]
 
 原生与便携工作流运行的统一台账。
 
@@ -701,12 +662,10 @@ Options:
   --producer <id>   证据生产者
   --json           输出结构化 JSON
   --target <目录>  目标项目根目录（缺省为当前目录）
-  -h, --help       显示 journal 子命令帮助`;
-  }
-
-  if (sub === 'dag') {
-    return isEn
-      ? `Usage: flow-kit workflow dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [options]
+  -h, --help       显示 journal 子命令帮助`,
+  },
+  dag: {
+    en: `Usage: flow-kit workflow dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [options]
   flow-kit pipeline dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [options]
 
 Declarative multi-agent DAG pipeline engine: parse pipeline definitions, execute nodes with bounded concurrency, pause at human-approval gates, resume interrupted runs, scaffold presets, and generate CI gate reports.
@@ -766,8 +725,8 @@ Examples:
   flow-kit workflow dag resume --run dag-1730-abc123
   flow-kit workflow dag graph pipeline.json --format mermaid
   flow-kit workflow dag inspect dag-1730-abc123
-  flow-kit pipeline dag abort --run dag-1730-abc123 --reason "requirement changed"`
-      : `用法：flow-kit workflow dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [选项]
+  flow-kit pipeline dag abort --run dag-1730-abc123 --reason "requirement changed"`,
+    zh: `用法：flow-kit workflow dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [选项]
   flow-kit pipeline dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [选项]
 
 声明式多智能体 DAG 流水线引擎：解析流水线定义、按并发上限调度节点执行、人工审批门挂起/放行、断点续跑、预置模板脚手架与 CI 门禁桥接报告。
@@ -827,12 +786,10 @@ Examples:
   flow-kit workflow dag resume --run dag-1730-abc123
   flow-kit workflow dag graph pipeline.json --format mermaid
   flow-kit workflow dag inspect dag-1730-abc123
-  flow-kit pipeline dag abort --run dag-1730-abc123 --reason "需求变更"`;
-  }
-
-  if (sub === 'worktree' || sub === 'worktrees' || sub === 'wt') {
-    return isEn
-      ? `Usage: flow-kit workflow worktree <list|inspect|prune> [options]
+  flow-kit pipeline dag abort --run dag-1730-abc123 --reason "需求变更"`,
+  },
+  worktree: {
+    en: `Usage: flow-kit workflow worktree <list|inspect|prune> [options]
   flow-kit pipeline worktree <list|inspect|prune> [options]
 
 Concurrent DAG git worktree sandbox manager & merge arbiter ledger: list active/retained sandboxes, inspect merge records, and prune orphaned worktrees.
@@ -854,8 +811,8 @@ Examples:
   flow-kit workflow worktree list
   flow-kit workflow worktree inspect --run dag-1730-abc123
   flow-kit workflow worktree prune --dry-run
-  flow-kit workflow worktree prune --all`
-      : `用法：flow-kit workflow worktree <list|inspect|prune> [选项]
+  flow-kit workflow worktree prune --all`,
+    zh: `用法：flow-kit workflow worktree <list|inspect|prune> [选项]
   flow-kit pipeline worktree <list|inspect|prune> [选项]
 
 多智能体 DAG 并发 Git Worktree 沙箱托管与合并仲裁台账：查看托管沙箱状态、巡检三方合并与冲突账本、安全回收残留或孤儿工作树。
@@ -877,12 +834,10 @@ Examples:
   flow-kit workflow worktree list
   flow-kit workflow worktree inspect --run dag-1730-abc123
   flow-kit workflow worktree prune --dry-run
-  flow-kit workflow worktree prune --all`;
-  }
-
-  if (sub === 'heal' || sub === 'healing') {
-    return isEn
-      ? `Usage: flow-kit workflow heal <diagnose|inspect|prescriptions> [options]
+  flow-kit workflow worktree prune --all`,
+  },
+  heal: {
+    en: `Usage: flow-kit workflow heal <diagnose|inspect|prescriptions> [options]
   flow-kit pipeline heal <diagnose|inspect|prescriptions> [options]
 
 Autonomous self-healing & dynamic replanning engine: failure pattern classification, repair subgraphs, healing history, and cross-run prescription flywheel.
@@ -905,8 +860,8 @@ Examples:
   flow-kit workflow heal inspect
   flow-kit workflow heal inspect --run dag-1730-abc123
   flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123
-  flow-kit workflow heal prescriptions --sync`
-      : `用法：flow-kit workflow heal <diagnose|inspect|prescriptions> [选项]
+  flow-kit workflow heal prescriptions --sync`,
+    zh: `用法：flow-kit workflow heal <diagnose|inspect|prescriptions> [选项]
   flow-kit pipeline heal <diagnose|inspect|prescriptions> [选项]
 
 多智能体流水线自主自愈与动态重规划引擎：故障特征模式分类、自愈子图注入、自愈历史巡检与跨运行处方进化飞轮。
@@ -929,12 +884,10 @@ Examples:
   flow-kit workflow heal inspect
   flow-kit workflow heal inspect --run dag-1730-abc123
   flow-kit workflow heal diagnose --node test-unit --run dag-1730-abc123
-  flow-kit workflow heal prescriptions --sync`;
-  }
-
-  if (sub === 'ticket' || sub === 'tickets' || sub === 'tkt') {
-    return isEn
-      ? `Usage: flow-kit workflow ticket <list|inspect|distill> [options]
+  flow-kit workflow heal prescriptions --sync`,
+  },
+  ticket: {
+    en: `Usage: flow-kit workflow ticket <list|inspect|distill> [options]
   flow-kit pipeline ticket <list|inspect|distill> [options]
 
 Agent ticket protocol & dynamic context distillation system: inspect tickets, role perspectives, token budgets, and preview context slices.
@@ -958,8 +911,8 @@ Examples:
   flow-kit workflow ticket list --run dag-1730-abc123
   flow-kit workflow ticket inspect tkt-20261201-step-a-1234abcd
   flow-kit workflow ticket distill --node coder-node --run dag-1730-abc123
-  flow-kit workflow ticket distill --node reviewer-node --role reviewer`
-      : `用法：flow-kit workflow ticket <list|inspect|distill> [选项]
+  flow-kit workflow ticket distill --node reviewer-node --role reviewer`,
+    zh: `用法：flow-kit workflow ticket <list|inspect|distill> [选项]
   flow-kit pipeline ticket <list|inspect|distill> [选项]
 
 智能工单协同协议与上下文动态蒸馏系统：查看工单流转、角色视差投影、Token 预算消耗与上游上下文切片预览。
@@ -983,13 +936,10 @@ Examples:
   flow-kit workflow ticket list --run dag-1730-abc123
   flow-kit workflow ticket inspect tkt-20261201-step-a-1234abcd
   flow-kit workflow ticket distill --node coder-node --run dag-1730-abc123
-  flow-kit workflow ticket distill --node reviewer-node --role reviewer`;
-  }
-
-
-  if (sub === 'import' || sub === 'ingest') {
-    return isEn
-      ? `Usage: flow-kit workflow import <file.md|issue.json> [--topic <kebab-case>] [--level <L0|L1|L2|L3>] [--type <plan|intent>] [--module <name>] [--format <auto|markdown|json>] [--target <dir>] [--dry-run] [--force] [--json]
+  flow-kit workflow ticket distill --node reviewer-node --role reviewer`,
+  },
+  import: {
+    en: `Usage: flow-kit workflow import <file.md|issue.json> [--topic <kebab-case>] [--level <L0|L1|L2|L3>] [--type <plan|intent>] [--module <name>] [--format <auto|markdown|json>] [--target <dir>] [--dry-run] [--force] [--json]
 
 Import an upstream Markdown PRD, GitHub Issue JSON, or Azure DevOps Work Item JSON into a standardized workflow intent/plan draft.
 
@@ -1004,8 +954,8 @@ Options:
   --dry-run         Preview generated document without writing to disk
   --force           Overwrite existing document if present
   --json            Output result as structured JSON
-  -h, --help        Show help for import subcommand`
-      : `用法：flow-kit workflow import <file.md|issue.json> [--topic <kebab-case>] [--level <L0|L1|L2|L3>] [--type <plan|intent>] [--module <name>] [--format <auto|markdown|json>] [--target <dir>] [--dry-run] [--force] [--json]
+  -h, --help        Show help for import subcommand`,
+    zh: `用法：flow-kit workflow import <file.md|issue.json> [--topic <kebab-case>] [--level <L0|L1|L2|L3>] [--type <plan|intent>] [--module <name>] [--format <auto|markdown|json>] [--target <dir>] [--dry-run] [--force] [--json]
 
 从上游 Markdown PRD、GitHub Issue JSON 或 Azure DevOps Work Item JSON 解析需求并生成标准化 workflow intent/plan 草稿。
 
@@ -1020,11 +970,13 @@ Options:
   --dry-run         仅预览生成结果，不写盘
   --force           若目标文件已存在则覆盖
   --json            以结构化 JSON 格式输出结果
-  -h, --help        显示 import 子命令帮助`;
-  }
+  -h, --help        显示 import 子命令帮助`,
+  },
+};
 
-  return isEn
-    ? `Usage:
+// 未匹配具体子命令时的默认清单。
+const DEFAULT_HELP = {
+  en: `Usage:
   flow-kit workflow <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
   flow-kit pipeline <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
 
@@ -1085,8 +1037,8 @@ Examples:
   flow-kit workflow handoff --to reviewer --strict
   flow-kit workflow handoff list
   flow-kit workflow handoff show
-  flow-kit workflow help step`
-    : `用法：
+  flow-kit workflow help step`,
+  zh: `用法：
   flow-kit workflow <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
   flow-kit pipeline <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
 
@@ -1147,5 +1099,15 @@ Examples:
   flow-kit workflow handoff --to reviewer --strict
   flow-kit workflow handoff list
   flow-kit workflow handoff show
-  flow-kit workflow help step`;
+  flow-kit workflow help step`,
+};
+
+// 别名（如 verify/lint → check）由 workflow.mjs 的路由表单一提供。
+export function getWorkflowHelp(subcommand, lang = 'zh-CN') {
+  const sub = String(subcommand || '').toLowerCase();
+  const canonical = Object.hasOwn(WORKFLOW_SUBCOMMAND_ALIASES, sub)
+    ? WORKFLOW_SUBCOMMAND_ALIASES[sub]
+    : sub;
+  const text = Object.hasOwn(HELP_TEXTS, canonical) ? HELP_TEXTS[canonical] : DEFAULT_HELP;
+  return lang === 'en' ? text.en : text.zh;
 }

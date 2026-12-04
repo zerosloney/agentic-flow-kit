@@ -2,8 +2,8 @@
 // 处理器按领域拆分（docs / pipeline / scope / handoff / dag / ticket / heal / worktree / import /
 // compile / journal / conformance / bridge / verify-plan / schedule / approvals），统一签名
 // `async function xCommand(ctx)`，返回退出码；公共原语在 workflow/shared.mjs，帮助文案在 workflow/help.mjs。
-// 对外导出面保持不变：scanWorkflowDocs / scanPipelineRuns / loadPipelineRuns / findActivePlan /
-// getWorkflowHelp / workflowCommand。
+// 对外导出面：scanWorkflowDocs / scanPipelineRuns / loadPipelineRuns / findActivePlan /
+// getWorkflowHelp / WORKFLOW_SUBCOMMAND_ALIASES / workflowCommand。
 import path from 'node:path';
 import { flag } from '../cli/args.mjs';
 import { resolveTarget } from '../install/target.mjs';
@@ -42,27 +42,24 @@ import { bridgeCommand } from './workflow/bridge.mjs';
 import { verifyPlanCommand } from './workflow/verify-plan.mjs';
 import { scheduleCommand } from './workflow/schedule.mjs';
 import { approvalsCommand } from './workflow/approvals.mjs';
+import {
+  WORKFLOW_SUBCOMMAND_ALIASES,
+  ROUTING_ONLY_ALIASES,
+} from './workflow/subcommands.mjs';
+
+export { WORKFLOW_SUBCOMMAND_ALIASES };
 
 export { scanWorkflowDocs, scanPipelineRuns, loadPipelineRuns, findActivePlan, getWorkflowHelp };
 
-// 子命令别名 → 处理器（与 getWorkflowHelp 的分派分组一一对应）
-const SUBCOMMANDS = {
+// 子命令处理器：canonical 名 → 处理器。
+const SUBCOMMAND_HANDLERS = {
   check: checkCommand,
-  verify: checkCommand,
-  lint: checkCommand,
   build: buildCommand,
-  gen: buildCommand,
-  index: buildCommand,
   status: statusCommand,
   board: boardCommand,
-  web: boardCommand,
   archive: archiveCommand,
-  sweep: archiveCommand,
   new: newCommand,
-  'init-task': newCommand,
-  create: newCommand,
   import: importCommand,
-  ingest: importCommand,
   compile: compileCommand,
   journal: journalCommand,
   conformance: conformanceCommand,
@@ -71,29 +68,22 @@ const SUBCOMMANDS = {
   schedule: scheduleCommand,
   approvals: approvalsCommand,
   step: stepCommand,
-  next: stepCommand,
   start: startCommand,
   abort: abortCommand,
   watchdog: watchdogCommand,
   scope: scopeCommand,
-  'diff-scope': scopeCommand,
-  'check-scope': scopeCommand,
   'test-impact': testImpactCommand,
-  'impact-tests': testImpactCommand,
-  'test-target': testImpactCommand,
   handoff: handoffCommand,
-  card: handoffCommand,
-  sheet: handoffCommand,
   dag: dagCommand,
   ticket: ticketCommand,
-  tickets: ticketCommand,
-  tkt: ticketCommand,
   heal: healCommand,
-  healing: healCommand,
   worktree: worktreeCommand,
-  worktrees: worktreeCommand,
-  wt: worktreeCommand,
 };
+
+const SUBCOMMANDS = { ...SUBCOMMAND_HANDLERS };
+for (const [alias, canonical] of Object.entries({ ...WORKFLOW_SUBCOMMAND_ALIASES, ...ROUTING_ONLY_ALIASES })) {
+  SUBCOMMANDS[alias] = SUBCOMMAND_HANDLERS[canonical];
+}
 
 export async function workflowCommand({ args, t, lang = 'zh-CN' }) {
   const isEn = lang === 'en' || flag(args, 'en') || args.lang === 'en';
