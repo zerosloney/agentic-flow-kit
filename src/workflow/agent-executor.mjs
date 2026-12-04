@@ -10,7 +10,7 @@ import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
 import { buildWorkflowChildEnv, resolveMcpToolPolicyPath } from './child-env.mjs';
 import { normalizeModelFamily } from '../governance/agent-gateway.mjs';
-import { degradeTier } from './dag/budget.mjs';
+import { applySchedulingPolicy, DEFAULT_SCHEDULING } from './scheduling-policy.mjs';
 
 export { buildWorkflowChildEnv, resolveMcpToolPolicyPath };
 
@@ -47,6 +47,7 @@ const DEFAULT_DISPATCH_CONFIG = Object.freeze({
     maxActiveRuns: 3,
     enforceQueueBrake: false,
   },
+  scheduling: DEFAULT_SCHEDULING,
   executors: {
     default: 'claude',
     byFamily: {
@@ -98,6 +99,7 @@ export function loadDispatchConfig(target = process.cwd()) {
       tiers: { ...DEFAULT_DISPATCH_CONFIG.tiers },
       reviewPolicy: { ...DEFAULT_DISPATCH_CONFIG.reviewPolicy },
       queuePolicy: { ...DEFAULT_DISPATCH_CONFIG.queuePolicy },
+      scheduling: { ...DEFAULT_DISPATCH_CONFIG.scheduling, estimates: { ...DEFAULT_DISPATCH_CONFIG.scheduling.estimates } },
     };
   }
   return {
@@ -124,6 +126,14 @@ export function loadDispatchConfig(target = process.cwd()) {
     queuePolicy: {
       ...DEFAULT_DISPATCH_CONFIG.queuePolicy,
       ...(loaded.queuePolicy && typeof loaded.queuePolicy === 'object' ? loaded.queuePolicy : {}),
+    },
+    scheduling: {
+      ...DEFAULT_DISPATCH_CONFIG.scheduling,
+      ...(loaded.scheduling && typeof loaded.scheduling === 'object' ? loaded.scheduling : {}),
+      estimates: {
+        ...DEFAULT_DISPATCH_CONFIG.scheduling.estimates,
+        ...(loaded.scheduling?.estimates && typeof loaded.scheduling.estimates === 'object' ? loaded.scheduling.estimates : {}),
+      },
     },
     executors: {
       default: loaded.executors && typeof loaded.executors === 'object' && Object.prototype.hasOwnProperty.call(loaded.executors, 'default')
@@ -949,13 +959,8 @@ export function createAgentExecutorAdapter(
 
   return async function agentExecutor(node, ctx = {}) {
     const cwd = path.resolve(ctx.cwd || ctx.worktree?.path || absTarget);
-    const dispatchMeta = resolveNodeDispatchMeta(node, effectiveDispatch);
-    if (ctx.budgetDegraded && !['reviewer', 'independent-reviewer', 'governor'].includes(dispatchMeta.canonicalRole)) {
-      dispatchMeta.tier = degradeTier(dispatchMeta.tier);
-      dispatchMeta.budgetDegraded = true;
-    } else {
-      dispatchMeta.budgetDegraded = false;
-    }
+    const baseDispatchMeta = resolveNodeDispatchMeta(node, effectiveDispatch);
+    const dispatchMeta = applySchedulingPolicy(node, baseDispatchMeta, ctx, effectiveDispatch.scheduling);
     const route = resolveNodeExecutor(node, routing, dispatchMeta);
 
     if (!route.ok) {

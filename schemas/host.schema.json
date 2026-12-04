@@ -179,6 +179,27 @@
         "format": { "enum": ["claude", "opencode"], "default": "claude" }
       }
     },
+    "workflow": {
+      "type": ["object", "null"],
+      "description": "原生动态工作流编译能力；用于 workflow compile 的宿主能力协商。",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["native-script", "portable", "none"] },
+        "format": { "type": ["string", "null"] },
+        "features": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "fanout", "conditions", "parallel", "background", "session-resume", "durable-resume",
+              "save-rerun", "typed-results", "deterministic-command", "artifacts", "live-concurrency",
+              "mid-run-approval", "token-budget", "worktree-isolation", "self-healing", "cross-repo"
+            ]
+          }
+        }
+      }
+    },
     "modelProbe": {
       "type": "object",
       "additionalProperties": false,

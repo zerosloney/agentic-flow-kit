@@ -13,6 +13,7 @@ const HOST_DIRS = {
   codebuddy: '.codebuddy',
   codeartsdoer: '.codeartsdoer',
   claude: '.claude',
+  dsh: '.dsh',
   opencode: '.opencode',
   qwen: '.qwen',
   pi: '.pi',
@@ -31,10 +32,12 @@ const COMMAND_DESC = {
   'wf-deploy': 'Deploy: merge checklist (static gates + pair checks + regression + DB + authorization + PR review/merge)',
   'wf-maintain': 'Maintain: incident record + retrospective trio (fix / prevention / rule entries)',
   'wf-pipeline-run': 'pipeline-run automation entry: single command drives the six-stage loop (experimental; state machine unverified)',
+  'wf-dynamic': 'Dynamic workflow entry: compile Workflow IR into a native host script, with portable DAG fallback',
   'wf-pr-review': 'PR panel review: multi-agent finders + independent votes + ledger',
 };
 
 const SKILL_DESC = {
+  'dynamic-workflow': 'DeepSeek Harness dynamic workflow entry: compile Workflow IR into a meta/script JSON bundle for the DSH workflow tool, with portable DAG fallback',
   'tfs-pr': 'Internal self-hosted TFS / Azure DevOps Server PR skill, project-agnostic — auto-detects the git repository and remote to derive collection/project/repo, guides creation and saves an env var when PAT is missing; query PR / create PR (context pulls diff to distill title and description) / update PR description / conflict pre-check and worktree-isolated resolution, via REST API + PAT (the az devops extension rejects http organization URLs, so az is unavailable). Command entry .agents/skills/tfs-pr/scripts/tfs-pr.mjs.',
 };
 

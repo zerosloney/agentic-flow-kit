@@ -18,10 +18,10 @@ import { makeTmp } from './helpers/tmp.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('registry covers all 14 hosts with complete, valid capabilities', () => {
-  assert.equal(HOST_NAMES.length, 14);
+test('registry covers all 15 hosts with complete, valid capabilities', () => {
+  assert.equal(HOST_NAMES.length, 15);
   assert.deepEqual([...HOST_NAMES].sort(), [
-    'antigravity', 'claude', 'cline', 'codeartsdoer', 'codebuddy', 'codex', 'commandcode', 'cursor', 'opencode',
+    'antigravity', 'claude', 'cline', 'codeartsdoer', 'codebuddy', 'codex', 'commandcode', 'cursor', 'dsh', 'opencode',
     'pi', 'qoder', 'qwen', 'trae', 'zcode',
   ]);
 
@@ -49,8 +49,9 @@ test('registry covers all 14 hosts with complete, valid capabilities', () => {
   assert.equal(HOSTS.antigravity.skills.mode, 'shared');
   assert.equal(HOSTS.qwen.skills.mode, 'shared');
   assert.equal(HOSTS.commandcode.skills.mode, 'shared');
+  assert.deepEqual(HOSTS.dsh.detect, ['.dsh']);
   // 已核实的宿主原生 skills 目录
-  for (const name of ['claude', 'codebuddy', 'opencode']) {
+  for (const name of ['claude', 'codebuddy', 'opencode', 'dsh']) {
     assert.equal(HOSTS[name].skills.mode, 'native');
   }
 });

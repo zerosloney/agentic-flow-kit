@@ -448,6 +448,262 @@ Aliases:
   flow-kit pipeline handoff ...`;
   }
 
+  if (sub === 'compile') {
+    return isEn
+      ? `Usage: flow-kit workflow compile <workflow.json> --host <zcode|claude|dsh> [options]
+
+Compile host-neutral Workflow IR into a native dynamic-workflow script.
+
+Options:
+  --host <name>   Target host with a native workflow compiler (required)
+  --out <path>    Output path (default: <host-dir>/workflows/<name>.<ext>)
+  --report <path> Write the compile report as JSON
+  --all-hosts     Include every native compiler host in the capability matrix
+  --force         Overwrite an existing generated script
+  --dry-run       Validate and render without writing
+  --json          Output structured JSON (includes content on dry-run)
+  --target <dir>  Target project root (default: current directory)
+  -h, --help      Show help for compile subcommand`
+      : `用法：flow-kit workflow compile <workflow.json> --host <zcode|claude|dsh> [选项]
+
+将宿主无关 Workflow IR 编译为原生动态工作流脚本。
+
+选项：
+  --host <名称>   具有原生工作流编译器的目标宿主（必填）
+  --out <路径>    输出路径（缺省：<host-dir>/workflows/<name>.<ext>）
+  --report <路径> 将编译报告写入 JSON
+  --all-hosts     能力矩阵包含所有原生编译宿主
+  --force         覆盖已生成的脚本
+  --dry-run       仅校验和预览，不写盘
+  --json          输出结构化 JSON（dry-run 时包含脚本内容）
+  --target <目录> 目标项目根目录（缺省为当前目录）
+  -h, --help      显示 compile 子命令帮助`;
+  }
+
+  if (sub === 'approvals') {
+    return isEn
+      ? `Usage: flow-kit workflow approvals <list|show|approve|reject> [options]
+
+Cross-run approval workbench for DAG human-approval nodes.
+
+Sub-actions:
+  list                         List pending approvals across runs
+  show --run <id> --node <id>   Show an approval packet
+  approve --run <id> --node <id> [--approver <name>] [--comment <text>] [--resume]
+  reject --run <id> --node <id> [--approver <name>] [--comment <text>]
+
+Options:
+  --run <id>       DAG run id
+  --node <id>      Approval node id
+  --approver <name> Explicit approver
+  --comment <text> Decision comment
+  --resume         Resume downstream execution after approval
+  --executor <spec> Executor used when resuming
+  --json           Output structured JSON
+  --target <dir>   Target project root (default: current directory)
+  -h, --help       Show help for approvals subcommand`
+      : `用法：flow-kit workflow approvals <list|show|approve|reject> [选项]
+
+跨运行的 DAG 人工审批工作台。
+
+子动作：
+  list                         列出所有运行的待审批节点
+  show --run <id> --node <id>   查看审批包
+  approve --run <id> --node <id> [--approver <名称>] [--comment <说明>] [--resume]
+  reject --run <id> --node <id> [--approver <名称>] [--comment <说明>]
+
+选项：
+  --run <id>       DAG 运行 ID
+  --node <id>      审批节点 ID
+  --approver <名称> 显式审批人
+  --comment <说明>  审批意见
+  --resume         批准后继续执行下游
+  --executor <spec> 恢复时使用的执行器
+  --json           输出结构化 JSON
+  --target <目录>  目标项目根目录（缺省为当前目录）
+  -h, --help       显示 approvals 子命令帮助`;
+  }
+
+  if (sub === 'schedule') {
+    return isEn
+      ? `Usage: flow-kit workflow schedule <pipeline.json> [options]
+
+Estimate node cost, latency and critical path, and recommend model tiers under a scheduling objective.
+
+Options:
+  --objective <cost|latency|balanced>  Scheduling objective (default: balanced)
+  --out <path>                        Write the schedule report as JSON
+  --json                              Output the report as JSON
+  --target <dir>                      Target project root (default: current directory)
+  -h, --help                          Show help for schedule subcommand`
+      : `用法：flow-kit workflow schedule <pipeline.json> [选项]
+
+估算节点成本、时延和关键路径，并按调度目标推荐模型档位。
+
+选项：
+  --objective <cost|latency|balanced>  调度目标（缺省：balanced）
+  --out <路径>                        将调度报告写入 JSON
+  --json                              以 JSON 输出报告
+  --target <目录>                     目标项目根目录（缺省为当前目录）
+  -h, --help                          显示 schedule 子命令帮助`;
+  }
+
+  if (sub === 'verify-plan') {
+    return isEn
+      ? `Usage: flow-kit workflow verify-plan [options]
+
+Build a risk-aware verification plan from changed files, test impact, package scripts and review requirements.
+
+Options:
+  --base <ref>     Compare <ref>...HEAD
+  --staged         Use staged changes only
+  --files <list>   Explicit comma-separated changed files
+  --level <L0-L3>  Override detected risk level
+  --fallback <cmd> Override full-test fallback command
+  --out <path>     Write the plan as JSON
+  --json           Output the plan as JSON
+  --target <dir>   Target project root (default: current directory)
+  -h, --help       Show help for verify-plan subcommand`
+      : `用法：flow-kit workflow verify-plan [选项]
+
+根据改动文件、测试影响、包脚本和复核要求生成风险感知验证计划。
+
+选项：
+  --base <ref>     比较 <ref>...HEAD
+  --staged         仅使用暂存区改动
+  --files <列表>   显式指定逗号分隔的改动文件
+  --level <L0-L3>  覆盖自动风险等级
+  --fallback <命令> 覆盖全量测试回退命令
+  --out <路径>     将计划写入 JSON
+  --json           以 JSON 输出计划
+  --target <目录>  目标项目根目录（缺省为当前目录）
+  -h, --help       显示 verify-plan 子命令帮助`;
+  }
+
+  if (sub === 'bridge') {
+    return isEn
+      ? `Usage: flow-kit workflow bridge import <snapshot.json> --host <claude|zcode|dsh> [options]
+
+Import a host-native workflow run snapshot into the canonical journal. Host-specific fields are normalized; repeated imports are idempotent.
+
+Options:
+  --host <name>   Source host (required)
+  --run <id>      Override the canonical workflow run id
+  --json          Output the canonical run as JSON
+  --target <dir>  Target project root (default: current directory)
+  -h, --help      Show help for bridge subcommand`
+      : `用法：flow-kit workflow bridge import <snapshot.json> --host <claude|zcode|dsh> [选项]
+
+将宿主原生工作流运行快照导入统一台账。宿主字段会被归一化，重复导入幂等。
+
+选项：
+  --host <名称>   来源宿主（必填）
+  --run <id>      覆盖统一工作流运行 ID
+  --json          以 JSON 输出统一运行记录
+  --target <目录> 目标项目根目录（缺省为当前目录）
+  -h, --help      显示 bridge 子命令帮助`;
+  }
+
+  if (sub === 'conformance') {
+    return isEn
+      ? `Usage: flow-kit workflow conformance <workflow.json> [options]
+
+Compile Workflow IR for native hosts and execute the generated scripts against a deterministic fake runtime to compare semantic traces.
+
+Options:
+  --hosts <list>     Comma-separated hosts (default: claude,zcode,dsh)
+  --fixtures <file>  JSON fixture for fake agent outputs, changed files and command results
+  --out <path>       Write the full conformance report as JSON
+  --json             Output the full report as JSON
+  --target <dir>     Target project root (default: current directory)
+  -h, --help         Show help for conformance subcommand`
+      : `用法：flow-kit workflow conformance <workflow.json> [选项]
+
+将 Workflow IR 编译到原生宿主，并用确定性假运行时执行生成脚本，对比语义 trace。
+
+选项：
+  --hosts <列表>    逗号分隔的宿主（缺省：claude,zcode,dsh）
+  --fixtures <文件> 假 Agent 输出、改动文件和命令结果的 JSON fixture
+  --out <路径>      将完整一致性报告写入 JSON
+  --json            以 JSON 输出完整报告
+  --target <目录>   目标项目根目录（缺省为当前目录）
+  -h, --help        显示 conformance 子命令帮助`;
+  }
+
+  if (sub === 'journal') {
+    return isEn
+      ? `Usage: flow-kit workflow journal <list|status|events|verify|replay|record|artifact|evidence|sync-dag> [options]
+
+Canonical journal for native and portable workflow runs.
+
+Sub-actions:
+  list                     List recent workflow runs
+  status --run <id>        Show one workflow run
+  events --run <id>        Show the append-only hash-chained event log
+  verify --run <id>        Verify event sequence and hashes
+  replay --run <id>        Replay the event log into a projection
+  record                   Record a host-native run (--host --native-run --workflow)
+  artifact --run <id> --path <path>
+                           Attach an artifact to a run
+  evidence --run <id> --node <id> [--path <path>] [--command <cmd>] [--exit-code <n>]
+                           Attach hash-bound evidence to a node
+  sync-dag --run <id>      Import a portable DAG snapshot into the journal
+
+Options:
+  --run <id>       Workflow or DAG run id
+  --host <name>    Host name for record/sync-dag
+  --native-run <id> Host-native run id
+  --workflow <name> Workflow name
+  --backend <name> Journal backend (default: native-record)
+  --script <path>  Generated native script path
+  --ir <path>      Workflow IR path
+  --state <state>  Recorded run state (default: RUNNING)
+  --path <path>    Artifact path
+  --type <type>    Artifact type (default: file)
+  --node <id>      Evidence node id
+  --command <cmd>  Evidence command
+  --exit-code <n>  Evidence command exit code
+  --producer <id>  Evidence producer
+  --json           Output structured JSON
+  --target <dir>   Target project root (default: current directory)
+  -h, --help       Show help for journal subcommand`
+      : `用法：flow-kit workflow journal <list|status|events|verify|replay|record|artifact|evidence|sync-dag> [选项]
+
+原生与便携工作流运行的统一台账。
+
+子动作：
+  list                     列出最近的工作流运行
+  status --run <id>        查看一个工作流运行
+  events --run <id>        查看追加式哈希链事件日志
+  verify --run <id>        校验事件序号与哈希链
+  replay --run <id>        重放事件日志生成投影
+  record                   登记宿主原生运行（--host --native-run --workflow）
+  artifact --run <id> --path <路径>
+                           为运行登记产物
+  evidence --run <id> --node <id> [--path <路径>] [--command <命令>] [--exit-code <n>]
+                           为节点登记哈希绑定证据
+  sync-dag --run <id>      将便携 DAG 快照导入统一台账
+
+选项：
+  --run <id>       工作流或 DAG 运行 ID
+  --host <名称>    record/sync-dag 的宿主名
+  --native-run <id> 宿主原生运行 ID
+  --workflow <名称> 工作流名称
+  --backend <名称>  台账后端（缺省：native-record）
+  --script <路径>   生成的原生脚本路径
+  --ir <路径>       Workflow IR 路径
+  --state <状态>    登记的运行状态（缺省：RUNNING）
+  --path <路径>     产物路径
+  --type <类型>     产物类型（缺省：file）
+  --node <id>       证据节点 ID
+  --command <命令>  证据命令
+  --exit-code <n>   证据命令退出码
+  --producer <id>   证据生产者
+  --json           输出结构化 JSON
+  --target <目录>  目标项目根目录（缺省为当前目录）
+  -h, --help       显示 journal 子命令帮助`;
+  }
+
   if (sub === 'dag') {
     return isEn
       ? `Usage: flow-kit workflow dag <run|status|resume|approve|reject|graph|inspect|abort|presets|init|ci-report> [options]

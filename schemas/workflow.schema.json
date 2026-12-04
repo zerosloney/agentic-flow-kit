@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/workflow.schema.json",
+  "title": "agentic-flow-kit workflow IR",
+  "description": "宿主无关的动态工作流中间表示。现有 DAG 定义保持兼容；runtime、outputSchema、artifacts 为跨宿主编译扩展。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "nodes"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": ["string", "number"], "minLength": 1 },
+    "description": { "type": "string" },
+    "defaultRole": { "type": "string", "minLength": 1 },
+    "maxConcurrency": { "type": "integer", "minimum": 1, "maximum": 64 },
+    "budget": { "$ref": "#/$defs/budget" },
+    "runtime": { "$ref": "#/$defs/runtime" },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/node" }
+    }
+  },
+  "$defs": {
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxTokens": { "type": "integer", "minimum": 1 },
+        "maxCostUsd": { "type": "number", "minimum": 0 },
+        "maxDurationMs": { "type": "integer", "minimum": 1 },
+        "maxNodes": { "type": "integer", "minimum": 1 },
+        "maxFanOutItems": { "type": "integer", "minimum": 1, "maximum": 64 }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "executor": { "type": "string", "minLength": 1 },
+        "isolate": { "type": "boolean" },
+        "selfHeal": { "type": "boolean" },
+        "mergeStrategy": { "enum": ["fail-fast", "ours", "theirs", "resolver"] },
+        "maxHealingDepth": { "type": "integer", "minimum": 1 },
+        "maxHealingBudget": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$" },
+        "role": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "instruction": { "type": "string" },
+        "action": { "enum": ["noop", "work-order", "run-script", "human-approval", "diagnose", "patch"] },
+        "command": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "model": { "type": "string", "minLength": 1 },
+        "executor": { "type": "string", "minLength": 1 },
+        "dependsOn": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "retry": { "$ref": "#/$defs/retry" },
+        "timeout": { "type": "integer", "minimum": 1 },
+        "writeScope": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "when": { "$ref": "#/$defs/when" },
+        "fanOut": { "$ref": "#/$defs/fanOut" },
+        "approval": { "$ref": "#/$defs/approval" },
+        "outputSchema": { "$ref": "#/$defs/outputSchema" },
+        "artifacts": { "type": "array", "items": { "$ref": "#/$defs/artifact" } }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxAttempts": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "backoffMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "when": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "always": { "type": "boolean" },
+        "outputs": { "$ref": "#/$defs/outputCondition" },
+        "changedFiles": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "any": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/when" } },
+        "all": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/when" } },
+        "not": { "$ref": "#/$defs/when" }
+      }
+    },
+    "outputCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "path"],
+      "properties": {
+        "node": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "equals": true,
+        "notEquals": true,
+        "exists": { "type": "boolean" },
+        "truthy": { "type": "boolean" },
+        "in": { "type": "array" }
+      }
+    },
+    "fanOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "path"],
+      "properties": {
+        "from": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "maxItems": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "emptyBehavior": { "enum": ["skip", "fail"] }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prompt": { "type": "string" },
+        "requiredApprover": { "type": "string" },
+        "timeoutMs": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["object", "array", "string", "number", "integer", "boolean"] },
+        "properties": { "type": "object", "additionalProperties": true },
+        "required": { "type": "array", "items": { "type": "string" } },
+        "items": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["file", "report", "data", "link"] },
+        "required": { "type": "boolean" }
+      }
+    }
+  }
+}

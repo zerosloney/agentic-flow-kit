@@ -382,6 +382,7 @@ export function buildPlan({
     if (tier !== 'enterprise' && isEnterpriseOnlyPath(rel)) continue;
     push(path.join(templatesRoot, 'engine', rel), rel, 'engine', 10);
   }
+  push(path.join(KIT_ROOT, 'schemas', 'workflow.schema.json'), '.agents/config/workflow.schema.json', 'engine', 10);
 
   // 2) 项目 profile（栈相关配置与 AGENTS.md）；多栈按声明顺序叠加，同名文件后者覆盖（20 + index）。
   const stackList = stacks?.length ? stacks : [stack];

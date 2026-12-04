@@ -5,12 +5,14 @@ import { AGENT_AUDIT_LOG_REL, AGENT_CONTRACTS_REL } from '../../governance/agent
 import { WORKFLOW_FACTS_CACHE_REL } from '../../governance/workflow-fact.mjs';
 
 export const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
+export const WORKFLOW_RUNS_DIR_REL = path.join('.agents', 'cache', 'workflow-runs');
 export const RUNTIME_STATE_DIR_REL = path.join('.agents', 'runtime');
 function normalizeRelPath(filePath) {
   return String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 }
 
 const DAG_RUNS_PREFIX = normalizeRelPath(DAG_RUNS_DIR_REL);
+const WORKFLOW_RUNS_PREFIX = normalizeRelPath(WORKFLOW_RUNS_DIR_REL);
 const RUNTIME_STATE_PREFIX = normalizeRelPath(RUNTIME_STATE_DIR_REL);
 const AGENT_AUDIT_LOG_NORM = normalizeRelPath(AGENT_AUDIT_LOG_REL);
 const AGENT_CONTRACTS_NORM = normalizeRelPath(AGENT_CONTRACTS_REL);
@@ -20,6 +22,7 @@ export function isEngineInternalPath(filePath) {
   const norm = normalizeRelPath(filePath);
   if (!norm) return false;
   if (norm === DAG_RUNS_PREFIX || norm.startsWith(`${DAG_RUNS_PREFIX}/`)) return true;
+  if (norm === WORKFLOW_RUNS_PREFIX || norm.startsWith(`${WORKFLOW_RUNS_PREFIX}/`)) return true;
   // 运行时防御台账/熔断状态/审计日志均由引擎自写，不得算作后续节点的业务改动。
   if (norm === RUNTIME_STATE_PREFIX || norm.startsWith(`${RUNTIME_STATE_PREFIX}/`)) return true;
   if (norm === WORKFLOW_FACTS_CACHE_NORM) return true;

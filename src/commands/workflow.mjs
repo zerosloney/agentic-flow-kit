@@ -34,6 +34,13 @@ import { ticketCommand } from './workflow/ticket.mjs';
 import { healCommand } from './workflow/heal.mjs';
 import { worktreeCommand } from './workflow/worktree.mjs';
 import { importCommand } from './workflow/import.mjs';
+import { compileCommand } from './workflow/compile.mjs';
+import { journalCommand } from './workflow/journal.mjs';
+import { conformanceCommand } from './workflow/conformance.mjs';
+import { bridgeCommand } from './workflow/bridge.mjs';
+import { verifyPlanCommand } from './workflow/verify-plan.mjs';
+import { scheduleCommand } from './workflow/schedule.mjs';
+import { approvalsCommand } from './workflow/approvals.mjs';
 
 export { scanWorkflowDocs, scanPipelineRuns, loadPipelineRuns, findActivePlan, getWorkflowHelp };
 
@@ -55,6 +62,13 @@ const SUBCOMMANDS = {
   create: newCommand,
   import: importCommand,
   ingest: importCommand,
+  compile: compileCommand,
+  journal: journalCommand,
+  conformance: conformanceCommand,
+  bridge: bridgeCommand,
+  'verify-plan': verifyPlanCommand,
+  schedule: scheduleCommand,
+  approvals: approvalsCommand,
   step: stepCommand,
   next: stepCommand,
   start: startCommand,

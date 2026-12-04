@@ -9,14 +9,14 @@ export const EVOLUTION_COMMAND_FLAGS = Object.freeze({
 
 // 已知纯布尔开关闭集：紧邻位置参数（如 `remove-host --dry-run claude`、`gate --strict check`）时不吞后继 token。
 export const BOOLEAN_FLAGS = new Set([
-  'all', 'allow-network', 'approve', 'attest', 'auto-hosts',
+  'all', 'all-hosts', 'allow-network', 'approve', 'attest', 'auto-hosts',
   'badge', 'baseline', 'baseline-only', 'deep',
   'devcontainer', 'diff', 'dry-run', 'execute', 'explain-policy', 'fix',
   'force', 'git-config', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
   'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
   'permissions', 'probe-models', 'reject', 'require-dag', 'sandbox',
-  'staged', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
+  'resume', 'staged', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
   ...Object.values(EVOLUTION_COMMAND_FLAGS).flat(),
 ]);
 
@@ -60,11 +60,14 @@ function isBooleanFlag(key, args) {
 export const VALUE_FLAGS = new Set([
   'agent', 'agents', 'model', 'host-manifest', 'surface', 'stack', 'repos',
   'target', 'lang', 'tier', 'ci', 'product', 'scaffold', 'profile', 'preset', 'bundle',
-  'model-mode', 'api-port', 'web-port', 'name', 'out', 'output', 'format', 'days', 'months', 'gap',
+  'host', 'model-mode', 'api-port', 'web-port', 'name', 'out', 'output', 'format', 'days', 'months', 'gap',
   'since', 'algorithm', 'sbom', 'file', 'key', 'pubkey', 'sig', 'root',
   'rules', 'ref', 'remote', 'provider', 'server', 'role', 'tool', 'decision', 'limit',
   'tokens', 'type', 'mode', 'engine', 'network', 'image', 'user', 'skill', 'executor',
   'subdir', 'inherit', 'mcp', 'enforce', 'dataset', 'threshold', 'range',
+  'native-run', 'workflow', 'script', 'ir', 'state', 'backend', 'path',
+  'hosts', 'fixtures', 'command', 'exit-code', 'producer', 'report',
+  'base', 'level', 'fallback', 'objective',
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event',

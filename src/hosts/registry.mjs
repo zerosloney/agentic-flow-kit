@@ -131,6 +131,11 @@ export const HOSTS = {
     // enterprise 档：managed-only 设置模板替换 settings.json，权限数组仍由 gates.json 编译
     hardening: { level: 'managed', settings: 'settings.hardened.json' },
     mcp: { file: '.mcp.json', format: 'claude' },
+    workflow: {
+      mode: 'native-script',
+      format: 'js',
+      features: ['fanout', 'conditions', 'parallel', 'background', 'session-resume', 'save-rerun', 'typed-results'],
+    },
     modelProbe: {
       configs: ['~/.claude/settings.json'],
       env: ['ANTHROPIC_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'],
@@ -287,7 +292,32 @@ export const HOSTS = {
       },
     },
     hardening: { level: 'hooks' },
+    workflow: {
+      mode: 'native-script',
+      format: 'dwf.ts',
+      features: [
+        'fanout', 'conditions', 'parallel', 'background', 'durable-resume', 'save-rerun',
+        'typed-results', 'deterministic-command', 'artifacts', 'live-concurrency',
+      ],
+    },
     modelProbe: { configs: ['~/.zcode/config.json'], env: [], cli: [] },
+  },
+  dsh: {
+    dir: '.dsh',
+    label: 'DeepSeek Harness',
+    tracked: false,
+    detect: ['.dsh'],
+    commands: null,
+    agents: null,
+    skills: { mode: 'native', dir: 'skills', file: 'SKILL.md' },
+    hooks: null,
+    hardening: { level: 'none' },
+    workflow: {
+      mode: 'native-script',
+      format: 'json',
+      features: ['fanout', 'conditions', 'parallel', 'background', 'typed-results'],
+    },
+    modelProbe: { configs: ['~/.dsh/config.json'], env: [], cli: [] },
   },
   antigravity: {
     dir: '.gemini',
@@ -360,6 +390,11 @@ export function resolveHost(name) {
     throw err;
   }
   return { name: key, ...HOSTS[key] };
+}
+
+export function hostWorkflowInfo(name) {
+  const host = resolveHost(name);
+  return host.workflow || { mode: 'none', format: null, features: [] };
 }
 
 // 宿主模板相对路径 -> 目标相对路径。rootMemory / rootRels 文件放项目根，其余放宿主点目录。

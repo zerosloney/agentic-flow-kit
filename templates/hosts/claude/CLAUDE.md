@@ -18,6 +18,8 @@
 - 合入评审：`.agents/commands/review.md`
 - 自动化驱动：`.agents/commands/pipeline-run.md`（实验位）
 
+- **动态工作流**：`.agents/commands/dynamic.md`（IR → 原生脚本，不支持语义回退便携 DAG）
+
 ## 3. 边界 (Boundaries)
 - 宿主 Hook 与指针壳由 `.claude/` 接线到 `.agents/`。
 - 权威命令与角色契约在 `.agents/commands/` 与 `.agents/roles/`。

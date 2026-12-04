@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HOSTS, registerHost } from './registry.mjs';
 import { isObject } from '../kernel/is-object.mjs';
+import { WORKFLOW_FEATURES } from '../kernel/workflow-features.mjs';
 
 // 外部宿主定义：JSON 描述能力面，可选同目录模板树提供 command / agent 等静态文件。
 // 校验手写（零依赖）；错误信息带字段名，便于直接修 JSON。
@@ -15,7 +16,7 @@ const HOOK_FORMATS = new Set(['json']);
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 export const HOST_DEFINITION_KEYS = [
   'name', 'dir', 'label', 'tracked', 'rootMemory', 'detect', 'templates', 'skillMeta',
-  'commands', 'agents', 'skills', 'hooks', 'permissions', 'hardening', 'mcp', 'modelProbe',
+  'commands', 'agents', 'skills', 'hooks', 'permissions', 'hardening', 'mcp', 'modelProbe', 'workflow',
 ];
 const ALLOWED_KEYS = new Set(HOST_DEFINITION_KEYS);
 
@@ -33,6 +34,17 @@ function stringList(value, field, bad) {
     bad(`\`${field}\` must be an array of strings`);
   }
   return value.slice();
+}
+
+function normalizeWorkflow(raw, field, bad) {
+  if (raw == null) return null;
+  if (!isObject(raw)) bad(`\`${field}\` must be an object or null`);
+  if (!['native-script', 'portable', 'none'].includes(raw.mode)) bad(`\`${field}.mode\` must be native-script, portable or none`);
+  if (raw.format != null && !isString(raw.format)) bad(`\`${field}.format\` must be a string`);
+  const features = stringList(raw.features, `${field}.features`, bad);
+  const allowed = new Set(WORKFLOW_FEATURES);
+  if (features.some((feature) => !allowed.has(feature))) bad(`\`${field}.features\` contains an unknown feature`);
+  return { mode: raw.mode, format: raw.format || null, features: [...new Set(features)] };
 }
 
 function normalizeCommands(raw, field, bad) {
@@ -299,6 +311,7 @@ export function validateHostDefinition(raw, file, t) {
     hardening: normalizeHardening(raw.hardening, 'hardening', bad),
     mcp: normalizeMcp(raw.mcp, 'mcp', bad),
     modelProbe: normalizeProbe(raw.modelProbe, 'modelProbe', bad),
+    workflow: normalizeWorkflow(raw.workflow, 'workflow', bad),
     ...(templates ? { templates } : {}),
     ...(skillMeta ? { skillMeta } : {}),
   };

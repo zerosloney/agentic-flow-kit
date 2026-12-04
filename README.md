@@ -3,7 +3,7 @@
 AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单与自愈演进，**工程治理面**管多宿主接线、规则引擎、门禁、权限、观测怎么落地。以零依赖安装器分发——一条 `npx` 命令把整套引擎装进任意项目，只依赖 Node.js ≥ 22 内置模块。
 
 - **零依赖**：引擎与安装器全部 Node 内置模块，无 Python、无框架。
-- **14 宿主一次铺开**：trae / codebuddy / codex / codeartsdoer / claude / opencode / qwen / pi / cline / commandcode / cursor / qoder / zcode / antigravity；能力单源在 `src/hosts/registry.mjs`，新宿主可作插件接入。
+- **15 宿主一次铺开**：trae / codebuddy / codex / codeartsdoer / claude / opencode / qwen / pi / cline / commandcode / cursor / qoder / zcode / dsh / antigravity；能力单源在 `src/hosts/registry.mjs`，新宿主可作插件接入。
 - **前沿自演进与闭环（v2.13.0）**：集成处方自愈飞轮、动态测试影响图（TIA）、语义沙箱符号授权、双模型独立背书、防洪熔断、时序复盘、影子试跑与技能自优化 8 大演进机制。
 - **多层声明式规则引擎**：统一项目、租户与企业级规范，单源预算与健康审计。
 - **幂等安装与升级**：`install-manifest.json` 记文件哈希，冲突默认跳过、`--force` 覆盖；`upgrade` / `adopt` / `prune` / `diff` 全生命周期可回查。
@@ -25,13 +25,16 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
   - **全生命周期时序复盘**（`timeline` / `timeline-trace.mjs`）：归一化重放任务事件、commits 与台账，控制台 ASCII 表与 Mermaid 序列图一键导出。
   - **技能自优化**（`optimize-skill` / `skill-optimizer.mjs` / `eval`）：从会话经验与失败中挖掘优化点，5 维效能评分卡双臂对比与零回归防退化。
 - **任务投影与工作流命令**：通过 `workflow` / `pipeline` 命令族（`check` 编排规范体检、`build` 任务索引重建、`status` 活跃任务与执行透视、`board` 实时看板、`archive` 批量归档、`new` 任务创建脚手架、`step`/`next` 单步步进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与紧急熔断、`scope`/`diff-scope` 改动范围与语义沙箱护栏、`test-impact`/`impact-tests` 智能选测与动态测试路由）实现工作流生命周期控制，配合本地 SSE 看板（`workflow-board-server.mjs`）与 `workflow/INDEX.md` 聚合任务投影。
+- **动态工作流 IR 与宿主编译**：`workflow compile` 把同一份 JSON IR 编译为 Claude Code JS、ZCode `.dwf.ts` 或 DeepSeek Harness `{meta, script}` 包；原生能力不足时回退便携 DAG。`workflow journal` 统一登记原生 run、产物与便携 DAG 快照。
+- **一致性与证据链**：`workflow conformance` 用确定性假运行时对比三宿主脚本 trace；`workflow compile --all-hosts --report` 输出能力矩阵与降级建议；journal 采用追加式哈希链事件日志，支持校验、重放和节点级文件/命令证据绑定。
+- **原生运行与调度增强**：`workflow bridge` 归一化导入 Claude/ZCode/DSH 原生运行快照；`workflow verify-plan` 生成风险感知验证计划；`workflow schedule` 估算成本、时延与关键路径并推荐模型档位；`workflow approvals` 提供跨运行审批工作台。
 - **证据链**：确认台账（原话代录 + 对质）、独立复核落盘、verify 证据绑定 runId、Spec / Tasks / Verify 三件套（`check-spec-packages` 可入 CI）。
 - **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。
 
 ### 工程治理：怎么管住
 
 - **声明式规则引擎**（`rules`）：多层规则继承与覆盖，单源审计常驻面体积与条目数预算，防止上下文与规范膨胀。
-- **Hook 中性规格编译**：`gates.json` 单一事实源，按 14 宿主 schema 编译接线（含 Codex 用户级 hooks、CodeArtsDoer `.github/hooks`），托管条目幂等合并、用户条目保留；宿主不支持的规格降级为 doctor guarantee advisory。
+- **Hook 中性规格编译**：`gates.json` 单一事实源，按 15 宿主 schema 编译接线（含 Codex 用户级 hooks、CodeArtsDoer `.github/hooks`），托管条目幂等合并、用户条目保留；宿主不支持的规格降级为 doctor guarantee advisory。
 - **权限与沙箱编译**：allow / deny / ask 同源编译到各宿主；企业档按宿主能力分级加固。
 - **语义沙箱与符号级授权**（`sandbox-capabilities.json`）：plan 内细粒度声明 `symbols:` / `freeze:` 白名单，写前拦截越权改写与公共接口破坏。
 - **并发防洪与队列熔断**（`concurrency-control.mjs`）：令牌桶流控与滑动窗口熔断器，防多 Agent 刷爆 API Token 或死循环。
@@ -83,7 +86,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
           （manifest 哈希记最终文本 · 冲突默认跳过 · adopt 接管 · prune 清孤儿）
 
 agentic-flow-kit
-├─ src/hosts/registry.mjs    宿主能力单源（14 宿主 × 命令 / 技能 / hooks / 模型）
+├─ src/hosts/registry.mjs    宿主能力单源（15 宿主 × 命令 / 技能 / hooks / 模型 / 工作流）
 │  ├─→ gates 编译      gates.json → 各宿主 hook schema
 │  ├─→ 权限编译        allow / deny / ask → 宿主权限配置
 │  ├─→ MCP 编译        servers.json → 宿主 MCP 配置
@@ -118,7 +121,7 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `uninstall` | 删除全部托管文件（用户改过的默认保留，`--force` 覆盖） |
 | `diff` / `status` | 只读对比 manifest / 磁盘 / 模板；或摘要输出安装状态 |
 | `doctor` | 体检 manifest、在位文件、git 配置、钩子、宿主接线；`--deep` 跑本地门禁，`--attest` 出安装证明链 |
-| `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope` 范围与沙箱护栏、`test-impact` 智能动态选测、`handoff` 上下文收敛与任务交接卡片 |
+| `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope` 范围与沙箱护栏、`test-impact` 智能动态选测、`handoff` 上下文收敛与任务交接卡片、`compile` 编译原生动态工作流、`conformance` 跨宿主语义一致性、`journal` 统一运行台账与证据链、`bridge` 原生运行导入、`verify-plan` 智能验证规划、`schedule` 成本时延调度、`approvals` 审批工作台 |
 | `wiki` | 知识库引擎：`check` 校验三方一致性、`build` 重新生成看板与索引、`search` 语义检索知识库 |
 | `mcp` | MCP 策略与门禁：`policy` 审计项目工具与模型角色策略，管控高危接口 |
 | `govern` | 治理态势与自愈：`status` 探针清单、`posture` 成熟度大盘、`report` 合规报告导出（markdown/html/json）、`fix` 差距自愈（`--gap`/`--tier` 定向修复，`--dry-run` 预览） |
