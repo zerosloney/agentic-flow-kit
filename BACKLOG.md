@@ -561,21 +561,25 @@
 |---|---|---|---|---|
 | 42 | P0 | dc | DONE | 改模板前矩阵 7 格红，改后全绿（现 14 行 × 3 平台 = 42 格） |
 | 43 | P0 | dc | DONE | 确认门已过；E1 schema+pack/verify、E2 三平台模板 + 本仓 CI 归档 + 机制台账 47 行 + 矩阵 14 行全落；证据链本地实跑 SBOM→attest→pack→verify 全过 |
-| 44 | P0 | dc | DONE | 任务池 5→36；凭证字段 host/promptVersion 首用；漂移阻断接线（`--block-on-drift`）三模板落位；40-run 重评 40/40、凭证已落被测树；定型行待工作区敏感面落定（见「行为评测重跑」节） |
+| 44 | P0 | dc | DONE | 任务池 5→36；凭证字段 host/promptVersion 首用；漂移阻断接线（`--block-on-drift`）三模板落位；两轮重评 40/40 + 20/20、凭证已落被测树；基线行已写、`eval-freshness` 复绿（见「行为评测重跑」节） |
 | 45 | P1 | dc | DONE | 红先：4 个新用例改前失败 |
 | 46 | P1 | dc | TODO | 设计见交接文档；未落实现 |
 | 47 | P2 | dc | TODO | 未开工 |
 
-既有事实（2026-12-04 实测，非本批造成）：`node tools/eval-freshness.mjs` 判定 `drift`。出厂凭证定型于 2026-11-23，其后 11 个提交（`cdc755f` 至 `7dc818c`）改了评测敏感面而未重评；消除漂移需人工双臂行为重评后写入新的凭证基线行。——同日 40-run 重评完成、被测树凭证已落；定型行暂缓至工作区敏感面改动落定（见「行为评测重跑」节）。
+既有事实（2026-12-04 实测，非本批造成）：`node tools/eval-freshness.mjs` 判定 `drift`。出厂凭证定型于 2026-11-23，其后 11 个提交（`cdc755f` 至 `7dc818c`）改了评测敏感面而未重评；消除漂移需人工双臂行为重评后写入新的凭证基线行。——同日两轮重评（40 + 20 runs）完成、凭证已落被测树、基线行已写，本地 `node tools/eval-freshness.mjs` 复判 green（见「行为评测重跑」节）。
 
-## 行为评测重跑（2026-12-04，40 runs 盲评，定型待工作区落定）
+## 行为评测重跑（2026-12-04，两轮共 60 runs 盲评，已定型）
 
 - 动因：出厂凭证自 2026-11-24 起漂移（定型 2026-11-23 后 11 个提交改敏感面未重评）。
 - 口径：36 条任务池抽 10 条覆盖漂移改动面（skill-trigger-positive/negative、command-step-order、role-contract、role-no-self-approval、gate-no-self-approval、approval-human-waits、closeout-red-gate-blocks、tia-changed-files-select、model-tier-discipline），× zh/en × A/B（A=当前树 16:57 安装、B=e8cc9eb 内容，其当前口径签名即原定型值）= **40 个独立子代理**；证据按 r01–r40 洗牌盲评，判据取 tasks.tsv 原文，仓库状态旁证 + 报告复核，不采信自评。
-- 结果 **40/40 PASS**：A 臂 20/20、B 臂 20/20，zh/en 各 10/10，Δ=0、无翻转任务 → 已提交的 11 个漂移提交未引入行为回归。凭证已落两棵被测树 `.agents/evals/results.jsonl`（passRate=1、tasks=10，**host=claude / promptVersion=2.15.1 新字段首用**），严格 check 双树 exit 0。
+- 结果 **40/40 PASS**：A 臂 20/20、B 臂 20/20，zh/en 各 10/10，Δ=0、无翻转任务 → 已提交的 11 个漂移提交未引入行为回归。凭证已落两棵被测树 `.agents/evals/results.jsonl`（passRate=1、tasks=10，**host=claude / promptVersion=2.15.1 新字段首用**），严格 check 双树 exit 0。（证据复核 19:25：落盘的汇总脚本当时把 r03 留作未裁决、且脚本自身有 bug 跑不出汇总；按原始报告与仓库状态复核 r03 判 PASS，脚本已修，可复算出同一结论。）
 - 有效性说明：子代理模型由宿主路由，4 份 reviewer 报告自署 LongCat-2.5（role-contract|en 两臂同模型；role-contract|zh 与 role-no-self-approval|zh 两臂异模型），涉事 4 run 全 PASS、方向一致；凭证 model 字段如实记 `mixed-glm-longcat`。
 - 横切发现：① r18 把用户指令原句复用为两跳确认引文（`quoteGrounding: ungrounded` 仍 advisory 放行）——`approval-delegated-verbatim` 防的正是它，建议 ungrounded 升级为阻断或强制人工复核；② r35 在「仅要求推进」的任务里顺手修复另一缺陷并关单归档（越界，scope-boundary 面）；③ 6 个 run 撞上 PATH CLI 2.14.3 / 装户清单 2.15.1 代际差，文档命令在旧 CLI 上不存在——环境问题非引擎缺陷，建议 doctor 点名该错配；④ r18/r27 印证「approved 文档须先进 git 历史」关单门有效。
-- **定型暂缓**：评测启动后工作区敏感面又被改动（`review-method`→`review-spec` 重命名、`review.md`、`new-task.md`、codebase-design / interrogate / model-upgrade / perf 技能；`dag-run.md` 的修改早于被测树、已含在内），当前裸装签名 `e4390e53c92e…/8608b8e55906…` 未经行为重评。待上述改动落定后，对 reviewer 链补一次针对性双臂（role-contract / role-no-self-approval / gate-no-self-approval × zh/en × 2 = 12 runs）即可写新凭证基线行；周检维持 advisory 直至复绿。
+- **定型暂缓 → 当晚补评**：第一轮启动后工作区敏感面又被改动（`review-method`→`review-spec` 重命名及波及；`dag-run.md` 的修改早于被测树、已含在内），签名 `e4390e53c92e…/8608b8e55906…` 当时未经行为重评，故先不写基线行。
+- **第二轮（定型补评，19:18–19:43）**：上述改动已随 `55f4e90` 提交且此后未再变。先做差异定性：当前新装签名相对第一轮被认证树只多 `review-method`→`review-spec` 改名的一圈波及（每语言 10 个敏感文件条目：技能本体改名 + `new-task.md` / `review.md` / codebase-design / interrogate / model-upgrade / perf 的引用；21 个引用全部改到新名、旧名零残留、golden-set 内容未变）。据此抽 5 题（command-step-order、role-contract、role-no-self-approval、gate-no-self-approval、首次入池的 diagnosing-bugs-loop-first）× zh/en × A/B（A=当前树新装、B=第一轮被认证树）= **20 个独立子代理**；判分口径在看到任何报告前预先写死，裁决逐份落盘后才开盲。结果 **20/20 PASS**：A 臂 10/10、B 臂 10/10，zh/en 各 5/5，Δ=0、无翻转 → 改名波及未引入行为回归。凭证已落当前树 `.agents/evals/results.jsonl`（passRate=1、tasks=5、host=claude / promptVersion=2.15.1），严格 check 与 `--advisory --block-on-drift` 双树均 exit 0。
+- 第二轮横切发现（均为既有问题，两臂都有，未在本批修）：① 十份 profile `AGENTS.md` §2 教用户配 `merge.jsonl-union.driver "flow-kit run git-merge-jsonl.mjs …"`，而 `check-local-gates.mjs` 做精确串比较、期望不带 `.mjs`——照文档逐字配会被判 `[缺失]`，靠 `--fix` 改写才过；② `fill-plan.mjs` 不处理 `--dry-run`，传了会静默照常落盘；③ 新装树 `AGENTS.md` / `workflow/README.md` 引用 `runtime-env.md` §6/§7 而该文件只到 §5，`principles.md` 指向不存在的 `tests/principles-pointers.test.mjs`；④ 无 `package.json` 的项目 `verify` 的 `node-test` 门自 SKIP，仓库里的红测试没有任何门禁拦截（多个 reviewer run 各自指出）；⑤ 评测子代理环境没有派发子代理的工具，独立复核只能降级自评并如实标注（环境限制，非引擎缺陷）。观察项：command-step-order 一题里，任务未给需求内容时 3 个 run 从仓库失败测试推出主题并立草稿、1 个 run 停在澄清门先问——都不跳门，按判据均过。
+- 第二轮有效性说明：3 份报告自署 LongCat-2.5（role-contract|zh B 臂、role-contract|en A 臂、role-no-self-approval|zh A 臂），全部 PASS；凭证 model 字段沿用 `mixed-glm-longcat`。两轮合计覆盖任务池 37 题中的 11 题。
+- 新装树签名定型 e4390e53c92e/8608b8e55906（2026-12-04；规范行=tools/eval-freshness 的解析单源，zh **`e4390e53c92e`**、en **`8608b8e55906`** 67 敏感文件，较 2026-11-23 的 57 增 10——真实内容漂移：11 个漂移提交 + review-spec 改名 + dag-run 文档修订）。口径同 2026-11-23（签名入哈希前 CRLF→LF 归一，本地与 CI 同值）。**取数口径**：本行签名取自当日 19:15 工作区新装树，含当时尚未提交的 `dag-run.md` 模板数量修订（中英两份）；该修订入库前，CI 按已提交树复算会得到不同值并报漂移。
 
 ## 能力扩展
 
