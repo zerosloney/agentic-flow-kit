@@ -6,6 +6,7 @@ import {
   workflowFeatures,
   missingWorkflowFeatures,
   assertWorkflowSupported,
+  WORKFLOW_TOP_LEVEL_KEYS,
 } from '../src/workflow/ir.mjs';
 import { hostWorkflowInfo } from '../src/hosts/registry.mjs';
 import { normalizeBudgetConfig } from '../src/workflow/dag/budget.mjs';
@@ -39,6 +40,24 @@ test('workflow IR accepts existing DAG shape and compiler extensions', () => {
   const spec = validateWorkflow(sample());
   assert.equal(spec.name, 'dynamic-review');
   assert.equal(spec.nodes.length, 4);
+});
+
+test('workflow IR accepts every schema top-level key', () => {
+  const spec = validateWorkflow({
+    ...sample(),
+    $schema: 'https://github.com/zerosloney/agentic-flow-kit/schemas/workflow.schema.json',
+    description: 'maximal workflow',
+    defaultRole: 'architect',
+  });
+  assert.equal(spec.defaultRole, 'architect');
+});
+
+test('workflow IR rejects unknown top-level keys and names them', () => {
+  assert.throws(
+    () => validateWorkflow({ ...sample(), node: [] }),
+    (err) => err.code === 'INVALID_WORKFLOW' && /unknown top-level key 'node'/.test(err.message),
+  );
+  assert.throws(() => validateWorkflow({ ...sample(), typoKey: 1 }), /typoKey/);
 });
 
 test('workflow IR rejects invalid graph and unsafe artifact paths', () => {
@@ -77,8 +96,11 @@ test('registry exposes native workflow capabilities for Claude and ZCode', () =>
 });
 
 // schema 对拍：schemas/*.json 与运行时是双源，任一侧漂移时在以下用例失败。
-// 已知缺口：validateWorkflow 不拒绝未知顶层键，而 schema 的 additionalProperties: false 比运行时严格；
-// 此处只锁定 budget 与 workflow.features 两处，未知顶层键的收紧留待运行时行为变更。
+test('workflow schema top-level keys stay in sync with runtime', () => {
+  const schema = JSON.parse(fs.readFileSync(new URL('../schemas/workflow.schema.json', import.meta.url), 'utf8'));
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.properties).sort(), [...WORKFLOW_TOP_LEVEL_KEYS].sort());
+});
 test('workflow schema budget fields stay in sync with runtime budget support', () => {
   const schema = JSON.parse(fs.readFileSync(new URL('../schemas/workflow.schema.json', import.meta.url), 'utf8'));
   const schemaKeys = Object.keys(schema.$defs.budget.properties).sort();

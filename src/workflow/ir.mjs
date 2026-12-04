@@ -8,6 +8,12 @@ export { WORKFLOW_FEATURES } from '../kernel/workflow-features.mjs';
 const ACTIONS = new Set(['noop', 'work-order', 'run-script', 'human-approval', 'diagnose', 'patch']);
 const OUTPUT_TYPES = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean']);
 
+// 与 schemas/workflow.schema.json 顶层 properties 保持同步（tests/workflow-ir.test.mjs 对拍）。
+export const WORKFLOW_TOP_LEVEL_KEYS = Object.freeze([
+  '$schema', 'name', 'version', 'description', 'defaultRole', 'maxConcurrency', 'budget', 'runtime', 'nodes',
+]);
+const TOP_LEVEL_KEY_SET = new Set(WORKFLOW_TOP_LEVEL_KEYS);
+
 function invalid(message, code = 'INVALID_WORKFLOW') {
   const err = new Error(message);
   err.code = code;
@@ -44,6 +50,9 @@ function validateOutputSchema(schema, label) {
 
 export function validateWorkflow(input) {
   if (!isObject(input)) invalid('workflow must be a JSON object');
+  for (const key of Object.keys(input)) {
+    if (!TOP_LEVEL_KEY_SET.has(key)) invalid(`workflow has unknown top-level key '${key}'`);
+  }
   if (input.version === undefined || input.version === null || input.version === '') invalid('workflow.version is required');
   if (!Array.isArray(input.nodes) || input.nodes.length === 0) invalid('workflow.nodes must be a non-empty array');
 
