@@ -44,6 +44,7 @@
     "tests/ci-templates.test.mjs": 212,
     "tests/ci-workflows.test.mjs": 196,
     "tests/claims.test.mjs": 1769,
+    "tests/cli-command-adapters.test.mjs": 1093,
     "tests/cli-contract.test.mjs": 19847,
     "tests/cli-evolution.test.mjs": 9727,
     "tests/cli-hook.test.mjs": 19863,
