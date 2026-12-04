@@ -356,7 +356,7 @@ test('claude install writes native skills and role models', () => {
   assert.match(skill, /指针壳/);
   // §1c 阶段装载表绑定的技能必须随包落盘，并生成宿主指针壳（BACKLOG #15 / #20）。
   const manifestFiles = JSON.parse(read(dir, '.agents/install-manifest.json')).files;
-  for (const name of ['grilling', 'codebase-design', 'domain-modeling', 'wayfinder']) {
+  for (const name of ['grilling', 'codebase-design', 'domain-modeling', 'wayfinder', 'diagnosing-bugs', 'dev-tour']) {
     assert.ok(exists(dir, `.agents/skills/${name}/SKILL.md`), `missing engine skill ${name}`);
     const shell = read(dir, `.claude/skills/${name}/SKILL.md`);
     assert.match(shell, new RegExp(`\\.agents/skills/${name}/SKILL\\.md`));

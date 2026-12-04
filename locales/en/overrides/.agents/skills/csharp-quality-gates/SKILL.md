@@ -102,5 +102,5 @@ After the inventory, conclude in four sections:
 
 - Gate single source: `.agents/hooks/commit-check.config.json` (build section command lives in that file, e.g. `dotnet build <solution>.sln`; **checks section is project-defined and empty by default**, local commit gate does not run tests). This skill **does not change** this file.
 - Interface with ub-mode: First Make it Work → add tests (give TDD a landing point); Then Make it Right → three gates; Practice → Keep a Log (this skill's conclusions are material for the decision log).
-- Interface with `review-method`: when reviewing a diff, "impact-surface proof" can use this skill's dup/crap as machine evidence.
+- Interface with `review-spec`: when reviewing a diff, "impact-surface proof" can use this skill's dup/crap as machine evidence.
 - Boundaries: run only the **unit test project** (integration tests need a test DB; without one they fail); Stryker **must be targeted** (full mutant runs are too slow); write no repository files (except this skill's own directory); do not commit code.

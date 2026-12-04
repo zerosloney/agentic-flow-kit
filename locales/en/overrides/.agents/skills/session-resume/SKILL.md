@@ -58,6 +58,8 @@ Completed: <checked items>
 Next: <first item>
 Uncommitted: <file list + ownership>
 Blocked: <none / item>
+Evidence pointers: <plan checkbox state / green headShort / decision trail / logs or screenshots>
+Processes: <services / ports / PIDs started by this session; write "none" if absent>
 ```
 
 On resume, read it first, then verify per §1; on mismatch, git wins, and write the handoff back.

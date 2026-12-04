@@ -13,7 +13,7 @@
 //     （lockfile 正文漂移 / 触发词冲突 / description 预算）+ kit 侧 lint:templates（stage-skills / render）。
 // 用法：flow-kit run agg-skill-usage.mjs [--days 90] [--months 3]
 // 纪律：候选不改技能正文；改正文须先按 .agents/skills/eval/SKILL.md 跑双臂（Δ / 翻转口径同
-//   review-method/golden-set.md 的方差复跑），再 agent-eval record 落凭证才算入面。
+//   review-spec/golden-set.md 的方差复跑），再 agent-eval record 落凭证才算入面。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

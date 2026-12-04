@@ -9,7 +9,8 @@ import { hashSkillDir, readLock, writeLock } from '../src/skills/lock.mjs';
 import { EXIT } from '../src/cli/exit.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const BIN = path.join(HERE, '..', 'bin', 'flow-kit.mjs');
+const KIT = path.join(HERE, '..');
+const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
 
 function cli(cwd, args, input, env = {}) {
   return spawnSync(process.execPath, [BIN, ...args], {
@@ -411,7 +412,7 @@ test('a corrupt skills.lock.json fails loudly and is left untouched', () => {
 });
 
 test('engine ships guard and execution skills to target project with host pointers', () => {
-  for (const name of ['api-contract-guard', 'db-migration-guard', 'tdd-cycle', 'diagnose-and-heal', 'workflow']) {
+  for (const name of ['api-contract-guard', 'db-migration-guard', 'tdd-cycle', 'diagnose-and-heal', 'diagnosing-bugs', 'workflow']) {
     const installed = path.join(target, '.agents', 'skills', name, 'SKILL.md');
     assert.equal(fs.existsSync(installed), true, `${name} must be installed in .agents/skills`);
     const content = fs.readFileSync(installed, 'utf8');
@@ -429,6 +430,34 @@ test('engine ships guard and execution skills to target project with host pointe
   assert.ok(manifest.files['.agents/skills/db-migration-guard/SKILL.md']);
   assert.ok(manifest.files['.agents/skills/tdd-cycle/SKILL.md']);
   assert.ok(manifest.files['.agents/skills/diagnose-and-heal/SKILL.md']);
+  assert.ok(manifest.files['.agents/skills/diagnosing-bugs/SKILL.md']);
   assert.ok(manifest.files['.agents/skills/workflow/SKILL.md']);
+});
+
+test('stage loading table keeps Build and Maintain diagnostics aligned', () => {
+  const zh = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/commands/new-task.md'), 'utf8');
+  const en = fs.readFileSync(path.join(KIT, 'locales/en/overrides/.agents/commands/new-task.md'), 'utf8');
+  assert.match(zh, /\| Build \|[^\n]*`diagnosing-bugs`[^\n]*`dev-tour`/);
+  assert.match(zh, /\| Maintain \|[^\n]*`diagnosing-bugs`/);
+  assert.match(en, /\| Build \|[^\n]*`diagnosing-bugs`[^\n]*`dev-tour`/);
+  assert.match(en, /\| Maintain \|[^\n]*`diagnosing-bugs`/);
+});
+
+test('pause-safely reuses the session-resume handoff template', () => {
+  const resume = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/skills/session-resume/SKILL.md'), 'utf8');
+  const pause = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/skills/pause-safely/SKILL.md'), 'utf8');
+  assert.match(resume, /证据指针：/);
+  assert.match(resume, /进程：/);
+  assert.match(pause, /session-resume\/SKILL\.md` §4/);
+  assert.doesNotMatch(pause, /\*\*现场\*\*：/);
+});
+
+test('diagnosing-bugs ships a cross-platform HITL loop template', () => {
+  const script = path.join(KIT, 'templates/engine/.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.mjs');
+  assert.equal(fs.existsSync(script), true);
+  const content = fs.readFileSync(script, 'utf8');
+  assert.match(content, /from 'node:readline'/);
+  assert.match(content, /EDIT BELOW/);
+  assert.match(content, /EDIT ABOVE/);
 });
 

@@ -28,7 +28,7 @@ owner-fiat 复评挂号称 4（复评到期逐条列出，交人工月判）：�
 ## 模型侧载体
 
 - **命令** 7 篇（.agents/commands/，常驻指令面）：deploy.md、maintain.md、new-task.md、pipeline-run.md、pr-review.md、review.md、stages.md
-- **技能** 26 个（.agents/skills/，按需加载）：arena、autonomous-run、blast-radius、codebase-design、dev-tour、domain-modeling、dream、eval、formal-verify、grilling、interrogate、model-upgrade、number-vetting、papercut-fix、pause-safely、perf、review-method、session-resume、show-me-your-work、tfs-pr、verify-ui、visual-parity、wayfinder、why、wiki、workflow-closeout
+- **技能** 26 个（.agents/skills/，按需加载）：arena、autonomous-run、blast-radius、codebase-design、dev-tour、domain-modeling、dream、eval、formal-verify、grilling、interrogate、model-upgrade、number-vetting、papercut-fix、pause-safely、perf、review-spec、session-resume、show-me-your-work、tfs-pr、verify-ui、visual-parity、wayfinder、why、wiki、workflow-closeout
 - **角色** 8 个（.agents/roles/，子代理契约）：implementer、independent-reviewer、pr-adjudicator、pr-finder、pr-verifier、test-designer、ui-verifier、wiki-compiler
 
 ## 数据与台账面

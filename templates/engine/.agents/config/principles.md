@@ -9,7 +9,7 @@
 
 | 短名 | 何时报它 | 权威指针（单源） |
 |---|---|---|
-| 删除优先 | 想加抽象、开关或兼容层时 | `AGENTS.md`「最小改动」；`.agents/skills/review-method/SKILL.md` |
+| 删除优先 | 想加抽象、开关或兼容层时 | `AGENTS.md`「最小改动」；`.agents/skills/review-spec/SKILL.md` |
 | 单源 | 同一事实要写第二处时 | `AGENTS.md`「单源纪律」 |
 | 先问为什么 | 动手改一段不理解的代码前 | `.agents/skills/why/SKILL.md` |
 | 修根因 | 症状反复或准备加守卫时 | `.agents/commands/maintain.md` §2 |
@@ -31,7 +31,7 @@
 | 短名 | 何时报它 | 权威指针（单源） |
 |---|---|---|
 | 证明它能跑 | 准备说「完成」时 | `.agents/commands/stages.md` Test §1、§3 |
-| 测行为不测实现 | 写或改测试、判「绿了没有」，或想改既有测试让门通过时 | `.agents/skills/review-method/SKILL.md`「可观察判据」；`.agents/commands/stages.md` Test §1 |
+| 测行为不测实现 | 写或改测试、判「绿了没有」，或想改既有测试让门通过时 | `.agents/skills/review-spec/SKILL.md`「可观察判据」；`.agents/commands/stages.md` Test §1 |
 | 可验证单元 | 拆任务、拆提交时 | `.agents/commands/stages.md` Build §3 |
 | 解释这个数 | 要引用测量值或性能结论时 | `.agents/skills/number-vetting/SKILL.md` |
 | 不弱化旅程 | UI 实测前置条件缺失时 | `.agents/skills/verify-ui/SKILL.md`「禁为通过而弱化验证路径」 |

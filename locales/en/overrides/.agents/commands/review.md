@@ -58,7 +58,7 @@ next: while P0/P1 are uncleared, L1 → .agents/commands/new-task.md §L1 Fast T
 **Process**:
 1. **Machine gates**: pre-commit / pre-push / `stages.md` Test static gates all pass (no human guard needed)
 2. **AI review**: delegate `independent-reviewer` $\rightarrow$ focus on items not covered by P0 + all P1 (P2 subject to capacity); independence, persistence, and cross-model policy follow `.agents/roles/independent-reviewer.md` "Review Policy" (this section's scenario = merge review; not restated here)
-   - **Method**: `.agents/skills/review-method/SKILL.md`
+   - **Method**: `.agents/skills/review-spec/SKILL.md`
    - **False-positive prevention**: every finding goes through `review-verification-protocol`
    - **Model selection**: take `model-roles.json` (local override `.local.json` takes precedence; both empty = host default); cross-model ladder and downgrade follow `.agents/roles/independent-reviewer.md` Constraints. Before switching models, run 3 already-classified bug regressions per `delegations.md`
    - **High-risk diff**: additionally apply `.agents/skills/interrogate/SKILL.md` (does not replace the single independent review above)

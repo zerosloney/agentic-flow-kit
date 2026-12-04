@@ -38,7 +38,7 @@ description: 多模型多镜头对抗复核——不同模型/不同视角独立
 ## 本仓落点
 
 - `review.md` 执行流程：L2/L3 高风险 diff 叠加本技能。
-- `review-method`：Standards×Spec 双轴 + 坏味道走查仍是单镜基线；本技能是并行补充。
+- `review-spec`：Standards×Spec 双轴 + 坏味道走查仍是单镜基线；本技能是并行补充。
 - `independent-reviewer`：单一独立复核不替代；本技能是多模型补充。
 - 机器门禁：不替代 `verify` / `check-loop`；本技能只出清单，定性仍人放行。
 

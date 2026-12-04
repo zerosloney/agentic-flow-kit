@@ -21,7 +21,7 @@ Metric (LCP / API p95 / list first screen / build time) + scenario (page / API /
 
 ## 2. Locate
 
-- Frontend: Performance trace / LCP / long tasks; backend: slow queries, N+1, unbounded fetches (performance three see `.agents/skills/review-method/SKILL.md`).
+- Frontend: Performance trace / LCP / long tasks; backend: slow queries, N+1, unbounded fetches (performance three see `.agents/skills/review-spec/SKILL.md`).
 - Validate one hypothesis at a time; when a hypothesis is falsified, write down the conclusion then switch.
 
 ## 3. Single-variable change
@@ -35,7 +35,7 @@ Change one place at a time; do not change criteria, do not swap data, do not adj
 
 ## 5. Record
 
-Table: baseline / change / retest / conclusion + evidence path. For environment jitter (shared DB locks, machine load), isolate and retest first; attribute per `review-method/golden-set.md` #21 criteria, do not falsely report regression.
+Table: baseline / change / retest / conclusion + evidence path. For environment jitter (shared DB locks, machine load), isolate and retest first; attribute per `review-spec/golden-set.md` #21 criteria, do not falsely report regression.
 
 ## Red lines
 

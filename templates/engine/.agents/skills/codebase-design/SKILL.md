@@ -47,12 +47,12 @@ description: 深模块设计词汇与判据——用 depth / 信息隐藏 / 接�
 ## 本仓落点
 
 - 装载点：`.agents/commands/new-task.md` §1c（Design 按需）。
-- 复核：`review-method` Standards 轴的坏味道走查（Feature Envy / Shotgun Surgery / Primitive Obsession）与本技能判据同源，结论落评审清单，不在此下合入定性。
+- 复核：`review-spec` Standards 轴的坏味道走查（Feature Envy / Shotgun Surgery / Primitive Obsession）与本技能判据同源，结论落评审清单，不在此下合入定性。
 - 单源：比选前先确认「这个事实现在写在哪几处」——目标项目的口径单源是根 / 目录级 `AGENTS.md` 与 `.agents/config/policy.json`，同一事实出现第二处即按 papercut 登记，不靠新增一层去掩盖。
 
 ## 边界
 
 - 深化不等于重写：优先把泄漏收进一个既有模块，而不是新增一层。
-- 不给合入定性（`review-method` / 用户）、不做实现（`implementer`）、不回答「为什么长这样」（`why`）。
+- 不给合入定性（`review-spec` / 用户）、不做实现（`implementer`）、不回答「为什么长这样」（`why`）。
 
 > 思想来源：`mattpocock/skills` 的 codebase-design（深模块词汇，源自 Ousterhout《A Philosophy of Software Design》）。本文件是本仓改写，不复制上游正文。

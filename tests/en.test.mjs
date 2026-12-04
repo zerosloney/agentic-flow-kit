@@ -141,12 +141,16 @@ test('en claude install writes English skill pointer and English descriptions', 
   assert.match(index, /\(`\.agents\/skills\/[^`]+`\)/);
 
   // 阶段装载表绑定的技能必须有整文件 en 覆盖，不回退中文（BACKLOG #15 / #20）。
-  for (const name of ['grilling', 'codebase-design', 'domain-modeling', 'wayfinder']) {
+  for (const name of ['grilling', 'codebase-design', 'domain-modeling', 'wayfinder', 'diagnosing-bugs']) {
     const body = read(dir, `.agents/skills/${name}/SKILL.md`);
     assert.ok(body.includes('Idea source:'), `${name} must use the English override`);
     assert.ok(!body.includes('思想来源'), `${name} must not fall back to the zh body`);
     assert.match(read(dir, `.claude/skills/${name}/SKILL.md`), /Authoritative skill/i);
   }
+  const devTourBody = read(dir, '.agents/skills/dev-tour/SKILL.md');
+  assert.match(devTourBody, /# Development tour \(Dev Tour\)/);
+  assert.ok(!devTourBody.includes('开发全景图'), 'dev-tour must not fall back to the zh body');
+  assert.match(read(dir, '.claude/skills/dev-tour/SKILL.md'), /Authoritative skill/i);
   for (const name of ['api-contract-guard', 'db-migration-guard', 'tdd-cycle', 'diagnose-and-heal']) {
     const body = read(dir, `.agents/skills/${name}/SKILL.md`);
     assert.ok(body.includes('Trigger and Role'), `${name} must use the English override`);

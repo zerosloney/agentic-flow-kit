@@ -13,13 +13,7 @@ description: 长跑中断/离开前留可续现场——写 resume brief（状�
 
 ## 步骤
 
-1. **写 resume brief** 到 `tmp/pause-<slug>.md`（不提交）：
-   - **现场**：分支、HEAD 短 SHA、worktree 路径、`git status --porcelain -uall` 摘要。
-   - **做到哪**：已完成单元 + 对应绿凭证 `headShort` / 决策轨迹行。
-   - **下一步**：第一个未完成动作，具体到文件/命令。
-   - **未决**：等用户拍板的分叉、已知风险、被阻塞项。
-   - **证据指针**：`workflow/plans/...` 勾选态、`decisions.tsv`、`tmp/verify-*.log`、截图路径。
-   - **进程**：自己起的服务/端口/PID（只记自己起的）。
+1. **写 resume brief** 到 `tmp/pause-<slug>.md`（不提交）：字段与顺序复用 `.agents/skills/session-resume/SKILL.md` §4 的模板；唯一差异是落点使用当前暂停文件，不写 `.agents/cache/handoff.md`。
 2. **不提交、不推送、不删除**：未提交改动原样保留；需要提交时先问用户。
 3. **停进程**：只停本会话启动的进程；不按进程名杀，按 PID/端口。
 4. **恢复**：新会话先按 `.agents/skills/session-resume/SKILL.md` 重建，再读 resume brief；不靠记忆。

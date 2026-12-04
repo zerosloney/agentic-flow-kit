@@ -23,7 +23,7 @@ Evaluation is the QA of AI-native development; model, prompt, or skill changes m
    - Skill trigger positive and negative cases;
    - Command confirmation gate order;
    - Role contract (stop immediately on out-of-bounds);
-   - One known-answer review sample (`review-method/golden-set.md`).
+   - One known-answer review sample (`review-spec/golden-set.md`).
 3. **Record credential**:
    ```bash
    flow-kit run agent-eval.mjs record --pass-rate <0-1> --tasks <N> --model <id> --note "upgrade <old> -> <new>"

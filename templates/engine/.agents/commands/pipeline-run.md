@@ -44,7 +44,7 @@ next: 按 run 停机点循环推进至 done
 | 工单类型 | 执行要求 | 进入即装载（联动，见 new-task §1c） |
 |---|---|---|
 | **triage** | 回填 `next --triage "kind=… level=… module=… topic=<英文kebab>"`。闭集词命中则级别写到该档。不足即停。 | 不装技能。 |
-| **draft** | 起草指定文档 | 装载同 `new-task.md` §1c（含 `wayfinder` 决策地图）：intent→Plan，spec→Design，plan→Build。 |
+| **draft** | 起草指定文档 | 按 `new-task.md` §1c：intent→Plan，spec→Design，plan→Build；`wayfinder` 仅用于跨会话未决面。 |
 | **implement / fix** | 只改 plan「改动方案」内的路径。`--files` 与 git status 一致。计划外路径停 `await-confirm`。禁止自行放行。 | 装载同 `new-task.md` §1c：implement→Build，fix→Maintain。 |
 | **review / closeout** | 按单产出并写入指定位 (review-only 汇报后 `--done` 收尾) | 装载同 `new-task.md` §1c：review→Review，closeout→Test。 |
 

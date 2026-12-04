@@ -47,12 +47,12 @@ description: Deep-module design vocabulary and tests — judge interface shape w
 ## Placement in this repo
 
 - Loading point: `.agents/commands/new-task.md` §1c (on demand in Design).
-- Review: the smell walkthrough on the Standards axis of `review-method` (Feature Envy / Shotgun Surgery / Primitive Obsession) shares these tests; conclusions land in the review checklist, and no merge verdict is issued here.
+- Review: the smell walkthrough on the Standards axis of `review-spec` (Feature Envy / Shotgun Surgery / Primitive Obsession) shares these tests; conclusions land in the review checklist, and no merge verdict is issued here.
 - Single source: before comparing, confirm "where is this fact written today" — in a target project the semantic single sources are the root / directory-level `AGENTS.md` and `.agents/config/policy.json`. A second copy of the same fact is logged as a papercut, not hidden behind a new layer.
 
 ## Boundaries
 
 - Deepening is not rewriting: prefer pulling a leak into an existing module over adding a layer.
-- No merge verdict (`review-method` / the user), no implementation (`implementer`), no "why does it look like this" (`why`).
+- No merge verdict (`review-spec` / the user), no implementation (`implementer`), no "why does it look like this" (`why`).
 
 > Idea source: codebase-design from `mattpocock/skills` (deep-module vocabulary, from Ousterhout's *A Philosophy of Software Design*). This file is a rewrite for this repo, not a copy of upstream text.

@@ -23,7 +23,7 @@ description: 模型升级治理——别名/宿主模型变化时，先对当前
    - 技能触发正/负例；
    - 命令确认门顺序；
    - 角色契约（越界即停）；
-   - 一个已知答案的复核样本（`review-method/golden-set.md`）。
+   - 一个已知答案的复核样本（`review-spec/golden-set.md`）。
 3. **落凭证**：
    ```bash
    flow-kit run agent-eval.mjs record --pass-rate <0-1> --tasks <N> --model <id> --note "upgrade <old> -> <new>"

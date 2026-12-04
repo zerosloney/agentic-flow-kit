@@ -40,11 +40,11 @@ After grading and before starting work, **copy verbatim** the step headings of t
 |---|---|
 | Plan (intent) | `grilling` (questioning to solidify background/goals/non-goals); `wayfinder` for a cross-session open surface (decision map, one open question at a time) |
 | Design (spec) | `grilling` (ambiguity checklist / solution stress test); `api-contract-guard` for public contract changes; `db-migration-guard` for schema/data changes; `codebase-design` / `domain-modeling` as needed; `arena` for branching comparison; required inputs see `stages.md` Design §2 |
-| Build | Unclear root cause: read `why` first. Test-driven development and bug fixes follow `tdd-cycle`. Performance: read `perf` first. Visual alignment: read `visual-parity` first. Public contract changes follow `api-contract-guard`. Database changes follow `db-migration-guard`. Otherwise load no skill. Delegate implementation to `implementer`. |
-| Test | `verify-ui` for frontend changes; `review-method` for L2/L3 independent review; `diagnose-and-heal` for gate stalls and timeline troubleshooting |
+| Build | Read `why` for unclear root causes and `diagnosing-bugs` for hard faults. Use `tdd-cycle` for TDD/fixes, `perf` for performance, `visual-parity` for visuals, `api-contract-guard` for contracts, and `db-migration-guard` for databases. Generate `dev-tour` after plan confirmation and refresh per batch. Delegate to `implementer`. |
+| Test | `verify-ui` for frontend changes; `review-spec` for L2/L3 independent review; `diagnose-and-heal` for gate stalls and timeline troubleshooting |
 | Deploy | None (follow the checklist and the go-live authorization gate) |
-| Maintain | `why` (root-cause evidence chain) |
-| Review (cross-cutting) | `review-method`; `interrogate` for high-risk diffs; `blast-radius` for impact surface |
+| Maintain | `why`; `diagnosing-bugs` for hard faults |
+| Review (cross-cutting) | `review-spec`; `interrogate` for high-risk diffs; `blast-radius` for impact surface |
 
 - **Auto-chaining**: after a stage completes (confirmation gate passed + trace commit landed), **automatically proceed to the next-stage command pointed to by the frontmatter `next`** without waiting for the user to prompt.
 - **Human gates are never crossed automatically**: automatic flow refers only to stage chaining and skill loading — every stage's HALT confirmation, pipeline-run's `await-confirm`, and go-live authorization (deploy's "上") stop at their points and wait for the user's verbatim go-ahead.

@@ -13,13 +13,7 @@ description: Leave a resumable trail before a long run is interrupted or you ste
 
 ## Steps
 
-1. **Write a resume brief** to `tmp/pause-<slug>.md` (do not commit):
-   - **State**: branch, HEAD short SHA, worktree path, summary of `git status --porcelain -uall`.
-   - **Where you got to**: completed units + corresponding green evidence `headShort` / decision-trail rows.
-   - **Next step**: the first unfinished action, concrete down to file/command.
-   - **Open**: forks awaiting the user's decision, known risks, blocked items.
-   - **Evidence pointers**: checkbox state of `workflow/plans/...`, `decisions.tsv`, `tmp/verify-*.log`, screenshot paths.
-   - **Processes**: services/ports/PIDs you started (record only your own).
+1. **Write a resume brief** to `tmp/pause-<slug>.md` (do not commit): reuse the fields and order of the template in `.agents/skills/session-resume/SKILL.md` §4; the only difference is the destination file, not `.agents/cache/handoff.md`.
 2. **Do not commit, push, or delete**: leave uncommitted changes as-is; ask the user first if a commit is needed.
 3. **Stop processes**: stop only processes started by this session; do not kill by process name, kill by PID/port.
 4. **Resume**: in the new session, rebuild first per `.agents/skills/session-resume/SKILL.md`, then read the resume brief; do not rely on memory.

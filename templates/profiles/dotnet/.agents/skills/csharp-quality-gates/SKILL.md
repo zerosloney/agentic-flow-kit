@@ -102,5 +102,5 @@ qg all                      # coverage → crap → dup（不含 mutate，太慢
 
 - 门禁单源：`.agents/hooks/commit-check.config.json`（build 段命令见该文件，如 `dotnet build <解决方案>.sln`；**checks 段按项目填写，默认为空**，本地提交门不跑测试）。本技能**不改**该文件。
 - 与 ub-mode 的接口：First Make it Work → 补测试（让 TDD 有落点）；Then Make it Right → 三道门；Practice → Keep a Log（本技能的结论就是决策日志的素材）。
-- 与 `review-method` 的接口：复核 diff 时，"影响面证明"可用本技能的 dup/crap 补机器证据。
+- 与 `review-spec` 的接口：复核 diff 时，"影响面证明"可用本技能的 dup/crap 补机器证据。
 - 边界：只跑**单测工程**（集成测试要测试库，无库会挂）；Stryker **必须定点**（全量变异点耗时不可接受）；不写任何仓库文件（除本技能自身目录）；不提交代码。

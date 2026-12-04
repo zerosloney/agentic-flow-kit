@@ -1,9 +1,9 @@
 ---
-name: review-method
+name: review-spec
 description: Code review walkthrough method (Standards×Spec dual axis + bad-smell checklist + merge bar). Used by independent-reviewer or the main agent when reviewing a diff; it is the method-layer single source for the .agents/commands/review.md execution flow and does not depend on host global skills.
 ---
 
-# review-method — Review walkthrough method
+# review-spec — Review walkthrough method
 
 ## Positioning and division of labor
 The three review layers each have their own single source; this file only handles "how to walk through":

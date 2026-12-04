@@ -1,9 +1,9 @@
 ---
-name: review-method
+name: review-spec
 description: 代码复核走查方法（Standards×Spec 双轴 + 坏味道清单 + 合入标尺）。供 independent-reviewer 或主智能体复核 diff 时使用；是 .agents/commands/review.md 执行流程的方法层单源，不依赖宿主全局技能。
 ---
 
-# review-method — 复核走查方法
+# review-spec — 复核走查方法
 
 ## 定位与分工
 复核三层各自单源，本文件只管「怎么走查」：

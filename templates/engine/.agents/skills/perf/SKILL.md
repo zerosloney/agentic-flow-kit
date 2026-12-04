@@ -21,7 +21,7 @@ description: 性能问题排查 playbook——先基线后单变量，复测过�
 
 ## 2. 定位
 
-- 前端：Performance trace / LCP / 长任务；后端：慢查询、N+1、无界取数（性能三项见 `.agents/skills/review-method/SKILL.md`）。
+- 前端：Performance trace / LCP / 长任务；后端：慢查询、N+1、无界取数（性能三项见 `.agents/skills/review-spec/SKILL.md`）。
 - 一次只验证一个假设；假设被证伪就写下结论再换。
 
 ## 3. 单变量改动
@@ -35,7 +35,7 @@ description: 性能问题排查 playbook——先基线后单变量，复测过�
 
 ## 5. 落账
 
-表格：基线 / 改动 / 复测 / 结论 + 证据路径。环境抖动（共享库锁、机器负载）先隔离复跑，按 `review-method/golden-set.md` #21 口径归属，不误报回归。
+表格：基线 / 改动 / 复测 / 结论 + 证据路径。环境抖动（共享库锁、机器负载）先隔离复跑，按 `review-spec/golden-set.md` #21 口径归属，不误报回归。
 
 ## 红线
 

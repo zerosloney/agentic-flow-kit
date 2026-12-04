@@ -58,7 +58,7 @@ next: P0/P1 未清时 L1 → .agents/commands/new-task.md §L1 快速道改代�
 **Process**:
 1. **机器门禁**: pre-commit / pre-push / `stages.md` Test 静态门全过 (无需人守)
 2. **AI 复核**: 委派 `independent-reviewer` $\rightarrow$ 聚焦 P0 未覆盖项 + 全部 P1 (P2 视精力)；独立性、落盘与跨模型口径以 `.agents/roles/independent-reviewer.md`「复核口径」为准（本节场景=合入评审，本文不复述）
-   - **方法**: `.agents/skills/review-method/SKILL.md`
+   - **方法**: `.agents/skills/review-spec/SKILL.md`
    - **防误报**: 每条 finding 过 `review-verification-protocol`
    - **模型选择**: 取 `model-roles.json`（本地覆盖 `.local.json` 优先，皆空 = 宿主默认）；跨模型阶梯与降级以 `.agents/roles/independent-reviewer.md` Constraints 为准。换模型前按 `delegations.md` 跑 3 个已定性 bug 回归
    - **高风险 diff**: 叠加 `.agents/skills/interrogate/SKILL.md`（不替代上面的单一独立复核）

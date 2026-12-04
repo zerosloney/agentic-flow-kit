@@ -40,11 +40,11 @@
 |---|---|
 | Plan（intent） | `grilling`（追问压实背景/目标/非目标）；跨会话未决面 `wayfinder`（决策地图，一次解一个待决问题） |
 | Design（spec） | `grilling`（歧义清单 / 方案压力测试）；公共契约改动装载 `api-contract-guard`；Schema/数据面改动装载 `db-migration-guard`；按需 `codebase-design` / `domain-modeling`；分叉比选 `arena`；必读输入见 `stages.md` Design §2 |
-| Build | 根因不明的修复先读 `why`。测试驱动与缺陷修复遵循 `tdd-cycle`。性能先读 `perf`。视觉对齐先读 `visual-parity`。接口变更遵循 `api-contract-guard`。数据库变更遵循 `db-migration-guard`。其余不装技能。实现委派走 `implementer`。 |
-| Test | 涉前端改动 `verify-ui`；L2/L3 独立复核 `review-method`；门禁受阻与时序排障装载 `diagnose-and-heal` |
+| Build | 根因不明读 `why`，疑难故障用 `diagnosing-bugs`。TDD/修复用 `tdd-cycle`，性能用 `perf`，视觉用 `visual-parity`，契约用 `api-contract-guard`，数据库用 `db-migration-guard`。plan 确认后生成 `dev-tour`，每批刷新。实现委派 `implementer`。 |
+| Test | 涉前端改动 `verify-ui`；L2/L3 独立复核 `review-spec`；门禁受阻与时序排障装载 `diagnose-and-heal` |
 | Deploy | 无（走清单与上线授权门） |
-| Maintain | `why`（根因证据链） |
-| Review（横切） | `review-method`；高风险 diff `interrogate`；影响面 `blast-radius` |
+| Maintain | `why`；疑难故障用 `diagnosing-bugs` |
+| Review（横切） | `review-spec`；高风险 diff `interrogate`；影响面 `blast-radius` |
 
 - **自动衔接**：阶段完成（确认门通过 + 留痕提交入库）后**自动进入 frontmatter `next` 指向的下一阶段指令**，不等用户催促。
 - **人件门不自动越过**：自动流转仅指阶段衔接与技能装载——每阶段的 HALT 确认、pipeline-run 的 `await-confirm`、上线授权（deploy 的「上」）到点即停，等用户放行原话。

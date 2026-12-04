@@ -38,7 +38,7 @@ description: Multi-model multi-lens adversarial review — different models/lens
 ## Where it lives in this repo
 
 - `review.md` execution flow: L2/L3 high-risk diffs layer this skill on top.
-- `review-method`: the Standards×Spec dual axis + bad-smell walkthrough remains the single-lens baseline; this skill is a parallel supplement.
+- `review-spec`: the Standards×Spec dual axis + bad-smell walkthrough remains the single-lens baseline; this skill is a parallel supplement.
 - `independent-reviewer`: a single independent review is not replaced; this skill is a multi-model supplement.
 - Machine gates: does not replace `verify` / `check-loop`; this skill only produces a list, and a human still signs off on severity.
 

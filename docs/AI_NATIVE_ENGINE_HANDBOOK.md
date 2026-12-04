@@ -326,10 +326,11 @@ flow-kit run check-local-gates.mjs --fix
 | 阶段 | 常见技能 |
 |---|---|
 | Plan | `grilling`、`wayfinder` |
-| Design | `grilling`、`api-contract-guard`、`db-migration-guard`、`codebase-design`、`domain-modeling` |
-| Build | `why`、`tdd-cycle`、`perf`、`visual-parity` |
-| Test | `verify-ui`、`review-method`、`diagnose-and-heal` |
-| Review | `review-method`、`interrogate`、`blast-radius` |
+| Design | `grilling`、`api-contract-guard`、`db-migration-guard`、`codebase-design`、`domain-modeling`、`arena` |
+| Build | `why`、`diagnosing-bugs`、`tdd-cycle`、`perf`、`visual-parity`、`dev-tour`、`api-contract-guard`、`db-migration-guard` |
+| Test | `verify-ui`、`review-spec`、`diagnose-and-heal`、`eval`、`workflow-closeout` |
+| Review | `review-spec`、`interrogate`、`blast-radius` |
+| Maintain | `why`、`diagnosing-bugs` |
 
 技能正文是方法论单源；命令文件只放指针，避免重复维护。
 
