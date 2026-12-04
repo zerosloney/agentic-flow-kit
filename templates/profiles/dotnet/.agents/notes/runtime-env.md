@@ -119,4 +119,4 @@
 - **`git config core.hooksPath .githooks`**：仓库自带钩子不随 clone 传播，须本机挂载，否则全部门禁静默失效。
 - **钩子职责单源 = `.githooks/*` 头部注释**（pre-commit / commit-msg / pre-merge-commit / pre-push / post-commit）；`flow-kit run check-local-gates.mjs --fix` 可一并补齐下列 git config。
 - **`git config merge.ours.driver true`**：让 `.gitattributes` 的 `**/appsettings.json merge=ours` 生效——连接串等本机配置不参与分支合并，恒保留当前分支版本。仅护 `git merge`：**`rebase` 时 ours=上游，本侧改动被静默丢弃**；`cherry-pick` 冲突可见。
-- **`git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl.mjs %O %A %B"`**：让 `.gitattributes` 对 `.agents/*.jsonl` 等追加式台账的 `merge=jsonl-union` 生效——多人并发或多 worktree 并行时，尾部追加行自动并集去重合并。**漏配后果**：追加式台账在 Git 文本合并下产生冲突，须手工解。
+- **`git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl %O %A %B"`**：让 `.gitattributes` 对 `.agents/*.jsonl` 等追加式台账的 `merge=jsonl-union` 生效——多人并发或多 worktree 并行时，尾部追加行自动并集去重合并。**漏配后果**：追加式台账在 Git 文本合并下产生冲突，须手工解。

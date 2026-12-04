@@ -136,3 +136,51 @@ test('dotnet stack keeps appsettings merge-driver check', () => {
   assert.match(r.stdout, /\[缺失\] merge\.ours\.driver/);
   assert.doesNotMatch(r.stdout, /\[info\] 非 dotnet 栈/);
 });
+
+// ②b 驱动串单源（BACKLOG #49）：文档给出的命令必须与门禁期望值逐字相等。
+// 门禁常量不导出（脚本顶层即执行门禁，import 会带副作用），测试从源文本取单源字面量，
+// 不在测试里再抄一份。
+const gateExpectedDriver = () => {
+  const m = /const expectedJsonlDriver = '([^']+)';/.exec(fs.readFileSync(SCRIPT, 'utf8'));
+  assert.ok(m, 'expectedJsonlDriver constant not found in check-local-gates.mjs');
+  return m[1];
+};
+
+test('profile docs and en override advertise the gate canonical jsonl-union driver', () => {
+  const expected = gateExpectedDriver();
+  const docs = [
+    ...fs.readdirSync(path.join(KIT, 'templates', 'profiles'))
+      .map((stack) => `templates/profiles/${stack}/AGENTS.md`),
+    'locales/en/overrides/AGENTS.md',
+  ];
+  for (const rel of docs) {
+    const text = fs.readFileSync(path.join(KIT, ...rel.split('/')), 'utf8');
+    assert.ok(text.includes(`git config merge.jsonl-union.driver "${expected}"`),
+      `${rel} 的驱动串与门禁期望值不一致`);
+    assert.ok(!/git-merge-jsonl\.mjs/.test(text), `${rel} 仍含旧 .mjs 驱动写法`);
+  }
+});
+
+test('profile doc git-config command satisfies the jsonl-union gate item', () => {
+  const doc = fs.readFileSync(path.join(KIT, 'templates', 'profiles', 'node', 'AGENTS.md'), 'utf8');
+  const m = /`git config merge\.jsonl-union\.driver "([^"]+)"`/.exec(doc);
+  assert.ok(m, 'node profile AGENTS.md 未找到 merge.jsonl-union.driver 配置命令');
+  const cwd = makeTmp('fk-gates-cwd-');
+  const home = makeTmp('fk-gates-home-');
+  spawnSync('git', ['init', '-q'], { cwd });
+  spawnSync('git', ['config', '--local', 'merge.jsonl-union.driver', m[1]], { cwd });
+  const r = runGatesClean(cwd, home);
+  assert.match(r.stdout, /\[OK\] merge\.jsonl-union\.driver/);
+});
+
+test('legacy .mjs jsonl-union driver reports the canonical fix hint', () => {
+  const cwd = makeTmp('fk-gates-cwd-');
+  const home = makeTmp('fk-gates-home-');
+  spawnSync('git', ['init', '-q'], { cwd });
+  spawnSync('git', ['config', '--local', 'merge.jsonl-union.driver', 'flow-kit run git-merge-jsonl.mjs %O %A %B'], { cwd });
+  const r = runGatesClean(cwd, home);
+  assert.equal(r.status, 1, '旧写法仍应判需要修正（退出码语义不变）');
+  assert.match(r.stdout, /\[缺失\] merge\.jsonl-union\.driver/);
+  assert.match(r.stdout, /旧写法/);
+  assert.match(r.stdout, /请改为: git config merge\.jsonl-union\.driver "flow-kit run git-merge-jsonl %O %A %B"/);
+});

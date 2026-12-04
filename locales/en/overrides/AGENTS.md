@@ -3,13 +3,13 @@
 {{projectName}}. {{stackDescription}}
 
 ## 1. Runtime Connectivity
-{{productNote}} Environment facts live in `.agents/notes/runtime-env.md` §6; machine-specific absolute paths and versions are self-registered in `.agents/notes/runtime-env.local.md`.
+{{productNote}} Environment facts live in `.agents/notes/runtime-env.md`; machine-specific absolute paths and versions are self-registered in `.agents/notes/runtime-env.local.md`.
 
 ## 2. Local Setup (required after clone)
-> Missing these silently disables the gates. See `.agents/notes/runtime-env.md` §7.
+> Missing these silently disables the gates. See `.agents/notes/runtime-env.md`.
 - `git config core.hooksPath .githooks` — mount the repository hooks.
 - `git config merge.ours.driver true` — enable `merge=ours` merge protection.
-- `git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl.mjs %O %A %B"` — enable union merge for `.agents/*.jsonl` ledgers.
+- `git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl %O %A %B"` — enable union merge for `.agents/*.jsonl` ledgers.
 - **Never** use `--no-verify` for commit / merge / push.
 - **Self-check**: `flow-kit run check-local-gates.mjs --fix`
 
@@ -17,7 +17,7 @@
 - **Security/privacy**: never commit secrets, tokens, `.env` files, or real user data; if sensitive material is found, stop spreading it immediately.
 - **Irreversible actions**: production deploys, remote pushes, and data deletion are off by default; they require explicit user instruction and must not bypass gates.
 - **Minimal change**: do the smallest change that satisfies the request; no drive-by refactors, formatting churn, or unrelated lint fixes.
-- **Single source**: paths, versions, and known defects are registered only in `.agents/notes/runtime-env.md` §6; do not copy them elsewhere.
+- **Single source**: paths, versions, and known defects are registered only in `.agents/notes/runtime-env.md`; do not copy them elsewhere.
 - **Context discipline**: bulk data collection, long logs, large diffs, and repo-wide inventories go to subagents; the main thread keeps conclusions and `file:line` only.
 - **Commits**: Conventional Commits; types limited to `feat/fix/docs/style/refactor/perf/chore`.
 
@@ -48,4 +48,4 @@ Jump to the corresponding command file by task type:
 
 ## 6. Project Adaptations
 - **Build/test/typecheck**: the command list is single-sourced in `.agents/hooks/commit-check.config.json`.
-- **Smoke probes**: script paths and endpoint facts live in `.agents/notes/runtime-env.md` §6.1.
+- **Smoke probes**: script paths and endpoint facts live in `.agents/notes/runtime-env.md`.

@@ -15,7 +15,7 @@ Source: the 2026-11-07/08 outbound header attachment delivery (four panel rounds
 3. **Check the dispose verdict before deciding whether to change anything**: items marked `waived` / `deferred` / `rejected` produce no code changes;
    do not change head for them (doing so wastes a whole round).
 4. **Concurrent sessions must use separate slots**: when multiple sessions/agents run in parallel on the same machine, each sets its own `FLOW_KIT_BOARD_SLOT`
-   (single source for port slots and derivation rules: `runtime-env.md` §6.1b). Sharing one slot collides on both "workspace files" and "branch HEAD";
+   (single source for port slots and derivation rules: `runtime-env.md`). Sharing one slot collides on both "workspace files" and "branch HEAD";
    head drift during a review = ledger invalidation (in this run, another session appended `a4b347a02` / `02d269a79` / `c77f50b44` on the same branch).
 5. **Engine-surface commits do not run the panel**: when the scope lands only in `.agents/` `.githooks/` `.codebuddy/` `.trae/` `workflow/` `wiki/` `docs/`
    and root config, it is not worth starting the panel (the former pre-push engine-surface exemption was retired along with the 2026-11-09 automatic gate, and is now a manual judgment);
@@ -44,5 +44,5 @@ If any item is "no", starting the panel is a waste.
 
 - Review panel mechanics and commands: `flow-kit run pr-review` (--help) + `.agents/commands/pr-review.md`
 - Confirmation gate and three-piece-set ordering: `.agents/notes/process-order-rule.md`
-- Port slots and concurrency: `.agents/notes/runtime-env.md` §6.1b (**this page does not restate the port values**)
+- Port slots and concurrency: `.agents/notes/runtime-env.md` (**this page does not restate the port values**)
 - Gate checkpoint overview: `.agents/notes/engine-map.md`

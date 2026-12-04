@@ -15,7 +15,7 @@
 ```bash
 git config core.hooksPath .githooks
 git config merge.ours.driver true
-git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl.mjs %O %A %B"
+git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl %O %A %B"
 flow-kit run check-local-gates.mjs --fix
 ```
 

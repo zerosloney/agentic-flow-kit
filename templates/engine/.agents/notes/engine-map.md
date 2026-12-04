@@ -49,4 +49,4 @@ owner-fiat 复评挂号称 4（复评到期逐条列出，交人工月判）：�
 ## 维护
 
 - 改任何单源（钩子/GATES/SECTIONS/台账/目录）后：`flow-kit run gen-engine-map.mjs` 重生成随同提交；CI/hygiene 可跑 `--check` 防漂移。
-- 环境事实单源 `.agents/notes/runtime-env.md` §6；机制明细与退役阈值单源 `.agents/config/mechanism-registry.md`；门禁成本 `workflow/metrics.md`。
+- 环境事实单源 `.agents/notes/runtime-env.md`；机制明细与退役阈值单源 `.agents/config/mechanism-registry.md`；门禁成本 `workflow/metrics.md`。

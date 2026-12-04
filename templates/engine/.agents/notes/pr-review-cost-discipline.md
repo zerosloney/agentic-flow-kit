@@ -15,7 +15,7 @@
 3. **先看 dispose 结论再决定改不改**：`waived` / `deferred` / `rejected` 的项不产生代码改动，
    不要为它们改 head（改了就白跑一轮）。
 4. **并发会话必须分槽**：同一台机器上多个会话/多个 agent 并行时，各自设 `FLOW_KIT_BOARD_SLOT`
-   （端口槽与派生规则单源：`runtime-env.md` §6.1b）。共用一个槽会同时顶「工作区文件」与「分支 HEAD」，
+   （端口槽与派生规则单源：`runtime-env.md`）。共用一个槽会同时顶「工作区文件」与「分支 HEAD」，
    评审期间 head 漂移 = 台账失效（本次实测另一会话在同分支追加了 `a4b347a02` / `02d269a79` / `c77f50b44`）。
 5. **引擎面提交不跑面板**：范围只落 `.agents/` `.githooks/` `.codebuddy/` `.trae/` `workflow/` `wiki/` `docs/`
    与根配置时不值得起面板（原 pre-push 引擎面豁免随 2026-11-09 自动门退役，改人工把握）；
@@ -44,5 +44,5 @@
 
 - 评审面板机制与命令：`flow-kit run pr-review`（--help）+ `.agents/commands/pr-review.md`
 - 确认门与三件套顺序：`.agents/notes/process-order-rule.md`
-- 端口槽与并发：`.agents/notes/runtime-env.md` §6.1b（**本页不复述端口数值**）
+- 端口槽与并发：`.agents/notes/runtime-env.md`（**本页不复述端口数值**）
 - 门禁卡口一览：`.agents/notes/engine-map.md`

@@ -3,13 +3,13 @@
 {{projectName}}。{{stackDescription}}
 
 ## 1. 运行时联通 (Runtime Connectivity)
-{{productNote}}端口/工具缺陷/可执行文件解析机理等环境事实见 `.agents/notes/runtime-env.md` §6；各机绝对路径与版本自登记 `.agents/notes/runtime-env.local.md`。
+{{productNote}}端口/工具缺陷/可执行文件解析机理等环境事实见 `.agents/notes/runtime-env.md`；各机绝对路径与版本自登记 `.agents/notes/runtime-env.local.md`。
 
 ## 2. 本地 Clone 必做 (Local Setup)
-> 漏配则门禁静默失效，详见 `.agents/notes/runtime-env.md` §7。
+> 漏配则门禁静默失效，详见 `.agents/notes/runtime-env.md` §2。
 - `git config core.hooksPath .githooks` 挂仓库自带钩子。
 - `git config merge.ours.driver true` 启用声明为 `merge=ours` 的合并保护。
-- `git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl.mjs %O %A %B"` 启用 `.agents/*.jsonl` 并集合并策略。
+- `git config merge.jsonl-union.driver "flow-kit run git-merge-jsonl %O %A %B"` 启用 `.agents/*.jsonl` 并集合并策略。
 - **禁令**：commit / merge / push 三处一律禁 `--no-verify`。
 - **自检**：`flow-kit run check-local-gates.mjs --fix`
 
@@ -17,7 +17,7 @@
 - **安全/隐私**：不提交密钥、令牌、`.env` 或真实用户数据；发现敏感信息立即停止扩散。
 - **不可逆操作**：默认不执行生产部署、远程推送、数据删除等操作 → 须用户明确要求且不得绕过门禁。
 - **最小改动**：优先做满足需求的最小改动，禁止顺手重构无关代码、修改格式或修复无关 Lint 警告。
-- **单源纪律**：路径 / 版本 / 缺陷等环境事实只登记于 `.agents/notes/runtime-env.md` §6，别处禁止复制原文。
+- **单源纪律**：路径 / 版本 / 缺陷等环境事实只登记于 `.agents/notes/runtime-env.md`，别处禁止复制原文。
 - **上下文纪律**：批量取数、长日志、大 diff、全仓盘点交子代理，主线只收结论摘要与 `file:line`；子代理回报写结论与证据路径，禁把原始输出整段搬回主线。
 - **提交规范**：Conventional Commits，类型限 `feat/fix/docs/style/refactor/perf/chore`。
 
@@ -48,4 +48,4 @@
 
 ## 6. 项目适配区 (Project Adaptations)
 - **构建/测试/类型检查**: 命令清单单源 `.agents/hooks/commit-check.config.json`。
-- **冒烟探活**: 脚本路径与端点判定事实见 `.agents/notes/runtime-env.md` §6.1。
+- **冒烟探活**: 脚本路径与端点判定事实见 `.agents/notes/runtime-env.md`。

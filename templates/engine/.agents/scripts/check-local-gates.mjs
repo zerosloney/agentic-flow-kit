@@ -49,8 +49,12 @@ if (isDotnet) {
 // ②b merge.jsonl-union.driver（.agents/*.jsonl 台账并发去重合并驱动）——通用
 const jsonlDriver = git(['config', 'merge.jsonl-union.driver']);
 const expectedJsonlDriver = 'flow-kit run git-merge-jsonl %O %A %B';
+const legacyJsonlDriver = /git-merge-jsonl\.mjs/.test(jsonlDriver);
 check(jsonlDriver === expectedJsonlDriver, 'merge.jsonl-union.driver（台账并发并集合并驱动）',
-  jsonlDriver ? `当前值: ${jsonlDriver}` : '未配置', `git config merge.jsonl-union.driver "${expectedJsonlDriver}"`);
+  jsonlDriver
+    ? `当前值: ${jsonlDriver}${legacyJsonlDriver ? `（旧写法带 .mjs；请改为: git config merge.jsonl-union.driver "${expectedJsonlDriver}"）` : ''}`
+    : '未配置',
+  `git config merge.jsonl-union.driver "${expectedJsonlDriver}"`);
 
 // ③ .gitattributes 的 merge=ours 与 merge=jsonl-union 行（仓库侧声明，与 ②/②b 配对生效）；merge=ours 行仅 dotnet 栈判定
 const gaText = fs.existsSync('.gitattributes') ? fs.readFileSync('.gitattributes', 'utf8').replace(/\r/g, '') : '';
@@ -359,4 +363,4 @@ if (fail > 0) {
     : '\n门卫未全上岗——逐条执行上方修复命令，或一键: flow-kit run check-local-gates --fix');
   process.exit(1);
 }
-console.log('\n[PASS] 硬项全过——门卫已上岗（pre-commit 硬拦 / 整树强制编译 pre-merge-commit / 闭环扫描 pre-push / evict+积压提醒 post-commit / 台账并集合并；机理详见 .agents/notes/runtime-env.md §7）。');
+console.log('\n[PASS] 硬项全过——门卫已上岗（pre-commit 硬拦 / 整树强制编译 pre-merge-commit / 闭环扫描 pre-push / evict+积压提醒 post-commit / 台账并集合并；机理详见 .agents/notes/runtime-env.md）。');
