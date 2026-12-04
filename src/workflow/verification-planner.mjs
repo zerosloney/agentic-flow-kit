@@ -68,7 +68,11 @@ function add(plan, name, command, options = {}) {
 export function planVerification(target, options = {}) {
   const changedFiles = collectChangedFiles(target, options);
   const riskLevel = options.level || detectRiskLevel(changedFiles);
-  if (!['L0', 'L1', 'L2', 'L3'].includes(riskLevel)) throw new Error(`invalid risk level '${riskLevel}'`);
+  if (!['L0', 'L1', 'L2', 'L3'].includes(riskLevel)) {
+    const err = new Error(`invalid risk level '${riskLevel}'`);
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
   const scripts = readPackageScripts(target);
   const fallbackCommand = options.fallbackCommand === undefined ? fullTestCommand(target) : options.fallbackCommand;
   const tia = options.tia || resolveTiaCommand({ cwd: target, touchedFiles: changedFiles, fallbackCommand });

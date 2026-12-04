@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DagEngine } from '../src/workflow/dag-engine.mjs';
 import {
@@ -55,6 +56,40 @@ async function memberApprovalRun(root, runId = 'dag-api-1') {
   const result = await engine.run();
   assert.equal(result.status, 'SUSPENDED');
   return engine;
+}
+
+function httpGet(port, { hostHeader, path: requestPath = '/api/health', authorization } = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = {};
+    if (hostHeader) headers.host = hostHeader;
+    if (authorization) headers.authorization = authorization;
+    const req = http.request({ host: '127.0.0.1', port, path: requestPath, headers }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function waitFor(predicate, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = predicate();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('timed out waiting for platform serve output');
+}
+
+async function stopChild(child) {
+  if (child.exitCode != null || child.signalCode != null) return;
+  await new Promise((resolve) => {
+    child.once('exit', resolve);
+    child.kill('SIGTERM');
+  });
 }
 
 test('control-plane snapshot aggregates workspace repos, runs and approvals', async () => {
@@ -115,6 +150,107 @@ test('control-plane HTTP API enforces bearer auth and supports approval writes',
   }
 });
 
+test('platform serve auto-generates a bearer token and requires it', async () => {
+  const root = makeTmp('flow-kit-control-plane-serve-');
+  workspace(root);
+  const env = { ...process.env, FLOW_KIT_TEST: '1' };
+  delete env.FLOW_KIT_CONTROL_TOKEN;
+  const child = spawn(
+    process.execPath,
+    [BIN, 'platform', 'serve', '--target', root, '--port', '0', '--lang', 'en'],
+    { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  try {
+    const parsed = await waitFor(() => {
+      const url = stdout.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+      const token = stdout.match(/bearer token[^:]*:\s*([A-Za-z0-9_-]+)/i);
+      return url && token ? { port: Number(url[1]), token: token[1] } : null;
+    });
+    const unauthenticated = await httpGet(parsed.port);
+    assert.equal(unauthenticated.status, 401, stderr);
+
+    const wrongToken = await httpGet(parsed.port, { authorization: 'Bearer wrong-token' });
+    assert.equal(wrongToken.status, 401);
+
+    const authorized = await httpGet(parsed.port, { authorization: `Bearer ${parsed.token}` });
+    assert.equal(authorized.status, 200);
+    assert.equal(JSON.parse(authorized.body).ok, true);
+  } finally {
+    await stopChild(child);
+  }
+});
+
+test('control-plane HTTP API rejects non-loopback Host headers', async () => {
+  const root = makeTmp('flow-kit-control-plane-host-');
+  workspace(root);
+  const service = await startControlPlaneServer(root, { port: 0, token: 'host-token' });
+  try {
+    const authorization = 'Bearer host-token';
+    const forged = await httpGet(service.port, { hostHeader: 'evil.example', authorization });
+    assert.equal(forged.status, 403);
+    assert.equal(JSON.parse(forged.body).error, 'bad_host');
+
+    const ipv4 = await httpGet(service.port, { hostHeader: `127.0.0.1:${service.port}`, authorization });
+    assert.equal(ipv4.status, 200);
+
+    const localhost = await httpGet(service.port, { hostHeader: `localhost:${service.port}`, authorization });
+    assert.equal(localhost.status, 200);
+
+    const ipv6 = await httpGet(service.port, { hostHeader: `[::1]:${service.port}`, authorization });
+    assert.equal(ipv6.status, 200);
+  } finally {
+    await service.close();
+  }
+});
+
+test('control-plane approval POST ignores executor supplied in the request body', async () => {
+  const root = makeTmp('flow-kit-control-plane-executor-');
+  workspace(root);
+  await memberApprovalRun(root, 'dag-api-executor');
+  const service = await startControlPlaneServer(root, { port: 0, token: 'exec-token' });
+  try {
+    const headers = { authorization: 'Bearer exec-token', 'content-type': 'application/json' };
+    const approved = await fetch(`${service.url}/api/approvals/dag-api-executor/gate`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        repo: 'api',
+        decision: 'approve',
+        approver: 'lead',
+        resume: true,
+        executor: 'cmd:echo hacked',
+      }),
+    });
+    assert.equal(approved.status, 200);
+    assert.equal((await approved.json()).status, 'COMPLETED');
+    const detail = readControlPlaneRun(root, 'api', 'dag-api-executor');
+    assert.equal(detail.run.nodes.gate.status, 'COMPLETED');
+    assert.equal(detail.run.nodes.gate.executorMeta, null);
+
+    // 无效 executor 若仍被透传会在 decideApproval 内同步抛 BAD_ARGS（400）；修复后应完全忽略。
+    await memberApprovalRun(root, 'dag-api-executor-invalid');
+    const ignored = await fetch(`${service.url}/api/approvals/dag-api-executor-invalid/gate`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        repo: 'api',
+        decision: 'approve',
+        approver: 'lead',
+        executor: 'not-a-valid-executor',
+      }),
+    });
+    assert.equal(ignored.status, 200);
+  } finally {
+    await service.close();
+  }
+});
+
 test('platform CLI emits snapshots and validates ports', () => {
   const root = makeTmp('flow-kit-control-plane-cli-');
   workspace(root);
@@ -134,7 +270,52 @@ test('platform CLI emits snapshots and validates ports', () => {
   });
   assert.equal(badPort.status, 2, badPort.stderr);
 
+  const missingPort = spawnSync(process.execPath, [BIN, 'platform', 'serve', '--target', root, '--port'], {
+    cwd: root,
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(missingPort.status, 2, missingPort.stderr);
+  assert.match(missingPort.stderr, /--port requires a value/);
+
   const help = spawnSync(process.execPath, [BIN, 'platform', 'help'], { cwd: root, encoding: 'utf8', env });
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /platform/);
+});
+
+test('control-plane run detail falls back to root DAG runs and maps run error codes', async () => {
+  const root = makeTmp('flow-kit-control-plane-');
+  workspace(root);
+  const engine = new DagEngine({
+    target: root,
+    runId: 'dag-root-1',
+    dag: {
+      name: 'root-flow',
+      version: 1,
+      nodes: [{ id: 'work', role: 'coder', action: 'noop', dependsOn: [] }],
+    },
+  });
+  const run = await engine.run();
+  assert.equal(run.status, 'COMPLETED');
+
+  const direct = readControlPlaneRun(root, '.', 'dag-root-1');
+  assert.equal(direct.kind, 'dag');
+  assert.equal(direct.run.runId, 'dag-root-1');
+
+  const service = await startControlPlaneServer(root, { port: 0 });
+  try {
+    const found = await httpGet(service.port, { path: '/api/runs/dag-root-1?repo=.' });
+    assert.equal(found.status, 200, found.body);
+    const payload = JSON.parse(found.body);
+    assert.equal(payload.kind, 'dag');
+    assert.equal(payload.run.runId, 'dag-root-1');
+
+    const missing = await httpGet(service.port, { path: '/api/runs/nope-x' });
+    assert.equal(missing.status, 404, missing.body);
+
+    const invalid = await httpGet(service.port, { path: '/api/runs/bad%2Fid' });
+    assert.equal(invalid.status, 400, invalid.body);
+  } finally {
+    await service.close();
+  }
 });

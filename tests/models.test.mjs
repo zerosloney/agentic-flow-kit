@@ -66,6 +66,29 @@ test('probeModels reads host config and env without executing anything', () => {
   assert.equal(calls, 0, 'CLI probe must be opt-in');
 });
 
+test('probeModels and parseModelFlags resolve dsh from its native config', () => {
+  const home = tmpDir();
+  writeJson(path.join(home, '.dsh', 'config.json'), {
+    model: 'deepseek-v4',
+    models: ['deepseek-r1'],
+  });
+  let calls = 0;
+  const found = probeModels({
+    host: 'dsh',
+    home,
+    env: {},
+    exec: () => {
+      calls += 1;
+      return { status: 0, stdout: '', error: null };
+    },
+  });
+  const ids = found.map((m) => m.id);
+  assert.ok(ids.includes('deepseek-v4'));
+  assert.ok(ids.includes('deepseek-r1'));
+  assert.equal(calls, 0, 'dsh has no CLI probe and must not execute anything');
+  assert.deepEqual(parseModelFlags(['dsh:code=deepseek-v4']).hosts, { dsh: { code: 'deepseek-v4' } });
+});
+
 test('probeModels CLI is opt-in and parses model lists', () => {
   const calls = [];
   const exec = (command, args) => {

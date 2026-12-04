@@ -50,6 +50,7 @@ test('registry covers all 15 hosts with complete, valid capabilities', () => {
   assert.equal(HOSTS.qwen.skills.mode, 'shared');
   assert.equal(HOSTS.commandcode.skills.mode, 'shared');
   assert.deepEqual(HOSTS.dsh.detect, ['.dsh']);
+  assert.deepEqual(HOSTS.dsh.workflow.features, ['fanout', 'conditions', 'parallel', 'background', 'typed-results']);
   // 已核实的宿主原生 skills 目录
   for (const name of ['claude', 'codebuddy', 'opencode', 'dsh']) {
     assert.equal(HOSTS[name].skills.mode, 'native');

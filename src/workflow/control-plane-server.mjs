@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import {
@@ -10,8 +11,8 @@ import { decideApproval } from './approval-workbench.mjs';
 const MAX_BODY_BYTES = 64 * 1024;
 
 function statusForError(err) {
-  if (err?.code === 'APPROVAL_NOT_FOUND' || err?.code === 'WORKSPACE_RUN_NOT_FOUND') return 404;
-  if (['BAD_ARGS', 'BAD_REPO', 'INVALID_JSON', 'MISSING_ARG'].includes(err?.code)) return 400;
+  if (err?.code === 'APPROVAL_NOT_FOUND' || err?.code === 'WORKSPACE_RUN_NOT_FOUND' || err?.code === 'RUN_NOT_FOUND') return 404;
+  if (['BAD_ARGS', 'BAD_REPO', 'INVALID_JSON', 'MISSING_ARG', 'INVALID_RUN_ID'].includes(err?.code)) return 400;
   if (err?.code === 'TARGET_MISSING') return 503;
   return 500;
 }
@@ -51,10 +52,31 @@ function readJson(req) {
   });
 }
 
+const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+// Host 头去端口：IPv6 字面量形如 `[::1]:8934` 或裸 `::1`，不能按首个冒号切分。
+function hostnameOf(raw) {
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    return end === -1 ? raw : raw.slice(0, end + 1);
+  }
+  const first = raw.indexOf(':');
+  if (first === -1) return raw;
+  if (raw.indexOf(':', first + 1) !== -1) return raw;
+  return raw.slice(0, first);
+}
+
+function hostAllowed(req) {
+  const raw = String(req.headers.host || '');
+  return raw.length > 0 && ALLOWED_HOSTS.has(hostnameOf(raw));
+}
+
 function authorized(req, token) {
   if (!token) return true;
-  const expected = `Bearer ${token}`;
-  return String(req.headers.authorization || '') === expected;
+  const expected = Buffer.from(`Bearer ${token}`);
+  const provided = Buffer.from(String(req.headers.authorization || ''));
+  if (provided.length !== expected.length) return false;
+  return crypto.timingSafeEqual(provided, expected);
 }
 
 function sameOrigin(req) {
@@ -70,6 +92,7 @@ export function createControlPlaneServer(root, { token = null } = {}) {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
       if (!url.pathname.startsWith('/api/')) return sendJson(res, 404, { ok: false, error: 'not_found' });
+      if (!hostAllowed(req)) return sendJson(res, 403, { ok: false, error: 'bad_host' });
       if (!authorized(req, token)) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
       if (req.method !== 'GET' && !sameOrigin(req)) return sendJson(res, 403, { ok: false, error: 'cross_origin_forbidden' });
 
@@ -121,7 +144,6 @@ export function createControlPlaneServer(root, { token = null } = {}) {
           decision,
           approver: body.approver || null,
           comment: body.comment || null,
-          executor: body.executor || null,
           resume: Boolean(body.resume),
         });
         return sendJson(res, 200, { ok: true, ...result });

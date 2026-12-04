@@ -1025,8 +1025,8 @@ Options:
 
   return isEn
     ? `Usage:
-  flow-kit workflow <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
-  flow-kit pipeline <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
+  flow-kit workflow <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
+  flow-kit pipeline <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [options]
 
 Subcommands:
   check        Verify orchestration specs, state machine closure, and index consistency (default)
@@ -1036,6 +1036,13 @@ Subcommands:
   archive      Batch archive closed workflow document families into archive directories
   new          Scaffold a new workflow task document with automated frontmatter (alias: init-task, create)
   import       Import Markdown PRD, GitHub Issue, or Azure DevOps Work Item JSON into intent/plan (alias: ingest)
+  compile      Compile host-neutral Workflow IR into a native dynamic-workflow script
+  journal      Canonical journal for native and portable workflow runs (list/status/events/verify/replay)
+  conformance  Compile Workflow IR and execute native scripts against a deterministic runtime to compare semantic traces
+  bridge       Import host-native workflow run snapshots into the canonical journal (idempotent)
+  verify-plan  Build a risk-aware verification plan from changed files, test impact, and review requirements
+  schedule     Estimate node cost, latency and critical path, and recommend model tiers
+  approvals    Cross-run approval workbench for DAG human-approval nodes (list/show/approve/reject)
   step         Advance pipeline state machine to next phase boundary (alias: next)
   start        Start a new pipeline run for a requirement
   abort        Safely abort an active pipeline run
@@ -1080,8 +1087,8 @@ Examples:
   flow-kit workflow handoff show
   flow-kit workflow help step`
     : `用法：
-  flow-kit workflow <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
-  flow-kit pipeline <check|build|status|board|archive|new|import|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
+  flow-kit workflow <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
+  flow-kit pipeline <check|build|status|board|archive|new|import|compile|journal|conformance|bridge|verify-plan|schedule|approvals|step|next|start|abort|watchdog|scope|diff-scope|test-impact|impact-tests|handoff|dag|ticket|heal|worktree> [选项]
 
 子命令：
   check        校验编排脚本规范、状态机闭包契约与索引一致性（缺省）
@@ -1091,6 +1098,13 @@ Examples:
   archive      按同名家族批量归档已关单终态文档至 workflow/archive/
   new          脚手架创建标准化 workflow 任务文档（别名：init-task、create）
   import       从 Markdown PRD / GitHub Issue / Azure DevOps JSON 导入生成 intent/plan（别名：ingest）
+  compile      将宿主无关 Workflow IR 编译为原生动态工作流脚本
+  journal      原生与可移植工作流运行的统一台账（list/status/events/verify/replay）
+  conformance  编译 Workflow IR 并用确定性运行时执行原生脚本，对比语义 trace
+  bridge       将宿主原生工作流运行快照导入统一台账（重复导入幂等）
+  verify-plan  根据改动文件、测试影响和复核要求生成风险感知验证计划
+  schedule     估算节点成本、时延和关键路径，并按调度目标推荐模型档位
+  approvals    跨运行 DAG 人工审批工作台（list/show/approve/reject）
   step         单步推进流水线状态机至下一边界或恢复断点（别名：next）
   start        针对需求原文创建并启动新的流水线 Run
   abort        安全放弃活跃中的流水线任务并将文档归档至放弃态

@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { writeAtomicSync } from '../install/atomic.mjs';
 import { hashText } from '../kernel/index.mjs';
 import { readDagRun } from './dag/run-store.mjs';
-import { WORKFLOW_RUNS_DIR_REL } from './dag/constants.mjs';
+import { WORKFLOW_RUNS_DIR_REL, SAFE_ID_RE } from './dag/constants.mjs';
 
 export { WORKFLOW_RUNS_DIR_REL } from './dag/constants.mjs';
 export const WORKFLOW_RUN_STATUS = Object.freeze({
@@ -21,8 +21,14 @@ export const WORKFLOW_EVIDENCE_TYPES = Object.freeze([
   'command', 'test', 'review', 'approval', 'artifact', 'file', 'custom',
 ]);
 
-const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const VALID_STATUS = new Set(Object.values(WORKFLOW_RUN_STATUS));
+const LOCK_STALE_MS = 10_000;
+const LOCK_WAIT_MS = 5_000;
+const LOCK_RETRY_MS = 20;
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 function invalid(message, code = 'INVALID_WORKFLOW_RUN') {
   const err = new Error(message);
@@ -99,6 +105,57 @@ function makeEvent(seq, prevHash, event = {}) {
   return entry;
 }
 
+/**
+ * 跨进程串行化同一 run 的读-改-写。锁文件为 `<runId>.json.lock`；
+ * 超过 LOCK_STALE_MS 未更新的锁视为持有进程已退出并强制接管；
+ * 等待超过 LOCK_WAIT_MS 则 fail-open 无锁执行，避免 CLI 死锁。
+ */
+export function withRunLock(target, runId, fn) {
+  const lockPath = `${resolveRunFile(target, runId)}.lock`;
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let fd = null;
+  while (fd === null) {
+    try {
+      fd = fs.openSync(lockPath, 'wx');
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      let stale = false;
+      try {
+        stale = Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS;
+      } catch {
+        continue;
+      }
+      if (stale) {
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          // 其他进程已接管，下一轮重试。
+        }
+        continue;
+      }
+      if (Date.now() >= deadline) break;
+      sleepSync(LOCK_RETRY_MS);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // 忽略关闭失败，继续清理锁文件。
+      }
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        // 锁已被陈锁接管时可能不存在。
+      }
+    }
+  }
+}
+
 function snapshotEvent(entry) {
   return { at: entry.at, type: entry.type, ...entry.data, seq: entry.seq, hash: entry.hash };
 }
@@ -160,7 +217,7 @@ function ensureEventLog(target, runId) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, lines.length ? `${lines.join('\n')}\n` : '', 'utf8');
   const last = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
-  updateWorkflowRun(target, runId, { eventLog: eventLogMeta(target, runId, last) }, { appendEvent: false });
+  updateWorkflowRunUnlocked(target, runId, { eventLog: eventLogMeta(target, runId, last) }, { appendEvent: false });
 }
 
 export function readWorkflowEvents(target, runId) {
@@ -212,6 +269,10 @@ export function replayWorkflowEvents(target, runId) {
 
 export function createWorkflowRun(target, input = {}) {
   const runId = validateRunId(input.runId || `wf-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
+  return withRunLock(target, runId, () => createWorkflowRunUnlocked(target, runId, input));
+}
+
+function createWorkflowRunUnlocked(target, runId, input) {
   const file = resolveRunFile(target, runId);
   if (fs.existsSync(file)) invalid(`workflow run already exists: ${runId}`, 'WORKFLOW_RUN_EXISTS');
   const status = String(input.status || WORKFLOW_RUN_STATUS.RUNNING).toUpperCase();
@@ -240,7 +301,7 @@ export function createWorkflowRun(target, input = {}) {
     finishedAt: input.finishedAt || null,
   };
   writeSnapshot(target, runId, record);
-  return appendWorkflowEvent(target, runId, {
+  return appendWorkflowEventUnlocked(target, runId, {
     type: 'run-created',
     status: record.status,
     host: record.host,
@@ -251,6 +312,10 @@ export function createWorkflowRun(target, input = {}) {
 }
 
 export function updateWorkflowRun(target, runId, patch = {}, options = {}) {
+  return withRunLock(target, runId, () => updateWorkflowRunUnlocked(target, runId, patch, options));
+}
+
+function updateWorkflowRunUnlocked(target, runId, patch = {}, options = {}) {
   const current = readWorkflowRun(target, runId);
   const status = patch.status === undefined ? current.status : String(patch.status).toUpperCase();
   if (!VALID_STATUS.has(status)) invalid(`invalid workflow run status '${status}'`);
@@ -264,11 +329,15 @@ export function updateWorkflowRun(target, runId, patch = {}, options = {}) {
   };
   writeSnapshot(target, runId, next);
   const shouldLog = options.appendEvent !== false && Object.keys(patch).some((key) => !['events', 'eventLog'].includes(key));
-  if (shouldLog) return appendWorkflowEvent(target, runId, { type: 'run-updated', patch: sanitizeJson(patch) });
+  if (shouldLog) return appendWorkflowEventUnlocked(target, runId, { type: 'run-updated', patch: sanitizeJson(patch) });
   return next;
 }
 
 export function appendWorkflowEvent(target, runId, event = {}) {
+  return withRunLock(target, runId, () => appendWorkflowEventUnlocked(target, runId, event));
+}
+
+function appendWorkflowEventUnlocked(target, runId, event = {}) {
   const current = readWorkflowRun(target, runId);
   ensureEventLog(target, runId);
   const events = readWorkflowEvents(target, runId);
@@ -276,13 +345,17 @@ export function appendWorkflowEvent(target, runId, event = {}) {
   const entry = makeEvent((last?.seq || 0) + 1, last?.hash || null, event);
   fs.appendFileSync(resolveEventLogFile(target, runId), `${JSON.stringify(entry)}\n`, 'utf8');
   const snapshotEvents = [...(current.events || []), snapshotEvent(entry)].slice(-500);
-  return updateWorkflowRun(target, runId, {
+  return updateWorkflowRunUnlocked(target, runId, {
     events: snapshotEvents,
     eventLog: eventLogMeta(target, runId, entry),
   }, { appendEvent: false });
 }
 
 export function recordWorkflowArtifact(target, runId, artifact = {}) {
+  return withRunLock(target, runId, () => recordWorkflowArtifactUnlocked(target, runId, artifact));
+}
+
+function recordWorkflowArtifactUnlocked(target, runId, artifact = {}) {
   const artifactPath = safeArtifactPath(artifact.path);
   const current = readWorkflowRun(target, runId);
   const entry = {
@@ -291,12 +364,16 @@ export function recordWorkflowArtifact(target, runId, artifact = {}) {
     required: artifact.required === true,
     recordedAt: now(),
   };
-  appendWorkflowEvent(target, runId, { type: 'artifact', artifact: entry });
+  appendWorkflowEventUnlocked(target, runId, { type: 'artifact', artifact: entry });
   const artifacts = [...(current.artifacts || []).filter((item) => item.path !== artifactPath), entry];
-  return updateWorkflowRun(target, runId, { artifacts }, { appendEvent: false });
+  return updateWorkflowRunUnlocked(target, runId, { artifacts }, { appendEvent: false });
 }
 
 export function recordWorkflowEvidence(target, runId, evidence = {}) {
+  return withRunLock(target, runId, () => recordWorkflowEvidenceUnlocked(target, runId, evidence));
+}
+
+function recordWorkflowEvidenceUnlocked(target, runId, evidence = {}) {
   const current = readWorkflowRun(target, runId);
   const nodeId = String(evidence.nodeId || '').trim();
   if (!SAFE_ID_RE.test(nodeId)) invalid(`invalid evidence nodeId '${nodeId}'`);
@@ -334,9 +411,9 @@ export function recordWorkflowEvidence(target, runId, evidence = {}) {
     metadata: evidence.metadata && typeof evidence.metadata === 'object' ? sanitizeJson(evidence.metadata) : {},
     recordedAt: now(),
   };
-  appendWorkflowEvent(target, runId, { type: 'evidence', evidence: entry });
+  appendWorkflowEventUnlocked(target, runId, { type: 'evidence', evidence: entry });
   const items = [...(current.evidence || []), entry].slice(-500);
-  return updateWorkflowRun(target, runId, { evidence: items }, { appendEvent: false });
+  return updateWorkflowRunUnlocked(target, runId, { evidence: items }, { appendEvent: false });
 }
 
 export function importDagRunIntoJournal(target, dagRunId, host = 'portable') {
@@ -348,6 +425,14 @@ export function importDagRunIntoJournal(target, dagRunId, host = 'portable') {
     attempts: state?.attempts || 0,
     error: state?.error || null,
   }]));
+  const budgetState = snapshot.budget?.state;
+  const usage = budgetState && typeof budgetState === 'object'
+    ? {
+        tokensUsed: Number(budgetState.tokensUsed || 0),
+        costUsd: Number(budgetState.costUsd || 0),
+        durationMs: Number(budgetState.durationMs || 0),
+      }
+    : (snapshot.metrics && typeof snapshot.metrics === 'object' ? snapshot.metrics : {});
   const payload = {
     host,
     backend: 'portable-dag',
@@ -355,7 +440,7 @@ export function importDagRunIntoJournal(target, dagRunId, host = 'portable') {
     status: snapshot.status || WORKFLOW_RUN_STATUS.UNKNOWN,
     nativeRunId: dagRunId,
     nodes,
-    usage: snapshot.metrics && typeof snapshot.metrics === 'object' ? snapshot.metrics : {},
+    usage,
     createdAt: snapshot.startedAt || now(),
     finishedAt: snapshot.finishedAt || null,
   };

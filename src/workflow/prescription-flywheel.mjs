@@ -9,13 +9,11 @@ import { writeAtomicSync } from '../install/atomic.mjs';
 import { HEALING_STATUS } from './self-healing.mjs';
 import { scrubSecrets } from './ticket-router.mjs';
 import { scanContentForTaint, recordTaintEvent } from '../governance/runtime-defense.mjs';
+import { DAG_RUNS_DIR_REL, SAFE_ID_RE } from './dag/constants.mjs';
 
 export const PRESCRIPTION_STORE_REL = path.join('.agents', 'notes', 'prescriptions.json');
 export const LEGACY_PRESCRIPTION_STORE_REL = path.join('.agents', 'prescriptions.jsonl');
 export const SKILL_PROPOSALS_DIR_REL = path.join('.agents', 'cache', 'skill-proposals');
-const DAG_RUNS_DIR_REL = path.join('.agents', 'cache', 'dag-runs');
-// 与 dag-engine SAFE_ID_RE 同口径；本地定义避免 dag-engine <-> prescription-flywheel 循环导入
-const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export const PRESCRIPTION_CATEGORIES = Object.freeze([
   'touch-set',
@@ -272,7 +270,7 @@ export function loadPrescriptionFile(filePath) {
     try {
       const corruptBackup = `${filePath}.corrupt-${Date.now()}`;
       fs.renameSync(filePath, corruptBackup);
-      console.warn(`[prescription-flywheel] 处方文件损坏，已自动备份至 ${corruptBackup}：${err.message}`);
+      console.warn(`[prescription-flywheel] prescription store is corrupt; backed up to ${corruptBackup}: ${err.message}`);
     } catch {}
     return [];
   }

@@ -61,29 +61,3 @@ export class PortableDagRunAdapter extends HostRunAdapter {
     return importDagRunIntoJournal(target, dagRunId, this.host);
   }
 }
-
-const ADAPTERS = new Map([
-  ['native-record', () => new HostRunAdapter()],
-  ['portable-dag', () => new PortableDagRunAdapter()],
-]);
-
-export function registerHostRunAdapter(name, factory) {
-  const key = String(name || '').trim();
-  if (!key || typeof factory !== 'function') {
-    const err = new Error('registerHostRunAdapter requires a name and factory');
-    err.code = 'BAD_ARGS';
-    throw err;
-  }
-  ADAPTERS.set(key, factory);
-}
-
-export function resolveHostRunAdapter(name, options = {}) {
-  const key = String(name || 'native-record');
-  const factory = ADAPTERS.get(key);
-  if (!factory) {
-    const err = new Error(`unknown host run adapter '${key}'`);
-    err.code = 'HOST_RUN_ADAPTER_UNSUPPORTED';
-    throw err;
-  }
-  return factory(options);
-}

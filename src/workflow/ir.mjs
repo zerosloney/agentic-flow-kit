@@ -22,7 +22,7 @@ function validatePositive(value, label, { integer = true, max = null, min = 0 } 
   }
 }
 
-function validateSafeRelRel(value, label) {
+function validateSafeRel(value, label) {
   const text = String(value || '').replace(/\\/g, '/');
   if (!text || path.posix.isAbsolute(text) || /^[A-Za-z]:\//.test(text)) {
     invalid(`${label} must be a workspace-relative path`);
@@ -89,7 +89,7 @@ export function validateWorkflow(input) {
       for (const [artifactIndex, artifact] of node.artifacts.entries()) {
         const alabel = `${label}.artifacts[${artifactIndex}]`;
         if (!isObject(artifact) || typeof artifact.path !== 'string' || !artifact.path.trim()) invalid(`${alabel}.path is required`);
-        validateSafeRelRel(artifact.path, `${alabel}.path`);
+        validateSafeRel(artifact.path, `${alabel}.path`);
         if (artifact.type !== undefined && !['file', 'report', 'data', 'link'].includes(artifact.type)) invalid(`${alabel}.type is invalid`);
         if (artifact.required !== undefined && typeof artifact.required !== 'boolean') invalid(`${alabel}.required must be boolean`);
       }

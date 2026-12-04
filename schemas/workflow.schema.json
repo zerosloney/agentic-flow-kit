@@ -29,6 +29,7 @@
         "maxTokens": { "type": "integer", "minimum": 1 },
         "maxCostUsd": { "type": "number", "minimum": 0 },
         "maxDurationMs": { "type": "integer", "minimum": 1 },
+        "degradeAtRatio": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
         "maxNodes": { "type": "integer", "minimum": 1 },
         "maxFanOutItems": { "type": "integer", "minimum": 1, "maximum": 64 }
       }

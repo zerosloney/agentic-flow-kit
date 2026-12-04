@@ -586,6 +586,11 @@ export class DagEngine {
         runId: this.runId,
         status: this.status,
         message: 'Pipeline already completed',
+        nodes: Object.fromEntries(this.nodeStates.entries()),
+        budget: {
+          config: this.budgetConfig,
+          state: this.budgetState,
+        },
         persistError: this.persistError,
       };
     }

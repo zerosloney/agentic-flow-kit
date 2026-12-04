@@ -1,5 +1,6 @@
 // flow-kit workflow / pipeline 子命令的薄路由：参数预处理 → 按子命令分派到 workflow/ 下的处理器。
-// 处理器按领域拆分（docs / pipeline / scope / handoff / dag / ticket / heal / worktree），统一签名
+// 处理器按领域拆分（docs / pipeline / scope / handoff / dag / ticket / heal / worktree / import /
+// compile / journal / conformance / bridge / verify-plan / schedule / approvals），统一签名
 // `async function xCommand(ctx)`，返回退出码；公共原语在 workflow/shared.mjs，帮助文案在 workflow/help.mjs。
 // 对外导出面保持不变：scanWorkflowDocs / scanPipelineRuns / loadPipelineRuns / findActivePlan /
 // getWorkflowHelp / workflowCommand。

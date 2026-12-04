@@ -1,6 +1,6 @@
 import { validateWorkflow, assertWorkflowSupported } from '../ir.mjs';
 import { hostWorkflowInfo } from '../../hosts/registry.mjs';
-import { quote, safeIdentifier, conditionExpression, topologicalLevels } from './common.mjs';
+import { quote, conditionExpression, topologicalLevels } from './common.mjs';
 
 function hasChangedFilesCondition(when) {
   if (!when || typeof when !== 'object') return false;

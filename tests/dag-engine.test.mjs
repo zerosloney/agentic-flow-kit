@@ -285,6 +285,39 @@ test('DagEngine: supports checkpoint resume from persistent run snapshot', async
   assert.equal(engine2.nodeStates.get('part-3').status, NODE_STATUS.COMPLETED);
 });
 
+test('DagEngine: resume of an already COMPLETED run returns nodes and budget state', async () => {
+  const tmp = makeTmp('flow-kit-dag-resume-completed-');
+  const dagDef = {
+    name: 'completed-pipeline',
+    nodes: [
+      { id: 'part-1', role: 'architect', dependsOn: [] },
+      { id: 'part-2', role: 'coder', dependsOn: ['part-1'] },
+    ],
+  };
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag(dagDef),
+    executor: async (node) => ({
+      ok: true,
+      exitCode: 0,
+      touchedFiles: [],
+      usage: { totalTokens: node.id === 'part-1' ? 40 : 60, costUsd: 0.01 },
+    }),
+  });
+
+  const first = await engine.run();
+  assert.equal(first.status, RUN_STATUS.COMPLETED);
+  assert.equal(first.budget.state.tokensUsed, 100);
+
+  const resumed = await DagEngine.load(tmp, engine.runId, dagDef).resume();
+  assert.equal(resumed.status, RUN_STATUS.COMPLETED);
+  assert.equal(resumed.message, 'Pipeline already completed');
+  assert.equal(resumed.nodes['part-1'].status, NODE_STATUS.COMPLETED);
+  assert.equal(resumed.nodes['part-2'].status, NODE_STATUS.COMPLETED);
+  assert.equal(resumed.budget.state.tokensUsed, 100);
+});
+
 test('DagEngine: abort cancels running pipeline', async () => {
   const tmp = makeTmp('flow-kit-dag-abort-');
   const dag = parseDag({

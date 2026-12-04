@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { flag } from '../cli/args.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { collectControlPlaneSnapshot } from '../workflow/control-plane.mjs';
@@ -53,7 +54,8 @@ export async function platformCommand({ args, t, lang }) {
       err.code = 'BAD_PORT';
       throw err;
     }
-    const token = args.token || process.env.FLOW_KIT_CONTROL_TOKEN || null;
+    const configuredToken = args.token || process.env.FLOW_KIT_CONTROL_TOKEN || null;
+    const token = configuredToken || crypto.randomBytes(24).toString('base64url');
     const service = await startControlPlaneServer(target, { port, token });
     if (isJson) {
       console.log(JSON.stringify({
@@ -64,9 +66,11 @@ export async function platformCommand({ args, t, lang }) {
         port: service.port,
         auth: service.auth,
         pid: process.pid,
+        ...(configuredToken ? {} : { token }),
       }, null, 2));
     } else {
       console.log(t('platform.serving', { url: service.url, pid: process.pid, auth: service.auth }));
+      if (!configuredToken) console.log(t('platform.tokenGenerated', { token }));
     }
     await new Promise((resolve) => {
       let closing = false;

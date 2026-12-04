@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import {
   createWorkflowRun,
   readWorkflowRun,
@@ -15,6 +16,7 @@ import {
   readWorkflowEvents,
   verifyWorkflowEventChain,
   replayWorkflowEvents,
+  withRunLock,
 } from '../src/workflow/run-journal.mjs';
 import { HostRunAdapter, PortableDagRunAdapter } from '../src/workflow/host-run-adapter.mjs';
 import { isEngineInternalPath } from '../src/workflow/dag/constants.mjs';
@@ -123,4 +125,107 @@ test('workflow evidence binds node, command and file hash into the event chain',
 
   const contentRun = recordWorkflowEvidence(dir, 'wf-evidence-1', { nodeId: 'review', type: 'custom', content: 'hello' });
   assert.equal(contentRun.evidence[1].sha256, crypto.createHash('sha256').update('hello').digest('hex'));
+});
+
+test('workflow journal imports DAG budget usage into run usage', () => {
+  const dir = makeTmp('flow-kit-journal-');
+  const dagDir = path.join(dir, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(dagDir, { recursive: true });
+  fs.writeFileSync(path.join(dagDir, 'dag-usage-1.json'), JSON.stringify({
+    runId: 'dag-usage-1',
+    pipelineDefinition: { name: 'usage-flow', nodes: [] },
+    status: 'COMPLETED',
+    startedAt: '2026-12-04T00:00:00.000Z',
+    nodes: {},
+    budget: { config: { maxTokens: 100 }, state: { tokensUsed: 123, costUsd: 0.4, durationMs: 5000 } },
+  }));
+  const imported = importDagRunIntoJournal(dir, 'dag-usage-1');
+  assert.deepEqual(imported.usage, { tokensUsed: 123, costUsd: 0.4, durationMs: 5000 });
+  assert.deepEqual(readWorkflowRun(dir, 'dag-usage-1').usage, { tokensUsed: 123, costUsd: 0.4, durationMs: 5000 });
+
+  fs.writeFileSync(path.join(dagDir, 'dag-usage-2.json'), JSON.stringify({
+    runId: 'dag-usage-2',
+    status: 'COMPLETED',
+    nodes: {},
+  }));
+  const withoutBudget = importDagRunIntoJournal(dir, 'dag-usage-2');
+  assert.deepEqual(withoutBudget.usage, {});
+});
+
+test('workflow journal run lock releases and takes over stale locks', () => {
+  const dir = makeTmp('flow-kit-journal-');
+  createWorkflowRun(dir, { runId: 'wf-lock-1', workflow: 'review' });
+  const lockFile = path.join(dir, '.agents', 'cache', 'workflow-runs', 'wf-lock-1.json.lock');
+
+  let lockedInside = false;
+  const result = withRunLock(dir, 'wf-lock-1', () => {
+    lockedInside = fs.existsSync(lockFile);
+    return 'ok';
+  });
+  assert.equal(result, 'ok');
+  assert.equal(lockedInside, true);
+  assert.equal(fs.existsSync(lockFile), false);
+
+  fs.writeFileSync(lockFile, 'stale-lock');
+  const stale = new Date(Date.now() - 60_000);
+  fs.utimesSync(lockFile, stale, stale);
+  const startedAt = Date.now();
+  let acquired = false;
+  withRunLock(dir, 'wf-lock-1', () => {
+    acquired = true;
+  });
+  assert.equal(acquired, true);
+  assert.ok(Date.now() - startedAt < 2_000, 'stale lock should be taken over without waiting for the lock timeout');
+  assert.equal(fs.existsSync(lockFile), false);
+});
+
+test('workflow journal serializes concurrent appends from separate processes', async () => {
+  const dir = makeTmp('flow-kit-journal-');
+  const runsDir = path.join(dir, '.agents', 'cache', 'workflow-runs');
+  fs.mkdirSync(runsDir, { recursive: true });
+  fs.writeFileSync(path.join(runsDir, 'wf-concurrent-1.json'), JSON.stringify({
+    version: 1,
+    runId: 'wf-concurrent-1',
+    status: 'RUNNING',
+    events: [],
+    eventLog: null,
+    artifacts: [],
+    evidence: [],
+    createdAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  }));
+
+  const moduleUrl = new URL('../src/workflow/run-journal.mjs', import.meta.url).href;
+  const childScript = `
+    const { appendWorkflowEvent } = await import(process.argv[1]);
+    const [target, runId, worker] = process.argv.slice(2);
+    for (let i = 0; i < 3; i += 1) {
+      appendWorkflowEvent(target, runId, { type: 'phase', worker, index: i });
+    }
+  `;
+  const runWorker = (worker) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', childScript, moduleUrl, dir, 'wf-concurrent-1', worker], {
+      cwd: dir,
+      env: { ...process.env, FLOW_KIT_TEST: '1' },
+    });
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`worker ${worker} exited ${code}: ${stderr}`));
+    });
+  });
+
+  await Promise.all([runWorker('a'), runWorker('b')]);
+  const events = readWorkflowEvents(dir, 'wf-concurrent-1');
+  assert.equal(events.length, 6);
+  assert.deepEqual(events.map((event) => event.seq), [1, 2, 3, 4, 5, 6]);
+  assert.equal(new Set(events.map((event) => event.hash)).size, 6);
+  assert.deepEqual(
+    events.map((event) => event.data.worker).sort(),
+    ['a', 'a', 'a', 'b', 'b', 'b'],
+  );
+  assert.equal(verifyWorkflowEventChain(dir, 'wf-concurrent-1').ok, true);
 });

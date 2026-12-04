@@ -140,8 +140,14 @@ export function collectControlPlaneSnapshot(root, { eventLimit = 100 } = {}) {
 export function readControlPlaneRun(root, repoRel, runId) {
   const repo = safeRepoPath(path.resolve(root), repoRel || '.');
   if (repo.rel === '.') {
-    const run = readWorkspaceDagRun(repo.abs, runId);
-    return { repo: repo.rel, kind: 'workspace', run };
+    try {
+      const run = readWorkspaceDagRun(repo.abs, runId);
+      return { repo: repo.rel, kind: 'workspace', run };
+    } catch (err) {
+      if (err?.code !== 'WORKSPACE_RUN_NOT_FOUND') throw err;
+      const run = readDagRun(repo.abs, runId);
+      return { repo: repo.rel, kind: 'dag', run };
+    }
   }
   const run = readDagRun(repo.abs, runId);
   return { repo: repo.rel, kind: 'dag', run };

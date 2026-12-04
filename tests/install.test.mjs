@@ -761,6 +761,15 @@ test('re-install without --lang replays the manifest language instead of the CLI
   assert.equal(JSON.parse(read(dir, '.agents/install-manifest.json')).language, 'zh-CN');
 });
 
+// dsh 宿主：原生技能目录接线与 manifest 宿主记录。
+test('install --agent dsh wires native skills and records the host', () => {
+  const dir = tmpRepo();
+  const r = run(['install', '--agent', 'dsh', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(exists(dir, '.dsh/skills/dynamic-workflow/SKILL.md'), 'dsh native skill must be installed');
+  assert.deepEqual(JSON.parse(read(dir, '.agents/install-manifest.json')).hosts, ['dsh']);
+});
+
 // ---- 2026-11 审查回归：写盘成功但 manifest 未刷新（崩溃窗口）时，磁盘文本等于本次渲染产物即视为最新 ----
 test('install treats on-disk text equal to the rendered text as up to date, not user-modified', () => {
   const dir = tmpRepo();

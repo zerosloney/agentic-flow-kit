@@ -1422,3 +1422,14 @@ test('CLI workflow test-impact --run executes suggested command with spaced test
   assert.equal(rRun.status, 0);
   assert.match(rRun.stdout, /动态选测执行通过/);
 });
+
+test('CLI workflow help lists compile and workflow-extension subcommands in en and zh-CN', () => {
+  const extensionSubcommands = ['compile', 'journal', 'conformance', 'bridge', 'verify-plan', 'schedule', 'approvals'];
+  for (const lang of ['en', 'zh-CN']) {
+    const r = run(['workflow', 'help', '--lang', lang]);
+    assert.equal(r.status, 0, r.stderr);
+    for (const sub of extensionSubcommands) {
+      assert.match(r.stdout, new RegExp(`^\\s*${sub}\\s`, 'm'), `${lang} help must list ${sub}`);
+    }
+  }
+});

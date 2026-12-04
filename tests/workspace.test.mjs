@@ -490,3 +490,243 @@ test('workspace dag resume does not double-subtract pausedMs from maxDurationMs'
   assert.equal(data.code, 'WORKSPACE_BUDGET_EXCEEDED');
   assert.equal(data.steps.s1.status, 'PENDING');
 });
+
+test('workspace dag resume keeps completed sub-run outputs and does not double-count its budget', async () => {
+  const { resumeWorkspaceDag } = await import('../src/workflow/workspace-dag.mjs');
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  const wsConfig = { repos: [{ path: 'api' }] };
+  const runId = 'ws-sub-completed-resume-1';
+  const subRunId = 'dag-sub-completed-1';
+  const spentTokens = 700;
+
+  const subDef = {
+    name: 'sub-completed',
+    nodes: [{ id: 'work', role: 'coder', action: 'noop', dependsOn: [] }],
+  };
+  fs.writeFileSync(path.join(api, 'sub.json'), JSON.stringify(subDef, null, 2));
+
+  const subRunsDir = path.join(api, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(subRunsDir, { recursive: true });
+  fs.writeFileSync(path.join(subRunsDir, `${subRunId}.json`), JSON.stringify({
+    runId: subRunId,
+    name: subDef.name,
+    status: 'COMPLETED',
+    startedAt: new Date(Date.now() - 4000).toISOString(),
+    updatedAt: new Date(Date.now() - 3000).toISOString(),
+    finishedAt: new Date(Date.now() - 3000).toISOString(),
+    pipelineDefinition: subDef,
+    nodes: {
+      work: { id: 'work', status: 'COMPLETED', outputs: { deliverable: 'done' }, touchedFiles: ['src/out.js'] },
+    },
+    budget: {
+      config: null,
+      state: {
+        tokensUsed: spentTokens,
+        costUsd: 0,
+        durationMs: 10,
+        pausedMs: 0,
+        suspendedAt: null,
+        degraded: false,
+        exceeded: false,
+        exceededReasons: [],
+        nodeUsage: { work: { durationMs: 10, tokens: spentTokens, costUsd: 0 } },
+      },
+    },
+  }, null, 2));
+
+  const wsRunsDir = path.join(root, '.flow-kit', 'workspace-runs');
+  fs.mkdirSync(wsRunsDir, { recursive: true });
+  fs.writeFileSync(path.join(wsRunsDir, `${runId}.json`), JSON.stringify({
+    runId,
+    name: 'ws-sub-completed-resume',
+    status: 'SUSPENDED',
+    startedAt: new Date(Date.now() - 5000).toISOString(),
+    updatedAt: new Date(Date.now() - 1000).toISOString(),
+    finishedAt: null,
+    definition: {
+      name: 'ws-sub-completed-resume',
+      budget: { maxTokens: 100000 },
+      repos: [{ id: 'step-sub', repo: 'api', pipeline: 'sub.json', dependsOn: [] }],
+    },
+    budget: {
+      config: { maxTokens: 100000 },
+      state: {
+        tokensUsed: spentTokens,
+        costUsd: 0,
+        durationMs: 0,
+        pausedMs: 0,
+        suspendedAt: null,
+        degraded: false,
+        exceeded: false,
+        exceededReasons: [],
+        nodeUsage: { 'step-sub': { durationMs: 0, tokens: spentTokens, costUsd: 0 } },
+      },
+    },
+    steps: {
+      'step-sub': {
+        id: 'step-sub',
+        repo: 'api',
+        pipeline: 'sub.json',
+        status: 'AWAITING_APPROVAL',
+        dependsOn: [],
+        subRunId,
+        outputs: {},
+        artifacts: [],
+        startedAt: new Date(Date.now() - 4000).toISOString(),
+        finishedAt: null,
+      },
+    },
+  }, null, 2));
+
+  const resumed = await resumeWorkspaceDag({ root, workspaceConfig: wsConfig, runId });
+  assert.equal(resumed.status, 'COMPLETED');
+  assert.equal(resumed.steps['step-sub'].status, 'COMPLETED');
+  assert.deepEqual(resumed.steps['step-sub'].outputs, { work: { deliverable: 'done' } });
+  assert.equal(resumed.budget.state.tokensUsed, spentTokens);
+});
+
+test('workspace dag run rejects an already existing run id without overwriting its snapshot', () => {
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  fs.writeFileSync(path.join(api, 'ok.mjs'), 'import fs from "node:fs"; fs.writeFileSync("api-done.txt", "1");\n');
+
+  assert.equal(run(['workspace', 'init', '--repos', 'api', '--target', '.', '--json'], root).status, 0);
+
+  const wsDagPath = path.join(root, 'ws-dag.json');
+  fs.writeFileSync(wsDagPath, JSON.stringify({
+    name: 'existing-run-id',
+    repos: [{ id: 'build-api', repo: 'api', command: `${JSON.stringify(process.execPath)} ok.mjs`, dependsOn: [] }],
+  }, null, 2));
+
+  const first = run(['workspace', 'dag', 'run', wsDagPath, '--run', 'ws-fixed-run', '--target', '.', '--json', '--lang', 'en'], root);
+  assert.equal(first.status, 0, first.stderr + first.stdout);
+  const snapshotPath = path.join(root, '.flow-kit', 'workspace-runs', 'ws-fixed-run.json');
+  assert.equal(fs.existsSync(snapshotPath), true);
+  const firstSnapshot = fs.readFileSync(snapshotPath, 'utf8');
+  assert.equal(JSON.parse(firstSnapshot).status, 'COMPLETED');
+
+  const second = run(['workspace', 'dag', 'run', wsDagPath, '--run', 'ws-fixed-run', '--target', '.', '--json', '--lang', 'en'], root);
+  assert.equal(second.status, EXIT.USAGE, second.stderr + second.stdout);
+  assert.match(second.stderr, /already exists/);
+  assert.equal(fs.readFileSync(snapshotPath, 'utf8'), firstSnapshot);
+});
+
+test('workspace dag command step scrubs secrets from JSON outputs', async () => {
+  const { runWorkspaceDag, readWorkspaceDagRun } = await import('../src/workflow/workspace-dag.mjs');
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  fs.writeFileSync(path.join(api, 'emit.js'), [
+    "process.stdout.write(JSON.stringify({ outputs: { api_key: 'sk-abcdefghijklmnopqrstuvwxyz012345', data: 'ok' } }));",
+    '',
+  ].join('\n'));
+  const wsConfig = { repos: [{ path: 'api' }] };
+  const def = {
+    name: 'ws-scrub-command',
+    maxConcurrency: 1,
+    repos: [{
+      id: 'emit',
+      repo: 'api',
+      command: `${JSON.stringify(process.execPath)} emit.js`,
+      dependsOn: [],
+    }],
+  };
+
+  const result = await runWorkspaceDag({ root, workspaceConfig: wsConfig, definition: def, runId: 'ws-scrub-1' });
+  assert.equal(result.status, 'COMPLETED');
+  const snapshot = readWorkspaceDagRun(root, 'ws-scrub-1');
+  const outputs = snapshot.steps.emit.outputs;
+  assert.match(outputs.api_key, /\[REDACTED\]/);
+  assert.equal(outputs.api_key.includes('abcdefghijklmnopqrstuvwxyz012345'), false);
+  assert.equal(outputs.data, 'ok');
+});
+
+test('workspace dag resume passes outer budgetOverride into a suspended sub-pipeline', async () => {
+  const { resumeWorkspaceDag } = await import('../src/workflow/workspace-dag.mjs');
+  const root = tmpWorkspace();
+  const api = gitRepo(root, 'api');
+  const wsRunId = 'ws-sub-budget-resume-1';
+  const subRunId = 'dag-sub-budget-1';
+  const wsConfig = { repos: [{ path: 'api' }] };
+  const subDef = {
+    name: 'sub-budget',
+    budget: { maxTokens: 50 },
+    nodes: [
+      { id: 'done', role: 'coder', action: 'noop', dependsOn: [] },
+      { id: 'work', role: 'coder', action: 'noop', dependsOn: ['done'] },
+    ],
+  };
+  fs.writeFileSync(path.join(api, 'sub-budget.json'), JSON.stringify(subDef, null, 2));
+
+  const subRunsDir = path.join(api, '.agents', 'cache', 'dag-runs');
+  fs.mkdirSync(subRunsDir, { recursive: true });
+  fs.writeFileSync(path.join(subRunsDir, `${subRunId}.json`), JSON.stringify({
+    runId: subRunId,
+    name: subDef.name,
+    status: 'SUSPENDED',
+    startedAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:01.000Z',
+    finishedAt: null,
+    pipelineDefinition: subDef,
+    nodes: {
+      done: { id: 'done', status: 'COMPLETED', attempts: 1, outputs: {}, touchedFiles: [] },
+      work: { id: 'work', status: 'PENDING', attempts: 0, outputs: {}, touchedFiles: [] },
+    },
+    budget: {
+      config: { maxTokens: 50 },
+      state: {
+        tokensUsed: 80,
+        costUsd: 0,
+        durationMs: 10,
+        pausedMs: 0,
+        suspendedAt: null,
+        degraded: false,
+        exceeded: true,
+        exceededReasons: ['maxTokens exceeded: 80/50'],
+        nodeUsage: { done: { durationMs: 10, tokens: 80, costUsd: 0 } },
+      },
+    },
+  }, null, 2));
+
+  const wsRunsDir = path.join(root, '.flow-kit', 'workspace-runs');
+  fs.mkdirSync(wsRunsDir, { recursive: true });
+  fs.writeFileSync(path.join(wsRunsDir, `${wsRunId}.json`), JSON.stringify({
+    runId: wsRunId,
+    name: 'ws-sub-budget-resume',
+    status: 'SUSPENDED',
+    startedAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:01.000Z',
+    finishedAt: null,
+    definition: {
+      name: 'ws-sub-budget-resume',
+      maxConcurrency: 1,
+      repos: [{ id: 'sub', repo: 'api', pipeline: 'sub-budget.json', dependsOn: [] }],
+    },
+    topologicalOrder: ['sub'],
+    budget: { config: null, state: { tokensUsed: 0, costUsd: 0, durationMs: 0, nodeUsage: {} } },
+    steps: {
+      sub: {
+        id: 'sub',
+        repo: 'api',
+        status: 'PENDING',
+        dependsOn: [],
+        subRunId,
+        budgetExceeded: true,
+        outputs: {},
+        artifacts: [],
+      },
+    },
+  }, null, 2));
+
+  const resumed = await resumeWorkspaceDag({
+    root,
+    workspaceConfig: wsConfig,
+    runId: wsRunId,
+    budgetOverride: { maxTokens: 500 },
+  });
+  assert.equal(resumed.status, 'COMPLETED');
+  assert.equal(resumed.steps.sub.budgetExceeded, false);
+  const subAfter = JSON.parse(fs.readFileSync(path.join(subRunsDir, `${subRunId}.json`), 'utf8'));
+  assert.equal(subAfter.status, 'COMPLETED');
+  assert.equal(subAfter.budget.config.maxTokens, 500);
+});

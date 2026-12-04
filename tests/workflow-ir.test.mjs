@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   validateWorkflow,
   workflowFeatures,
@@ -7,6 +8,8 @@ import {
   assertWorkflowSupported,
 } from '../src/workflow/ir.mjs';
 import { hostWorkflowInfo } from '../src/hosts/registry.mjs';
+import { normalizeBudgetConfig } from '../src/workflow/dag/budget.mjs';
+import { WORKFLOW_FEATURES } from '../src/kernel/workflow-features.mjs';
 
 function sample() {
   return {
@@ -71,4 +74,27 @@ test('registry exposes native workflow capabilities for Claude and ZCode', () =>
   assert.equal(hostWorkflowInfo('dsh').format, 'json');
   assert.ok(hostWorkflowInfo('dsh').features.includes('typed-results'));
   assert.equal(hostWorkflowInfo('codex').mode, 'none');
+});
+
+// schema 对拍：schemas/*.json 与运行时是双源，任一侧漂移时在以下用例失败。
+// 已知缺口：validateWorkflow 不拒绝未知顶层键，而 schema 的 additionalProperties: false 比运行时严格；
+// 此处只锁定 budget 与 workflow.features 两处，未知顶层键的收紧留待运行时行为变更。
+test('workflow schema budget fields stay in sync with runtime budget support', () => {
+  const schema = JSON.parse(fs.readFileSync(new URL('../schemas/workflow.schema.json', import.meta.url), 'utf8'));
+  const schemaKeys = Object.keys(schema.$defs.budget.properties).sort();
+  // normalizeBudgetConfig 是 DAG 运行预算的唯一消费者；浅探全部字段得到其接受集合。
+  const runtimeKeys = Object.keys(normalizeBudgetConfig({
+    maxDurationMs: 1000,
+    maxTokens: 100,
+    maxCostUsd: 0.5,
+    degradeAtRatio: 0.5,
+  })).sort();
+  // maxNodes / maxFanOutItems 由 workflow IR 校验（ir.mjs validatePositive），不属于 DAG 运行预算。
+  assert.deepEqual(schemaKeys, [...runtimeKeys, 'maxFanOutItems', 'maxNodes'].sort());
+});
+
+test('host schema workflow feature enum matches WORKFLOW_FEATURES', () => {
+  const schema = JSON.parse(fs.readFileSync(new URL('../schemas/host.schema.json', import.meta.url), 'utf8'));
+  const enumValues = schema.properties.workflow.properties.features.items.enum;
+  assert.deepEqual([...enumValues].sort(), [...WORKFLOW_FEATURES].sort());
 });

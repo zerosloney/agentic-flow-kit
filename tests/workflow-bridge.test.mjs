@@ -80,3 +80,19 @@ test('workflow bridge CLI imports a native snapshot into the journal', () => {
   assert.equal(run.nativeRunId, 'native-claude-1');
   assert.equal(readWorkflowRun(dir, run.runId).workflow, 'review-flow');
 });
+
+test('native bridge derives totalTokens from input and output when total is absent', () => {
+  const withoutTotal = normalizeNativeRun('claude', {
+    runId: 'native-usage-1',
+    nodes: {},
+    usage: { inputTokens: 30, outputTokens: 20 },
+  });
+  assert.equal(withoutTotal.usage.totalTokens, 50);
+
+  const withTotal = normalizeNativeRun('claude', {
+    runId: 'native-usage-2',
+    nodes: {},
+    usage: { inputTokens: 30, outputTokens: 20, totalTokens: 99 },
+  });
+  assert.equal(withTotal.usage.totalTokens, 99);
+});

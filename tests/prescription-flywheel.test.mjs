@@ -331,7 +331,7 @@ test('loadPrescriptionStore backs up corrupt canonical file before returning emp
     '{ this is not json',
     'backup must preserve original bytes',
   );
-  assert.ok(warns.some((w) => w.includes('处方文件损坏')));
+  assert.ok(warns.some((w) => w.includes('prescription store is corrupt')));
 });
 
 test('failure penalty keeps low-confidence prescription above prune threshold', () => {

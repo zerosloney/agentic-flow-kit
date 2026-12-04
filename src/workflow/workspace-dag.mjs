@@ -197,9 +197,10 @@ function collectCommandOutputs(stdout) {
   try {
     const parsed = JSON.parse(trimmed);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const safe = JSON.parse(scrubSecrets(JSON.stringify(parsed)));
       return {
-        outputs: parsed.outputs && typeof parsed.outputs === 'object' ? parsed.outputs : parsed,
-        artifacts: Array.isArray(parsed.artifacts) ? parsed.artifacts : [],
+        outputs: safe.outputs && typeof safe.outputs === 'object' ? safe.outputs : safe,
+        artifacts: Array.isArray(safe.artifacts) ? safe.artifacts : [],
       };
     }
   } catch {
@@ -217,6 +218,7 @@ async function executeWorkspaceLoop({
   budgetConfig,
   budgetState,
   stepExecutor,
+  budgetOverride = null,
 }) {
   const active = new Set();
   const inFlight = new Map();
@@ -280,7 +282,7 @@ async function executeWorkspaceLoop({
         let subRes;
         if (st.subRunId) {
           const loaded = DagEngine.load(step.repoAbs, st.subRunId);
-          subRes = await loaded.resume();
+          subRes = await loaded.resume(budgetOverride ? { budgetOverride } : {});
         } else {
           const subDef = JSON.parse(fs.readFileSync(pipeAbs, 'utf8'));
           const engine = new DagEngine({ target: step.repoAbs, dag: subDef });
@@ -301,10 +303,14 @@ async function executeWorkspaceLoop({
         const subSuspended = subRes.status === RUN_STATUS.SUSPENDED;
         const subAwaitingApproval = subSuspended && !subBudgetExceeded
           && Object.values(subRes.nodes || {}).some((n) => n?.status === NODE_STATUS.AWAITING_APPROVAL);
+        // 子运行返回的是累计预算用量；外层账本只记本次新增量，避免恢复时重复累加。
+        const prevUsage = budgetState.nodeUsage?.[stepId] || {};
+        const prevTokens = Number.isFinite(Number(prevUsage.tokens)) ? Number(prevUsage.tokens) : 0;
+        const prevCost = Number.isFinite(Number(prevUsage.costUsd)) ? Number(prevUsage.costUsd) : 0;
         const usage = subBudget
           ? {
-              totalTokens: Number(subBudget.tokensUsed || 0),
-              costUsd: Number(subBudget.costUsd || 0),
+              totalTokens: Math.max(0, Number(subBudget.tokensUsed || 0) - prevTokens),
+              costUsd: Math.max(0, Number(subBudget.costUsd || 0) - prevCost),
             }
           : null;
         res = {
@@ -660,7 +666,7 @@ export async function resumeWorkspaceDag({
       status: shouldKeepDone ? NODE_STATUS.COMPLETED : NODE_STATUS.PENDING,
       startedAt: prev.startedAt || null,
       finishedAt: shouldKeepDone ? (prev.finishedAt || null) : null,
-      error: shouldKeepDone ? null : null,
+      error: null,
       subRunId: prev.subRunId || null,
       budgetExceeded: shouldKeepDone ? Boolean(prev.budgetExceeded) : false,
       outputs: shouldKeepDone && prev.outputs ? prev.outputs : {},
@@ -677,5 +683,6 @@ export async function resumeWorkspaceDag({
     budgetConfig,
     budgetState,
     stepExecutor,
+    budgetOverride,
   });
 }

@@ -283,12 +283,27 @@ async function dagWorkspaceCommand({ args, t, asJson, root }) {
 
   if (subAction === 'run') {
     const dryRun = flag(args, 'dry-run');
+    const requestedRunId = args.run ? String(args.run) : null;
+    if (requestedRunId && !dryRun) {
+      let snapshotExists = false;
+      try {
+        readWorkspaceDagRun(root, requestedRunId);
+        snapshotExists = true;
+      } catch (err) {
+        if (err?.code !== 'WORKSPACE_RUN_NOT_FOUND') throw err;
+      }
+      if (snapshotExists) {
+        const err = new Error(t('workflow.dagRunAlreadyExists', { runId: requestedRunId }));
+        err.code = 'BAD_ARGS';
+        throw err;
+      }
+    }
     const result = await runWorkspaceDag({
       root,
       workspaceConfig: config,
       definition,
       dryRun,
-      runId: args.run ? String(args.run) : null,
+      runId: requestedRunId,
       budgetOverride: parseBudgetOverrides(args, t),
     });
     if (asJson) {

@@ -71,10 +71,16 @@ function normalizeArtifacts(raw) {
 
 function normalizeUsage(raw, source) {
   const usage = raw.usage && typeof raw.usage === 'object' ? raw.usage : {};
+  const inputTokens = Number(usage.inputTokens ?? raw.inputTokens ?? usage.promptTokens ?? 0);
+  const outputTokens = Number(usage.outputTokens ?? raw.outputTokens ?? usage.completionTokens ?? 0);
+  const explicitTotal = usage.totalTokens ?? raw.spentTokens ?? raw.totalTokens;
+  const totalTokens = explicitTotal != null && Number.isFinite(Number(explicitTotal))
+    ? Number(explicitTotal)
+    : inputTokens + outputTokens;
   return {
-    inputTokens: Number(usage.inputTokens ?? raw.inputTokens ?? usage.promptTokens ?? 0),
-    outputTokens: Number(usage.outputTokens ?? raw.outputTokens ?? usage.completionTokens ?? 0),
-    totalTokens: Number(usage.totalTokens ?? raw.spentTokens ?? raw.totalTokens ?? 0),
+    inputTokens,
+    outputTokens,
+    totalTokens,
     costUsd: Number(usage.costUsd ?? raw.costUsd ?? raw.totalCostUsd ?? 0),
     durationMs: Number(usage.durationMs ?? raw.durationMs ?? 0),
     source,

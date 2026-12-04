@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概览
 
-`agentic-flow-kit` 是一个 Node.js ≥ 22、ESM、零运行时依赖的安装器 CLI。它把 AI-Native 工作流引擎（`.agents/`）、git 门禁、宿主适配层和 `wiki`/`workflow` 脚手架从零生成到任意项目，并按 14 个宿主（Trae、CodeBuddy、Codex、CodeArtsDoer、Claude Code、OpenCode、Qwen、PI、Cline、Command Code、Cursor、Qoder、ZCode、Antigravity）各自的原生目录规范落盘（清单以 `src/hosts/registry.mjs` 为单源）。
+`agentic-flow-kit` 是一个 Node.js ≥ 22、ESM、零运行时依赖的安装器 CLI。它把 AI-Native 工作流引擎（`.agents/`）、git 门禁、宿主适配层和 `wiki`/`workflow` 脚手架从零生成到任意项目，并按 15 个宿主（Trae、CodeBuddy、Codex、CodeArtsDoer、Claude Code、OpenCode、Qwen、PI、Cline、Command Code、Cursor、Qoder、ZCode、DSH（DeepSeek Harness）、Antigravity）各自的原生目录规范落盘（清单以 `src/hosts/registry.mjs` 为单源）。
 
 - 包入口：`bin/flow-kit.mjs`；npm bin 名 `flow-kit`。
 - 安装目标项目由 `--target` 指定，默认当前目录。
@@ -152,6 +152,20 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 - `prescription-flywheel.mjs`：跨运行处方飞轮。处方库固定为 `.agents/notes/prescriptions.json`（兼容读取旧的 `.agents/prescriptions.jsonl`），按时间衰减置信度匹配失败处方，`syncDagRunsToPrescriptions` 把历史 Run 沉淀为可复用处方。
 - `ticket-router.mjs`：工单协议与按角色视角（coder / tester / reviewer / governor）的上下文蒸馏路由；先做 ANSI 清理、凭证脱敏、日志压缩与字符预算截断，再定向投影上游工单，避免把全量上下文灌给执行节点。
 - `worktree-arbiter.mjs`：为并行节点在 `.agents/cache/dag-worktrees/` 创建隔离 Worktree 沙箱，按 `fail-fast` / `ours` / `theirs` 策略做三方合并仲裁，输出合并结果并按策略清理。
+- `ir.mjs`：宿主无关的工作流 IR 校验与特性提取：`validateWorkflow` 复用 DAG 的图 / 依赖 / 扇出 / 预算 / 路径校验，`workflowFeatures` / `missingWorkflowFeatures` / `assertWorkflowSupported` 驱动宿主编译能力协商。
+- `run-journal.mjs`：工作流运行日志：Run 建档、状态迁移、事件哈希链、工件与证据登记的单一入口，支持导入 DAG Run，并带运行锁与事件回放。
+- `native-bridge.mjs`：宿主原生运行结果桥：把各宿主原生工作流产物（zcode / claude / dsh 等）归一化为统一运行记录并导入 journal。
+- `host-run-adapter.mjs`：宿主运行适配器基类：以 journal 为后端提供 status / record / event / artifact / evidence / cancel，`PortableDagRunAdapter` 额外支持导入便携 DAG Run。
+- `approval-workbench.mjs`：审批工作台：列出待审批节点、生成审批包，并按批准 / 拒绝决策恢复 DAG Run、写入 journal 事件。
+- `capability-matrix.mjs`：工作流能力矩阵：按 IR 所需特性逐宿主比对注册表能力与编译器支持，输出缺失特性与 portable-dag 回退建议。
+- `conformance.mjs`：编译器一致性验收：在各宿主编译器上编译同一 IR，并在 `node:vm` 沙箱执行产物核验可运行性与行为一致。
+- `scheduling-policy.mjs`：节点调度策略：按成本 / 时延 / 均衡目标与模型档位估算 Token、费用与时长，并对受保护角色施加策略约束。
+- `verification-planner.mjs`：验证计划器：按变更文件推断 L0–L3 风险等级，选择 TIA 或全量测试命令并生成验证步骤。
+- `workspace-dag.mjs`：跨仓工作区 DAG：解析 workspace 多仓定义、按仓调度子 Run、渲染拓扑，运行快照写 `.flow-kit/workspace-runs/`。
+- `control-plane.mjs`：跨仓控制面聚合：把 workspace、各仓 DAG Run、事件与审批投影为只读快照，供本地 API 与 TUI 使用。
+- `control-plane-server.mjs`：本地控制面 HTTP 服务：token 校验与快照 / 运行 / 事件 / 审批只读端点，默认端口 8934。
+- `compilers/`：宿主动态工作流编译器目录：`index.mjs` 注册表、`common.mjs` 公共原语，以及 `zcode.mjs`（TS / `dwf.ts`）、`claude.mjs`（JS）、`dsh.mjs`（JSON）三个编译器。
+- `kernel/workflow-features.mjs`：`WORKFLOW_FEATURES` 特性枚举的单一来源，供 IR、宿主 schema 与能力矩阵共用（schema 对拍测试锁定一致）。
 
 ## 治理与运行时防御（src/governance/）
 
