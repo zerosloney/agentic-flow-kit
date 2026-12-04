@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import { findReusedDelegatedQuote } from '../templates/engine/.agents/scripts/quote-grounding.mjs';
 
 // tasks-path（2026-11-18）：pipeline-run 自动化产物落 workflow/tasks/<task>/，
 // 执行器人件门（intent-confirm / plan-confirm）以 --delegated 过 confirm-doc。
@@ -43,6 +44,20 @@ function readLedger(root) {
     }
   }
   return rows;
+}
+
+// 跨文档引文复用门（BACKLOG 48）夹具：plan 文档；acceptance=true 时带可关单的验收节
+// （done 前置的格式门要求 [x] 项逐条「证据：」标注）。
+function writePlan(root, rel, status = 'draft', { acceptance = false } = {}) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const lines = [
+    '---', `状态: ${status}`, '级别: L1', '日期: 2026-11-18', '---',
+    '# PLAN — demo', '', '## 入口', '- 来源：工单', '- 目标：验证跨文档引文复用门',
+  ];
+  if (acceptance) lines.push('', '## 验收标准', '- [x] 两跳确认放行', '  证据：node --test tests/confirm-doc-tasks-path.test.mjs');
+  fs.writeFileSync(abs, `${lines.join('\n')}\n`);
+  return abs;
 }
 
 test('confirm-doc accepts workflow/tasks/<task>/plan.md: ledger row + draft→approved', () => {
@@ -133,4 +148,112 @@ test('check-ledger-invariant still blocks doc paths outside four dirs + tasks pr
   const c = runChecker(root);
   assert.equal(c.status, 1, `${c.stdout}\n${c.stderr}`);
   assert.match(`${c.stdout}${c.stderr}`, /doc 路径不在 .*协议/);
+});
+
+// ---- 跨文档引文复用门（BACKLOG 48，2026-12-04）----
+// 同一句有实义的用户原话只对其首次代录的那份文档有效；换一份文档再用同一句必须当场拒绝。
+// 例外：同一份文档（基名相同：归档移位 / 两跳 / --reconfirm）、纯放行语、本进程 --batch 同批。
+
+test('cross-doc quote reuse: substantive quote is refused on a second document', () => {
+  const root = tmpRoot();
+  const docA = 'workflow/plans/2026-11-18-alpha.md';
+  const docB = 'workflow/plans/2026-11-18-beta.md';
+  writePlan(root, docA);
+  writePlan(root, docB);
+  const quote = '原话：alpha 的扣减口径就按第三点来';
+
+  let r = run(['run', 'confirm-doc.mjs', '--', docA, '--delegated', quote, '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+
+  r = run(['run', 'confirm-doc.mjs', '--', docB, '--delegated', quote, '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /跨文档引文复用门/);
+  assert.ok(r.stderr.includes(docA), `stderr 应点名此前文档 ${docA}：\n${r.stderr}`);
+  // 文档 B 状态行未变、台账无 B 的复用行（拒绝发生在任何写盘之前）
+  assert.match(fs.readFileSync(path.join(root, docB), 'utf8'), /^状态: draft$/m);
+  assert.ok(!readLedger(root).some((row) => row.doc === docB && row.quote === quote));
+});
+
+test('cross-doc quote reuse: same document two hops may reuse the same quote', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-11-18-twohop.md';
+  writePlan(root, rel, 'draft', { acceptance: true });
+  const quote = '原话：这份两跳计划就按扣减口径执行';
+
+  let r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', quote, '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: approved$/m);
+  commitAll(root, 'chore(confirm): approved 留痕');
+
+  r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', quote, '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: done$/m);
+  assert.equal(readLedger(root).filter((row) => row.doc === rel && row.quote === quote).length, 2);
+});
+
+test('cross-doc quote reuse: generic release-only quote may be reused across documents', () => {
+  const root = tmpRoot();
+  const docA = 'workflow/plans/2026-11-18-generic-a.md';
+  const docB = 'workflow/plans/2026-11-18-generic-b.md';
+  writePlan(root, docA);
+  writePlan(root, docB);
+  const quote = '确认';
+
+  let r = run(['run', 'confirm-doc.mjs', '--', docA, '--delegated', quote, '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  r = run(['run', 'confirm-doc.mjs', '--', docB, '--delegated', quote, '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, docB), 'utf8'), /^状态: approved$/m);
+});
+
+test('cross-doc quote reuse: --batch may share one quote across multiple L1 docs in one call', () => {
+  const root = tmpRoot();
+  const docA = 'workflow/plans/2026-11-18-batch-a.md';
+  const docB = 'workflow/plans/2026-11-18-batch-b.md';
+  writePlan(root, docA);
+  writePlan(root, docB);
+  const quote = '原话：这两份 L1 档一次性放行，扣减口径照第三点';
+
+  const r = run(['run', 'confirm-doc.mjs', '--', docA, docB, '--delegated', quote, '--batch', '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  const rows = readLedger(root);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.quote === quote && row.source === 'chat-delegated' && row.of === 2));
+  assert.equal(new Set(rows.map((row) => row.batch)).size, 1);
+});
+
+test('findReusedDelegatedQuote: exact normalized match; basename / batch / generic exemptions', () => {
+  const prior = [{
+    ts: '2026-12-01T00:00:00.000Z',
+    doc: 'workflow/plans/2026-11-18-alpha.md',
+    source: 'chat-delegated',
+    quote: '原话：按第三点扣减口径',
+    batch: 'b1',
+  }];
+  // 归一后相等（空白 / 中英标点差异）→ 命中，并回传命中的既有行
+  const hit = findReusedDelegatedQuote(prior, {
+    quote: '原话: 按 第三点 扣减口径。', doc: 'workflow/plans/2026-11-18-beta.md',
+  });
+  assert.equal(hit && hit.doc, 'workflow/plans/2026-11-18-alpha.md');
+  // 基名相同（归档移位前后）→ 不命中
+  assert.equal(findReusedDelegatedQuote(prior, {
+    quote: '原话：按第三点扣减口径', doc: 'workflow/archive/2026-11/plans/2026-11-18-alpha.md',
+  }), null);
+  // 排除同一 batch → 不命中
+  assert.equal(findReusedDelegatedQuote(prior, {
+    quote: '原话：按第三点扣减口径', doc: 'workflow/plans/2026-11-18-beta.md', excludeBatch: 'b1',
+  }), null);
+  // 纯放行语 → 不命中
+  assert.equal(findReusedDelegatedQuote(
+    [{ doc: 'workflow/plans/a.md', source: 'chat-delegated', quote: '确认' }],
+    { quote: '确认', doc: 'workflow/plans/b.md' },
+  ), null);
+  // 归一后不完全相同 → 不命中
+  assert.equal(findReusedDelegatedQuote(prior, {
+    quote: '原话：按第四点扣减口径', doc: 'workflow/plans/2026-11-18-beta.md',
+  }), null);
+  // 非 chat-delegated 行不参与
+  assert.equal(findReusedDelegatedQuote([{ ...prior[0], source: 'tty' }], {
+    quote: '原话：按第三点扣减口径', doc: 'workflow/plans/2026-11-18-beta.md',
+  }), null);
 });

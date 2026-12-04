@@ -177,6 +177,28 @@ export function groundQuote({ quote, docText, familyTexts = [] } = {}) {
   return { ok: false, reason: 'ungrounded', anchor, residual };
 }
 
+// findReusedDelegatedQuote(rows, {quote, doc, excludeBatch})：跨文档引用复用检测（BACKLOG 48，纯函数）。
+// 判据：既有 chat-delegated 行的 quote 与本次引文归一后**完全相同**（逐字同句，不做模糊匹配），且
+// 两文档**基名不同**（基名相同 = 同一份文档：归档移位 / 两跳 / --reconfirm 的既有放行口径），且该引文
+// **不是纯放行语**（与 groundQuote ③ 同源：stripRelease 后残余 ≤ RESIDUAL_TOLERANCE，不另立判据），
+// 且不属于本次调用同一 batch（--batch 一次代录多份共用一句话的既有通道）。
+// 命中返回该既有行（调用方据此点名文档与时间），未命中返回 null。
+export function findReusedDelegatedQuote(rows, { quote, doc, excludeBatch = null } = {}) {
+  const q = normalizeQuote(quote);
+  if (!q) return null;
+  if (stripRelease(q).length <= RESIDUAL_TOLERANCE) return null; // 纯放行语不指涉具体文档
+  const base = path.basename(String(doc ?? '').replace(/\\/g, '/'), '.md');
+  if (!base) return null;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || row.source !== 'chat-delegated' || typeof row.quote !== 'string') continue;
+    if (excludeBatch != null && row.batch === excludeBatch) continue;
+    if (normalizeQuote(row.quote) !== q) continue;
+    if (path.basename(String(row.doc ?? '').replace(/\\/g, '/'), '.md') === base) continue;
+    return row;
+  }
+  return null;
+}
+
 // resolveDocText(root, doc)：目标文档正文；活跃路径缺失时回落到同名归档件。
 // 返回 { text, archived } 或 null。归档回落是关键：208 条「目标文档不存在」的委托行里
 // 205 条只是被 archive-on-close 归档改名，按「缺档」处理会误杀合规历史。

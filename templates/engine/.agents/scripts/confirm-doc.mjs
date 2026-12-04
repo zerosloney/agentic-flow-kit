@@ -58,7 +58,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
-import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN } from './quote-grounding.mjs';
+import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, findReusedDelegatedQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
 
 // freshVerify(root)：返回 24h 窗口内最新绿行对象（判定单源 policy.latestFreshVerifyLine）。只读，
@@ -340,6 +340,23 @@ if (isMain) {
   });
   let confirmed = 0;
   let refused = 0; // 逐阶段前置门拒绝数（exit 2 信号；2026-09-30 stage-gate-machine）
+  // 既有台账行（主台账 ∪ 全部分片，统一视图单源 ledger-loader）在主循环前一次性读好，不逐份重读；
+  // 仅委托模式需要。
+  const priorDelegatedRows = delegated ? loadAllConfirmations(root) : [];
+  // 跨文档引文复用门（BACKLOG 48，2026-12-04）：同一句有实义的用户原话只对其首次代录的那份文档有效，
+  // 换一份文档再用同一句 = 拿旧放行冒认新文档。判定单源 = quote-grounding.findReusedDelegatedQuote
+  // （归一后整句相同、基名不同、非纯放行语、排除本进程同一 batch）。命中在任何写盘之前拒绝。
+  const refuseReusedQuote = (doc) => {
+    if (!delegated) return false;
+    const reused = findReusedDelegatedQuote(priorDelegatedRows, {
+      quote: delegatedQuote, doc, excludeBatch: batch,
+    });
+    if (!reused) return false;
+    console.error(`❌ ${doc} 未过跨文档引文复用门：这句原话已于 ${reused.ts || '未知时间'} 用于另一份文档 ${reused.doc}——同一句有实义的原话不能换一份文档再用（本份未落账、未写盘）`);
+    console.error('   就本文档另行取得用户原话；L1 多份确属同一次放行的，用 --batch 一次代录；或改走 TTY 确认');
+    refused++;
+    return true;
+  };
   const famCache = new Map(); // 引文接地的同名家族正文缓存（一次调用内同一 doc 只读一次）
   for (const doc of docs) {
     if (!DOC_RE.test(doc)) {
@@ -378,6 +395,7 @@ if (isMain) {
         refused++;
         continue;
       }
+      if (refuseReusedQuote(doc)) continue;
       if (!famCache.has(doc)) famCache.set(doc, resolveFamilyTexts(root, doc));
       const grounding = groundQuote({
         quote: delegatedQuote, docText: text, familyTexts: famCache.get(doc),
@@ -419,6 +437,7 @@ if (isMain) {
       console.error(`跳过 ${doc}：当前状态「${st || '缺失'}」无合法跳转（前向：docs draft→approved / approved→done；incidents open→fixed / fixed→closed；放弃 --to：cancelled 自 draft/approved/open/fixed，superseded 自 approved/done/fixed/closed）`);
       continue;
     }
+    if (refuseReusedQuote(doc)) continue;
     // 逐阶段前置门（stage-gate-machine）：specs/plans 的 draft→approved 须前置已确认
     // （plan 另须入口级别 L2/L3 时同名 spec 已确认）——未过拒绝落账（不写盘、不 append 台账）。
     const task = taskRole(doc);
