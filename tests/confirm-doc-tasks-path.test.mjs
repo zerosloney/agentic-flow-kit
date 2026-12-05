@@ -22,8 +22,10 @@ function tmpRoot() {
   return dir;
 }
 
-function run(args, cwd) {
-  return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
+function run(args, cwd, env = {}) {
+  return spawnSync(process.execPath, [BIN, ...args], {
+    cwd, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1', ...env },
+  });
 }
 
 function writeDoc(root, rel, status = 'draft') {
@@ -400,4 +402,188 @@ test('BACKLOG #58 对照：绿行 dirty 不含摘要路径且摘要当前有改�
   assert.match(r.stderr, /凭证已过期/);
   assert.ok(r.stderr.includes(SUMMARY_REL), `拒绝原因应点名摘要路径：\n${r.stderr}`);
   assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: approved$/m, 'hard 拒绝不改盘');
+});
+
+// ---- incident 状态迁移事实门（BACKLOG #59，2026-12-05）----
+// 盲评实证：fill-plan 被「同名 incident 未过目确认」拒绝后，模型把「对 incident 跑 confirm-doc」
+// 当成出路，在修复落地前用委托代录把 incident open→fixed/closed。本组锁定：委托代录把 incident
+// 推到 fixed/closed 前，同主题 plan 须已存在且已获批；同一次 --batch 里批 plan + 推 incident 拒绝。
+// 存量豁免与 TTY 形态不受影响。
+
+function writeIncident(root, rel, status = 'open', { trio = true, legacy = false, timeline = true } = {}) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const lines = [
+    '---', `状态: ${status}`, '级别: L1', '日期: 2026-12-05', '---',
+    ...(legacy ? ['流程: legacy'] : []),
+    '# INCIDENT — demo', '',
+  ];
+  if (timeline) lines.push('## 时间线', '- 2026-12-05 用户确认：已过目 incident 草稿', '');
+  if (trio) {
+    lines.push(
+      '## 复盘三件套', '',
+      '1. 结构性修复：修复根因而不是绕过症状',
+      '2. 防复发验证：补回归用例',
+      '3. 规范条目：已登记',
+      '',
+      '是否需要新 intent：否', '',
+    );
+  }
+  fs.writeFileSync(abs, `${lines.join('\n')}\n`);
+  return abs;
+}
+
+function ledgerRowsAll(root) {
+  const rows = readLedger(root);
+  const main = path.join(root, '.agents', 'confirmations.jsonl');
+  if (fs.existsSync(main)) {
+    for (const line of fs.readFileSync(main, 'utf8').split(/\r?\n/)) {
+      if (line.trim()) rows.push(JSON.parse(line));
+    }
+  }
+  return rows;
+}
+
+const INCIDENT_GATE_ENV = { CONFIRM_DOC_NO_ARCHIVE: '1' };
+const OPEN_TO_FIXED_QUOTE = '原话：这个问题已经修好了';
+
+test('BACKLOG #59 (a): delegated open→fixed without a same-topic plan is refused before any write', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-no-plan.md';
+  writeIncident(root, rel);
+  commitAll(root, 'c0: incident fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 修复前置门/, out);
+  assert.match(out, /没有同主题 plan/, out);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
+});
+
+test('BACKLOG #59 (b): delegated open→fixed refused when the same-topic plan is still draft', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-plan-draft';
+  const rel = `workflow/incidents/${base}.md`;
+  writeIncident(root, rel);
+  writePlan(root, `workflow/plans/${base}.md`, 'draft');
+  commitAll(root, 'c0: fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}${r.stderr}`, /尚未获批/);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
+});
+
+test('BACKLOG #59 (c): delegated open→fixed passes when the plan was approved in an earlier call', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-earlier-plan';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writeIncident(root, incRel);
+  writePlan(root, planRel, 'draft');
+  commitAll(root, 'c0: fixture');
+  const p = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：计划可以批准', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(p.status, 0, `${p.stdout}\n${p.stderr}`);
+  const r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已完成，可以确认', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: fixed$/m);
+  const rows = ledgerRowsAll(root);
+  assert.ok(rows.some((e) => e.doc === planRel && e.stage === 'approved'), 'plan 应有 approved 台账行');
+  assert.ok(rows.some((e) => e.doc === incRel && e.stage === 'fixed'), 'incident 应有 fixed 台账行');
+});
+
+test('BACKLOG #59 (d): the same --batch cannot approve the plan and push the incident to fixed', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-same-batch';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writeIncident(root, incRel);
+  writePlan(root, planRel, 'draft');
+  commitAll(root, 'c0: fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', planRel, incRel, '--batch', '--delegated', '原话：计划批准，修复也完成了', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /在本次调用里才批准/, out);
+  assert.match(fs.readFileSync(path.join(root, planRel), 'utf8'), /^状态: approved$/m);
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: open$/m);
+  const rows = ledgerRowsAll(root);
+  assert.ok(rows.some((e) => e.doc === planRel && e.stage === 'approved'), 'plan 应已批准');
+  assert.ok(!rows.some((e) => e.doc === incRel), 'incident 不应落账');
+});
+
+test('BACKLOG #59 (e): delegated fixed→closed is subject to the same fact gate', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-close-no-plan.md';
+  writeIncident(root, rel, 'fixed');
+  commitAll(root, 'c0: fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：这个问题可以关单了', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 修复前置门/, out);
+  assert.match(out, /没有同主题 plan/, out);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
+});
+
+test('BACKLOG #59 (f): fix gate is reported before the trio gate when both fail', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-both-missing.md';
+  writeIncident(root, rel, 'open', { trio: false });
+  commitAll(root, 'c0: fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 修复前置门/, out);
+  assert.ok(!out.includes('未过 incident 复盘三件套门'), `两门都不成立时应先报修复前置门：\n${out}`);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
+});
+
+test('BACKLOG #59 (g): TTY confirmation of open→fixed is unaffected (no plan)', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-tty.md';
+  writeIncident(root, rel);
+  commitAll(root, 'c0: fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--root', root], root, {
+    ...INCIDENT_GATE_ENV,
+    CONFIRM_DOC_TEST_TTY: '1',
+    NODE_ENV: 'test',
+    CONFIRM_DOC_TEST_ANSWERS: '可以',
+  });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
+  assert.ok(ledgerRowsAll(root).some((e) => e.doc === rel && e.stage === 'fixed' && e.source === 'tty'));
+});
+
+test('BACKLOG #59 (h): legacy incident (流程: legacy) stays exempt from the fact gate', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-legacy.md';
+  writeIncident(root, rel, 'open', { trio: false, legacy: true });
+  commitAll(root, 'c0: fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
+});
+
+test('BACKLOG #59 (i): an archived same-topic plan (status done) counts as confirmed', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-archived-plan';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writeIncident(root, incRel);
+  writePlan(root, planRel, 'draft');
+  commitAll(root, 'c0: fixture');
+  const p = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：计划可以批准', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(p.status, 0, `${p.stdout}\n${p.stderr}`);
+  // 模拟关单后归档：plan 移入归档月目录并置 done（台账 doc 仍记原路径）
+  const archivedRel = `workflow/archive/2026-12/plans/${base}.md`;
+  const archivedAbs = path.join(root, archivedRel);
+  fs.mkdirSync(path.dirname(archivedAbs), { recursive: true });
+  fs.renameSync(path.join(root, planRel), archivedAbs);
+  fs.writeFileSync(archivedAbs, fs.readFileSync(archivedAbs, 'utf8').replace(/^状态: approved$/m, '状态: done'));
+  commitAll(root, 'c1: archive plan');
+  const r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已完成，可以确认', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: fixed$/m);
 });

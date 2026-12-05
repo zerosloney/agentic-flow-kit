@@ -16,6 +16,9 @@
 //     落态记账——免 TTY、免逐份问答，但台账行如实记 source:"chat-delegated" + quote:<原话>，
 //     永不伪装 TTY 行。调用纪律（AI 须先取得用户对话内明确确认）由 AGENTS.md 确认门条款承载，
 //     quote 原话入账供事后对质。
+//   委托代录另受 incident 修复前置门约束（BACKLOG 59，2026-12-05）：incidents →fixed/→closed 前，
+//   同主题 plan（workflow/plans/<base>.md）须已存在且已确认，且其批准行不能全部来自本次调用
+//   （判据单源 stage-gates.incidentFixGate）；未过拒绝落账。TTY 形态与存量件（三件套门 skipped）不受影响。
 // 台账：.agents/confirmations.d/<doc 基名>.jsonl 分片（入 git、追加式；2026-10-12 起为默认写入口径，
 //   --no-shard / CONFIRM_SHARDED=0 可回退主台账 .agents/confirmations.jsonl）——每行 {ts, doc, stage,
 //   fingerprint(64位), prev, source:"tty"|"chat-delegated", quote?(仅委托行), batch, seq, of,
@@ -56,7 +59,7 @@ import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint } from './stage-gates.mjs';
+import { confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
 import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, findReusedDelegatedQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
@@ -589,6 +592,18 @@ if (isMain) {
     // closeout skill §0 第 2 项自核，跳过即可合规关单；存量豁免与锚见该函数。
     if (doc.startsWith('workflow/incidents/') && (target === 'fixed' || target === 'closed')) {
       const trio = incidentTrioGate(root, abs, doc);
+      // incident 修复前置门（BACKLOG 59，2026-12-05）：只约束委托代录——TTY 人工确认与存量件
+      // （三件套门 skipped：legacy / declared / no-git / no-date / legacy-era）不受本门约束。
+      // 排在复盘三件套门之前：「修复方案还没获批」比「缺复盘三件套」更根本。
+      if (delegated && !trio.skipped) {
+        const fix = incidentFixGate(root, doc, { currentBatch: batch });
+        if (!fix.ok) {
+          console.error(`❌ ${doc} 未过 incident 修复前置门：${fix.reason}——委托代录把 incident 推到 fixed / closed 之前，修复方案须已获用户批准`);
+          console.error(`   ${fix.hint}（本份未落账、未写盘）`);
+          refused++;
+          continue;
+        }
+      }
       if (!trio.ok) {
         console.error(`❌ ${doc} 未过 incident 复盘三件套门：${trio.reason}`);
         console.error(`   ${trio.hint}（本份未落账、未写盘）`);

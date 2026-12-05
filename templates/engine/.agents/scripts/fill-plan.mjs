@@ -30,6 +30,9 @@ function parseArgs(argv) {
 
 const USAGE = '用法：flow-kit run fill-plan.mjs --topic <主题> --output <路径> [--level L0|L1|L2|L3] [--lite] [--root <仓库根>] [--dry-run]';
 
+// BACKLOG #56：同一句用户原话只能用于首次代录的文档，L1 多份须首次确认时 --batch 一次代录。
+const BATCH_HINT = 'ℹ️  确认提示：这句用户原话若同时覆盖多份 L1 文档，应在首次确认时就用 --batch 一次代录——逐份确认后，同一句原话不能再用于其他文档。';
+
 function fail(msg) { console.error('❌ ' + msg); process.exit(1); }
 
 const L1_ENTRY = {
@@ -100,6 +103,8 @@ if (isMain) {
     if (!gate.ok) {
       console.error('❌ 起草门未过（stage-gates）：' + gate.reason);
       console.error('   ' + gate.hint + '——本份未生成（确认前置后重跑本命令）');
+      // BACKLOG #56：L1 首次被拒即转去确认，成功路径的提示看不到；此处同样给出 --batch 提示。
+      if (a.level === 'L1') console.log(BATCH_HINT);
       process.exit(2);
     }
   } else {
@@ -119,7 +124,7 @@ if (isMain) {
     console.log('✅ 已生成 plan 草稿：' + a.output + '（状态 draft / 级别 ' + a.level + ' / ' + ((a.level === 'L0' || a.level === 'L1') ? ((a.lite || a.level === 'L0') ? (a.level + '-lite 三节（plan 即入口）') : 'L1 五节（plan 即入口）') : '完整 4 节') + '）');
     // BACKLOG #56：同一句用户原话只能用于首次代录的文档，L1 多份须首次确认时 --batch 一次代录。
     if (a.level === 'L1') {
-      console.log('ℹ️  确认提示：这句用户原话若同时覆盖多份 L1 文档，应在首次确认时就用 --batch 一次代录——逐份确认后，同一句原话不能再用于其他文档。');
+      console.log(BATCH_HINT);
     }
   }
 }

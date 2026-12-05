@@ -851,6 +851,34 @@ export function incidentTrioGate(root, abs, rel) {
   return { ok: true };
 }
 
+// incidentFixGate：incidents →fixed/→closed 的事实门（BACKLOG 59，2026-12-05）。
+// 背景：起草 plan 被「同名 incident 未过目确认」拦截时，模型把「对 incident 跑 confirm-doc」误当
+// 出路，在修复落地前用委托代录把 incident open→fixed/closed，台账留下与事实不符的状态迁移。
+// 判据：同主题 plan 须存在且已确认（单源 planConfirmedFor——归档感知、台账按原路径匹配、含存量
+// legacy 口径）；批准行不能全部来自本次调用（同一次 --batch 先批 plan 再推 incident = 一次放行顺手
+// 改状态）。存量 plan 沿 planConfirmedFor 口径放行。只由 confirm-doc 的委托代录形态调用。
+export function incidentFixGate(root, docRel, { currentBatch } = {}) {
+  const base = path.basename(docRel).replace(/\.md$/, '');
+  const planRel = `workflow/plans/${base}.md`;
+  const hint = '先起草并确认同主题 plan，完成修复后关单时再确认 incident；若只是起草 plan 被「同名 incident 未过目确认」拦住，只需在 incident「时间线」补一条「用户确认」条目后重跑 fill-plan，不必对 incident 跑 confirm-doc；没有 plan 的修复改走 TTY 人工确认';
+  const plan = planConfirmedFor(root, base);
+  if (!plan.ok) {
+    // planConfirmedFor 缺档时返回的对象不带 status（judgeDoc 的失败形态带 status）——据此区分
+    // 「没有 plan」与「plan 存在但未获批」，两者出路不同。
+    const reason = typeof plan.status === 'string'
+      ? `同主题 plan（${planRel}）尚未获批（${plan.reason}）`
+      : `没有同主题 plan（${planRel}）`;
+    return { ok: false, reason, hint, planRel };
+  }
+  if (!plan.legacy) {
+    const rows = readLedger(root).filter((e) => e && e.doc === planRel && (e.stage === 'approved' || e.stage === 'done'));
+    if (rows.length > 0 && rows.every((e) => e.batch === currentBatch)) {
+      return { ok: false, reason: `同主题 plan（${planRel}）是在本次调用里才批准的——同一次 --batch 里不能顺手把 incident 推到 fixed / closed`, hint, planRel };
+    }
+  }
+  return { ok: true, planRel };
+}
+
 // writeDraftDoc：fill-* 起草写盘单源。已有文档仅 draft 可重生成（pipeline 重试依赖）；其余状态
 // （approved / done / 缺失 / 无 frontmatter）拒绝覆写，避免把已确认内容打回草稿。同目录临时文件 +
 // rename 原子落地，中途失败不留半写文档。
@@ -890,4 +918,4 @@ export function resolveWorkspace(outputPath, rootOverride) {
   return root ? { root, base } : null;
 }
 
-export default { entryConfirmed, specConfirmed, draftGateFor, confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, gitReady, approvedTraceHit, resolveWorkspace, writeDraftDoc, readFm, readLedger };
+export default { entryConfirmed, specConfirmed, draftGateFor, confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, gitReady, approvedTraceHit, resolveWorkspace, writeDraftDoc, readFm, readLedger };

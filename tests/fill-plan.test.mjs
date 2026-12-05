@@ -122,6 +122,37 @@ test('fill-plan L1 generation prints the --batch confirmation hint', () => {
   assert.equal(dry.stdout.includes(hint), false, dry.stdout);
 });
 
+// BACKLOG #56：起草门拒绝的 L1 路径也要给出 --batch 提示——首次被拒即转去确认时，
+// 成功路径的提示还没机会出现，那句原话却已被用掉。
+// 夹具：同名 incident 的「时间线」缺「用户确认」条目 → 起草门 fail-closed（exit 2）。
+function unconfirmedIncident() {
+  const root = project();
+  const inc = path.join(root, 'workflow', 'incidents', 'gate.md');
+  fs.mkdirSync(path.dirname(inc), { recursive: true });
+  fs.writeFileSync(inc, [
+    '---', '状态: open', '级别: L1', '日期: 2026-11-20', '---', '',
+    '# INCIDENT — gate', '', '## 时间线', '', '- 2026-11-20 发现问题', '',
+  ].join('\n'));
+  return { root, out: path.join(root, 'workflow', 'plans', 'gate.md') };
+}
+
+test('fill-plan L1 gate rejection prints the --batch confirmation hint', () => {
+  const { root, out } = unconfirmedIncident();
+  const r = run(root, ['--topic', 'gate', '--level', 'L1', '--output', out]);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /起草门未过/, r.stderr);
+  assert.ok(r.stdout.includes('ℹ️  确认提示：这句用户原话若同时覆盖多份 L1 文档，应在首次确认时就用 --batch 一次代录——逐份确认后，同一句原话不能再用于其他文档。'), r.stdout);
+  assert.equal(fs.existsSync(out), false, '起草门拒绝时不得落盘');
+});
+
+test('fill-plan L2 gate rejection does not print the --batch confirmation hint', () => {
+  const { root, out } = unconfirmedIncident();
+  const r = run(root, ['--topic', 'gate', '--level', 'L2', '--output', out]);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /起草门未过/, r.stderr);
+  assert.equal(r.stdout.includes('确认提示'), false, r.stdout);
+});
+
 // 既有的显式 date 调用行为不变。
 test('renderPlan keeps an explicit date', () => {
   assert.equal(fmDate(renderPlan({ topic: 'explicit', level: 'L2', date: '2026-03-09' }).frontmatter), '2026-03-09');
