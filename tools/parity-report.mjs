@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { HOSTS } from '../src/hosts/registry.mjs';
 
 const KIT = path.resolve(import.meta.dirname, '..');
 // kit 独立于项目仓：项目根由 --project / AGENTIC_FLOW_PROJECT 指定，缺省当前工作目录。
@@ -15,18 +16,11 @@ const argProject = (() => {
 const ROOT = path.resolve(argProject || process.env.AGENTIC_FLOW_PROJECT || process.cwd());
 const T = path.join(KIT, 'templates');
 
-const HOST_DIRS = {
-  trae: '.trae',
-  codebuddy: '.codebuddy',
-  claude: '.claude',
-  opencode: '.opencode',
-  qwen: '.qwen',
-  pi: '.pi',
-  cline: '.cline',
-  commandcode: '.commandcode',
-  qoder: '.qoder',
-  zcode: '.zcode',
-};
+// 宿主面单源 registry（dir + rootMemory）：不在此维护第二份宿主清单。
+const HOST_DIRS = Object.fromEntries(Object.entries(HOSTS).map(([name, def]) => [name, def.dir]));
+const ROOT_MEMORY = Object.fromEntries(
+  Object.entries(HOSTS).map(([name, def]) => [name, def.rootMemory]).filter(([, mem]) => mem),
+);
 
 function walk(dir, rel = '') {
   const out = [];
@@ -49,7 +43,8 @@ for (const rel of walk(path.join(T, 'profiles', 'dotnet'))) {
 }
 for (const host of Object.keys(HOST_DIRS)) {
   for (const rel of walk(path.join(T, 'hosts', host))) {
-    const targetRel = host === 'claude' && rel === 'CLAUDE.md' ? 'CLAUDE.md' : `${HOST_DIRS[host]}/${rel}`;
+    // rootMemory 文件（claude/CLAUDE.md、antigravity/GEMINI.md）落在项目根，不进宿主点目录。
+    const targetRel = ROOT_MEMORY[host] === rel ? rel : `${HOST_DIRS[host]}/${rel}`;
     pairs.push({ label: `${host}: ${targetRel}`, tpl: path.join(T, 'hosts', host, rel), cur: path.join(ROOT, targetRel) });
   }
 }
@@ -126,4 +121,5 @@ console.log(`  current .agents tracked not covered by templates: ${uncovered.len
 for (const f of uncovered.slice(0, 60)) console.log(`  - ${f}`);
 if (uncovered.length > 60) console.log(`  ... ${uncovered.length - 60} more`);
 
-process.exit(uncovered.length ? 1 : 0);
+// 退出码：uncovered / different / missingCurrent 任一非空都判红（此前只看 uncovered）。
+process.exit(uncovered.length || different.length || missingCurrent.length ? 1 : 0);

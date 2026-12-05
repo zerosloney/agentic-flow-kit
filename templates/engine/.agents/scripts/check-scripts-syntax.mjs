@@ -67,6 +67,13 @@ const files = [];
 const missing = [];
 const empty = [];
 const seen = new Set();
+// 运行时目录判别键：与上面 seen 同口径（Windows 大小写不敏感）。
+const runtimeKeys = new Set(
+  RUNTIME_DIRS.map((d) => {
+    const abs = path.resolve(ROOT, d);
+    return process.platform === 'win32' ? abs.toLowerCase() : abs;
+  }),
+);
 for (const d of targets) {
   const abs = path.resolve(ROOT, d);
   try {
@@ -86,7 +93,10 @@ for (const d of targets) {
     empty.push(d);
     continue;
   }
-  files.push(...found);
+  // 运行时目录（FLOW_KIT_RUNTIME_*）来源的文件不受项目 diff 面过滤——它们在包内、
+  // 永不出现在项目 diff 里，增量门必须照常全检（scripts-syntax-runtime）。
+  const isRuntime = runtimeKeys.has(key);
+  for (const f of found) files.push({ ...f, runtime: isRuntime });
 }
 
 // 增量面（2026-10-28 第三刀）：默认只检本轮 diff 触及的脚本；CHECK_LOOP_FULL=1 / 显式传目录 /
@@ -115,7 +125,7 @@ if (!FULL) {
   add(gitOut(['ls-files', '--others', '--exclude-standard']));  // untracked 新脚本
   changed = set;
 }
-const checked = changed ? files.filter((f) => changed.has(f.rel)) : files;
+const checked = changed ? files.filter((f) => f.runtime || changed.has(f.rel)) : files;
 const total = checked.length;
 
 // node --check 逐文件起子进程（无 API 可原地解析 ESM 而不执行），单次 ~70ms × 108 文件 = 8.1s 实测；

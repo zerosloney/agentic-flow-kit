@@ -100,7 +100,9 @@
               "additionalProperties": false,
               "properties": {
                 "write": { "type": "string" },
-                "shell": { "type": "string" }
+                "shell": { "type": "string" },
+                "agent": { "type": "string" },
+                "session": { "type": "string" }
               }
             },
             "tools": {

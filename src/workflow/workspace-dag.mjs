@@ -91,6 +91,10 @@ export function parseWorkspaceDag(definition, workspaceConfig, root) {
     if (!fs.existsSync(repoAbs) || !fs.statSync(repoAbs).isDirectory()) {
       throw makeErr('BAD_REPO', `Repository directory missing on disk: ${normRepo}`);
     }
+    // 与 workspace init 同闸：必须是 git 仓库（.git 目录或 worktree/submodule 的 .git 文件）
+    if (!fs.existsSync(path.join(repoAbs, '.git'))) {
+      throw makeErr('BAD_REPO', `Repository '${normRepo}' is not a git repository (missing .git)`);
+    }
 
     const pipeline = typeof raw.pipeline === 'string' && raw.pipeline.trim() ? raw.pipeline.trim() : null;
     const command = typeof raw.command === 'string' && raw.command.trim() ? raw.command.trim() : null;

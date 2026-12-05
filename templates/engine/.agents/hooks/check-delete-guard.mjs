@@ -75,7 +75,7 @@ function loadRules() {
 
 const rules = loadRules();
 if (rules === null) {
-  console.log(t('SKIP: 删除拦截门禁未配置扫描目录（.agents/hooks/delete-guard.json）', 'SKIP: delete guard has no scan directories configured (.agents/hooks/delete-guard.json)', ROOT));
+  console.error(t('SKIP: 删除拦截门禁未配置扫描目录（.agents/hooks/delete-guard.json）', 'SKIP: delete guard has no scan directories configured (.agents/hooks/delete-guard.json)', ROOT));
   process.exit(0);
 }
 
@@ -117,7 +117,7 @@ if (!fs.existsSync(ALLOWLIST)) {
 const listed = fs.readFileSync(ALLOWLIST, 'utf8').replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '');
 const same = current.length === listed.length && current.every((l, i) => l === listed[i]);
 if (same) {
-  console.log(t('删除拦截门禁通过：删除调用点与登记一致', 'Delete guard passed: delete call sites match the allowlist', ROOT));
+  console.error(t('删除拦截门禁通过：删除调用点与登记一致', 'Delete guard passed: delete call sites match the allowlist', ROOT));
   process.exit(0);
 }
 console.error(t('❌ 删除拦截门禁：删除调用点与 .agents/hooks/delete-guard-allowlist.txt 不一致（扫描范围由 .agents/hooks/delete-guard.json 声明）', '❌ Delete guard: delete call sites do not match .agents/hooks/delete-guard-allowlist.txt (scan scope is declared by .agents/hooks/delete-guard.json)', ROOT));

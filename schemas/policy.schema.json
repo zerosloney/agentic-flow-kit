@@ -4,7 +4,7 @@
   "title": "agentic-flow-kit policy",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "registry", "surfaces", "mechanisms", "budgets", "enums", "roles"],
+  "required": ["version", "registry", "mechanisms", "budgets", "enums", "roles"],
   "properties": {
     "$schema": { "type": "string" },
     "version": { "const": 1 },
@@ -12,17 +12,7 @@
     "surfaces": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "gates",
-        "gateBudgets",
-        "ruleBudgets",
-        "workflowEnums",
-        "pipeline",
-        "steering",
-        "agentEval",
-        "modelRoles",
-        "prReview"
-      ],
+      "description": "策略面路径；整体与各键均可选（src 按 policy.surfaces || {} 逐键消费，不强制全集）。",
       "properties": {
         "gates": { "type": "string" },
         "gateBudgets": { "type": "string" },

@@ -77,6 +77,25 @@ test('槽位偏移：新名 +20、旧名 +10、都设新名优先、非数字按
   clearSlotEnv();
 });
 
+test('端口钳制（board-port-clamp）：负数/小数槽位按 0；偏移越界回落原端口', () => {
+  clearSlotEnv();
+  process.env.FLOW_KIT_BOARD_SLOT = '-3';
+  assert.equal(shiftPort(BASE_BOARD_PORT), 8933, '负槽位按 0 不偏移');
+  assert.equal(resolveBoardPort({ root: makeTmp('board-port-neg-') }), 8933, 'resolveBoardPort 同口径');
+  clearSlotEnv();
+
+  process.env.FLOW_KIT_BOARD_SLOT = '2.5';
+  assert.equal(shiftPort(BASE_BOARD_PORT), 8933, '非整数槽位按 0');
+  clearSlotEnv();
+
+  process.env.FLOW_KIT_BOARD_SLOT = '7000';
+  assert.equal(shiftPort(BASE_BOARD_PORT), 8933, '偏移越界（>65535）回落原端口');
+  clearSlotEnv();
+
+  assert.equal(resolveBoardPort({ explicit: '0' }), 8933, '显式端口 0 非法回落基线（空目录）');
+  assert.equal(resolveBoardPort({ explicit: '70000', root: makeTmp('board-port-hi-') }), 8933, '显式端口越界回落基线');
+});
+
 test('端到端：装好的项目里 ensure-board 撞上他人服务 → 报占用退出非 0，不再 ERR_MODULE_NOT_FOUND', async () => {
   // 他人服务：net 监听随机端口，HTTP 层回 404（probeBoard 即刻判定非本项目看板，不拖探测超时）
   const impostor = net.createServer((socket) => {

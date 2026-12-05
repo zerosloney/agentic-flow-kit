@@ -14,6 +14,18 @@ const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'check-scope-range.mjs');
 const SCOPE_SCRIPT = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'check-scope.mjs');
 
+// matches 边界口径（scope-boundary）：相等 / 目录前缀 / 部分路径段对齐；子串包含不算命中。
+test('matches 按路径边界匹配，跨边界子串不算（foo-x.cs 不落在声明 x.cs 上）', async () => {
+  const { matches } = await import(`file:///${SCOPE_SCRIPT.replace(/\\/g, '/')}`);
+  assert.equal(matches('src/App.tsx', 'src/App.tsx'), true, '相等命中');
+  assert.equal(matches('src/App.tsx', 'src'), true, '声明目录 → 其下文件命中');
+  assert.equal(matches('frontend/src/App.tsx', 'src/App.tsx'), true, '部分路径尾段对齐命中');
+  assert.equal(matches('frontend/src/x.ts', 'src'), true, '中间目录命中');
+  assert.equal(matches('foo-x.cs', 'x.cs'), false, '跨边界子串（foo-x.cs 含 x.cs）不算命中');
+  assert.equal(matches('srcx/App.tsx', 'src'), false, '目录名前缀不跨边界');
+  assert.equal(matches('a/b.txt', 'a/b.txt.bak'), false, '声明是 changed 的加长不再反向包含');
+});
+
 const git = (cwd, ...args) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')} 失败: ${r.stderr}`);

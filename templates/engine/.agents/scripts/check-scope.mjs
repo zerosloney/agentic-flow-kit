@@ -56,7 +56,10 @@ export function extractDeclared(planAbs) {
 //   ③ wiki 知识文档（内容调整同享豁免；删除 wiki 文件仍须单独指令，不由此门放开）。
 // 产品面（backend / frontend/src / tests / 数据维护 SQL）判据不变：改了未声明仍 hard。
 export const WHITELIST_RE = /^(?:workflow\/(?:intents|specs|plans|incidents)\/|workflow\/INDEX\.md$|workflow\/[^/]+\.md$|workflow\/[^/]+\.d\/|workflow\/evidence\/|wiki\/|\.agents\/|\.zcode\/|\.githooks\/|\.opencode\/|\.trae\/|\.codebuddy\/|\.qwen\/|azure-pipelines\.yml$|AGENTS\.md$|package-lock\.json$)/;
-export const matches = (f, df) => f === df || f.endsWith(`/${df}`) || f.includes(df) || df.includes(f);
+// 路径边界匹配（scope-boundary）：相等 / 声明作为目录前缀（含部分路径尾段对齐）。
+// 不再用双向子串包含——`foo-x.cs` 含子串 `x.cs` 这类跨边界误判会让越界件漏报。
+export const matches = (f, df) =>
+  f === df || f.endsWith(`/${df}`) || f.startsWith(`${df}/`) || f.includes(`/${df}/`);
 const norm = (p) => p.replace(/\\/g, '/');
 
 function main() {

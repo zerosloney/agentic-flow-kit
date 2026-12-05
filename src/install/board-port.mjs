@@ -8,15 +8,20 @@ import path from 'node:path';
 
 export const BASE_BOARD_PORT = 8933; // 看板基端口（ports.mjs 不再是单源，字面量落此处）
 
-/** 槽位偏移：给定端口叠加 slot×10。槽位号取 FLOW_KIT_BOARD_SLOT（优先），旧名 SHIPYARD_SLOT 兼容；非数字按 0。 */
+/** 槽位偏移：给定端口叠加 slot×10。槽位号取 FLOW_KIT_BOARD_SLOT（优先），旧名 SHIPYARD_SLOT 兼容；
+ * 非数字 / 负数 / 非整数按 0（board-port-clamp）；偏移后须在 1..65535，越界回落原端口不偏移。 */
 export function shiftPort(port) {
   const slot = Number(process.env.FLOW_KIT_BOARD_SLOT ?? process.env.SHIPYARD_SLOT);
-  return port + (Number.isFinite(slot) ? slot : 0) * 10;
+  const valid = Number.isInteger(slot) && slot >= 0 ? slot : 0;
+  const shifted = port + valid * 10;
+  return shifted >= 1 && shifted <= 65535 ? shifted : port;
 }
 
 /** 解析看板基端口。explicit 传调用方的 --port 原始字符串；root 为仓库根（engine.json 定位用）。 */
 export function resolveBoardPort({ explicit = '', root } = {}) {
-  if (explicit && Number(explicit)) return Number(explicit); // 显式端口 = 绝对值，不吃槽位偏移（逃生口）
+  // 显式端口 = 绝对值，不吃槽位偏移（逃生口）；须为 1..65535 整数，否则回落配置基线（board-port-clamp）
+  const explicitPort = Number(explicit);
+  if (explicit && Number.isInteger(explicitPort) && explicitPort >= 1 && explicitPort <= 65535) return explicitPort;
   // 基端口取引擎配置（init 询问值）；无配置或解析失败回落基线；再叠加槽位偏移（board-slot-strict）
   let configured = BASE_BOARD_PORT;
   try {

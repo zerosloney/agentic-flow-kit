@@ -220,6 +220,23 @@ test('workspace dag passes upstreamOutputs, enforces joint budget, and supports 
   assert.deepEqual(capturedUp['build-api'].artifacts, ['dist/schema.json']);
 });
 
+test('workspace dag rejects repos without .git (dir or file required)', async () => {
+  const { parseWorkspaceDag } = await import('../src/workflow/workspace-dag.mjs');
+  const root = tmpWorkspace();
+  const svc = path.join(root, 'svc-a');
+  fs.mkdirSync(svc, { recursive: true });
+  fs.writeFileSync(path.join(svc, 'file.txt'), 'x\n');
+  const wsConfig = { repos: [{ path: 'svc-a' }] };
+  const def = { name: 'ws-nogit', repos: [{ id: 'a', repo: 'svc-a' }] };
+  assert.throws(
+    () => parseWorkspaceDag(def, wsConfig, root),
+    (e) => e.code === 'BAD_REPO' && /\.git/.test(e.message),
+  );
+  // .git 文件形态（worktree / submodule）应放行
+  fs.writeFileSync(path.join(svc, '.git'), 'gitdir: ../elsewhere\n');
+  parseWorkspaceDag(def, wsConfig, root);
+});
+
 test('workspace dag enforces joint token budget suspension and resumes with budgetOverride', async () => {
   const { runWorkspaceDag, resumeWorkspaceDag } = await import('../src/workflow/workspace-dag.mjs');
   const root = tmpWorkspace();

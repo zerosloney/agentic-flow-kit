@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { skillPassRates } from '../templates/engine/.agents/scripts/agent-eval.mjs';
 import { fileURLToPath } from 'node:url';
 import { evaluate, recordEval, treeSignature, isSensitive } from '../templates/engine/.agents/scripts/agent-eval.mjs';
 import { listFiles } from '../src/install/plan.mjs';
@@ -41,6 +42,33 @@ function checkCli(root, args) {
     cwd: root, encoding: 'utf8',
   });
 }
+
+test('skillPassRates: ts 按数值取最新（9 vs 10 不再按字典序倒挂）', () => {
+  const root = makeTmp('agent-eval-ts-');
+  write(root, '.agents/evals/eval-log.json', JSON.stringify({
+    version: 1,
+    threshold: 0.8,
+    entries: [
+      { skill: 'demo', ts: 10, passRate: 0.9, tasks: 4, outcome: 'pass' },
+      { skill: 'demo', ts: 9, passRate: 0.1, tasks: 4, outcome: 'fail' },
+    ],
+  }));
+  const rates = skillPassRates(root);
+  assert.equal(rates.length, 1);
+  assert.equal(rates[0].skill, 'demo');
+  assert.equal(rates[0].passRate, 0.9, 'ts=10 应胜过 ts=9（字典序 String(9)>String(10) 曾倒挂）');
+
+  // ISO 串与数字混排同样按 epoch 取新
+  write(root, '.agents/evals/eval-log.json', JSON.stringify({
+    version: 1,
+    threshold: 0.8,
+    entries: [
+      { skill: 'demo', ts: '2020-01-01T00:00:00.000Z', passRate: 0.2, tasks: 4, outcome: 'fail' },
+      { skill: 'demo', ts: 1700000000000, passRate: 0.8, tasks: 4, outcome: 'pass' },
+    ],
+  }));
+  assert.equal(skillPassRates(root)[0].passRate, 0.8, '可解析的时间戳按 epoch 取新');
+});
 
 test('glob matching covers skills recursively', () => {
   assert.equal(isSensitive('.agents/skills/foo/SKILL.md', ['.agents/skills/**']), true);

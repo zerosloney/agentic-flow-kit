@@ -3,12 +3,12 @@
 // 红线：目标目录下禁止直接调用 antd 的 message.error / warning / warn / info——
 //       认证失效跳转期间这些提示必须能被静默，页面层发坏消息一律经统一 notify.* 出口。
 //       message.success / loading / open 不在守卫范围（正常提示），不拦。
-// 配置（可选）：.agents/hooks/notify-guard.json
+// 配置（必填）：.agents/hooks/notify-guard.json
 //   { "targets": ["frontend/src"], "ext": [".vue", ".ts"],
 //     "pattern": "message\\.(error|warning|warn|info)\\s*\\(",
 //     "allowFiles": ["frontend/src/utils/notify.ts"] }
-//   缺省 = 历史内建值（frontend/src + .vue/.ts + 上述 pattern + notify.ts 豁免），行为不变。
-//   配置存在但不是合法对象 / 字段类型错 / 正则非法 = fail-loud exit 2（错配不得当未配置放过）。
+//   未配置 = SKIP（loud-skip 走 stderr，exit 0，与 check-delete-guard 同式）——扫描面是项目事实，
+//   不随包内置任何技术栈默认；配置存在但不是合法对象 / 必填键缺失 / 字段类型错 / 正则非法 = fail-loud exit 2。
 // 扫描面：目标目录全量（非仅暂存区新增行）——既拦新增调用点，也暴露迁移遗漏；注释行不判违例。
 // 约定：违例输出到 stderr 并 exit 1；参数错误 exit 2；干净无输出 exit 0（对齐 check-architecture）。
 import fs from 'node:fs';
@@ -18,16 +18,10 @@ import { spawnSync } from 'node:child_process';
 import { t } from '../scripts/lang.mjs';
 
 const CONFIG = '.agents/hooks/notify-guard.json';
-const DEFAULTS = {
-  targets: ['frontend/src'],
-  ext: ['.vue', '.ts'],
-  pattern: 'message\\.(error|warning|warn|info)\\s*\\(',
-  allowFiles: ['frontend/src/utils/notify.ts'],
-};
 
 if (process.argv.length > 2) {
-  console.error(t(`用法: ${path.basename(process.argv[1])}（无参数；扫描面由 ${CONFIG} 或内建默认决定）`,
-    `usage: ${path.basename(process.argv[1])} (no arguments; scan surface comes from ${CONFIG} or built-in defaults)`));
+  console.error(t(`用法: ${path.basename(process.argv[1])}（无参数；扫描面由 ${CONFIG} 声明，未配置即 SKIP）`,
+    `usage: ${path.basename(process.argv[1])} (no arguments; scan surface comes from ${CONFIG}; unconfigured = SKIP)`));
   process.exit(2);
 }
 const gitRoot = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
@@ -37,35 +31,40 @@ if (gitRoot.error || gitRoot.status !== 0) {
 }
 process.chdir(gitRoot.stdout.trim());
 
+// 未配置 = loud-skip（stderr + exit 0）：不内置任何技术栈默认扫描面。
+if (!fs.existsSync(CONFIG)) {
+  console.error(t(`提示守卫门禁：SKIP——未配置 ${CONFIG}（必填 targets/ext/pattern；未配置不猜扫描面）`,
+    `Notify guard: SKIP — no ${CONFIG} configured (targets/ext/pattern required; no built-in scan surface)`));
+  process.exit(0);
+}
+
 const failConfig = (reason) => {
   console.error(t(`提示守卫门禁：${CONFIG} 配置无效——${reason}`, `Notify guard: invalid ${CONFIG} config — ${reason}`));
   process.exit(2);
 };
 const arr = (v, key) => {
-  if (v === undefined) return [];
   if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s === '')) failConfig(`「${key}」必须是非空字符串数组`);
   return v;
 };
 
 let cfg = {};
-if (fs.existsSync(CONFIG)) {
-  try {
-    cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
-  } catch (e) {
-    failConfig(`不是合法 JSON（${e.message}）`);
-  }
-  if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) failConfig('顶层必须是 JSON 对象');
-  const unknown = Object.keys(cfg).filter((k) => !['targets', 'ext', 'pattern', 'allowFiles', '_note'].includes(k));
-  if (unknown.length) failConfig(`未知键「${unknown.join('、')}」`);
-  if (cfg.pattern !== undefined && (typeof cfg.pattern !== 'string' || !cfg.pattern)) failConfig('「pattern」必须是非空字符串');
+try {
+  cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+} catch (e) {
+  failConfig(`不是合法 JSON（${e.message}）`);
 }
-const targets = arr(cfg.targets, 'targets').length ? arr(cfg.targets, 'targets') : DEFAULTS.targets;
-const exts = arr(cfg.ext, 'ext').length ? arr(cfg.ext, 'ext') : DEFAULTS.ext;
-const allowFiles = new Set(arr(cfg.allowFiles, 'allowFiles').length ? arr(cfg.allowFiles, 'allowFiles') : DEFAULTS.allowFiles);
+if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) failConfig('顶层必须是 JSON 对象');
+const unknown = Object.keys(cfg).filter((k) => !['targets', 'ext', 'pattern', 'allowFiles', '_note'].includes(k));
+if (unknown.length) failConfig(`未知键「${unknown.join('、')}」`);
+
+const targets = arr(cfg.targets, 'targets');
+const exts = arr(cfg.ext, 'ext');
+const allowFiles = new Set(cfg.allowFiles === undefined ? [] : arr(cfg.allowFiles, 'allowFiles'));
+if (typeof cfg.pattern !== 'string' || !cfg.pattern) failConfig('「pattern」必须是非空字符串');
 
 let HIT;
 try {
-  HIT = new RegExp(typeof cfg.pattern === 'string' && cfg.pattern ? cfg.pattern : DEFAULTS.pattern);
+  HIT = new RegExp(cfg.pattern);
 } catch (e) {
   failConfig(`「pattern」正则非法（${e.message}）`);
 }

@@ -6,10 +6,12 @@ export function forgeFromRemote(url) {
   const u = String(url || '').trim().toLowerCase();
   if (!u) return null;
   if (/(^|[@/])github\.com([/:]|$)/.test(u)) return 'github';
-  // 主机名含 gitlab：gitlab.com 或自建（gitlab.example.com）。只看 authority，避免路径里的 "gitlab" 误判。
+  // 主机名含 gitlab：gitlab.com / *.gitlab.com / gitlab.*（自建 gitlab.example.com）；
+  // 只认子域名形态，mygitlab.com 这类仅含子串的第三方域不误判。
   const host = (/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]+@)?([^/:]+)/.exec(u) || [])[1] || '';
-  if (host.includes('gitlab')) return 'gitlab';
-  if (u.includes('dev.azure.com') || u.includes('visualstudio.com') || u.includes('/tfs/') || u.includes('/_git/')) return 'azure';
+  if (host === 'gitlab.com' || host.endsWith('.gitlab.com') || host.startsWith('gitlab.')) return 'gitlab';
+  // Azure 只认托管主机名（dev.azure.com / *.visualstudio.com）；路径含 /tfs/ 或 /_git/ 不代表 Azure。
+  if (host === 'dev.azure.com' || host.endsWith('.dev.azure.com') || host.endsWith('.visualstudio.com')) return 'azure';
   return null;
 }
 

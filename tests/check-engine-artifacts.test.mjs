@@ -109,3 +109,20 @@ test('装完尚未提交就改了单源：磁盘仍是安装时的生成物，�
   assert.match(read(dir, '.agents/notes/engine-map.md'), /zz-demo/);
   assert.doesNotMatch(r.stdout, /git show HEAD:/, '安装时的生成物被重写不需要找回提示');
 });
+
+test('重生成器失败：判红且不覆盖现状（工件不得被半写/清空）', () => {
+  const dir = tmpRepo();
+  install(dir);
+  const rel = 'workflow/INDEX.md';
+  // 删掉 END 锚点：生成器 --check 判漂移 → 自愈重生成时 fail-loud（锚点不完整，拒绝写盘）
+  const full = read(dir, rel);
+  const end = full.indexOf('<!-- GENERATED:END');
+  assert.ok(end > 0, 'INDEX.md 必须含 GENERATED:END 锚点');
+  fs.writeFileSync(path.join(dir, rel), full.slice(0, end), 'utf8');
+  const before = read(dir, rel);
+
+  const r = gate(dir);
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
+  assert.equal(read(dir, rel), before, '重生成失败不得改写工件（verify-first：回滚/保持重生成前内容）');
+  assert.match(`${r.stdout}\n${r.stderr}`, /workflow\/INDEX\.md/);
+});

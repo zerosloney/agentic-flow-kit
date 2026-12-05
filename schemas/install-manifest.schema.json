@@ -6,6 +6,7 @@
   "required": ["kit", "version", "language", "hosts", "stack", "files"],
   "properties": {
     "kit": { "const": "agentic-flow-kit" },
+    "schemaVersion": { "type": "integer", "minimum": 0, "description": "manifest 结构版本（当前 3）；migrations 按版本顺序路由，缺失视为 0。" },
     "version": { "type": "string" },
     "installedAt": { "type": "string", "format": "date-time" },
     "language": { "enum": ["zh-CN", "en"] },
@@ -106,6 +107,17 @@
       "type": "object",
       "description": "合并型配置首次安装时是否已存在；created 且未被改动时卸载可整文件删除。",
       "additionalProperties": { "enum": ["created", "existing"] }
+    },
+    "bundle": {
+      "type": "object",
+      "description": "以 --bundle 安装时写：安装所用分发包的名 / 摘要 / 版本。",
+      "additionalProperties": false,
+      "required": ["file", "digest", "version"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "version": { "type": "string", "minLength": 1 }
+      }
     },
     "projectName": { "type": "string" },
     "trackHosts": { "type": "boolean" },

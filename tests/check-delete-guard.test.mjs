@@ -43,15 +43,16 @@ test('未配置：SKIP exit 0；带 --update 也只打印 SKIP，不改写登记
 
   const plain = run(root);
   assert.equal(plain.status, 0);
-  assert.ok(plain.stdout.includes('SKIP: 删除拦截门禁未配置扫描目录（.agents/hooks/delete-guard.json）'));
+  assert.equal(plain.stdout, '', '门禁路径 stdout 必须为空（SKIP 走 stderr）');
+  assert.ok(plain.stderr.includes('SKIP: 删除拦截门禁未配置扫描目录（.agents/hooks/delete-guard.json）'));
 
   const update = run(root, ['--update']);
   assert.equal(update.status, 0);
-  assert.ok(update.stdout.includes('SKIP'));
+  assert.ok(update.stderr.includes('SKIP'));
   assert.equal(readAllowlist(root), before);
 });
 
-test('已配置且与登记一致：exit 0，stdout 含「通过」', () => {
+test('已配置且与登记一致：exit 0，「通过」走 stderr、stdout 为空', () => {
   const root = makeTmp();
   writeFile(root, 'backend/acme/Acme.Application/Services/Foo.cs', 'var x = _repo.Remove(item);\nvar ok = 1;\n');
   writeConfig(root, { scan: [{ dir: 'backend/acme/Acme.Application' }] });
@@ -59,7 +60,8 @@ test('已配置且与登记一致：exit 0，stdout 含「通过」', () => {
 
   const r = run(root);
   assert.equal(r.status, 0);
-  assert.ok(r.stdout.includes('删除拦截门禁通过'));
+  assert.equal(r.stdout, '', '门禁路径 stdout 必须为空');
+  assert.ok(r.stderr.includes('删除拦截门禁通过'));
 });
 
 test('新增一处删除调用未登记：exit 1，stderr 含「< 」差异行与整改提示', () => {
@@ -88,7 +90,8 @@ test('--update 用扫描结果覆写登记：目录基名/相对路径 计数，
 
   const verify = run(root);
   assert.equal(verify.status, 0);
-  assert.ok(verify.stdout.includes('删除拦截门禁通过'));
+  assert.equal(verify.stdout, '', '门禁路径 stdout 必须为空');
+  assert.ok(verify.stderr.includes('删除拦截门禁通过'));
 });
 
 test('自定义 ext/call/ignore 生效：扫 .java 的 .delete(，豁免 cache.delete(', () => {

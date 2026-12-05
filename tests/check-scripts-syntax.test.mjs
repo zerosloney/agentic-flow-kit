@@ -114,7 +114,8 @@ test('无脚本变更：exit 0，不判红', () => {
 
   const r = runScript(dir, runnerEnv({ root: dir, scripts, hooks }));
   assert.equal(r.status, 0, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
-  assert.match(r.stdout, /本轮无引擎脚本变更/);
+  // scripts-syntax-runtime：运行时脚本不受 diff 面过滤，未变更也要全检（2 个运行时脚本计入）
+  assert.match(r.stdout, /✅ 2 个引擎脚本全部可解析/);
 });
 
 test('项目根是 git 仓库子目录：暂存脚本仍按项目根相对路径匹配', () => {
@@ -145,5 +146,22 @@ test('运行器环境：项目侧目录只含配置、无脚本时不算清空�
 
   const r = runScript(dir, runnerEnv({ root: dir, scripts, hooks }));
   assert.equal(r.status, 0, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
-  assert.match(r.stdout, /本轮无引擎脚本变更/);
+  assert.match(r.stdout, /✅ 2 个引擎脚本全部可解析/);
+});
+
+test('scripts-syntax-runtime：运行时脚本不在项目 diff 面内也必须全检（增量门不放行）', () => {
+  // 运行时目录在仓库外（包内实现），项目侧无任何变更：坏脚本不在 changed 集合，仍须判红。
+  const base = makeTmp('flow-kit-syntax-rt-');
+  const dir = path.join(base, 'proj');
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, ['init', '-q']);
+  git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  const scripts = path.join(base, 'kit', 'engine', '.agents', 'scripts');
+  const hooks = path.join(base, 'kit', 'engine', '.agents', 'hooks');
+  write(base, 'kit/engine/.agents/scripts/broken.mjs', BROKEN_MJS);
+  write(base, 'kit/engine/.agents/hooks/ok.cjs', 'module.exports = {};\n');
+
+  const r = runScript(dir, runnerEnv({ root: dir, scripts, hooks }));
+  assert.equal(r.status, 1, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
+  assert.match(r.stderr, /broken\.mjs/);
 });

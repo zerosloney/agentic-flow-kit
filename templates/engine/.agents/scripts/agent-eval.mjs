@@ -160,6 +160,14 @@ export function readResults(root, cfg = loadConfig(root)) {
   return rows;
 }
 
+// 时间戳取新：epoch 数值比较（ISO 串 Date.parse，纯数字回退 Number）；
+// 双方都解析失败时保持先见者（保留原 ties 行为）。
+const tsEpoch = (ts) => {
+  if (typeof ts === 'number') return Number.isFinite(ts) ? ts : NaN;
+  const parsed = Date.parse(ts);
+  return Number.isNaN(parsed) ? Number(ts) : parsed;
+};
+
 // R3-4：技能粒度通过率——按 eval-log / results 中的 skill 字段聚合，取每个技能最新一条。
 // 没有 skill 字段的历史凭证不参与（不能把整体评测摊到技能上）。
 export function skillPassRates(root, cfg = loadConfig(root)) {
@@ -174,7 +182,9 @@ export function skillPassRates(root, cfg = loadConfig(root)) {
   for (const row of rows) {
     if (!row || !row.skill) continue;
     const prev = latest.get(row.skill);
-    if (!prev || String(row.ts) > String(prev.ts)) latest.set(row.skill, row);
+    const a = tsEpoch(row.ts);
+    const b = tsEpoch(prev?.ts);
+    if (!prev || (Number.isFinite(a) && (Number.isFinite(b) ? a > b : true))) latest.set(row.skill, row);
   }
   return [...latest.entries()]
     .map(([skill, row]) => ({

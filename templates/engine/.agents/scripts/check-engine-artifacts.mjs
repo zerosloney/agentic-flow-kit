@@ -78,7 +78,21 @@ for (const [id, script, artifact, whole] of ITEMS) {
   }
   // 档 2-E 自愈：漂移 → 原地重生成 → 复跑 --check 确认；无漂移不写盘（幂等），自愈失败才红。
   const reason = (`${r.stdout || ''}${r.stderr || ''}`.trim().split(/\r?\n/)[0] || `exit ${r.status}`).slice(0, 200);
+  // 重生成失败不得留半写工件：留底磁盘内容，regen 异常且内容被改写时回滚（verify-first）。
+  let before = null;
+  try {
+    before = fs.readFileSync(path.join(ROOT, artifact), 'utf8');
+  } catch {
+    before = null;
+  }
   const regen = run(script, false);
+  if (regen.status !== 0 && before !== null) {
+    try {
+      if (fs.readFileSync(path.join(ROOT, artifact), 'utf8') !== before) {
+        fs.writeFileSync(path.join(ROOT, artifact), before, 'utf8');
+      }
+    } catch { /* 回滚尽力而为；失败明细由下方判红输出 */ }
+  }
   const recheck = regen.status === 0 ? run(script, true) : null;
   if (recheck && recheck.status === 0) {
     const hint = whole && !installed ? `（原内容可用 git show HEAD:${artifact} 找回）` : '';

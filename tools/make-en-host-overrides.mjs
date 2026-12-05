@@ -3,6 +3,7 @@
 // 非指针类宿主文件（settings/hooks/扩展代码）不生成覆盖，回退中文模板即可。
 import fs from 'node:fs';
 import path from 'node:path';
+import { HOSTS } from '../src/hosts/registry.mjs';
 
 const KIT = path.resolve(import.meta.dirname, '..');
 const T = path.join(KIT, 'templates', 'hosts');
@@ -24,6 +25,11 @@ const HOST_DIRS = {
   zcode: '.zcode',
   antigravity: '.gemini',
 };
+
+// 根记忆文件单源 registry rootMemory（claude→CLAUDE.md、antigravity→GEMINI.md）：覆盖放 OUT 根。
+const ROOT_MEMORY = new Map(
+  Object.entries(HOSTS).map(([name, def]) => [name, def.rootMemory]).filter(([, mem]) => mem),
+);
 
 const COMMAND_DESC = {
   'wf-new-task': 'New Task: closed-loop entry — classify first, then route (L0/L1 fast lane; L2/L3 → wf-stages)',
@@ -96,8 +102,7 @@ function setDescription(fm, desc) {
 }
 
 function targetRel(host, rel) {
-  if (host === 'claude' && rel === 'CLAUDE.md') return 'CLAUDE.md';
-  if (host === 'antigravity' && rel === 'GEMINI.md') return 'GEMINI.md';
+  if (ROOT_MEMORY.get(host) === rel) return rel;
   return `${HOST_DIRS[host]}/${rel}`;
 }
 
@@ -215,9 +220,11 @@ Before modifying or reviewing any file under \`${scope}/\`, read and follow \`${
 }
 
 // 检查只覆盖本工具负责的宿主面；.agents/wiki/workflow 的英文覆盖不归它管。
-// 孤儿 = 覆盖存在但对应模板已删除；手写覆盖（如 CLAUDE.md）只要模板还在就不算孤儿。
+// 孤儿 = 覆盖存在但对应模板已删除；手写根记忆覆盖只要模板还在就不算孤儿。
 function sourceOf(rel) {
-  if (rel === 'CLAUDE.md') return path.join(T, 'claude', 'CLAUDE.md');
+  for (const [host, mem] of ROOT_MEMORY) {
+    if (rel === mem) return path.join(T, host, mem);
+  }
   for (const [host, dir] of Object.entries(HOST_DIRS)) {
     if (rel === `${dir}` || rel.startsWith(`${dir}/`)) {
       return path.join(T, host, rel.slice(dir.length + 1));
@@ -231,7 +238,9 @@ function scopeFiles() {
   for (const dir of new Set(Object.values(HOST_DIRS))) {
     for (const file of walk(path.join(OUT, dir))) out.push(`${dir}/${file}`);
   }
-  if (fs.existsSync(path.join(OUT, 'CLAUDE.md'))) out.push('CLAUDE.md');
+  for (const mem of new Set(ROOT_MEMORY.values())) {
+    if (fs.existsSync(path.join(OUT, mem))) out.push(mem);
+  }
   return out;
 }
 

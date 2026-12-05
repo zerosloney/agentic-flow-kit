@@ -371,6 +371,13 @@ function main() {
     fs.writeFileSync(path.join(reportDir, 'spdx.json'), sbomText, 'utf8');
   }
 
+  // --check 只读：SBOM 缺失按 fail-closed 判红退出 2（缺工件不是「无漂移」，不得静默通过）。
+  if (CHECK && !fs.existsSync(sbomAbs)) {
+    const missing = { ok: false, source, packages: packages.length, sbomPath: SBOM_REL, sbomMissing: true, violations, warnings };
+    if (jsonOut) console.log(JSON.stringify(missing, null, 2));
+    else console.error(`[sbom-license] ❌ ${SBOM_REL} 缺失（--check 只读不生成；重跑 flow-kit run sbom-license.mjs 生成）。`);
+    process.exit(2);
+  }
   const sbomDrift = CHECK && fs.existsSync(sbomAbs) ? fs.readFileSync(sbomAbs, 'utf8') !== sbomText : false;
   const summary = {
     ok: !failHard && !sbomDrift,

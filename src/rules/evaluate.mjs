@@ -12,6 +12,15 @@ const SKIP_REL_PATHS = new Set(['.agents/tmp', '.agents/cache', 'tmp']);
 const posix = (p) => String(p).replace(/\\/g, '/');
 const readLines = (abs) => fs.readFileSync(abs, 'utf8').split(/\r?\n/);
 
+// 越界防御（rules-traversal）：when / 目标路径解析后必须仍在 root 内，越出即不 stat / 不扫描。
+const insideRoot = (root, rel) => {
+  const r = path.resolve(root);
+  const abs = path.resolve(r, rel);
+  return abs === r || abs.startsWith(`${r}${path.sep}`);
+};
+// glob 含 `..` 段即越界意图：规则扫描面一律判无效（跳过该目标，规则侧以 skipped 口径暴露）。
+const hasDotDotSegment = (p) => posix(p).split('/').some((seg) => seg === '..');
+
 export class RulesTargetError extends Error {
   constructor(message) {
     super(message);
@@ -38,6 +47,7 @@ function listFilesIn(root, prefixRel) {
     }
   };
   if (prefixRel) {
+    if (!insideRoot(root, prefixRel)) return out; // 越界种子不扫描
     const abs = path.join(root, prefixRel);
     if (!fs.existsSync(abs)) return out;
     if (fs.statSync(abs).isFile()) out.push(posix(prefixRel));
@@ -55,7 +65,11 @@ export function resolveTargets(root, targets, ext, optional = false) {
   const universe = () => listFilesIn(root, '');
   for (const target of targets) {
     const t = posix(target);
+    // 越界目标（解析后落在 root 外）不 stat、不扫描，直接跳过
+    if (!insideRoot(root, t)) continue;
     if (hasGlobMeta(t)) {
+      // 含 `..` 段的 glob 不参与扫描（越界防御），跳过该目标
+      if (hasDotDotSegment(t)) continue;
       const prefix = staticPrefix(t);
       if (prefix && !fs.existsSync(path.join(root, prefix))) {
         if (optional) return null;
@@ -110,11 +124,12 @@ export function whenSatisfied(items, root, pkgDir = null) {
     }
     const p = posix(item);
     if (hasGlobMeta(p)) {
+      if (hasDotDotSegment(p)) return false; // 含 `..` 段的 glob 不启用规则
       const re = globToRegExp(p);
       const files = listFilesIn(root, staticPrefix(p).replace(/\/$/, ''));
       return files.some((f) => re.test(f));
     }
-    return fs.existsSync(path.join(root, p));
+    return insideRoot(root, p) && fs.existsSync(path.join(root, p));
   });
 }
 
