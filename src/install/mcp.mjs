@@ -71,7 +71,9 @@ export function compileServer(name, def, format) {
 // 返回 {changed, names}；不覆盖用户已有的同名 server。
 export function mergeMcpInto(root, servers, format) {
   const key = containerKey(format);
-  const current = isObject(root[key]) ? root[key] : {};
+  const existing = root[key];
+  if (existing !== undefined && !isObject(existing)) throwContainerShape(key);
+  const current = isObject(existing) ? existing : {};
   let changed = false;
   for (const [name, def] of Object.entries(servers || {})) {
     if (!(name in current)) {
@@ -127,17 +129,26 @@ export function mergeMcpFile(abs, servers, format, baseText = null) {
   }
   if (!Object.keys(desired).length && !exists) return { text: null, names: [] };
 
-  const current = isObject(root[key]) ? root[key] : {};
+  const current = root[key];
+  if (current !== undefined && !isObject(current)) throwContainerShape(key);
+  const container = isObject(current) ? current : {};
   let changed = !exists;
   for (const [name, def] of Object.entries(desired)) {
-    if (!(name in current)) {
-      current[name] = def;
+    if (!(name in container)) {
+      container[name] = def;
       changed = true;
     }
   }
   const names = Object.keys(desired);
   if (!changed) return { text: existing, names };
-  root[key] = current;
+  root[key] = container;
   return { text: `${JSON.stringify(root, null, 2)}\n`, names };
+}
+
+function throwContainerShape(key) {
+  // 托管容器键被用户占成数组/字符串/null 时 fail-loud，绝不覆盖用户内容
+  const err = new Error(`invalid MCP config container: ${key} must be an object`);
+  err.code = 'CONFIG_CONTAINER_SHAPE';
+  throw err;
 }
 

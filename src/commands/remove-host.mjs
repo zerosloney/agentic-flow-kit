@@ -245,7 +245,7 @@ function removeHostUnlocked({ args, t }) {
       // 本工具创建且未被改动的配置可整体删除；安装前已存在的文件只摘托管条目。
       const origin = manifest.mergeOrigins?.[rel];
       const unchanged = fs.existsSync(abs) && managedHash && hashOf(abs) === managedHash;
-      if (origin === 'created' && (force || unchanged)) {
+      if (origin === 'created' && (force || unchanged) && (force || !remainingConfigs.has(rel))) {
         if (!dryRun) {
           fs.rmSync(abs, { force: true });
           cleanEmptyDirs(target, abs);
@@ -260,9 +260,12 @@ function removeHostUnlocked({ args, t }) {
         continue;
       }
       const result = stripConfigFile(abs, configTargets.get(rel), manifest.managedPermissions?.[rel]);
-      delete nextMcpServers[rel];
-      delete nextManagedPermissions[rel];
-      delete nextMergeOrigins[rel];
+      // 剩余宿主仍接管该配置文件：托管记录（mcp/权限/origin）保留，供后续收敛
+      if (!remainingConfigs.has(rel)) {
+        delete nextMcpServers[rel];
+        delete nextManagedPermissions[rel];
+        delete nextMergeOrigins[rel];
+      }
       if (result.missing) {
         delete nextFiles[rel];
         cleaned += 1;
@@ -279,6 +282,14 @@ function removeHostUnlocked({ args, t }) {
         continue;
       }
       if (result.text === null) {
+        if (remainingConfigs.has(rel)) {
+          // 剩余宿主仍接管：空文件不整删，记录保留交给后续重渲染收敛
+          nextFiles[rel] = managedHash;
+          skipped += 1;
+          items.push({ path: rel, action: 'skip' });
+          print(tt('removeHost.skip', { path: rel }));
+          continue;
+        }
         if (!dryRun) {
           fs.rmSync(abs, { force: true });
           cleanEmptyDirs(target, abs);

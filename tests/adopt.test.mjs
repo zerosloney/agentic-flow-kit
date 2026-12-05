@@ -356,6 +356,46 @@ test('adopt is idempotent', () => {
   assert.deepEqual(manifestOf(dir), firstManifest);
 });
 
+test('adopt preserves an existing supported schemaVersion instead of stamping current', () => {
+  const dir = tmpRepo();
+  install(dir, ['trae']);
+  const before = manifestOf(dir);
+  // 模拟旧版清单：schemaVersion 2 是受支持版本，adopt 不得静默升/降级
+  before.schemaVersion = 2;
+  fs.writeFileSync(path.join(dir, '.agents/install-manifest.json'), JSON.stringify(before), 'utf8');
+
+  const r = run(['adopt', '--target', '.', '--json'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(manifestOf(dir).schemaVersion, 2);
+});
+
+test('adopt refuses a manifest from a newer schema version instead of downgrading', () => {
+  const dir = tmpRepo();
+  install(dir, ['trae']);
+  const before = manifestOf(dir);
+  before.schemaVersion = 99;
+  fs.writeFileSync(path.join(dir, '.agents/install-manifest.json'), JSON.stringify(before), 'utf8');
+
+  const r = run(['adopt', '--target', '.', '--json'], dir);
+  assert.equal(r.status, 3, r.stderr); // MANIFEST_SCHEMA → EXIT.TARGET
+  // 零写入：manifest 原样保留
+  assert.equal(manifestOf(dir).schemaVersion, 99);
+});
+
+test('adopt drops stale runtime engine entries from an inherited manifest', () => {
+  const dir = tmpRepo();
+  install(dir, ['trae']);
+  const before = manifestOf(dir);
+  const staleRel = '.agents/scripts/verify.mjs';
+  before.files = { ...before.files, [staleRel]: 'deadbeef' };
+  fs.writeFileSync(path.join(dir, '.agents/install-manifest.json'), JSON.stringify(before), 'utf8');
+
+  const r = run(['adopt', '--target', '.', '--json'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const after = manifestOf(dir);
+  assert.equal(staleRel in after.files, false);
+});
+
 test('adopt --dry-run writes nothing', () => {
   const dir = tmpRepo();
   install(dir, ['trae']);

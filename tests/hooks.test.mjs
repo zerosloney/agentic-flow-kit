@@ -127,6 +127,26 @@ test('user hooks and unrelated settings survive; managed wiring is repaired', ()
   assert.equal(fs.readFileSync(file, 'utf8').split('flow-kit hook pre-shell-check').length - 1, 1);
 });
 
+// I6：用户自建 `flow-kit hook my-own` 不是托管接线（托管判据只认本版本 spec 的脚本/引用），
+// install/upgrade 不得接管或摘除；托管接线与本版本 spec 对应，重放后同 matcher 存在两条组。
+test('a user-owned flow-kit hook command survives install and upgrade', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir, 'claude').status, 0);
+  const file = hookFile('claude', dir);
+  const config = readJson(file);
+  const group = config.hooks.PreToolUse.find((item) => item.matcher === 'Bash');
+  group.hooks.push({ type: 'command', command: 'flow-kit hook my-own', timeout: 30 });
+  fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+
+  assert.equal(run(['upgrade', '--target', '.', '--json'], dir).status, 0);
+  const after = readJson(file);
+  const commands = after.hooks.PreToolUse.flatMap((item) => item.hooks.map((hook) => hook.command));
+  assert.ok(commands.includes('flow-kit hook my-own'),
+    'user-owned flow-kit hook id must survive upgrade');
+  assert.ok(commands.includes('flow-kit hook pre-shell-check'),
+    'managed wiring must be re-applied');
+});
+
 test('doctor detects missing and stale hook wiring', () => {
   const dir = tmpRepo();
   assert.equal(install(dir, 'claude').status, 0);
@@ -324,7 +344,7 @@ test('Qwen settings.json carries hooks and MCP in one idempotent file', () => {
   assert.deepEqual(readInstalledGroups('qwen', nomcp), golden('qwen'));
 });
 
-test('removing an event from the spec drops its managed hook and doctor sees no extra', () => {
+test('a spec entry removed from this version stays user-owned (no id takeover)', () => {
   const hooks = spec();
   const cfg = HOSTS.claude.hooks.events;
   const root = {};
@@ -333,10 +353,12 @@ test('removing an event from the spec drops its managed hook and doctor sees no 
   assert.match(before, /session-context/);
   const without = hooks.filter((item) => !String(item.script).includes('session-context'));
   assert.equal(mergeHooksIntoRoot(root, without, cfg), true);
-  assert.doesNotMatch(JSON.stringify(root), /session-context/);
+  // 新契约：`flow-kit hook <id>` 只有命中本版本 spec 的脚本/引用才算托管；
+  // 规格已删条目无法与用户自建区分，按用户内容保留，交由 doctor drift 面提示。
+  assert.match(JSON.stringify(root), /session-context/);
   root.hooks.SessionStart = [{ matcher: '', hooks: [{ command: 'echo user' }, { command: 'flow-kit hook session-context' }] }];
   assert.equal(mergeHooksIntoRoot(root, without, cfg), true);
-  assert.deepEqual(root.hooks.SessionStart, [{ matcher: '', hooks: [{ command: 'echo user' }] }]);
+  assert.deepEqual(root.hooks.SessionStart, [{ matcher: '', hooks: [{ command: 'echo user' }, { command: 'flow-kit hook session-context' }] }]);
   const drift = findHookDrift(root, without, cfg);
   assert.equal(drift.extra.length, 0);
   assert.equal(drift.missing.length, 0);
@@ -352,4 +374,36 @@ test('invalid hook specs are rejected and merge is a no-op on empty input', () =
   // claude 声明全部四腿（写前门 / 命令门 / usage 观测 / 会话入口注入），空 root 即四条全缺。
   assert.equal(drift.missing.length, 4);
   assert.equal(drift.extra.length, 0);
+});
+
+// 托管容器键被用户占成数组时 fail-loud（CONFIG_CONTAINER_SHAPE），绝不覆盖用户内容。
+test('an array-shaped hooks container fails closed instead of being overwritten', () => {
+  const cfg = HOSTS.claude.hooks.events;
+  const root = { hooks: [] };
+  assert.throws(() => mergeHooksIntoRoot(root, spec(), cfg), (err) => err.code === 'CONFIG_CONTAINER_SHAPE');
+  assert.deepEqual(root, { hooks: [] }, 'user content must be untouched');
+
+  // 嵌套容器（zcode: hooks.events）的第二段被占成数组时同样 fail-loud
+  const nested = { hooks: { events: [] } };
+  assert.throws(
+    () => mergeHooksIntoRoot(nested, spec(), HOSTS.zcode.hooks.events),
+    (err) => err.code === 'CONFIG_CONTAINER_SHAPE',
+  );
+  assert.deepEqual(nested, { hooks: { events: [] } });
+});
+
+// I1：脚手架面优先级与 git 面同为 40（CLAUDE.md 承诺 40；10 是实现漂移）。
+test('scaffold entries use priority 40 alongside the git layer', () => {
+  const plan = buildPlan({
+    target: os.tmpdir(),
+    hosts: ['claude'],
+    lang: 'zh-CN',
+    stack: 'node',
+    projectName: 'prio',
+    mcp: false,
+  });
+  const scaffold = plan.entries.find((entry) => entry.category === 'scaffold' && entry.targetRel === 'wiki/INDEX.md');
+  assert.equal(scaffold?.priority, 40);
+  const git = plan.entries.find((entry) => entry.category === 'git' && entry.targetRel === '.gitignore');
+  assert.equal(git?.priority, 40);
 });

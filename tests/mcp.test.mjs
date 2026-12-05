@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mergeMcpInto, mergeMcpFile } from '../src/install/mcp.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -70,6 +71,29 @@ test('compiles the neutral server list into Claude, OpenCode and Qwen configs', 
   const doctor = json(run(['doctor', '--target', '.', '--json'], dir));
   assert.equal(doctor.summary.failed, 0, JSON.stringify(doctor.checks.filter((c) => !c.ok)));
   assert.ok(doctor.checks.some((c) => c.name === 'mcp claude' && c.ok));
+});
+
+// 托管容器键被用户占成数组/null/字符串时 fail-loud（CONFIG_CONTAINER_SHAPE），绝不覆盖用户内容。
+test('a non-object mcpServers container fails closed instead of being overwritten', () => {
+  const servers = { 'flow-kit-wiki': { command: 'flow-kit', args: ['run', 'wiki-mcp'] } };
+  for (const bad of [[], null, 'nope']) {
+    const root = { mcpServers: bad };
+    assert.throws(
+      () => mergeMcpInto(root, servers, 'claude'),
+      (err) => err.code === 'CONFIG_CONTAINER_SHAPE',
+      `container ${JSON.stringify(bad)} must fail closed`,
+    );
+    assert.deepEqual(root, { mcpServers: bad }, 'user content must be untouched');
+  }
+  // 文件形态同样 fail-loud：磁盘内容保持原样
+  const dir = tmpRepo();
+  const file = path.join(dir, '.mcp.json');
+  fs.writeFileSync(file, '{"mcpServers":[]}\n', 'utf8');
+  assert.throws(
+    () => mergeMcpFile(file, servers, 'claude'),
+    (err) => err.code === 'CONFIG_CONTAINER_SHAPE',
+  );
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"mcpServers":[]}\n', 'file must stay byte-identical');
 });
 
 test('repeated install is idempotent and preserves user servers', () => {

@@ -21,11 +21,14 @@ function unquote(value) {
 }
 
 export function splitFrontmatter(text) {
-  const s = String(text ?? '');
+  const raw = String(text ?? '');
+  // BOM 不参与 frontmatter 匹配；输出侧由调用方经 bom 标记原位保留。
+  const bom = raw.startsWith('\uFEFF');
+  const s = bom ? raw.slice(1) : raw;
   const m = FRONTMATTER_RE.exec(s);
-  if (!m) return { has: false, frontmatter: '', body: s, eol: eolOf(s) };
+  if (!m) return { has: false, frontmatter: '', body: s, eol: eolOf(s), bom };
   const eol = eolOf(s);
-  return { has: true, frontmatter: m[1], body: s.slice(m[0].length), eol };
+  return { has: true, frontmatter: m[1], body: s.slice(m[0].length), eol, bom };
 }
 
 export function parseFrontmatter(text) {
@@ -49,13 +52,14 @@ export function getField(text, key) {
 
 // 写/替换/删除单行字段；无 frontmatter 时在文首新建。value 为 null/undefined 表示删除。
 export function setField(text, key, value) {
-  const s = String(text ?? '');
-  const { has, frontmatter, body, eol } = splitFrontmatter(s);
+  const raw = String(text ?? '');
+  const { has, frontmatter, body, eol, bom } = splitFrontmatter(raw);
+  const s = bom ? raw.slice(1) : raw;
   const lines = has ? frontmatter.split(/\r?\n/) : [];
   const idx = lines.findIndex((line) => new RegExp(`^\\s*${escapeRe(key)}\\s*:`).test(line));
 
   if (value == null) {
-    if (!has || idx < 0) return s;
+    if (!has || idx < 0) return raw;
     lines.splice(idx, 1);
   } else {
     const line = `${key}: ${yamlScalar(value)}`;
@@ -63,8 +67,8 @@ export function setField(text, key, value) {
     else lines.push(line);
   }
 
-  if (!has) return `---${eol}${lines.join(eol)}${eol}---${eol}${eol}${s}`;
-  return `---${eol}${lines.join(eol)}${eol}---${eol}${body}`;
+  const out = !has ? `---${eol}${lines.join(eol)}${eol}---${eol}${eol}${s}` : `---${eol}${lines.join(eol)}${eol}---${eol}${body}`;
+  return (bom ? '\uFEFF' : '') + out;
 }
 
 export function yamlScalar(value) {

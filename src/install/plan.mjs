@@ -512,7 +512,7 @@ export function buildPlan({
   if (scaffold !== 'none') {
     for (const rel of listFiles(path.join(templatesRoot, 'scaffold'))) {
       if (scaffold === 'minimal' && rel.startsWith('wiki/') && rel !== 'wiki/INDEX.md') continue;
-      push(path.join(templatesRoot, 'scaffold', rel), rel, 'scaffold', 10);
+      push(path.join(templatesRoot, 'scaffold', rel), rel, 'scaffold', 40);
     }
   }
 

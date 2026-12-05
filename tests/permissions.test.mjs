@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compilePermissions, parsePermissionSpec } from '../src/install/permissions.mjs';
+import { compilePermissions, mergePermissionsIntoRoot, parsePermissionSpec } from '../src/install/permissions.mjs';
 import { HOSTS } from '../src/hosts/registry.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -207,4 +207,18 @@ test('user permissions survive; doctor flags missing managed rules and stale wir
   check = doctor.checks.find((c) => c.name === 'permissions claude');
   assert.equal(check.ok, true);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).permissions.deny.includes('Bash(stale:*)'), false);
+});
+
+// 托管容器键被用户占成数组/null 时 fail-loud（CONFIG_CONTAINER_SHAPE），绝不覆盖用户内容。
+test('a non-object permissions container fails closed instead of being overwritten', () => {
+  const compiled = compilePermissions(spec(), HOSTS.claude.permissions, { stack: 'node' });
+  for (const bad of [[], null, 'nope']) {
+    const root = { permissions: bad };
+    assert.throws(
+      () => mergePermissionsIntoRoot(root, compiled, HOSTS.claude.permissions),
+      (err) => err.code === 'CONFIG_CONTAINER_SHAPE',
+      `container ${JSON.stringify(bad)} must fail closed`,
+    );
+    assert.deepEqual(root, { permissions: bad }, 'user content must be untouched');
+  }
 });

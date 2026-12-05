@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { flag } from '../cli/args.mjs';
-import { listFiles, RUNTIME_DIRS, RUNTIME_FILES } from '../install/plan.mjs';
+import { listFiles, RUNTIME_DIRS, RUNTIME_FILES, isRuntimeEnginePath } from '../install/plan.mjs';
 import { CURRENT_SCHEMA_VERSION, MANIFEST_REL, readManifest, sha256Text, writeManifest } from '../install/manifest.mjs';
 import { acquireInstallLock } from '../install/lock.mjs';
 import { dedupeMergeBlock, extractMergeBlock, readPlanEntry, renderMergeBlock } from '../install/apply.mjs';
@@ -50,11 +50,25 @@ function detectCi(target) {
   return 'none';
 }
 
+// 既有 manifest 的 schemaVersion 优先保留（迁移按既有版本序走）；高于当前支持版本时拒绝接管，不静默降级。
+function resolveSchemaVersion(existing) {
+  const v = existing?.schemaVersion;
+  if (Number.isInteger(v) && v >= 0) {
+    if (v > CURRENT_SCHEMA_VERSION) {
+      const err = new Error(`清单 schema 版本 ${v} 高于当前支持的 ${CURRENT_SCHEMA_VERSION}，请先升级 flow-kit`);
+      err.code = 'MANIFEST_SCHEMA';
+      throw err;
+    }
+    return v;
+  }
+  return CURRENT_SCHEMA_VERSION;
+}
+
 function baseManifest({ target, existing, hosts, lang, stack, stacks = null, tier, hardened, projectName, trackHosts, installedAt, surfaces, ci = null }) {
   const next = {
     ...(existing || {}),
     kit: 'agentic-flow-kit',
-    schemaVersion: CURRENT_SCHEMA_VERSION,
+    schemaVersion: resolveSchemaVersion(existing),
     version: readKitVersion(),
     installedAt,
     language: lang,
@@ -179,6 +193,8 @@ export function adoptCommand({ args, t }) {
 function adoptUnlocked({ args, t }) {
   const target = resolveTarget(args);
   const existing = readManifest(target);
+  // 更早失败：高于当前支持版本的清单在扫描前拒绝，避免任何写入。
+  resolveSchemaVersion(existing);
   const detectedHosts = detectHosts(target);
   // engine.json 是上一次安装的机器可读凭证：优先用它还原宿主顺序与栈，避免误判。
   const engineInfo = readEngineInfo(target);
@@ -222,7 +238,12 @@ function adoptUnlocked({ args, t }) {
   }
 
   const { language, result } = best;
-  const files = { ...(existing?.files || {}) };
+  const files = {};
+  for (const [rel, hash] of Object.entries(existing?.files || {})) {
+    // R5-1b 运行时收缩：旧 manifest 里的运行时引擎条目不再接管，避免陈旧记录延续。
+    if (isRuntimeEnginePath(rel)) continue;
+    files[rel] = hash;
+  }
   for (const item of result.adopted) files[item.path] = item.hash;
   const derived = [...new Set([...(existing?.derived || []), ...result.derived])].filter((rel) => files[rel]);
   const manifestPath = path.join(target, MANIFEST_REL);

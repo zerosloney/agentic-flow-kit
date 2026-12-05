@@ -344,6 +344,31 @@ test('remove-host stops tracking a host config that survives with user content',
   }
 });
 
+// 两个宿主共享同一份 merge-host 配置文件时，移除宿主 A 不得清掉宿主 B 的托管记录
+// （mcpServers / managedPermissions / mergeOrigins 仍指向该 rel），否则后续 uninstall
+// 会把它当普通托管文件整文件删除（连同用户内容）。
+test('remove-host keeps managed records for a config shared with a remaining host', () => {
+  const dir = tmpRepo();
+  install(dir, ['qwen']);
+  const sharedRel = '.qoder/settings.json';
+  const qwenRel = '.qwen/settings.json';
+  const m = manifestOf(dir);
+  m.hosts = ['qwen', 'qoder'];
+  m.files[sharedRel] = m.files[qwenRel];
+  m.managedPermissions[sharedRel] = m.managedPermissions[qwenRel];
+  m.mergeOrigins[sharedRel] = 'created';
+  fs.writeFileSync(path.join(dir, '.agents/install-manifest.json'), JSON.stringify(m), 'utf8');
+
+  const removed = run(['remove-host', 'qwen', '--target', '.', '--json'], dir);
+  assert.equal(removed.status, 0, removed.stderr);
+  const after = manifestOf(dir);
+  assert.deepEqual(after.hosts, ['qoder']);
+  assert.equal(qwenRel in after.files, false, 'removed host own config must leave the managed set');
+  assert.equal(sharedRel in after.files, true, 'shared config must stay managed for the remaining host');
+  assert.equal(sharedRel in after.managedPermissions, true, 'managedPermissions record must survive');
+  assert.equal(sharedRel in after.mergeOrigins, true, 'mergeOrigins record must survive');
+});
+
 // 用户级 hooks 配置损坏时须在删除任何文件之前中止；假 HOME 保证绝不碰真实家目录。
 test('remove-host aborts before any write when the user hooks config is corrupt', () => {
   const dir = tmpRepo();

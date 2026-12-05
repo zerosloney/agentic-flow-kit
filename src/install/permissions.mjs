@@ -119,8 +119,18 @@ export function stripManagedPermissions(root, recorded, cfg) {
 
 function container(root, cfg) {
   const key = cfg.container || 'permissions';
-  if (!isObject(root[key])) root[key] = {};
-  return root[key];
+  const current = root[key];
+  if (current === undefined) {
+    root[key] = {};
+    return root[key];
+  }
+  if (!isObject(current)) {
+    // 托管容器键被用户占成数组/字符串/null 时 fail-loud，绝不覆盖用户内容
+    const err = new Error(`invalid permissions container: ${key} must be an object`);
+    err.code = 'CONFIG_CONTAINER_SHAPE';
+    throw err;
+  }
+  return current;
 }
 
 // 合并策略：保留用户自建条目，只替换“上次由本工具写入”的条目，再补上本次编译项。

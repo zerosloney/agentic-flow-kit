@@ -322,10 +322,11 @@ describe('install/mcp', () => {
     const emptyRoot = {};
     assert.deepEqual(mergeMcpInto(emptyRoot, undefined, 'opencode'), { changed: false, names: [] });
     assert.deepEqual(emptyRoot, {});
-    // 非对象容器被替换
-    const brokenRoot = { mcpServers: 'nope' };
-    assert.deepEqual(mergeMcpInto(brokenRoot, { s: { command: 'z' } }, 'claude'), { changed: true, names: ['s'] });
-    assert.deepEqual(brokenRoot.mcpServers, { s: { command: 'z' } });
+    // 非对象容器 = 用户内容形态异常：fail-closed，不覆盖用户内容（I2 契约）
+    assert.throws(
+      () => mergeMcpInto({ mcpServers: 'nope' }, { s: { command: 'z' } }, 'claude'),
+      (e) => e.code === 'CONFIG_CONTAINER_SHAPE',
+    );
     assert.throws(
       () => mergeMcpInto({}, {}, 'unknown'),
       (e) => e.code === 'MCP_CONFIG' && /unknown host MCP format/.test(e.message),

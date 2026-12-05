@@ -42,12 +42,23 @@ test('an exact managed command is rewired in place', () => {
   assert.equal('hooks' in config, false);
 });
 
-test('a drifted flow-kit hook id is taken over as managed', () => {
+test('a drifted flow-kit hook id is user-owned and survives wiring/unwiring', () => {
   const drifted = { matcher: '.*', hooks: [{ type: 'command', command: 'flow-kit hook codex-guard', timeout: 60 }] };
-  const config = { hooks: { PreToolUse: [drifted] } };
+  const config = { hooks: { PreToolUse: [structuredClone(drifted)] } };
 
   assert.equal(mergeUserHookEntry(config, SPEC).changed, true);
-  assert.deepEqual(config.hooks.PreToolUse, [managedItem()]);
+  assert.deepEqual(config.hooks.PreToolUse, [managedItem(), drifted]);
+  assert.equal(removeUserHookEntry(config, SPEC), true);
+  assert.deepEqual(config.hooks.PreToolUse, [drifted]);
+});
+
+test('removal strips only the managed hook inside a mixed entry', () => {
+  const userHook = { type: 'command', command: 'echo mine' };
+  const mixed = { matcher: 'shell', hooks: [userHook, { type: 'command', command: SPEC.command, timeout: 9 }] };
+  const config = { hooks: { PreToolUse: [structuredClone(mixed)] } };
+
+  assert.equal(removeUserHookEntry(config, SPEC), true);
+  assert.deepEqual(config.hooks.PreToolUse, [{ matcher: 'shell', hooks: [userHook] }]);
 });
 
 test('near-miss commands are left alone', () => {

@@ -76,3 +76,21 @@ test('yamlScalar quotes values that could break YAML', () => {
   assert.equal(yamlScalar(''), '""');
   assert.equal(yamlScalar('true'), '"true"');
 });
+
+test('BOM is stripped for matching and re-prefixed on write; CRLF still works', () => {
+  const bomText = '\uFEFF---\r\nname: skill-x\r\nmodel: inherit\r\n---\r\n\r\n# body\r\n';
+  const fm = parseFrontmatter(bomText);
+  assert.equal(fm.name, 'skill-x');
+  assert.equal(fm.model, 'inherit');
+  assert.equal(getField(bomText, 'name'), 'skill-x');
+
+  const updated = setField(bomText, 'model', 'opus');
+  assert.ok(updated.startsWith('\uFEFF---\r\n'));
+  assert.match(updated, /^model: opus\r$/m);
+  assert.equal(parseFrontmatter(updated).model, 'opus');
+
+  const plainBom = '\uFEFF# no frontmatter\n';
+  const created = setField(plainBom, 'model', 'haiku');
+  assert.ok(created.startsWith('\uFEFF---\n'));
+  assert.equal(getField(created, 'model'), 'haiku');
+});

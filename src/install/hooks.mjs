@@ -203,43 +203,18 @@ function managedScript(hook, scripts, refs = null) {
   return null;
 }
 
-// 托管命令的稳定形状。规格删掉某条之后，旧的 flow-kit hook <id> 仍要能被认出来。
-function flowKitHookId(hook) {
-  const text = hookRefs(hook).replace(/\s+/g, ' ');
-  const match = text.match(/(?:^| )flow-kit hook ([A-Za-z0-9._-]+)(?: |$)/);
-  return match ? match[1] : null;
-}
-
 function stripStaleManagedHooks(events, spec, cfg) {
-  const scripts = new Set((spec || []).map((item) => item.script));
-  const refs = managedRefs(spec || [], cfg);
+  // 新契约：`flow-kit hook <id>` 无法区分「旧规格已删条目」与用户自建命令，一律保留；
+  // 托管条目的摘除由 merge/strip 主路径按 managedScript 完成，这里只修剪摘除后变空的组。
   const hooksKey = cfg.hooksKey || 'hooks';
   let changed = false;
   for (const [event, list] of Object.entries(events)) {
     if (!Array.isArray(list) || list.length === 0) continue;
-    const keptGroups = [];
-    for (const group of list) {
-      if (!isObject(group) || !Array.isArray(group[hooksKey])) {
-        keptGroups.push(group);
-        continue;
-      }
-      const hooks = group[hooksKey].filter((hook) => {
-        const id = flowKitHookId(hook);
-        if (!id) return true;
-        if (managedScript(hook, scripts, refs)) return true;
-        changed = true;
-        return false;
-      });
-      if (hooks.length) keptGroups.push(hooks.length === group[hooksKey].length ? group : { ...group, [hooksKey]: hooks });
-      else changed = true;
-    }
-    if (!keptGroups.length) {
-      delete events[event];
-      changed = true;
-    } else if (JSON.stringify(events[event]) !== JSON.stringify(keptGroups)) {
-      events[event] = keptGroups;
-      changed = true;
-    }
+    const keptGroups = list.filter((group) => !isObject(group) || !Array.isArray(group[hooksKey]) || group[hooksKey].length > 0);
+    if (keptGroups.length === list.length) continue;
+    changed = true;
+    if (keptGroups.length) events[event] = keptGroups;
+    else delete events[event];
   }
   return changed;
 }
@@ -248,9 +223,15 @@ function eventsOwner(root, cfg, create) {
   const segments = String(cfg?.container || 'hooks').split('.');
   let node = root;
   for (const key of segments) {
-    if (!isObject(node[key])) {
+    if (node[key] === undefined) {
       if (!create) return null;
       node[key] = {};
+    } else if (!isObject(node[key])) {
+      if (!create) return null;
+      // 托管容器键被用户占成数组/字符串/null 时 fail-loud，绝不覆盖用户内容
+      const err = new Error(`invalid hooks container: ${key} must be an object`);
+      err.code = 'CONFIG_CONTAINER_SHAPE';
+      throw err;
     }
     node = node[key];
   }
@@ -372,10 +353,6 @@ export function findHookDrift(root, spec, cfg) {
         for (const hook of group[cfg.hooksKey || 'hooks']) {
           const script = managedScript(hook, scripts, refs);
           if (script) actual.add(`${event}|${matcher}|${script}`);
-          else {
-            const id = flowKitHookId(hook);
-            if (id) actual.add(`${event}|${matcher}|flow-kit hook ${id}`);
-          }
         }
       }
     }

@@ -56,13 +56,10 @@ export function writeUserHooksConfig(file, config) {
   writeAtomicSync(file, `${JSON.stringify(config, null, 2)}\n`);
 }
 
-// 本工具接线条目的识别判据：command 全等，或为 `flow-kit hook <id>` 形态（接管旧版/漂移的 id）。
-// 仅含 'flow-kit' 子串的用户命令（如 npm run flow-kit-check）不算接线，原样保留。
-const MANAGED_COMMAND = /^flow-kit hook [\w.-]+$/;
-
+// 本工具接线条目的识别判据：command 与 spec.command 全等。
+// 仅含 'flow-kit' 子串或 `flow-kit hook <别的id>` 的用户命令不算接线，原样保留（不接管漂移 id）。
 function isManagedCommand(command, spec) {
-  return command === spec.command
-    || (typeof command === 'string' && MANAGED_COMMAND.test(command));
+  return command === spec.command;
 }
 
 function isManagedEntry(item, spec) {
@@ -116,14 +113,20 @@ export function mergeUserHookEntry(config, spec) {
   return { changed: false, created: false };
 }
 
-// 摘除本工具条目（整个条目移除，其余条目不动）；hooks[event] 空则删键，hooks 空则整键移除。
-// 返回是否发生变更。
+// 摘除本工具条目：条目内只剥离托管 hook 项，条目仍有用户 hook 时保留条目本身；
+// hooks[event] 空则删键，hooks 空则整键移除。返回是否发生变更。
 export function removeUserHookEntry(config, spec) {
   if (!isObject(config) || !isObject(config.hooks)) return false;
   const list = config.hooks[spec.event];
   if (!Array.isArray(list)) return false;
-  const kept = list.filter((item) => !isManagedEntry(item, spec));
-  if (kept.length === list.length) return false;
+  let changed = false;
+  const kept = list.flatMap((item) => {
+    if (!isManagedEntry(item, spec)) return [item];
+    const hooks = (item.hooks || []).filter((hook) => !(isObject(hook) && isManagedCommand(hook.command, spec)));
+    changed = changed || hooks.length !== item.hooks.length;
+    return hooks.length ? [{ ...item, hooks }] : [];
+  });
+  if (!changed) return false;
   if (kept.length) config.hooks[spec.event] = kept;
   else delete config.hooks[spec.event];
   if (!Object.keys(config.hooks).length) delete config.hooks;

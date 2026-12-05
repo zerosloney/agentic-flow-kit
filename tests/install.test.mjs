@@ -424,6 +424,38 @@ test('--no-model-config keeps inherit and writes no local model file', () => {
   assert.match(read(dir, '.claude/agents/implementer.md'), /^model: inherit$/m);
 });
 
+// I3：BOM 文件的 frontmatter 必须照常解析（宿主技能面元数据 + 模型注入两处消费 parseFrontmatter）。
+test('a BOM agent frontmatter still receives model injection', () => {
+  const dir = tmpRepo();
+  const r = run(['install', '--agent', 'claude', '--stack', 'node', '--target', '.',
+    '--model', 'claude:code=haiku'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  // 升级前给已装子代理加 BOM：升级重放模型注入时 setField 必须穿过 BOM 找到 frontmatter
+  const rel = path.join(dir, '.claude/agents/implementer.md');
+  const text = fs.readFileSync(rel, 'utf8');
+  fs.writeFileSync(rel, `\uFEFF${text}`, 'utf8');
+  fs.rmSync(path.join(dir, '.agents/config/model-roles.local.json'));
+
+  const r2 = run(['upgrade', '--target', '.', '--model', 'claude:code=haiku'], dir);
+  assert.equal(r2.status, 0, r2.stderr);
+  const upgraded = fs.readFileSync(rel, 'utf8');
+  assert.ok(upgraded.startsWith('\uFEFF'), 'BOM must be preserved');
+  assert.match(upgraded, /^model: haiku\r?$/m);
+});
+
+// I2 端到端：宿主合并配置的容器键被用户占成数组时安装 fail-closed，文件不被改写。
+test('install fails closed when a host merge config container is user-shaped as an array', () => {
+  const dir = tmpRepo();
+  const r = run(['install', '--agent', 'qwen', '--stack', 'node', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const rel = path.join(dir, '.qwen/settings.json');
+  fs.writeFileSync(rel, '{"hooks":[]}\n', 'utf8');
+
+  const r2 = run(['upgrade', '--target', '.', '--json'], dir);
+  assert.notEqual(r2.status, 0, 'array container must fail the upgrade');
+  assert.equal(fs.readFileSync(rel, 'utf8'), '{"hooks":[]}\n', 'user config must stay untouched');
+});
+
 test('--model-mode inherit resolves supported hosts to inherit', () => {
   const dir = tmpRepo();
   const r = run(['install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--model-mode', 'inherit'], dir);
