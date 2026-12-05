@@ -533,6 +533,45 @@ export function buildHostCliInvocation(kind, { prompt = '', cwd = process.cwd(),
 }
 
 /**
+ * H7：把命令字符串安全切分为 argv（引号感知，双/单引号均可）。
+ * 出现任何未加引号包裹的 shell 元字符（; | & > < ` $）即拒绝，防止 shell 注入。
+ */
+export function tokenizeCommandLine(command) {
+  const text = String(command || '').trim();
+  if (!text) throw createBadArgsError('Executor command must not be empty');
+  const argv = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t') {
+      if (cur) {
+        argv.push(cur);
+        cur = '';
+      }
+      continue;
+    }
+    if (';|&><`$'.includes(ch)) {
+      throw createBadArgsError(`Shell metacharacter '${ch}' is not allowed in executor command (quote the argument or avoid shell operators): ${text}`);
+    }
+    cur += ch;
+  }
+  if (quote) throw createBadArgsError(`Unterminated quote in executor command: ${text}`);
+  if (cur) argv.push(cur);
+  if (argv.length === 0) throw createBadArgsError('Executor command must not be empty');
+  return argv;
+}
+
+/**
  * 异步执行带 stdin 的子进程，支持输出上限截断与超时进程树回收。
  */
 export function runProcessWithStdin({
@@ -792,10 +831,15 @@ export function createAgentExecutorAdapter(
 
     let procRes;
     if (activeSpec.kind === 'json-stdio') {
+      // H7：不再经 shell 执行原始命令串；切分 argv 后 shell:false 派生。
+      // win32 下解析到 .cmd/.bat shim 时降级经 cmd.exe /d /s /c 执行（token 一律双引号包裹）。
+      const argv = tokenizeCommandLine(activeSpec.command);
+      const resolved = argv[0];
+      const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolved);
       procRes = await runProcessWithStdin({
-        command: activeSpec.command,
-        args: [],
-        shell: true,
+        command: isCmdShim ? 'cmd.exe' : resolved,
+        args: isCmdShim ? ['/d', '/s', '/c', argv.map((a) => `"${a}"`).join(' ')] : argv.slice(1),
+        shell: false,
         cwd,
         env: childEnv,
         stdinText: `${JSON.stringify(envelope)}\n`,

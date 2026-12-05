@@ -10,6 +10,7 @@ import {
   RUN_STATUS,
 } from './constants.mjs';
 import { validateRunId } from './definition.mjs';
+import { withLockFile } from './run-lock.mjs';
 
 export function resolveRunFile(target, runId) {
   validateRunId(runId);
@@ -147,27 +148,33 @@ export function listDagRunSummaries(target, limit = 10) {
 }
 
 /**
- * 直接中止磁盘上的 DAG 运行快照（不要求 pipelineDefinition 存在）
+ * 直接中止磁盘上的 DAG 运行快照（不要求 pipelineDefinition 存在）。
+ * H4：读-判-写全程持运行锁并在锁内重读快照；并发中止收敛为一次生效（已中止幂等返回）。
  */
 export function abortDagRun(target, runId, reason = 'Aborted by user') {
-  const data = readDagRun(target, runId);
-  if (!ABORTABLE_RUN_STATUSES.has(data.status)) {
-    const err = new Error(`DAG run '${runId}' is already in terminal status '${data.status}' and cannot be aborted (only PENDING/RUNNING/SUSPENDED runs are abortable)`);
-    // BAD_ARGS 已在 exit.mjs 注册（BAD_STATE 未注册且 exit.mjs 不在本修复的授权范围）
-    err.code = 'BAD_ARGS';
-    throw err;
-  }
-  const finalReason = reason || 'Aborted by user';
-  const now = new Date().toISOString();
-  data.status = RUN_STATUS.ABORTED;
-  data.finishedAt = now;
-  data.updatedAt = now;
-
-  if (data.nodes && typeof data.nodes === 'object') {
-    applyAbortToNodes(Object.values(data.nodes), finalReason);
-  }
-
   const runFile = resolveRunFile(target, runId);
-  writeAtomicSync(runFile, JSON.stringify(data, null, 2));
-  return { runId, status: data.status, reason: finalReason };
+  return withLockFile(`${runFile}.lock`, () => {
+    const data = readDagRun(target, runId);
+    if (data.status === RUN_STATUS.ABORTED) {
+      return { runId, status: data.status, reason: reason || 'Aborted by user', alreadyAborted: true };
+    }
+    if (!ABORTABLE_RUN_STATUSES.has(data.status)) {
+      const err = new Error(`DAG run '${runId}' is already in terminal status '${data.status}' and cannot be aborted (only PENDING/RUNNING/SUSPENDED runs are abortable)`);
+      // BAD_ARGS 已在 exit.mjs 注册（BAD_STATE 未注册且 exit.mjs 不在本修复的授权范围）
+      err.code = 'BAD_ARGS';
+      throw err;
+    }
+    const finalReason = reason || 'Aborted by user';
+    const now = new Date().toISOString();
+    data.status = RUN_STATUS.ABORTED;
+    data.finishedAt = now;
+    data.updatedAt = now;
+
+    if (data.nodes && typeof data.nodes === 'object') {
+      applyAbortToNodes(Object.values(data.nodes), finalReason);
+    }
+
+    writeAtomicSync(runFile, JSON.stringify(data, null, 2));
+    return { runId, status: data.status, reason: finalReason };
+  });
 }

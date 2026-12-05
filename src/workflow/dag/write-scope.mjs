@@ -1,11 +1,16 @@
 import { matchPathGlob } from '../../governance/agent-gateway.mjs';
 
+// H3：win32/darwin 文件系统大小写不敏感，路径比对折叠为小写；linux 保持精确匹配。
+const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
+const foldPath = (p) => (CASE_INSENSITIVE_FS ? p.toLowerCase() : p);
+
 function normalizeScopePattern(raw) {
-  return String(raw || '')
+  const norm = String(raw || '')
     .trim()
     .replace(/\\/g, '/')
     .replace(/^\.\//, '')
     .replace(/\/+$/, '');
+  return foldPath(norm);
 }
 
 function hasGlobMeta(seg) {

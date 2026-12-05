@@ -490,7 +490,7 @@ test('CLI workflow new supports dry-run mode in text and JSON without writing to
 
 test('CLI workflow new creates L1 plan by default and supports --lite', () => {
   const dir = tmpRepo();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })();
 
   // Default L1 -> plan
   const r1 = run(['workflow', 'new', '--topic', 'user-profile-avatar', '--target', dir, '--json']);
@@ -519,7 +519,7 @@ test('CLI workflow new creates L1 plan by default and supports --lite', () => {
 
 test('CLI workflow new creates L2 intent by default and handles spec and incident', () => {
   const dir = tmpRepo();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })();
 
   // Default L2 -> intent
   const rL2 = run(['workflow', 'new', '--topic', 'api-auth-refactor', '--level', 'L2', '--target', dir, '--json']);
@@ -568,7 +568,7 @@ function incidentTimeline(content) {
 
 test('CLI workflow new --type incident does not pre-fill a machine-readable 用户确认 entry', () => {
   const dir = tmpRepo();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })();
   const r = run(['workflow', 'new', '--topic', 'draft-confirm-incident', '--type', 'incident', '--level', 'L1', '--target', dir, '--json']);
   assert.equal(r.status, 0, r.stderr);
   const incPath = path.join(dir, 'workflow', 'incidents', `${today}-draft-confirm-incident.md`);
@@ -591,7 +591,7 @@ test('incident template body (HTML comments stripped) contains no machine-readab
 
 test('CLI workflow new prevents collision without --force, allows overwrite with --force, and reads workflow-modules.txt', () => {
   const dir = tmpRepo();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })();
 
   // Setup module config
   fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });

@@ -55,10 +55,11 @@ export function loadDagEngine(target, runId, dagDefinition = null, opts = {}, En
     executor,
     agentExecutor,
     contracts,
-    ...(commandTimeoutMs !== undefined ? { commandTimeoutMs } : {}),
-    ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+    // H1：调用方未显式传入的运行选项从快照回放，避免 resume 后静默回退默认值。
+    ...(commandTimeoutMs !== undefined ? { commandTimeoutMs } : data.commandTimeoutMs !== undefined ? { commandTimeoutMs: data.commandTimeoutMs } : {}),
+    ...(tokenBudget !== undefined ? { tokenBudget } : data.tokenBudget !== undefined ? { tokenBudget: data.tokenBudget } : {}),
     ...(ticketRouter !== undefined ? { ticketRouter } : {}),
-    ...(selfHeal !== undefined ? { selfHeal } : {}),
+    ...(selfHeal !== undefined ? { selfHeal } : data.selfHeal ? { selfHeal: data.selfHeal } : {}),
     ...(restoredIsolation ? { isolation: restoredIsolation } : {}),
     ...(budget !== undefined ? { budget } : (data.budget?.config ? { budget: data.budget.config } : {})),
   });
@@ -70,6 +71,13 @@ export function loadDagEngine(target, runId, dagDefinition = null, opts = {}, En
   engine.roleHandoffHistory = data.roleHandoffHistory || [];
   if (data.budget?.state) {
     engine.budgetState = createBudgetState(data.budget.state);
+  }
+  // H1：回放振荡守卫状态（深度计数 / 流水线预算 / 已见签名指纹），resume 后自愈配额不重置。
+  if (data.healingGuard && typeof data.healingGuard === 'object') {
+    const guard = data.healingGuard;
+    if (Array.isArray(guard.nodeAttempts)) engine.healingGuard.nodeAttempts = new Map(guard.nodeAttempts);
+    if (Array.isArray(guard.pipelineAttempts)) engine.healingGuard.pipelineAttempts = guard.pipelineAttempts;
+    if (Array.isArray(guard.seenSignatureHashes)) engine.healingGuard.seenSignatureHashes = new Set(guard.seenSignatureHashes);
   }
   if (budget !== undefined && budget !== null) {
     engine.budgetConfig = normalizeBudgetConfig(budget);

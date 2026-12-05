@@ -307,6 +307,15 @@ export class DagEngine {
           state: this.budgetState,
         },
         writeScopeConflicts: this.writeScopeConflicts,
+        // H1：持久化运行选项与振荡守卫完整状态，供 DagEngine.load 断点恢复。
+        tokenBudget: this.tokenBudget,
+        commandTimeoutMs: this.commandTimeoutMs,
+        selfHeal: { ...this.selfHeal },
+        healingGuard: {
+          nodeAttempts: [...this.healingGuard.nodeAttempts.entries()],
+          pipelineAttempts: this.healingGuard.pipelineAttempts,
+          seenSignatureHashes: [...this.healingGuard.seenSignatureHashes],
+        },
         selfHealing: this.getSelfHealingSummary(),
         isolation: this.getIsolationSummary(),
         history: this.history,
@@ -360,14 +369,20 @@ export class DagEngine {
       if (diskState.status !== NODE_STATUS.COMPLETED && diskState.status !== NODE_STATUS.REJECTED) continue;
 
       // 兼容标准 approval（approved/rejected + decidedAt）与看板直写的 approvalDecision。
+      // H6：approvalDecision 必须带有效 decision（approve/reject[ed]）才算已落定，空对象不算；
+      // RUNNING 状态的磁盘节点不采纳（仅 COMPLETED/REJECTED 可回写）。
       const hasApprovalDecision = diskState.approvalDecision
         && typeof diskState.approvalDecision === 'object';
+      const decisionValue = hasApprovalDecision ? diskState.approvalDecision.decision : undefined;
+      const validDecision = hasApprovalDecision
+        && (decisionValue === 'approve' || decisionValue === 'reject'
+          || decisionValue === 'approved' || decisionValue === 'rejected');
       const decision = hasApprovalDecision
         ? diskState.approvalDecision
         : (diskState.approval && typeof diskState.approval === 'object' ? diskState.approval : null);
       const decided = Boolean(
-        hasApprovalDecision
-        || (decision && (
+        validDecision
+        || (!hasApprovalDecision && decision && (
           decision.decidedAt
           || decision.status === 'approved'
           || decision.status === 'rejected'

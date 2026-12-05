@@ -273,14 +273,19 @@ export async function executeNodeStep(engine, nodeId) {
       budgetDegraded: Boolean(engine.budgetState?.degraded),
     };
     const nodeExecStartMs = Date.now();
-    // 人工审批节点始终由引擎内核确定性挂起，不允许任何自定义 executor 旁路自动放行
-    const execResult = node.action === 'human-approval'
-      ? await engine._defaultExecutor(node, execCtx)
-      : await engine.executor(node, execCtx);
-    recordNodeBudgetUsage(engine.budgetState, nodeId, {
-      durationMs: Date.now() - nodeExecStartMs,
-      usage: execResult?.usage || null,
-    });
+    let execResult;
+    try {
+      // 人工审批节点始终由引擎内核确定性挂起，不允许任何自定义 executor 旁路自动放行
+      execResult = node.action === 'human-approval'
+        ? await engine._defaultExecutor(node, execCtx)
+        : await engine.executor(node, execCtx);
+    } finally {
+      // H2：executor 抛出也要先入账节点预算，再向上传播异常。
+      recordNodeBudgetUsage(engine.budgetState, nodeId, {
+        durationMs: Date.now() - nodeExecStartMs,
+        usage: execResult?.usage || null,
+      });
+    }
 
     if (engine.status === RUN_STATUS.ABORTED) {
       return;

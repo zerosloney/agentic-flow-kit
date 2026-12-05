@@ -506,6 +506,12 @@ export function runShadowExecution(options = {}) {
 
   try {
     while (currentStageIndex < stages.length) {
+      // H11：步数预算在循环顶用 >= 判定，恰好执行 maxSteps 步即停（而非 maxSteps+1 步）。
+      if (budget.stepsExecuted >= budget.maxSteps) {
+        finalStatus = DRIVER_STATUS.EXCEEDED_STEP_BUDGET;
+        haltReason = `超过最大步数预算限制（当前 ${budget.stepsExecuted} 步，上限 ${budget.maxSteps} 步）`;
+        break;
+      }
       const currentStage = stages[currentStageIndex];
 
       // 检查外部信号

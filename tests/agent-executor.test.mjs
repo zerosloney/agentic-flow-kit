@@ -19,6 +19,7 @@ import {
   runProcessWithStdin,
   buildWorkflowChildEnv,
   resolveMcpToolPolicyPath,
+  tokenizeCommandLine,
 } from '../src/workflow/agent-executor.mjs';
 import { extractJsonPayload, extractProviderUsage } from '../src/workflow/provider-usage.mjs';
 import { MCP_PROJECT_REL, MCP_TEMPLATE } from '../src/install/mcp.mjs';
@@ -872,4 +873,57 @@ test('extractProviderUsage and normalizeAgentReceipt extract real usage from cla
   assert.equal(runRes.budget.state.costUsd, 0.09);
   assert.equal(runRes.nodes.n2.status, NODE_STATUS.READY);
   assert.equal(runRes.nodes.n2.attempts, 0);
+});
+
+test('H7: tokenizeCommandLine splits quote-aware argv and rejects unescaped shell metacharacters', () => {
+  // 正常命令 + 引号参数 → 干净 argv
+  assert.deepEqual(
+    tokenizeCommandLine(`node --flag "two words" 'single piece' bare`),
+    ['node', '--flag', 'two words', 'single piece', 'bare'],
+  );
+  // rm -rf 注入串：`;` 与管道等未加引号元字符一律拒绝
+  assert.throws(() => tokenizeCommandLine('node script.mjs; rm -rf /'), /Shell metacharacter/);
+  assert.throws(() => tokenizeCommandLine('node a.js | cat'), /Shell metacharacter/);
+  assert.throws(() => tokenizeCommandLine('node a.js > /etc/passwd'), /Shell metacharacter/);
+  assert.throws(() => tokenizeCommandLine('node `cmd`'), /Shell metacharacter/);
+  assert.throws(() => tokenizeCommandLine('node $HOME'), /Shell metacharacter/);
+  // 引号内的元字符是字面量，不拒绝
+  assert.deepEqual(tokenizeCommandLine(`node "a;b"`), ['node', 'a;b']);
+  // 未闭合引号与空命令拒绝
+  assert.throws(() => tokenizeCommandLine('node "unclosed'), /Unterminated quote/);
+  assert.throws(() => tokenizeCommandLine('   '), /must not be empty/);
+});
+
+test('H7: json-stdio executor runs tokenized argv without a shell and rejects injection commands', async () => {
+  const dir = initGitRepo('exec-h7-');
+  const scriptPath = writeAgentScript(dir, '.agents/tmp-h7.mjs', `
+    import fs from 'node:fs';
+    fs.readFileSync(0, 'utf8');
+    console.log(JSON.stringify({ ok: true, summary: 'ran tokenized' }));
+  `);
+  // 通过 DagEngine + agentExecutor 走真实 spawn 路径（cmd: 前缀 → json-stdio kind）
+  const { DagEngine, RUN_STATUS, NODE_STATUS } = await import('../src/workflow/dag-engine.mjs');
+  const adapter = createAgentExecutorAdapter(`cmd:${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`, {
+    target: dir,
+  });
+  const engine = new DagEngine({
+    target: dir,
+    dag: { name: 'h7-ok', nodes: [{ id: 'n1', role: 'coder', action: 'work-order' }] },
+    agentExecutor: adapter,
+  });
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.COMPLETED);
+  assert.equal(res.nodes.n1.status, NODE_STATUS.COMPLETED);
+
+  // 注入命令串必须被拒（不产生子进程副作用）
+  const malicious = `cmd:${JSON.stringify(process.execPath)}; rm -rf ${JSON.stringify(dir)}`;
+  const badAdapter = createAgentExecutorAdapter(malicious, { target: dir });
+  const badEngine = new DagEngine({
+    target: dir,
+    dag: { name: 'h7-bad', nodes: [{ id: 'n1', role: 'coder', action: 'work-order' }] },
+    agentExecutor: badAdapter,
+  });
+  const badRes = await badEngine.run();
+  assert.equal(badRes.status, RUN_STATUS.FAILED, 'injection command must fail the run');
+  assert.equal(badRes.nodes.n1.status, NODE_STATUS.FAILED);
 });

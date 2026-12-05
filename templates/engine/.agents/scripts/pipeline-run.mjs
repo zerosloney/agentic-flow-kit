@@ -369,6 +369,11 @@ function runNodeAsync(ctx, run, script, args, group) {
     child.on('close', (code) => {
       clearTimeout(timer);
       const exit = timedOut ? 1 : (code ?? 1);
+      // H10a：把已完成的绿灯命令记进 inFlight.completed（含本次 saveRun 落盘），
+      // 进程中途被杀后 resume 跳过这些分支；失败分支不记，resume 重跑。
+      if (exit === 0 && run.inFlight && Array.isArray(run.inFlight.completed) && !run.inFlight.completed.includes(cmd)) {
+        run.inFlight.completed.push(cmd);
+      }
       emit(run, { type: 'gate', cmd, exit, ms: Date.now() - t0, ...(timedOut ? { timeout: true } : {}), ...(group ? { parallel: group } : {}) });
       saveRun(ctx, run); // inFlight 由 runGateGroup 在所有分支结束后清除
       const note = timedOut ? `⏱ 子进程超时（>${timeoutMs}ms），已终止：${cmd}\n` : '';
@@ -386,14 +391,31 @@ function mergeGateResults(results) {
 }
 
 // 重试预算（R3-5）：cap 为额外尝试次数；每次失败记 retry 事件并落盘，耗尽后返回最后一次结果。
-async function runGateGroup(ctx, run, stage, jobs, cap = 0) {
+export async function runGateGroup(ctx, run, stage, jobs, cap = 0) {
   const group = jobs.length > 1 ? `p-${run.events.filter((e) => e.type === 'gate' && e.parallel).length + 1}` : null;
+  // H10a：resume 携带的上阶段绿灯命令清单 → 同阶段跳过这些分支（失败分支重跑）。
+  const carried = run.parallelCompleted && run.parallelCompleted.stage === stage
+    ? run.parallelCompleted.cmds
+    : null;
+  run.parallelCompleted = null;
+  const resumeSkip = jobs.length > 1 && Array.isArray(carried) && carried.length > 0
+    ? new Set(carried)
+    : null;
+  let pendingJobs = resumeSkip ? jobs.filter((j) => !resumeSkip.has(gateCmd(j.script, j.args || []))) : jobs;
   let attempt = 0;
   for (;;) {
     attempt += 1;
     beginGate(ctx, run);
+    // 多分支阶段在 inFlight 上开启 completed 记录（runNodeAsync 绿灯时追加）；重试轮重跑全部分支。
+    if (jobs.length > 1) {
+      if (attempt > 1) pendingJobs = jobs;
+      if (!Array.isArray(run.inFlight?.completed)) {
+        run.inFlight = { ...run.inFlight, completed: [] };
+        saveRun(ctx, run);
+      }
+    }
     const results = jobs.length > 1
-      ? await Promise.all(jobs.map((j) => runNodeAsync(ctx, run, j.script, j.args || [], group)))
+      ? await Promise.all(pendingJobs.map((j) => runNodeAsync(ctx, run, j.script, j.args || [], group)))
       : [await runNodeAsync(ctx, run, jobs[0].script, jobs[0].args || [])];
     run.inFlight = null;
     saveRun(ctx, run);
@@ -886,7 +908,8 @@ export function generatePostMortem(ctx, run, opts = {}) {
 // ── 防洪队列熔断治理（Anti-Flooding Queue Brake） ──────────────────────────
 export function checkQueueBrake(ctx, opts = {}) {
   const policy = ctx?.dispatch?.queuePolicy || {};
-  const maxActiveRuns = Number(opts.maxActiveRuns || policy.maxActiveRuns) || 3;
+  // H10b：上限夹取 >= 1；达到上限即熔断（与输出文案「已达上限」及既有契约一致）。
+  const maxActiveRuns = Math.max(1, Number(opts.maxActiveRuns || policy.maxActiveRuns) || 3);
   const enforce = Boolean(opts.queueBrake || opts['queue-brake'] || policy.enforceQueueBrake);
 
   const activeRuns = listAllRuns(ctx, 'active').filter((r) => !r.stale);
@@ -2706,6 +2729,11 @@ async function advance(ctx, run, opt) {
   if (run.inFlight) {
     const stage = run.inFlight.stage;
     const missing = stageArtifactProblems((rel) => readDoc(ctx, rel), stage, run.docs, ctx.pipeline);
+    // H10a：inFlight.completed（并行门分支绿灯清单）转存到 parallelCompleted，
+    // 供同阶段 runGateGroup resume 时跳过已完成的分支。
+    if (Array.isArray(run.inFlight.completed) && run.inFlight.completed.length) {
+      run.parallelCompleted = { stage, cmds: run.inFlight.completed };
+    }
     emit(run, {
       type: 'resume', stage, since: run.inFlight.since,
       artifacts: missing.length ? 'missing' : 'complete', ...(missing.length ? { missing } : {}),

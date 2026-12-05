@@ -10,6 +10,8 @@ import {
   renderMermaidGraph,
   readDagRun,
   abortDagRun,
+  scopesMayOverlap,
+  detectWriteScopeConflicts,
   DagEngine,
   NODE_STATUS,
   RUN_STATUS,
@@ -708,7 +710,15 @@ test('abortDagRun rejects terminal snapshots with BAD_STATE and only aborts live
   const runsDir = path.join(tmp, DAG_RUNS_DIR_REL);
   fs.mkdirSync(runsDir, { recursive: true });
 
-  for (const terminalStatus of [RUN_STATUS.COMPLETED, RUN_STATUS.FAILED, RUN_STATUS.ABORTED]) {
+  // H4：已中止（ABORTED）的快照重复中止幂等返回，不抛错、不改写快照
+  const abortedFile = path.join(runsDir, 'terminal-aborted.json');
+  fs.writeFileSync(abortedFile, JSON.stringify({ runId: 'terminal-aborted', status: RUN_STATUS.ABORTED, nodes: {} }), 'utf8');
+  const idempotent = abortDagRun(tmp, 'terminal-aborted', 'late abort');
+  assert.equal(idempotent.status, RUN_STATUS.ABORTED);
+  assert.equal(idempotent.alreadyAborted, true);
+  assert.equal(JSON.parse(fs.readFileSync(abortedFile, 'utf8')).status, RUN_STATUS.ABORTED);
+
+  for (const terminalStatus of [RUN_STATUS.COMPLETED, RUN_STATUS.FAILED]) {
     const id = `terminal-${terminalStatus.toLowerCase()}`;
     fs.writeFileSync(
       path.join(runsDir, `${id}.json`),
@@ -1629,4 +1639,204 @@ test('DagEngine: _persist preserves externally written board approval decisions 
   assert.equal(engine.nodeStates.get('gate-human').status, NODE_STATUS.COMPLETED);
   const resumed = await engine.resume();
   assert.equal(resumed.status, RUN_STATUS.COMPLETED);
+});
+
+test('H1: DagEngine.load restores selfHeal/tokenBudget/commandTimeoutMs and healingGuard state from snapshot', async () => {
+  const tmp = makeTmp('flow-kit-dag-h1-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'h1-restore',
+      nodes: [{ id: 'n1', role: 'coder', action: 'noop', dependsOn: [] }],
+    }),
+    tokenBudget: 4321,
+    commandTimeoutMs: 12345,
+    selfHeal: { enabled: true, maxDepth: 2, maxBudget: 5 },
+  });
+  engine.healingGuard.recordAttempt({ nodeId: 'n1', category: 'SYNTAX', signatures: ['SyntaxError: boom'], diffText: 'diff-text' });
+  engine._persist();
+
+  const re = DagEngine.load(tmp, engine.runId);
+  assert.equal(re.selfHeal.enabled, true, 'selfHeal.enabled must survive load');
+  assert.equal(re.selfHeal.maxDepth, 2);
+  assert.equal(re.selfHeal.maxBudget, 5);
+  assert.equal(re.tokenBudget, 4321, 'tokenBudget must survive load');
+  assert.equal(re.commandTimeoutMs, 12345, 'commandTimeoutMs must survive load');
+  assert.equal(re.ticketRouter.tokenBudget, 4321, 'ticket router budget rebuilt from snapshot');
+  assert.equal(re.budgetConfig, null); // 该 DAG 未声明 budget，保持 null
+
+  const persisted = readDagRun(tmp, engine.runId);
+  assert.equal(persisted.tokenBudget, 4321);
+  assert.equal(persisted.commandTimeoutMs, 12345);
+  assert.deepEqual(persisted.selfHeal, { enabled: true, maxDepth: 2, maxBudget: 5 });
+  assert.equal(re.healingGuard.nodeAttempts.get('n1').length, 1, 'guard node depth counters must be restored');
+  assert.equal(re.healingGuard.pipelineAttempts.length, 1, 'guard pipeline budget must be restored');
+  assert.equal(re.healingGuard.seenSignatureHashes.size, 1, 'guard signature fingerprints must be restored');
+  // 恢复后自愈判定沿用恢复的深度计数：n1 已达 maxDepth=2 的一半，再记录一次后禁止自愈
+  re.healingGuard.recordAttempt({ nodeId: 'n1', category: 'SYNTAX', signatures: ['SyntaxError: boom'], diffText: 'd2' });
+  const gate = re.healingGuard.canHeal({ nodeId: 'n1' });
+  assert.equal(gate.allowed, false, 'restored depth counters must gate canHeal');
+  assert.match(gate.reason, /NODE_MAX_DEPTH_EXCEEDED/);
+});
+
+test('H1: DagEngine.load does not override caller-provided runtime options', () => {
+  const tmp = makeTmp('flow-kit-dag-h1-opts-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({ name: 'h1-opts', nodes: [{ id: 'n1', role: 'coder', action: 'noop', dependsOn: [] }] }),
+    tokenBudget: 4321,
+    commandTimeoutMs: 12345,
+    selfHeal: { enabled: true },
+  });
+  engine._persist();
+
+  const re = DagEngine.load(tmp, engine.runId, null, { tokenBudget: 999, commandTimeoutMs: 777, selfHeal: false });
+  assert.equal(re.tokenBudget, 999);
+  assert.equal(re.commandTimeoutMs, 777);
+  assert.equal(re.selfHeal.enabled, false);
+});
+
+test('H2: node budget usage is booked even when the executor throws', async () => {
+  const tmp = makeTmp('flow-kit-dag-h2-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'h2-throw',
+      nodes: [{ id: 'boom', role: 'coder', action: 'noop', dependsOn: [] }],
+    }),
+    executor: async () => {
+      throw new Error('executor exploded');
+    },
+  });
+  const res = await engine.run();
+  assert.equal(res.status, RUN_STATUS.FAILED);
+
+  const usage = engine.budgetState.nodeUsage['boom'];
+  assert.ok(usage, 'budgetState.nodeUsage must contain an entry for the throwing node');
+  assert.ok(usage.durationMs >= 0, 'duration must be booked');
+  assert.equal(usage.tokens, 0, 'no usage object available on throw');
+});
+
+test('H3: writeScope case collision on case-insensitive file systems', () => {
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  assert.equal(scopesMayOverlap(['A/b.cs'], ['a/B.cs']), caseInsensitive,
+    'A/b.cs vs a/B.cs must overlap on win32/darwin and stay distinct on linux');
+  assert.equal(scopesMayOverlap(['src/A.cs'], ['src/B.cs']), false, 'different files never overlap');
+  const conflicts = detectWriteScopeConflicts(parseDag({
+    name: 'h3-case',
+    nodes: [
+      { id: 'w1', role: 'coder', action: 'noop', dependsOn: [], writeScope: ['A/b.cs'] },
+      { id: 'w2', role: 'coder', action: 'noop', dependsOn: [], writeScope: ['a/B.cs'] },
+    ],
+  }));
+  assert.equal(conflicts.length, caseInsensitive ? 1 : 0, 'static scan must flag the case collision only on case-insensitive platforms');
+});
+
+test('H4: concurrent abort of a running run converges without corrupting the snapshot', async () => {
+  const tmp = makeTmp('flow-kit-dag-h4-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const engine = new DagEngine({
+    target: tmp,
+    dag: parseDag({
+      name: 'h4-abort',
+      nodes: [
+        { id: 'a', role: 'coder', action: 'noop', dependsOn: [] },
+        { id: 'b', role: 'reviewer', action: 'noop', dependsOn: ['a'] },
+      ],
+    }),
+  });
+  engine.status = RUN_STATUS.RUNNING;
+  engine.nodeStates.get('a').status = NODE_STATUS.RUNNING;
+  engine._persist();
+
+  const runFile = engine.runFile;
+  // 两个真实子进程并发中止同一 run：一个落定，另一个幂等返回
+  const script = (id) => new Promise((resolve) => {
+    const mod = `file://${path.resolve('src/workflow/dag/run-store.mjs').replace(/\\/g, '/')}`;
+    const child = spawnSync(process.execPath, ['-e',
+      `import(${JSON.stringify(mod)}).then((m) => { const r = m.abortDagRun(${JSON.stringify(tmp)}, ${JSON.stringify(engine.runId)}, 'concurrent'); console.log(JSON.stringify({ id: ${JSON.stringify(id)}, status: r.status, already: Boolean(r.alreadyAborted) })); }).catch((e) => { console.error(e.message); process.exit(1); });`,
+    ], { encoding: 'utf8', timeout: 30000 });
+    resolve(child.stdout.trim());
+  });
+  const [r1, r2] = await Promise.all([script('p1'), script('p2')]);
+  const outcomes = [r1, r2].map((s) => JSON.parse(s));
+  const abortedOnce = outcomes.filter((o) => !o.already).length;
+  assert.equal(abortedOnce, 1, `exactly one abort wins (got ${JSON.stringify(outcomes)})`);
+  assert.ok(outcomes.every((o) => o.status === RUN_STATUS.ABORTED));
+
+  const snap = JSON.parse(fs.readFileSync(runFile, 'utf8'));
+  assert.equal(snap.status, RUN_STATUS.ABORTED);
+  assert.equal(snap.nodes.a.status, NODE_STATUS.SKIPPED, 'running node must be skipped exactly once');
+  assert.ok(snap.nodes.a.error.includes('concurrent'));
+  // 幂等：同进程重复中止不报错、不改写快照
+  const again = abortDagRun(tmp, engine.runId, 'second');
+  assert.equal(again.alreadyAborted, true);
+  const snap2 = JSON.parse(fs.readFileSync(runFile, 'utf8'));
+  assert.equal(snap2.finishedAt, snap.finishedAt, 'second abort must not rewrite the snapshot');
+});
+
+test('H6: approvalDecision without a valid decision field is not adopted; RUNNING nodes are never adopted', async () => {
+  const tmp = makeTmp('flow-kit-dag-h6-');
+  spawnSync('git', ['init', '-q'], { cwd: tmp });
+
+  const build = () => {
+    const engine = new DagEngine({
+      target: tmp,
+      dag: parseDag({
+        name: 'h6-decision',
+        nodes: [
+          { id: 'design', role: 'architect', action: 'noop', dependsOn: [] },
+          { id: 'gate-human', role: 'governor', action: 'human-approval', dependsOn: ['design'] },
+        ],
+      }),
+    });
+    return engine;
+  };
+
+  // 场景 A：decision 为空对象 —— 不得视为已落定
+  const engineA = build();
+  await engineA.run();
+  assert.equal(engineA.nodeStates.get('gate-human').status, NODE_STATUS.AWAITING_APPROVAL);
+  const diskA = JSON.parse(fs.readFileSync(engineA.runFile, 'utf8'));
+  diskA.nodes['gate-human'].status = NODE_STATUS.COMPLETED;
+  diskA.nodes['gate-human'].approvalDecision = {};
+  fs.writeFileSync(engineA.runFile, JSON.stringify(diskA, null, 2));
+  engineA._persist();
+  const persistedA = readDagRun(tmp, engineA.runId);
+  assert.equal(persistedA.nodes['gate-human'].status, NODE_STATUS.AWAITING_APPROVAL,
+    '{} approvalDecision must not count as decided');
+  assert.equal(engineA.nodeStates.get('gate-human').status, NODE_STATUS.AWAITING_APPROVAL);
+
+  // 场景 B：decision 带 approve —— 采纳
+  const engineB = build();
+  await engineB.run();
+  const diskB = JSON.parse(fs.readFileSync(engineB.runFile, 'utf8'));
+  diskB.nodes['gate-human'].status = NODE_STATUS.COMPLETED;
+  diskB.nodes['gate-human'].approvalDecision = { decision: 'approve', approver: 'board' };
+  diskB.nodes['gate-human'].finishedAt = '2026-12-05T00:00:00.000Z';
+  fs.writeFileSync(engineB.runFile, JSON.stringify(diskB, null, 2));
+  engineB._persist();
+  const persistedB = readDagRun(tmp, engineB.runId);
+  assert.equal(persistedB.nodes['gate-human'].status, NODE_STATUS.COMPLETED,
+    '{decision:approve} must be adopted');
+  assert.equal(engineB.nodeStates.get('gate-human').status, NODE_STATUS.COMPLETED);
+
+  // 场景 C：磁盘节点处于 RUNNING —— 即使带有效 decision 也不采纳
+  const engineC = build();
+  await engineC.run();
+  const diskC = JSON.parse(fs.readFileSync(engineC.runFile, 'utf8'));
+  diskC.nodes['gate-human'].status = NODE_STATUS.RUNNING;
+  diskC.nodes['gate-human'].approvalDecision = { decision: 'approve' };
+  fs.writeFileSync(engineC.runFile, JSON.stringify(diskC, null, 2));
+  engineC._persist();
+  const persistedC = readDagRun(tmp, engineC.runId);
+  assert.equal(persistedC.nodes['gate-human'].status, NODE_STATUS.AWAITING_APPROVAL,
+    'RUNNING disk nodes must not be adopted');
 });

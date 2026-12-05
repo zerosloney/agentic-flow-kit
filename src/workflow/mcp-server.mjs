@@ -224,6 +224,44 @@ function failToolArg(message, code = 'BAD_ARGS') {
   throw err;
 }
 
+// H8：每工具最小参数契约，分派前统一执法（语义仍由各 handler 自行处理）。
+const optionalString = (a, key) => {
+  const value = a[key];
+  if (value == null) return null;
+  return typeof value === 'string' && value.trim() !== '' ? null : `${key} must be a non-empty string`;
+};
+const TOOL_ARG_VALIDATORS = {
+  dag_status: (a) => optionalString(a, 'runId')
+    || (a.limit != null && !Number.isInteger(a.limit) ? 'limit must be an integer' : null),
+  dag_approve: (a) => optionalString(a, 'runId')
+    || (a.nodeId != null && typeof a.nodeId !== 'string' ? 'nodeId must be a string' : null),
+  dag_reject: (a) => optionalString(a, 'runId')
+    || (a.nodeId != null && typeof a.nodeId !== 'string' ? 'nodeId must be a string' : null),
+  ticket_distill: (a) => optionalString(a, 'role')
+    || (a.maxChars != null && !(Number.isInteger(a.maxChars) && a.maxChars >= 1000 && a.maxChars <= 64000) ? 'maxChars must be an integer between 1000 and 64000' : null),
+  heal_diagnose: (a) => {
+    if (a.runId != null && a.runId !== '' && typeof a.runId !== 'string') return 'runId must be a string';
+    for (const key of ['errorText', 'stdout', 'stderr']) {
+      if (a[key] != null && typeof a[key] !== 'string') return `${key} must be a string`;
+    }
+    if (a.rejectReasons != null && !Array.isArray(a.rejectReasons)) return 'rejectReasons must be an array of strings';
+    // topK 允许 0/负数等可数值化输入：用点处 || 3 回退默认，不视为类型违约。
+    if (a.topK != null && !(typeof a.topK === 'number' && Number.isInteger(a.topK))) return 'topK must be an integer';
+    return null;
+  },
+  gate_check: (a) => {
+    if (a.probes != null && typeof a.probes !== 'string' && !Array.isArray(a.probes)) {
+      return 'probes must be a probe name string or an array of probe name strings';
+    }
+    if (Array.isArray(a.probes) && a.probes.some((p) => typeof p !== 'string' || !p.trim())) {
+      return 'probes must be a probe name string or an array of probe name strings';
+    }
+    if (a.runId != null && a.runId !== '' && typeof a.runId !== 'string') return 'runId must be a string';
+    return null;
+  },
+  worktree_list: (a) => (a.runId != null && a.runId !== '' && typeof a.runId !== 'string' ? 'runId must be a string' : null),
+};
+
 export function createWorkflowMcpServer({
   target = process.cwd(),
   role = null,
@@ -263,6 +301,13 @@ export function createWorkflowMcpServer({
 
   async function executeTool(toolName, args = {}) {
     const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+
+    // H8：分派前先过最小参数契约，违反即按 BAD_ARGS 拒绝。
+    const validator = TOOL_ARG_VALIDATORS[toolName];
+    if (validator) {
+      const problem = validator(safeArgs);
+      if (problem) failToolArg(`${toolName}: ${problem}`);
+    }
 
     switch (toolName) {
       case 'dag_status': {

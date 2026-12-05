@@ -384,3 +384,33 @@ test('allocateBudgetAndTruncate: converges oversized artifacts within budget and
   assert.equal(small.budgetMetrics.truncated, false);
   assert.ok(small.budgetMetrics.currentChars <= small.budgetMetrics.budgetLimit);
 });
+
+test('H9: allocateBudgetAndTruncate truncates by code points and re-scrubs secrets after truncation', () => {
+  const emoji = '😀'.repeat(400); // 400 code points, 1200 UTF-16 units, 1600 bytes
+  const input = {
+    upstreamSummary: `${emoji} ghp_1234567890abcdefghijklmnopqrstuv`,
+    focusedDiff: { patchSummary: 'p'.repeat(2000) },
+  };
+  const out = allocateBudgetAndTruncate(input, 1200);
+  assert.equal(out.budgetMetrics.truncated, true);
+  const truncated = out.upstreamSummary;
+  // 截断不得产生孤立代理项（代理对被整字保留或整字丢弃）
+  for (const ch of truncated) {
+    const code = ch.codePointAt(0);
+    assert.ok(!(code >= 0xD800 && code <= 0xDFFF), 'truncated text must not contain lone surrogates');
+  }
+  // 截断后再次脱敏：secret 不得再以明文出现
+  assert.ok(!JSON.stringify(out).includes('ghp_1234567890abcdefghijklmnopqrstuv'),
+    'secrets must be re-scrubbed after truncation');
+
+  // emoji 恰好在边界：截断点落在代理对中间也不会切碎
+  const boundary = { upstreamSummary: 'x'.repeat(299) + '😀😀😀' + 'y'.repeat(500) };
+  const out2 = allocateBudgetAndTruncate(boundary, 1100);
+  for (const ch of out2.upstreamSummary) {
+    const code = ch.codePointAt(0);
+    assert.ok(!(code >= 0xD800 && code <= 0xDFFF), 'boundary emoji must not be split into lone surrogates');
+  }
+  // 无截断路径同样保持脱敏语义
+  const clean = allocateBudgetAndTruncate({ upstreamSummary: 'ok' }, 8000);
+  assert.equal(clean.budgetMetrics.truncated, false);
+});

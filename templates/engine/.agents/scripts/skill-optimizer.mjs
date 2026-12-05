@@ -550,6 +550,23 @@ export function applySkillOptimization(root, options = {}) {
     };
   }
 
+  // H12：显式被否决（rejected 标记或 rejected_* 裁决）或「已否决但非未验证」的 proposal 禁止落盘。
+  // 「unverified」是未验证而非否决：显式 --allow-unverified-apply 时仍由既有 allowUnverified 通道放行。
+  if (options.proposal) {
+    const proposal = options.proposal;
+    const verdict = String(proposal.verdict || '');
+    const rejectedVerdict = proposal.rejected === true || verdict.startsWith('rejected');
+    const unapprovedNonUnverified = proposal.approved === false && verdict !== 'unverified';
+    if (rejectedVerdict || unapprovedNonUnverified) {
+      return {
+        applied: false,
+        targetPath: '',
+        backupPath: '',
+        reason: '评测结果已否决或未获批，禁止落盘',
+      };
+    }
+  }
+
   const possiblePaths = [
     path.join(root, '.agents', 'skills', skillName, 'SKILL.md'),
     path.join(root, 'templates', 'engine', '.agents', 'skills', skillName, 'SKILL.md'),

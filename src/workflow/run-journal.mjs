@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { writeAtomicSync } from '../install/atomic.mjs';
 import { hashText } from '../kernel/index.mjs';
 import { readDagRun } from './dag/run-store.mjs';
+import { withLockFile } from './dag/run-lock.mjs';
 import { WORKFLOW_RUNS_DIR_REL, SAFE_ID_RE } from './dag/constants.mjs';
 
 export { WORKFLOW_RUNS_DIR_REL } from './dag/constants.mjs';
@@ -22,13 +23,8 @@ export const WORKFLOW_EVIDENCE_TYPES = Object.freeze([
 ]);
 
 const VALID_STATUS = new Set(Object.values(WORKFLOW_RUN_STATUS));
-const LOCK_STALE_MS = 10_000;
-const LOCK_WAIT_MS = 5_000;
-const LOCK_RETRY_MS = 20;
-
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
+// 锁实现移至 dag/run-lock.mjs（run-store 亦需共享同一原语，避免循环导入）。
+export { withLockFile } from './dag/run-lock.mjs';
 
 function invalid(message, code = 'INVALID_WORKFLOW_RUN') {
   const err = new Error(message);
@@ -111,49 +107,7 @@ function makeEvent(seq, prevHash, event = {}) {
  * 等待超过 LOCK_WAIT_MS 则 fail-open 无锁执行，避免 CLI 死锁。
  */
 export function withRunLock(target, runId, fn) {
-  const lockPath = `${resolveRunFile(target, runId)}.lock`;
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  let fd = null;
-  while (fd === null) {
-    try {
-      fd = fs.openSync(lockPath, 'wx');
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      let stale = false;
-      try {
-        stale = Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS;
-      } catch {
-        continue;
-      }
-      if (stale) {
-        try {
-          fs.unlinkSync(lockPath);
-        } catch {
-          // 其他进程已接管，下一轮重试。
-        }
-        continue;
-      }
-      if (Date.now() >= deadline) break;
-      sleepSync(LOCK_RETRY_MS);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // 忽略关闭失败，继续清理锁文件。
-      }
-      try {
-        fs.unlinkSync(lockPath);
-      } catch {
-        // 锁已被陈锁接管时可能不存在。
-      }
-    }
-  }
+  return withLockFile(`${resolveRunFile(target, runId)}.lock`, fn);
 }
 
 function snapshotEvent(entry) {

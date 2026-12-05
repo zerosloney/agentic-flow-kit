@@ -229,3 +229,22 @@ test('workflow journal serializes concurrent appends from separate processes', a
   );
   assert.equal(verifyWorkflowEventChain(dir, 'wf-concurrent-1').ok, true);
 });
+
+test('withRunLock refreshes lock mtime so long operations are not stolen as stale', async () => {
+  const dir = makeTmp('flow-kit-journal-refresh-');
+  createWorkflowRun(dir, { runId: 'wf-lock-refresh', workflow: 'review' });
+  const lockFile = path.join(dir, '.agents', 'cache', 'workflow-runs', 'wf-lock-refresh.json.lock');
+
+  // 持锁运行一个超过刷新间隔（LOCK_STALE_MS/3）的异步操作：
+  // mtime 必须前进且锁仍被持有——模拟的第二获取方按陈锁判定会等待而不是立刻抢占。
+  const observed = await withRunLock(dir, 'wf-lock-refresh', async () => {
+    const mtime1 = fs.statSync(lockFile).mtimeMs;
+    await new Promise((resolve) => setTimeout(resolve, 3_800));
+    const mtime2 = fs.statSync(lockFile).mtimeMs;
+    return { mtime1, mtime2, lockHeld: fs.existsSync(lockFile) };
+  });
+  assert.ok(observed.mtime2 > observed.mtime1,
+    `lock mtime must advance while fn runs (${observed.mtime1} -> ${observed.mtime2})`);
+  assert.equal(observed.lockHeld, true, 'lock must still be held while the async fn runs');
+  assert.equal(fs.existsSync(lockFile), false, 'lock must be released after the async fn settles');
+});

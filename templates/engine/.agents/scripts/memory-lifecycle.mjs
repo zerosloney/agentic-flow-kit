@@ -333,9 +333,34 @@ export function renderInjectedBlock(records, cfg = DEFAULT_CONFIG) {
 
 export function composeInjected(current, block, cfg = DEFAULT_CONFIG, hasActive = true) {
   const { begin, end } = cfg.injected;
-  const b = current.indexOf(begin);
-  const e = current.indexOf(end);
-  if (b >= 0 && e > b) return current.slice(0, b) + block + current.slice(e + end.length);
+  // H13：首个 begin..end 区段替换为新块，后续区段（重复/交错标记）整体移除，保留区段外的用户内容。
+  const first = current.indexOf(begin);
+  if (first >= 0) {
+    let out = current.slice(0, first);
+    let i = first;
+    let firstSpan = true;
+    for (;;) {
+      const afterBegin = i + begin.length;
+      const e = current.indexOf(end, afterBegin);
+      if (e < 0) {
+        // 未闭合的 begin：区段吞到文末
+        if (firstSpan) out += block;
+        return out;
+      }
+      const afterEnd = e + end.length;
+      if (firstSpan) {
+        out += block;
+        firstSpan = false;
+      }
+      const nextBegin = current.indexOf(begin, afterEnd);
+      if (nextBegin < 0) {
+        out += current.slice(afterEnd);
+        return out;
+      }
+      out += current.slice(afterEnd, nextBegin);
+      i = nextBegin;
+    }
+  }
   if (!hasActive) return current;
   if (!current) return `${block}\n`;
   const sep = current.endsWith('\n') ? '' : '\n';

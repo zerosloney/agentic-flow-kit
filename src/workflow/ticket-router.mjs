@@ -325,7 +325,7 @@ export function allocateBudgetAndTruncate(distilledContext, maxChars = 8000) {
   const budgetLimit = Math.max(1000, Number(maxChars) || 8000);
 
   if (currentChars <= budgetLimit) {
-    return {
+    return deepScrubSecrets({
       ...distilledContext,
       budgetMetrics: {
         currentChars,
@@ -333,20 +333,24 @@ export function allocateBudgetAndTruncate(distilledContext, maxChars = 8000) {
         budgetLimit,
         truncated: false,
       },
-    };
+    });
   }
 
   // 超过预算，实施保序截断：
   const cloned = JSON.parse(serialized);
 
+  // H9：截断按码点计数/切片，避免把代理对（emoji 等）切成孤立代理项。
+  const cpLength = (s) => [...s].length;
+  const cpSlice = (s, n) => ([...s].slice(0, n).join(''));
+
   // 1. 优先截断 P3: upstreamSummary
-  if (cloned.upstreamSummary && cloned.upstreamSummary.length > 300) {
-    cloned.upstreamSummary = cloned.upstreamSummary.slice(0, 300) + '... [Truncated for Token Budget]';
+  if (cloned.upstreamSummary && cpLength(cloned.upstreamSummary) > 300) {
+    cloned.upstreamSummary = cpSlice(cloned.upstreamSummary, 300) + '... [Truncated for Token Budget]';
   }
 
   // 2. 压缩 P2: focusedDiff.patchSummary
-  if (cloned.focusedDiff?.patchSummary && cloned.focusedDiff.patchSummary.length > 1500) {
-    cloned.focusedDiff.patchSummary = cloned.focusedDiff.patchSummary.slice(0, 1500) + '\n... [Patch diff truncated for Token Budget]';
+  if (cloned.focusedDiff?.patchSummary && cpLength(cloned.focusedDiff.patchSummary) > 1500) {
+    cloned.focusedDiff.patchSummary = cpSlice(cloned.focusedDiff.patchSummary, 1500) + '\n... [Patch diff truncated for Token Budget]';
   }
 
   // 3. 压缩 P1: targetFilesToVerify / touchedFiles (保留前 50 个)
@@ -370,11 +374,12 @@ export function allocateBudgetAndTruncate(distilledContext, maxChars = 8000) {
     const s = parent?.[key];
     if (typeof s !== 'string') return;
     const overflow = measureChars() - budgetLimit;
-    if (overflow <= 0 || s.length <= floor) return;
-    const target = Math.max(floor, s.length - overflow);
+    const len = cpLength(s);
+    if (overflow <= 0 || len <= floor) return;
+    const target = Math.max(floor, len - overflow);
     parent[key] = marker && s.endsWith(marker)
-      ? s.slice(0, target - marker.length) + marker
-      : s.slice(0, target);
+      ? cpSlice(s, Math.max(floor, target - [...marker].length)) + marker
+      : cpSlice(s, target);
   };
 
   popToFloor(cloned.artifacts);
@@ -385,11 +390,13 @@ export function allocateBudgetAndTruncate(distilledContext, maxChars = 8000) {
   clampToFloor(cloned.focusedDiff, 'patchSummary', 200, '\n... [Patch diff truncated for Token Budget]');
   clampToFloor(cloned, 'upstreamSummary', 100, '... [Truncated for Token Budget]');
 
-  const finalSerialized = JSON.stringify(cloned, null, 2);
+  // H9：截断完成后再次扫描+掩码，保证截断产物不携带未脱敏凭证。
+  const scrubbedCloned = deepScrubSecrets(cloned);
+  const finalSerialized = JSON.stringify(scrubbedCloned, null, 2);
   const finalChars = finalSerialized.length;
 
   return {
-    ...cloned,
+    ...scrubbedCloned,
     budgetMetrics: {
       currentChars: finalChars,
       estimatedTokens: Math.ceil(finalChars / 4),
