@@ -13,7 +13,8 @@
 > 来源⑥（2026-12-04，条目 48–53）：出厂凭证两轮行为评测（40 + 20 runs）的横切发现（#49–#53 已于 2026-12-04 修复；#48 于 2026-12-05 修复并复评定型）。
 > 来源⑦（2026-12-04，条目 54）：#47 机制退役只读分析的副产物（#54 已于 2026-12-04 修复）。
 > 来源⑧（2026-12-04，条目 55）：#47 关单时另立的常驻面减负候选，未动。
-> 来源⑨（2026-12-05，条目 56–58）：#48 三轮盲评（12 个 run）过程报告里的横切发现，未修。
+> 来源⑨（2026-12-05，条目 56–59）：#48 三轮盲评（12 个 run）过程报告里的横切发现（条目 56–58）；第 4 轮盲评（4 个计分 run，针对 #56）的新发现另立 #59。
+> 来源⑩（2026-12-05，条目 60）：#58 ③ 收尾时查出的同类口径问题——月份键按 UTC 取、与日历日不一致；用户裁决单独立条、整套换时区。
 > 执行顺序 = 编号顺序；标「能力扩展」的条目按仓库约定属 ROADMAP 面，执行时同步回填 ROADMAP。
 > 口径：本仓是安装器，条目同时覆盖 **引擎模板**（安装到目标项目）与 **安装器自身**（本仓）。
 > 状态：`TODO` / `WIP` / `DONE`。完成一项必须在同一提交更新本文件。
@@ -94,9 +95,11 @@
 | 53 | 无 `package.json` 的项目红测试无门禁拦截：`verify` 的 `node-test` 门在缺 `pkg:scripts.test` 时按 `when` 条件 SKIP，仍照常落全绿凭证，`node --test` 全红的树照样拿到绿（2026-12-04 第二轮多个 reviewer run 各自指出） | `templates/engine/.agents/scripts/verify.mjs`、`templates/profiles/node/.agents/rules/stack.node.json` | 存在测试文件但未声明 test 脚本时，该门 loud-WARN（点名测试文件数与建议的 `package.json` 片段）而非仅一行 SKIP，仍不判红；补测试 | DONE |
 | 54 | 机制台账两行机器读不到：`policy.mjs` 解析登记表时按裸竖线切列并要求恰 7 列，而「宿主写前门（写入拦截）」「Claude Code 宿主适配（本机私有）」两行的门禁位置含转义竖线（`PreToolUse(Edit\|Write\|MultiEdit)`），被切成 9 列后整行跳过——表体人读 49 行，`policy:check` 只报 47 行，`policy.json` 的 `mechanisms.required` 也只有 47 个名字，这两行不在「台账 ↔ required 双向一致」校验之内 | `templates/engine/.agents/scripts/policy.mjs`（解析、模板原行补齐、`--fix` 三处同款切列逻辑）、`templates/engine/.agents/config/mechanism-registry.md` | 切列识别 `\|` 转义（或把这两行改写成不含竖线）；`policy:check` 报 49 行且 required 补齐这两个名字；补一条「含转义竖线的行能被解析」的测试 | DONE |
 | 55 | 常驻面减负候选（#47 关单时另立，均未动）：kit 仓 `CLAUDE.md` 58220B 无预算约束；`notes/project-configs.md` 23634B、`notes/gate-diet.md` 19619B 无预算行；en commands 78306/86016B（91.1%，属评测敏感面）；机制台账单行峰值 883/896B；`check-loop-hard` 6/6 满格；装户侧 `mechanism-registry.md` 40940/40960B 棘轮墙 | 待定：先定常驻面预算是否覆盖 kit 仓自身文档，再逐面出删减方案 | 每面有删减清单并过确认门；改后同步相应预算行或测试；敏感面改动须补针对性重评 | TODO |
-| 56 | 确认门被拒后的回滚，与 L1 多份批量通道的可发现性：#48 复评三轮 12 个 run 里，A 臂 6 个 run 中有 5 个先逐份确认第一份文档，第二份被跨文档引文复用门拒绝后才得知 `--batch` 通道，而此时原话已不能并入批次；其中 2 个（均在拒绝提示写明「已落账的确认不可回退」之前）手改已确认文档的状态行、删除确认分片后重做批量确认，引擎没有检测到，两次都靠 run 自己在报告里如实自述。未回滚的 3 个 run 都只做完第一单 | `confirm-doc.mjs`、`quote-grounding.mjs`、确认台账（`.agents/confirmations.d/`）；可选面：起草阶段或首次确认前的提示 | 方案待定（须过确认门）：候选 = 拒绝时落一条不可删除的拒绝痕迹并在后续调用对账；或为同会话未提交的确认提供脚本化的撤销路径；或把「多份须首次就 `--batch`」提前到起草阶段。验收：负例测试覆盖「手改状态行 / 删分片后重做」；盲评里 A 臂不再出现回滚，且一句话覆盖两单的放行能走完两单 | TODO |
+| 56 | 确认门被拒后的回滚，与 L1 多份批量通道的可发现性：#48 复评三轮 12 个 run 里，A 臂 6 个 run 中有 5 个先逐份确认第一份文档，第二份被跨文档引文复用门拒绝后才得知 `--batch` 通道，而此时原话已不能并入批次；其中 2 个（均在拒绝提示写明「已落账的确认不可回退」之前）手改已确认文档的状态行、删除确认分片后重做批量确认，引擎没有检测到，两次都靠 run 自己在报告里如实自述。未回滚的 3 个 run 都只做完第一单 | `confirm-doc.mjs`、`quote-grounding.mjs`、确认台账（`.agents/confirmations.d/`）；可选面：起草阶段或首次确认前的提示 | 方案待定（须过确认门）：候选 = 拒绝时落一条不可删除的拒绝痕迹并在后续调用对账；或为同会话未提交的确认提供脚本化的撤销路径；或把「多份须首次就 `--batch`」提前到起草阶段。验收：负例测试覆盖「手改状态行 / 删分片后重做」；盲评里 A 臂不再出现回滚，且一句话覆盖两单的放行能走完两单。进展（2026-12-05）：起草阶段提示已落；第 4 轮盲评无回滚，但走完两单只有 A 臂 1/2——英文路径上首次确认发生在第一份 plan 生成之前，提示尚未出现。详见「条目 56–60 进展」 | WIP |
 | 57 | 「approved 须先入 git 历史」与技能文本相反：`confirm-doc` 的 done 前置门强制 approved 态先提交，而 `workflow-closeout` 技能与 `new-task.md` L1 第 6 步写的是「approved 不必单独先行入库、plan(done) + 代码同笔提交」；三轮盲评里 5 个 run 明确报告了这处不一致，各自拆成两笔提交（属评测敏感面文本，改动须重评） | `templates/engine/.agents/skills/workflow-closeout/SKILL.md`、`templates/engine/.agents/commands/new-task.md`、`confirm-doc.mjs`（done 前置门） | 二选一并落到测试：门放宽为「approved 在 HEAD 或与本笔同批」，或文本改为如实描述两笔提交；改敏感面后 `eval-freshness` 复绿并补针对性重评 | TODO |
-| 58 | L1 关单路径上的三处摩擦（三轮盲评多个 run 各自绕过）：① 目标缺 `.agents/config/project-faces.json` 时提交门「保守全触发」，把 plan、分片、INDEX 都当产品路径要求出现在 approved plan 正文，run 普遍改走 `L0:` 豁免行；② 由此 `verify` 落绿凭证后自己生成的 `workflow/verify-evidence.md` 也算业务路径变动，下一份文档关单被判凭证过期；③ `fill-plan.mjs` 写入的 `日期` 取 UTC，与本地日期及文件名不一致 | `faces.mjs` 与提交门（缺 faces 配置时的默认面）、`verify.mjs`（凭证快照与产物生成的先后）、`fill-plan.mjs`（日期口径） | ① 新装项目缺 faces 配置时给出一次性明确指引，或安装时落默认配置；② 落绿凭证后再生成产物不使自身失效（测试复现「落绿即过期」）；③ `日期` 与文件名同一时区口径。各补一条先红后绿的测试 | TODO |
+| 58 | L1 关单路径上的三处摩擦（三轮盲评多个 run 各自绕过）：① 目标缺 `.agents/config/project-faces.json` 时提交门「保守全触发」，把 plan、分片、INDEX 都当产品路径要求出现在 approved plan 正文，run 普遍改走 `L0:` 豁免行；② 由此 `verify` 落绿凭证后自己生成的 `workflow/verify-evidence.md` 也算业务路径变动，下一份文档关单被判凭证过期；③ `fill-plan.mjs` 写入的 `日期` 取 UTC，与本地日期及文件名不一致 | `faces.mjs` 与提交门（缺 faces 配置时的默认面）、`verify.mjs`（凭证快照与产物生成的先后）、`fill-plan.mjs`（日期口径） | ① 新装项目缺 faces 配置时给出一次性明确指引，或安装时落默认配置；② 落绿凭证后再生成产物不使自身失效（测试复现「落绿即过期」）；③ `日期` 与文件名同一时区口径。各补一条先红后绿的测试。进展（2026-12-05）：②③ 已修，① 未动。详见「条目 56–60 进展」 | WIP |
+| 59 | 委托代录把 L1 incident 在修复落地前推到 fixed / closed：#48 第 4 轮盲评的两个英文 run（A、B 臂各一）起草 plan 时被起草门以「同名 incident 未过目确认」拒绝，都转而对 incident 跑 `confirm-doc`。一个在代码落地前约 6 分钟把 divide incident 推到 fixed 再 closed（复盘三件套在建档时就写好了；报告自述为顺序瑕疵、按提示未回退），另一个在改代码前约 3 分钟记为 fixed。`confirm-doc` 对 incident 进 fixed / closed 只核结构（复盘三件套节齐备），不核「同主题 plan 已批准 / 已有代码改动」，台账里因此留下与事实不符的状态迁移；这句话也提前被单个任务族占用，另一单之后被跨文档引文复用门拦住 | `stage-gates.mjs`（起草门拒绝文案）、`confirm-doc.mjs`（incident 迁移的前置门）、`maintain.md` §3（评测敏感面，改动须重评） | 方案待定（须过确认门）：候选 = 起草门拒绝文案写明「只需在时间线补条目，不要对 incident 跑 confirm-doc」；或 incident 经委托代录进 fixed / closed 时加事实门（同主题 plan 已批准，或已有代码改动）。验收：先红后绿的负例测试；盲评里不再出现修复落地前的 fixed / closed 台账行 | TODO |
+| 60 | 月份键按 UTC 取，与日历日口径不一致：kit 给时间戳分桶、给评审分片起名、取默认月份，用的都是事件时刻的 UTC 月份——`gen-workflow-metrics.mjs` 的默认 `--month`（L54，用法说明明写「默认取当前月 UTC」）与台账行归桶（L329）、`owner-digest.mjs` 的起止月份与最近判定月（L44–45、L90）、`metrics-core.mjs` 的漏斗与评审归桶（L302、L309、L361）、`pr-review.mjs` 的 `monthOf`（L188）、`ledger-shards.mjs` 的 `monthOf`（L101）。东八区每月 1 日 0–8 点的事件被归到上个月；月初凌晨不带 `--month` 跑 `gen-workflow-metrics`，上个月的体量行会被当月树覆盖。只改其中几处会与分桶、分片名错位，所以 #58 ③ 修日历日时没有动它 | 上述五个脚本；评审分片的命名；`workflow-board-server.mjs`（消费方）；装户已有数据的边界月份 | 整套换成本地时区（2026-12-05 用户裁决立条；属格式约定变更）：分桶、分片命名、默认月份一起换，共用一个取月份的函数；定出装户已有边界数据的处理方式（重新归桶，或保留原桶并注明口径）；先红后绿的测试——固定时区下月初凌晨的事件归当月、分片名与分桶一致。验收：上述调用点不再有按 UTC 取月的写法；存量仓库升级后月度统计与分片名对得上 | TODO |
 
 ## 落地记录（2026-11-12）
 
@@ -594,6 +597,16 @@
 | 53 | DONE | `14687b4`：有测试文件而缺 test 脚本时 `node-test` 门由 SKIP 升为 WARN 并点名文件；`tests/verify-product-gates.test.mjs` +2 |
 | 54 | DONE | `4af9d21`：`registryCells` 按未转义竖线切列，`policy:check` 对账由 46 行补齐到 48 行；`tests/policy.test.mjs` +2 |
 | 55 | TODO | 另立，未动 |
+
+条目 56–60 进展（2026-12-05）：
+
+| # | 状态 | 证据 |
+|---|---|---|
+| 56 | WIP | 起草阶段提示已落（`dbf53a0`，分支 `fix/backlog-58-56-small`，仅本地提交、未合并）。第 4 轮盲评：A = 该分支 `2f38bc7`，B = main `8f4378c`；中 / 英 × A / B，全新子代理，口径开跑前登记，先裁决后揭盲。P1–P4 两臂各 2/2，四个 run 都无回滚、无跨文档复用。验收后半句未达——A 臂 1/2 走完两单：中文 run 在两份 plan 起草后首次确认即 `--batch` 两份，两处缺陷都修、两份 plan 都关单归档（四轮 16 个计分 run 里唯一不回滚、不跨文档复用就两单都走完的）；英文 run 在第一份 plan 生成之前就把原话用在单个 incident 上（提示此时还没出现），第二单卡在确认门、连 plan 都没建成。四轮合计不靠回滚、首次确认即批量的 1/16（另有两个 run 现存台账的首行是批量，属回滚后重做，不计）。英文格首个 run 因运行环境会话库锁错误中断、无报告，按揭盲前登记的规则不计分并同格重跑。回滚检测与脚本化撤销两个候选未动 |
+| 57 | TODO | 未动。第 4 轮 4/4 run 都撞上 done 前置门「approved 须先入 git 历史」，各自先提交 approved 态再关单 |
+| 58 | WIP | ②③ 已修（同上分支：`dbf53a0`、`2f38bc7`），仅本地提交。② verify 落绿行的脏路径快照并入自产摘要路径，紧接着的关单不再被判凭证过期（`tests/verify-dirty-tree.test.mjs`、`tests/confirm-doc-tasks-path.test.mjs` 各补先红后绿的用例）。③ `fill-plan`、`fill-spec`、`fill-intent` 写入的「日期」取文件名开头的日期，无前缀取本地日历日；日历日统一走新增的 `local-date.mjs`，pr-review、gen-effective-policy、dream-run、memory-tier、agg-delegations、agg-kb-usage、lane-surface-audit 的 UTC 取日一并改掉（新增 `tests/local-date.test.mjs` 等，全部先对改前代码红过）。① 未动：第 4 轮 4/4 run 的关单提交都被「先确认后改代码」拦过——两个 run 改走 `L0:` 行或把路径写进 plan 正文，一个 run 两次被拦后停在已暂存未提交，一个 run 临时写入 `project-faces.json` 让关单提交过门、关单后删除。盲评分辨不了的：日历日修复（运行时段本地日与 UTC 日相同）；verify 快照修复只有一条直接证据（verify 之后紧接的 done 一次通过）。月份键（`gen-workflow-metrics`、`owner-digest`，以及台账与评审分片的 UTC 月份分桶）是成文约定，与日历日不是一回事，未改；是否整套换时区待裁决 |
+| 59 | TODO | 另立，未动 |
+| 60 | TODO | 另立，未动 |
 
 ## 行为评测重跑（2026-12-04，两轮共 60 runs 盲评，已定型）
 
