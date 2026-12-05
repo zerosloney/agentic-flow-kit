@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { POLICIES, loadKitPolicy, renderPolicySection, parseMechanismRegistry } from './policy.mjs';
+import { localToday } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -160,7 +161,7 @@ function renderGateChecklistSection(root) {
 }
 
 // today：视图基准日。EFFECTIVE_POLICY_TODAY 为测试注入缝（场景 2f 跨锚日稳定性用；生产不设）。
-const today = () => process.env.EFFECTIVE_POLICY_TODAY || new Date().toISOString().slice(0, 10);
+const today = () => process.env.EFFECTIVE_POLICY_TODAY || localToday();
 
 function render(viewDateStr) {
   const policy = loadKitPolicy(ROOT);

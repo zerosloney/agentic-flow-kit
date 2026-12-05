@@ -36,6 +36,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { localToday } from './local-date.mjs';
 
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 const CFG_PATH = '.agents/config/pr-review.json';
@@ -181,7 +182,7 @@ function nowIso() {
 }
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return localToday();
 }
 
 function monthOf(iso = nowIso()) {

@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recheckClaims } from './claims.mjs';
+import { localToday } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.FLOW_KIT_PROJECT_ROOT || process.env.CHECK_LOOP_ROOT || path.resolve(SCRIPT_DIR, '..', '..');
@@ -51,7 +52,7 @@ if (Number.isNaN(JUDGE_COUNT) || JUDGE_COUNT < 0) {
 
 // ---------- 工具 ----------
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return localToday();
 }
 
 function run(relScript, scriptArgs = [], opts = {}) {

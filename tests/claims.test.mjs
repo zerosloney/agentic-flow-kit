@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { makeTmp } from './helpers/tmp.mjs';
+import { fakeClockPreload } from './helpers/fake-clock-preload.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -75,4 +76,19 @@ test('dream-run reports a broken claim and does not rewrite the ledger', () => {
   assert.match(report, /主张依据/);
   assert.match(report, /broken 1/);
   assert.match(report, /quote-missing/);
+});
+
+// BACKLOG #58 防回归：dream-run 的报告文件名与抬头取本地日历日，不是 UTC 日。
+// 预载伪造时钟：UTC 2026-12-04T20:00Z = 本地（UTC+8）2026-12-05 04:00。
+test('dream-run report name and header use the local calendar day, not the UTC day', () => {
+  const root = tmp();
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload(), DREAM, '--no-judge'], {
+    cwd: root,
+    env: { ...process.env, CHECK_LOOP_ROOT: root },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  const report = path.join(root, 'tmp', 'dream-report-2026-12-05.md');
+  assert.ok(fs.existsSync(report), `应生成本地日命名的报告 ${report}\n${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(report, 'utf8'), /^# 离线梦境审计报告 2026-12-05$/m);
 });

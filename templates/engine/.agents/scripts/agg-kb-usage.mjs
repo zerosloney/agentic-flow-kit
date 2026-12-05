@@ -21,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ENUMS } from './workflow-enums.mjs';
 import { loadWikiNames } from './wiki-names.mjs';
+import { localDateOf } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.FLOW_KIT_PROJECT_ROOT || process.env.CHECK_LOOP_ROOT || path.resolve(SCRIPT_DIR, '..', '..');
@@ -141,8 +142,8 @@ const consider = (relPath) => {
   if (lastHitDays > staleDays && lastTouchDays > staleDays) {
     candidates.push({
       doc: relPath,
-      lastHit: lastHitMs == null ? '—' : new Date(lastHitMs).toISOString().slice(0, 10),
-      lastTouch: touchMs == null ? '—' : new Date(touchMs).toISOString().slice(0, 10),
+      lastHit: lastHitMs == null ? '—' : localDateOf(lastHitMs),
+      lastTouch: touchMs == null ? '—' : localDateOf(touchMs),
       hitMonths: hit ? hit.months.size : 0,
     });
   }

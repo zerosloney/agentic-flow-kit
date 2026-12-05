@@ -4,8 +4,8 @@
 // （判定口径见 stage-gates.mjs）；未过 → 拒绝生成（exit 2）；仓外草稿（无 workflow 段）不校验。
 import { ENUMS } from './workflow-enums.mjs';
 import { draftGateFor, resolveWorkspace, writeDraftDoc } from './stage-gates.mjs';
+import { localToday, dateFromFilename } from './local-date.mjs';
 
-const TODAY = new Date().toISOString().slice(0, 10);
 const LEVELS = ENUMS['level.all']; // 级别词表单源（.agents/config/workflow-enums.txt）
 
 function parseArgs(argv) {
@@ -33,7 +33,7 @@ const SECTIONS = [
   { title: '前提质询', hint: '<每行一个立论前提（解读/口径选择，如「展示诉求 vs 存储改写」），反问「换成对立解读会怎样」，结论写凭什么选定（用户原话/文档/实验）；无解读风险的小件写一行「无关键前提」+ 理由。确认门硬拦（premiseSince 锚起）>', table: ['前提', '反问（对立解读会怎样）', '结论与依据'], ph: ['<立论的解读 / 口径选择>', '<换成对立解读会怎样、最坏后果>', '<选定解读 + 凭什么（用户原话 / 文档 / 实验）>'] },
 ];
 
-export function renderSpec({ topic, level = 'L2', date = TODAY }) {
+export function renderSpec({ topic, level = 'L2', date = localToday() }) {
   if (!LEVELS.includes(level)) throw new Error(`level 不在枚举 ${LEVELS.join('|')}：${level}`);
   const fm = `---\n状态: draft\n级别: ${level}\n日期: ${date}\n模块: pipeline\n备注: <spec 关联 intent / plan 的同名主题>\n---\n`;
   let body = `# SPEC — ${topic}\n\n<!-- 与 intents/ 下同名入口文档配对；L2/L3 必须先有 ../intents/YYYY-MM-DD-<主题>.md approved -->\n<!-- frontmatter 受限子集（2026-09-13）：状态∈draft/approved/done/superseded/cancelled；级别∈L1/L2/L3；正文不再写状态/级别行 -->\n\n`;
@@ -63,7 +63,7 @@ if (isMain) {
   } else {
     console.error('ℹ️  未定位到工作区（output 路径不含 workflow/ 段）——按仓外草稿处理，跳过起草门前置校验');
   }
-  const { body } = renderSpec(a);
+  const { body } = renderSpec({ ...a, date: dateFromFilename(a.output) || localToday() });
   const w = writeDraftDoc(a.output, body);
   if (!w.ok) fail(w.reason);
   console.log(`✅ 已生成 spec 草稿：${a.output}（状态 draft / 级别 ${a.level}）`);

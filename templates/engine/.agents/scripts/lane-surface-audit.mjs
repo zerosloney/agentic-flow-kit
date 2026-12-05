@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { localDateOf } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -28,7 +29,7 @@ const ROOT = argOf('--root') || (() => {
   const r = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: process.cwd(), encoding: 'utf8' });
   return r.status === 0 ? String(r.stdout).trim() : '';
 })() || process.cwd();
-const SINCE = argOf('--since') || new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10);
+const SINCE = argOf('--since') || localDateOf(Date.now() - 30 * 86400_000);
 const MIN = Number(argOf('--min')) || 3;
 
 const gitOut = (args) => {

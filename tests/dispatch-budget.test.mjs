@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import { makeTmp } from './helpers/tmp.mjs';
+import { fakeClockPreload } from './helpers/fake-clock-preload.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { reportBudgetStats } from '../templates/engine/.agents/scripts/agg-delegations.mjs';
+import { reportBudgetStats, GEN_BEGIN, GEN_END } from '../templates/engine/.agents/scripts/agg-delegations.mjs';
 import { collect, renderMarkdown } from '../templates/engine/.agents/scripts/outcome-metrics.mjs';
 import { renderPlan } from '../templates/engine/.agents/scripts/fill-plan.mjs';
 import { buildTour } from '../templates/engine/.agents/scripts/dev-tour-model.mjs';
@@ -388,4 +389,39 @@ test('fill-plan L2 skeleton carries dependency anchors and dev-tour derives the 
   assert.equal(model.deps.unresolved, 1, '「依赖：无（可立即开工）」has no predecessor to resolve (advisory, pre-existing behavior)');
   const frontier = model.steps.filter((s) => s.source !== 'git' && s.source !== 'fallback' && !model.deps.edges.some((e) => e.to === s.id));
   assert.deepEqual(frontier.map((s) => s.id), ['T1'], 'frontier = tasks with no unresolved blockers');
+});
+
+// BACKLOG #58 防回归：agg-delegations 的「生成于」「落表」取本地日历日，不是 UTC 日。
+// 预载伪造时钟：UTC 2026-12-04T20:00Z = 本地（UTC+8）2026-12-05 04:00。
+test('agg-delegations dates use the local calendar day, not the UTC day', () => {
+  const root = seedBudgetRoot(makeTmp('dispatch-budget-date-'));
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload(), path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'agg-delegations.mjs')], {
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: root },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /生成于 2026-12-05/, '本地 2026-12-05 优先于 UTC 2026-12-04');
+  assert.match(r.stdout, /落表 2026-12-05 \|/);
+});
+
+// BACKLOG #58 防回归：--write 的默认目标月取本地月份，不是 UTC 月份。
+// 假时钟：UTC 2026-12-31T20:00Z = 本地（UTC+8）2027-01-01 04:00——UTC 月 2026-12 / 本地月 2027-01。
+test('agg-delegations --write defaults to the local month, not the UTC month', () => {
+  const root = makeTmp('dispatch-write-month-');
+  write(root, 'workflow/delegations.md', ['# 委派台账', '', GEN_BEGIN, GEN_END, ''].join('\n'));
+  write(root, 'workflow/delegations.d/2027-01.md', [
+    '## 委派结果',
+    '',
+    '| 日期 | 被委派方(模型) | 任务一句话 | 结果 | 备注 | 返工原因 |',
+    '|------|----------------|------------|------|------|----------|',
+    '| 2027-01-05 | GLM | 实现样例功能 | 一次通过 |  |  |',
+    '',
+  ].join('\n'));
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload({ instant: '2026-12-31T20:00:00Z' }), path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'agg-delegations.mjs'), '--write'], {
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: root },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /2027-01 行 GENERATED 区/);
+  assert.match(fs.readFileSync(path.join(root, 'workflow', 'delegations.md'), 'utf8'), /\| 2027-01 \|/);
 });

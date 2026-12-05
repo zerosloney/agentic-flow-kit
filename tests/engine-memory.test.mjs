@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { makeTmp } from './helpers/tmp.mjs';
+import { fakeClockPreload } from './helpers/fake-clock-preload.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +20,7 @@ function tmp() {
 }
 
 const MEMORY_WIKI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'engine', '.agents', 'scripts', 'memory-wiki.mjs');
+const MEMORY_TIER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'engine', '.agents', 'scripts', 'memory-tier.mjs');
 
 function write(root, rel, text) {
   const abs = path.join(root, rel);
@@ -158,4 +160,16 @@ test('fix-task marker lifecycle', () => {
   assert.equal(readFixTask(root).id, 'f1');
   stopFixTask(root);
   assert.equal(readFixTask(root), null);
+});
+
+// BACKLOG #58 防回归：memory-tier suggest 的建议文件名取本地日历日，不是 UTC 日。
+// 预载伪造时钟：UTC 2026-12-04T20:00Z = 本地（UTC+8）2026-12-05 04:00。
+test('memory-tier suggestion filename uses the local calendar day, not the UTC day', () => {
+  const root = tmp();
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload(), MEMORY_TIER, 'suggest', '--root', root], {
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: root },
+  });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  assert.match(r.stdout, /memory-tier-suggest-2026-12-05\.md/, '本地 2026-12-05 优先于 UTC 2026-12-04');
 });

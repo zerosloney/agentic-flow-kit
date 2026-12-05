@@ -28,6 +28,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readLedger as readLedgerShards, isDataRow } from './ledger-shards.mjs';
+import { localToday } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.env.FLOW_KIT_PROJECT_ROOT || path.join(SCRIPT_DIR, '..', '..'));
@@ -430,7 +431,7 @@ function main() {
   // --write 落表行的 verdict 同链取值（snapshot-machine-write）。
   const monthOkByYm = new Map(allMonths.map((ym) => [ym, gateMonth(metrics(byMonth[ym])).monthOk]));
 
-  console.log(`# 量化证据聚合（${argMonth || '全部月份'}） 生成于 ${new Date().toISOString().slice(0, 10)}\n`);
+  console.log(`# 量化证据聚合（${argMonth || '全部月份'}） 生成于 ${localToday()}\n`);
 
   const snapshotRows = [];
   for (const ym of months) {
@@ -447,7 +448,7 @@ function main() {
     const unrecNote = causes.unrecordedSince
       ? `、返工原因锚后待记${causes.unrecordedSince}${causes.unrecordedPre ? `（另有存量${causes.unrecordedPre}按政策不回填）` : ''}`
       : (causes.unrecordedPre ? `、返工原因未记${causes.unrecordedPre}全为锚前存量（政策不回填，非欠账）` : '');
-    snapshotRows.push(`| ${ym} | ${m.total} | ${fmtRate(m.passRate)} | ${fmtRate(m.implPassRate)} | ${fmtNum(m.avgRework)} | ${causes.text || '—'} | ${fmtRate(m.fallbackRate)} | ${incidents[ym] || 0} | ${verdict} | 样本含待修${m.pending}${m.unknown ? `、未知${m.unknown}` : ''}${unrecNote}${m.adoptedRework ? `、复核采纳${m.adoptedRework}不计门3` : ''}；落表 ${new Date().toISOString().slice(0, 10)} |`);
+    snapshotRows.push(`| ${ym} | ${m.total} | ${fmtRate(m.passRate)} | ${fmtRate(m.implPassRate)} | ${fmtNum(m.avgRework)} | ${causes.text || '—'} | ${fmtRate(m.fallbackRate)} | ${incidents[ym] || 0} | ${verdict} | 样本含待修${m.pending}${m.unknown ? `、未知${m.unknown}` : ''}${unrecNote}${m.adoptedRework ? `、复核采纳${m.adoptedRework}不计门3` : ''}；落表 ${localToday()} |`);
   }
 
   if (!argMonth && rows.length) {
@@ -486,7 +487,7 @@ function main() {
   }
 
   if (WRITE) {
-    const target = argMonth || new Date().toISOString().slice(0, 7);
+    const target = argMonth || localToday().slice(0, 7);
     const row = snapshotRows.find((r) => r.startsWith(`| ${target} `));
     if (!row) fail(`--write：${target} 无台账数据，未写入（落表须有当月数据）`);
     const docPath = path.join(ROOT, 'workflow', 'delegations.md');

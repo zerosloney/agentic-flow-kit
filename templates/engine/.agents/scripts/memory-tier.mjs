@@ -15,6 +15,7 @@
 //   flow-kit run memory-tier.mjs suggest [--days 90] [--min 3]
 import fs from 'node:fs';
 import path from 'node:path';
+import { localDateOf } from './local-date.mjs';
 
 export const DEFAULT_CONFIG = {
   version: 1,
@@ -132,7 +133,7 @@ export function suggestPromotions(root, { days = 90, min = null, now = new Date(
 export function writeSuggestion(root, candidates, { days = 90, cfg = loadConfig(root), now = new Date() } = {}) {
   const dir = path.join(root, cfg.promotion.outputDir);
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `memory-tier-suggest-${now.toISOString().slice(0, 10)}.md`);
+  const file = path.join(dir, `memory-tier-suggest-${localDateOf(now)}.md`);
   const lines = [
     `# 记忆上浮候选（近 ${days} 天）`,
     '',

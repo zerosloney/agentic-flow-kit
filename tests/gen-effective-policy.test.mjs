@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { fakeClockPreload } from './helpers/fake-clock-preload.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 模板脚本直跑（node <模板 gen-effective-policy.mjs> --root <fixture>）：清单节是模板引擎面，
@@ -72,6 +73,20 @@ function writeBaseFixture(dir) {
   writeScript(dir, '.agents/scripts/check-alpha.mjs', ['// check-alpha: 校验 Alpha 模块架构红线', '// 违例输出 stderr 并 exit 1']);
   writeScript(dir, '.agents/hooks/check-beta.mjs', ['// check-beta — Beta 确认门：draft→approved 须确认指纹配对']);
 }
+
+test('gen-effective-policy uses the local calendar day when EFFECTIVE_POLICY_TODAY is unset', () => {
+  const dir = makeTmp('flow-kit-gen-gates-');
+  writeBaseFixture(dir);
+  const env = { ...process.env };
+  delete env.EFFECTIVE_POLICY_TODAY;
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload(), GEN, '--root', dir], {
+    cwd: dir,
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(artifact(dir), /视图日期 2026-12-05/);
+});
 
 test('gen-effective-policy renders a human-readable gate checklist row per active gate', () => {
   const dir = makeTmp('flow-kit-gen-gates-');
