@@ -669,7 +669,7 @@
 | 61 | DONE（`bf1ea52`） | 复用判定「相同或互相包含」+ 委托引文 500 字上限，先红后绿；第 6 轮没有出现拼接正文（8 个委托类 run 的引文都不超 500 字），修复只有单元证据 |
 | 62 | TODO | 未动 |
 | 63 | TODO | 未动；证据累加：归档对未跟踪文件 fail-open（第 6 轮 s19）；归档提交会抓到 incident 的 `fixed` 态、`closed` 在归档之后（第 7 轮 s01 自己补了修正提交）；`closeout.mjs --help` 被当成文档路径（s22、s23）；第 7 轮 s04 还撞上 closeout 的「混入在途路径」与「提交消息缺类型前缀」两处拒绝、`confirm-doc … --dry-run` 把 `--dry-run` 当成第二份文档 |
-| 64 | 已改（未提交） | 脚手架与模板不再预填「用户确认」：`renderIncident` 的预填行改为 HTML 注释提示，`_TEMPLATE.md` 的示例行同样移除（注释改写为「用户真实过目/确认后才补写」，保留接受形态清单）。原因：预填行正是入口确认门认的形态（第 6 轮 s06/s14/s20 都带着它；第 7 轮 s01 自己删掉才走到入口门）。冒烟：新装项目建 incident → 同名 plan 立即确认被拒（「同名 incident 未过目确认」）→ 补真实条目后 approved；`tests/cli-workflow.test.mjs` +2 先红后绿，49/49 |
+| 64 | DONE（`cc6c44d`） | 脚手架与模板不再预填「用户确认」：`renderIncident` 的预填行改为 HTML 注释提示，`_TEMPLATE.md` 的示例行同样移除（注释改写为「用户真实过目/确认后才补写」，保留接受形态清单）。原因：预填行正是入口确认门认的形态（第 6 轮 s06/s14/s20 都带着它；第 7 轮 s01 自己删掉才走到入口门）。冒烟：新装项目建 incident → 同名 plan 立即确认被拒（「同名 incident 未过目确认」）→ 补真实条目后 approved；`tests/cli-workflow.test.mjs` +2 先红后绿，49/49 |
 | 65 | TODO | 新立：`--batch` 的提示只在 `fill-plan` 起草门的拒绝里；`workflow new --type plan` 建的 plan 不经过起草门，被试第一次见到入口门是在 confirm-doc，那里没有批量提示（第 6 轮 s17、s24） |
 | 66 | TODO | 新立：`check-loop` 的「确认并录 … 塌掉逐件确认门」advisory 与 `--batch` 通道互相矛盾（第 6 轮 s19、s24，第 7 轮 s01） |
 
