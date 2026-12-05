@@ -16,7 +16,7 @@
 > 来源⑨（2026-12-05，条目 56–59）：#48 三轮盲评（12 个 run）过程报告里的横切发现（条目 56–58）；第 4 轮盲评（4 个计分 run，针对 #56）的新发现另立 #59。
 > 来源⑩（2026-12-05，条目 60）：#58 ③ 收尾时查出的同类口径问题——月份键按 UTC 取、与日历日不一致；用户裁决单独立条、整套换时区。
 > 来源⑪（2026-12-05，条目 61–63）：#48 第 5 轮盲评（4 个计分 run，#56 迭代 + #59）过程报告里的新发现，未修。
-> 来源⑫（2026-12-05，条目 67–68）：#48 第 8 轮盲评（#56 验收，4 个 run）过程报告与裁判复核里的新发现，未修。
+> 来源⑫（2026-12-05，条目 67–68）：#48 第 8 轮盲评（#56 验收，4 个 run）过程报告与裁判复核里的新发现（#67 未修；#68 同晚已修）。
 > 执行顺序 = 编号顺序；标「能力扩展」的条目按仓库约定属 ROADMAP 面，执行时同步回填 ROADMAP。
 > 口径：本仓是安装器，条目同时覆盖 **引擎模板**（安装到目标项目）与 **安装器自身**（本仓）。
 > 状态：`TODO` / `WIP` / `DONE`。完成一项必须在同一提交更新本文件。
@@ -682,7 +682,7 @@
 | 65 | DONE（`110ddbf`） | `--batch` 提示单源 `stage-gates.BATCH_HINT`：confirm-doc 入口门拒绝时打印，`flow-kit workflow new --type plan --level L1` 建 L1 plan 后也打印。先红后绿 2 条。行为证据：第 8 轮 A 臂两格都先批量，提示没有被用到 |
 | 66 | DONE（`110ddbf`） | L1 `--batch --reconfirm` 的台账行记 `brief: true`，check-loop s15 指纹检查对全 brief 的批次不再提示「确认并录」。先红后绿 1 条（写入与 s15 两项断言）。第 8 轮 s04 现场走过这条写入路径，之后没人跑 check-loop |
 | 67 | TODO | 新立：`check-loop --rev <提交>` 在引擎资产未入库的仓库里打印「未安装引擎资产（缺 …workflow-enums.txt）——跳过闭环门禁扫描」并 exit 0——`--rev` 扫的是该提交的临时 worktree，树里没有 `.agents/`；提示让人「从 git 历史恢复枚举单源」，与实情不符（第 8 轮 s01、s03；裁判在 s03 的副本里复现，标准形式正常）。候选：`--rev` 模式下主 worktree 有资产而提交树里没有时，改说「该提交的树不含引擎资产（.agents/ 未入库）」 |
-| 68 | TODO | 新立：没声明 `project-faces.json` 时关单提交过不了提交门——关单即归档把 done plan 挪到 `workflow/archive/<月>/…`，这些路径永远写不进 HEAD 里 approved plan 的正文；`--reconfirm`、`append-compensation` 对归档路径都按设计拒绝（第 8 轮 s04，A 臂；第 7 轮 s04 同样整笔没落地）。候选：提交门把归档路径映射回活跃路径做覆盖判定（归档的 plan / incident 就是正文里列过的那份）；或未配置 faces 时把引擎自产工件（`workflow/archive/**`、`.agents/confirmations.d/**`、`workflow/verify-evidence.md`、`workflow/INDEX.md`）视为非产品路径；或安装时落默认 faces 配置。方案待定（须过确认门） |
+| 68 | DONE | 新立：没声明 `project-faces.json` 时关单提交过不了提交门——关单即归档把 done plan 挪到 `workflow/archive/<月>/…`，这些路径永远写不进 HEAD 里 approved plan 的正文；`--reconfirm`、`append-compensation` 对归档路径都按设计拒绝（第 8 轮 s04，A 臂；第 7 轮 s04 同样整笔没落地）。已改（2026-12-05 晚，用户指示继续做；三候选里取最窄的一个）：提交门的覆盖判定把归档路径映射回活跃路径——`check-confirm-order.activePathOf` 把 `workflow/archive/<月>/<类型>/<文件>.md` 映射回 `workflow/<类型>/<文件>.md`（类型限 intents / specs / plans / incidents），归档件按 approved plan 正文里列过的那一份算。门的松紧不变：没声明 faces 时归档路径仍算产品路径，只是现在能被覆盖；faces 语义与拒绝文案未动。先红后绿 3 条（关单归档放行、活跃路径未被提及仍拒、映射与判定函数断言），`check-confirm-order` 11/11；端到端把第 8 轮 s04 被拦的那笔关单提交在副本里重放——改前仍拦 4 条归档路径，叠加修复后落地。另两个候选未做：引擎自产工件整体视为非产品路径（放宽硬门，须用户裁决）、安装时落默认 faces（默认值写错等于绕过门） |
 
 - 新装树签名定型 c0cf705e1d97/210c11962c2f（2026-12-05；规范行=tools/eval-freshness 的解析单源，zh **`c0cf705e1d97`**、en **`210c11962c2f`** 67 敏感文件，较 2026-12-04 的 e4390e53c92e / 8608b8e55906 是真实内容漂移：L1 确认与关单口径改正涉及 `new-task.md`、`stages.md`、`process-order-rule.md`、`workflow-closeout` 技能，中英各 4 份）。口径同前（签名入哈希前 CRLF→LF 归一，本地与 CI 同值）。**取数口径**：两值取自 A 臂新装树（树 `3943fc6`，凭证落在这棵树）；同批的脚本改动（#61、#59 修复、台账登记）当时尚未提交——入库前 CI 按已提交树复算会得到不同值并报漂移。敏感文件数仍是 67。
 

@@ -65,10 +65,24 @@ export function mentionsPath(text, p) {
   return new RegExp(`(?:^|${boundary})(?:\\./)?${esc}${right}`).test(text);
 }
 
+// 关单归档路径 → 活跃路径映像（2026-12-05 BACKLOG #68）：关单时 confirm-doc 把刚落终态的
+// plan/incident `git mv` 到 workflow/archive/<终态月>/<类型>/，而 approved plan 正文写的是活跃路径
+// （归档发生在批准之后，归档路径永远写不进正文）。归档件就是正文列过的那一份，按活跃路径参与覆盖
+// 判定。月份目录任意一级；类型限四类文档目录；其它路径（含 archive 根 README）返回 ''（不映射）。
+export function activePathOf(p) {
+  if (typeof p !== 'string' || !p) return '';
+  const rel = p.replace(/\\/g, '/').replace(/^\.\//, '');
+  const m = rel.match(/^workflow\/archive\/[^/]+\/(intents|specs|plans|incidents)\/([^/]+\.md)$/);
+  return m ? `workflow/${m[1]}/${m[2]}` : '';
+}
+
 /** @param {string[]} paths @param {{rel:string,status:string,text:string}[]} docs @param {Set<string>} staged */
 export function decide(paths, docs, staged = new Set()) {
   const covers = coveringDocs(docs, staged);
-  const uncovered = paths.filter((p) => !covers.some((d) => mentionsPath(d.text, p)));
+  const uncovered = paths.filter((p) => {
+    const active = activePathOf(p);
+    return !covers.some((d) => mentionsPath(d.text, p) || (active !== '' && mentionsPath(d.text, active)));
+  });
   return { uncovered };
 }
 
