@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { localMonthOf } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.env.FLOW_KIT_PROJECT_ROOT || path.join(SCRIPT_DIR, '..', '..'));
@@ -32,7 +33,7 @@ export function aggFromRows(rows, month = null) {
   const byMonth = {};
   for (const row of rows || []) {
     if (typeof row.ts !== 'string' || !/^\d{4}-\d{2}/.test(row.ts)) continue;
-    const ym = row.ts.slice(0, 7);
+    const ym = localMonthOf(row.ts);
     if (month && ym !== month) continue;
     const b = (byMonth[ym] ||= { runs: 0, rules: {} });
     b.runs++;
@@ -91,12 +92,14 @@ export function readShards(root) {
   return rows;
 }
 
-/** 按月×规则聚合（内部用；与 aggFromRows 同口径，不做 month 过滤）。 */
-function monthRuleCounts(rows) {
+/** 按月×规则聚合（内部用；与 aggFromRows 同口径，不做 month 过滤）。
+ *  monthKey=true 用于分片行：其 ts 是 emitMonth 写的合成月键（<YYYY-MM>-01T00:00:00.000Z），按切片归桶，
+ *  不能再过 localMonthOf（负时区会把月初回退到上个月）。 */
+function monthRuleCounts(rows, monthKey = false) {
   const out = {};
   for (const row of rows || []) {
     if (typeof row.ts !== 'string' || !/^\d{4}-\d{2}/.test(row.ts)) continue;
-    const ym = row.ts.slice(0, 7);
+    const ym = monthKey ? row.ts.slice(0, 7) : localMonthOf(row.ts);
     const b = (out[ym] ||= { runs: 0, rules: {} });
     b.runs++;
     for (const r of Array.isArray(row.rules) ? row.rules : []) {
@@ -115,7 +118,7 @@ function monthRuleCounts(rows) {
  */
 export function mergeJudgmentRows(localRows, shardRows) {
   const a = monthRuleCounts(localRows);
-  const b = monthRuleCounts(shardRows);
+  const b = monthRuleCounts(shardRows, true); // 分片行 ts 是月键，按切片归桶
   const months = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
   const out = [];
   for (const ym of months) {
@@ -155,7 +158,7 @@ export function readAllJudgments(root = ROOT) {
 /** 生成某月分片（幂等：本地 ∪ 既有分片取 max）。无命中记录 → 不写空分片；内容未变 → 不重写。 */
 export function emitMonth(root, ym) {
   const local = readRowsAt(root);
-  const localRows = (local ? local.rows : []).filter((r) => String(r.ts || '').slice(0, 7) === ym);
+  const localRows = (local ? local.rows : []).filter((r) => typeof r.ts === 'string' && localMonthOf(r.ts) === ym);
   const existing = readShards(root).filter((r) => String(r.ts || '').slice(0, 7) === ym);
   const merged = mergeJudgmentRows(localRows, existing).find((r) => String(r.ts).slice(0, 7) === ym);
   if (!merged || !merged.rules.length) return { written: false, reason: 'no-data' };
@@ -169,10 +172,10 @@ export function emitMonth(root, ym) {
   return { written: true, changed: true, path: p, rules: merged.rules.length };
 }
 
-/** 默认月 = 上一个 UTC 日历月（月度聚合只归档已结束的月）。 */
+/** 默认月 = 上一个本地日历月（月度聚合只归档已结束的月）。 */
 export function prevMonthKey(now = new Date()) {
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  const [y, m] = localMonthOf(now).split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 }
 
 // retireCandidates(rows, windowMonths)：退役候选 = 「尾部 windowMonths 个有数据月零命中」的规则。
@@ -242,7 +245,7 @@ function printRetireCandidates(read) {
 }
 
 function main() {
-  // --emit-month[=YYYY-MM]：把某月判定聚合落成入库分片（默认上一个 UTC 月）。
+  // --emit-month[=YYYY-MM]：把某月判定聚合落成入库分片（默认上一个本地月）。
   const emitArg = process.argv.find((a) => a === '--emit-month' || a.startsWith('--emit-month='));
   if (emitArg) {
     const explicit = emitArg.includes('=') ? emitArg.split('=')[1] : '';

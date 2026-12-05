@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import { fakeClockPreload } from './helpers/fake-clock-preload.mjs';
 import { listSkills, scanSkillCandidates } from '../templates/engine/.agents/scripts/agg-skill-usage.mjs';
 import { appendEvent } from '../templates/engine/.agents/scripts/session-log.mjs';
 
@@ -90,6 +91,27 @@ test('scanSkillCandidates separates idle from linked and refuses idle verdicts o
   ]);
   assert.deepEqual(noise.idle, ['eval', 'tdd']);
   assert.deepEqual(noise.linked, []);
+});
+
+test('scanSkillCandidates counts data months by the local month, not the UTC month', () => {
+  const dir = makeTmp('skill-review-month-');
+  const runner = path.join(dir, 'check.mjs');
+  fs.writeFileSync(runner, `
+    import assert from 'node:assert/strict';
+    const { scanSkillCandidates } = await import(${JSON.stringify(pathToFileURL(AGG).href)});
+    const r = scanSkillCandidates([], [
+      { ts: '2026-11-30T20:30:00Z' },
+      { ts: '2026-12-01T00:00:00Z' },
+    ], { minMonths: 2 });
+    assert.equal(r.dataMonths, 1);
+    assert.equal(r.sufficient, false);
+    console.log('agg-skill month ok');
+  `);
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload({ instant: '2026-11-30T20:00:00Z', offsetHours: 8 }), runner], {
+    cwd: HERE,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
 });
 
 test('listSkills only counts directories that actually carry a SKILL.md', () => {

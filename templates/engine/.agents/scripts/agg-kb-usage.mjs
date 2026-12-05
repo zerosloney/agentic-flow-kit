@@ -21,7 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ENUMS } from './workflow-enums.mjs';
 import { loadWikiNames } from './wiki-names.mjs';
-import { localDateOf } from './local-date.mjs';
+import { localDateOf, localMonthOf } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.FLOW_KIT_PROJECT_ROOT || process.env.CHECK_LOOP_ROOT || path.resolve(SCRIPT_DIR, '..', '..');
@@ -77,7 +77,7 @@ if (fs.existsSync(TELEMETRY_FILE)) {
   }
 }
 
-const dataMonths = new Set(rows.map((r) => r.ts.slice(0, 7)));
+const dataMonths = new Set(rows.map((r) => localMonthOf(r.ts)));
 if (dataMonths.size < minMonths) {
   console.log(`agg-kb-usage: 遥测数据月仅 ${dataMonths.size} 个（下限 ${minMonths}）——数据不充分，不产冷数据候选。继续积累运行记录。`);
   process.exit(0);
@@ -87,7 +87,7 @@ if (dataMonths.size < minMonths) {
 // doc -> { lastHit: ms, months: Set<YYYY-MM> }
 const hitByDoc = new Map();
 for (const r of rows) {
-  const ym = r.ts.slice(0, 7);
+  const ym = localMonthOf(r.ts);
   const hitMs = new Date(r.ts).getTime();
   if (Number.isNaN(hitMs)) continue;
   for (const d of r.docs) {

@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { loadEnums } from './workflow-enums.mjs';
 import { loadAllConfirmations } from './ledger-loader.mjs';
 import { readLedger } from './ledger-shards.mjs';
+import { localMonthOf } from './local-date.mjs';
 import { loadFirstAdded, funnelFromLedger, fmtMedianDays, scanReviews, FUNNEL_LEGACY_RATIO_LIMIT } from './metrics-core.mjs';
 import { analyze, buildDocList, loadLastTouch, loadLedgerTs, parseStatus, ACTIVE } from './archive-sweep.mjs';
 
@@ -27,7 +28,7 @@ const USAGE = `用法：flow-kit run gen-workflow-metrics.mjs [--month YYYY-MM] 
 事实源：workflow/{intents,specs,plans,incidents}/*.md（排除 _TEMPLATE.md）+ workflow/INDEX.md + .agents/config/rule-budgets.txt + workflow/reviews.d/*.md（独立复核效果台账，2026-10-16 建账）+ workflow/specs/*.md 与 workflow/archive/*/specs/*.md（spec 体积观察，2026-10-16 起采集）
 产物：workflow/metrics.md —— 每月一行（同月重跑即更新该行，不重复追加）；明细打印在 stdout，不落表。
 选项：
-  --month YYYY-MM   指定月份键（默认取当前月 UTC；用于补记历史）
+  --month YYYY-MM   指定月份键（默认取当前本地月；用于补记历史）
   --dry-run         只打印将写入的行与明细，不写盘
   --check           时效校验：判 workflow/metrics.md 的「快照生成时刻」是否在上限内（默认 31 天，
                    METRICS_MAX_AGE_DAYS 可调）——不自比逐字值（快照是历史记录，逐字比会常红）
@@ -51,7 +52,7 @@ for (let i = 0; i < args.length; i++) {
   unknown.push(a);
 }
 if (unknown.length) { console.error(`❌ 未知参数：${unknown.join(' ')}\n\n${USAGE}`); process.exit(1); }
-const CURRENT_MONTH = new Date().toISOString().slice(0, 7);
+const CURRENT_MONTH = localMonthOf();
 if (!month) month = CURRENT_MONTH;
 if (!/^\d{4}-\d{2}$/.test(month)) { console.error(`--month 须为 YYYY-MM（现 ${month || '空'}）\n\n${USAGE}`); process.exit(1); }
 
@@ -326,7 +327,7 @@ function scanGateCosts() {
     let row;
     try { row = JSON.parse(line); } catch { continue; }
     if (!row || row.suite !== 'all-gates' || !row.durations || typeof row.totalMs !== 'number') continue;
-    const ym = String(row.ts || '').slice(0, 7);
+    const ym = row.ts ? localMonthOf(row.ts) : '';
     if (!/^\d{4}-\d{2}$/.test(ym)) continue;
     (byMonth[ym] ||= []).push(row);
   }

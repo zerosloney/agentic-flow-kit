@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { localMonthOf } from './local-date.mjs';
 
 // 闭环漏斗「协议前」占比阈值（单源，2026-10-23 P2）：s26 动作阈值与 gen-workflow-metrics 的
 // legacy 占比告警共用；此前两处各写 0.30 字面量，靠测试钉同值。
@@ -299,14 +300,14 @@ export function funnelFromLedger(entries, month, firstAdded) {
     byDoc.get(e.doc).push(e);
   }
   const res = { closed: 0, full: 0, legacy: 0, once: 0, rework: 0, ledgerRows: 0, days: [], items: [] };
-  for (const e of entries) if (typeof e.ts === 'string' && e.ts.slice(0, 7) === month) res.ledgerRows++;
+  for (const e of entries) if (typeof e.ts === 'string' && localMonthOf(e.ts) === month) res.ledgerRows++;
   for (const [doc, rs] of byDoc) {
     rs.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
     const nonRevert = rs.filter((r) => !/^revert-/.test(String(r.stage || '')));
     const terminals = nonRevert.filter((r) => r.stage === 'done' || r.stage === 'closed');
     if (!terminals.length) continue; // 未收口件不进漏斗桶（仍计台账行数）
     const lastTerm = terminals[terminals.length - 1];
-    if (String(lastTerm.ts).slice(0, 7) !== month) continue; // 月度归桶 = 终态行所在月
+    if (localMonthOf(String(lastTerm.ts)) !== month) continue; // 月度归桶 = 终态行所在本地月
     // 确认阶段按件型（复核 P2-3 收口）：docs=approved；incidents=fixed（两跳确认门 fixed→closed，
     // 永无 approved 行——按 approved 判会把已走确认门的 incident 误归协议前）
     const isInc = doc.includes('/incidents/');

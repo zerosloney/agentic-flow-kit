@@ -136,6 +136,12 @@ function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// 与引擎脚本 local-date.mjs 的 localMonthOf 同值（月键口径见 BACKLOG #60）；两份实现靠测试钉同值。
+function localMonthOf(value = new Date()) {
+  const d = value instanceof Date ? value : new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 function readRecentSessionEvents(rootAbs, days) {
   const logDir = path.join(rootAbs, SESSION_LOGS_REL);
   if (!fs.existsSync(logDir)) return [];
@@ -226,7 +232,7 @@ export function auditSkills(target = process.cwd(), { days = 90, minMonths = 3 }
   const dataMonthsSet = new Set();
   for (const row of events) {
     if (typeof row.ts === 'string' && /^\d{4}-\d{2}/.test(row.ts)) {
-      dataMonthsSet.add(row.ts.slice(0, 7));
+      dataMonthsSet.add(localMonthOf(row.ts));
     }
     const text = [row.text, row.ref, row.tag].filter(Boolean).join(' ');
     for (const skill of parsedSkills) {

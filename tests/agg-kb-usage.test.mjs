@@ -38,3 +38,23 @@ test('agg-kb-usage shows local calendar days for last hit and last touch', () =>
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /workflow\/plans\/cold\.md {2}末次命中 2026-08-02 {2}末次更新 2026-08-02 {2}命中月数 3/);
 });
+
+test('agg-kb-usage counts hit months by the local month, not the UTC month', () => {
+  const root = makeTmp('agg-kb-usage-month-');
+  // UTC 2026-11-30T20:00Z / 2026-12-01T00:00Z 在本地（UTC+8）同属 2026-12——UTC 口径会算成两个月。
+  write(root, '.agents/cache/kb-usage.jsonl', [
+    '{"ts":"2026-11-30T20:00:00Z","docs":["workflow/plans/cold.md"]}',
+    '{"ts":"2026-12-01T00:00:00Z","docs":["workflow/plans/cold.md"]}',
+    '',
+  ].join('\n'));
+  write(root, 'workflow/plans/cold.md', '---\nstatus: approved\n---\n\n# cold\n');
+  const touched = new Date('2026-08-01T00:00:00Z');
+  fs.utimesSync(path.join(root, 'workflow/plans/cold.md'), touched, touched);
+
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload({ instant: '2026-12-04T20:00:00Z', offsetHours: 8 }), SCRIPT, '--months', '1', '--stale-days', '1'], {
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: root },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /workflow\/plans\/cold\.md {2}末次命中 2026-12-01 .*命中月数 1/);
+});

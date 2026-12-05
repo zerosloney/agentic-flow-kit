@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readEvents } from './session-log.mjs';
+import { localMonthOf } from './local-date.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.FLOW_KIT_PROJECT_ROOT || process.env.CHECK_LOOP_ROOT || path.resolve(SCRIPT_DIR, '..', '..');
@@ -48,7 +49,9 @@ function mentions(text, name) {
 }
 
 export function scanSkillCandidates(skills, events, { minMonths = 3 } = {}) {
-  const dataMonths = new Set(events.map((row) => String(row.ts).slice(0, 7)));
+  const dataMonths = new Set(events
+    .filter((row) => typeof row.ts === 'string' && /^\d{4}-\d{2}/.test(row.ts))
+    .map((row) => localMonthOf(row.ts)));
   const sufficient = dataMonths.size >= minMonths;
   const hits = new Map(skills.map((name) => [name, []]));
   for (const row of events) {

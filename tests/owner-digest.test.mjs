@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fakeClockPreload } from './helpers/fake-clock-preload.mjs';
 import { collect, renderMarkdown } from '../templates/engine/.agents/scripts/owner-digest.mjs';
+import { localMonthOf } from '../templates/engine/.agents/scripts/local-date.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'owner-digest.mjs');
@@ -110,8 +112,8 @@ test('rich fixture: three sections carry the expected entries', () => {
   assert.equal(d.done.empty, false);
   // 等我拍板
   assert.deepEqual(d.decisions.judgments, [{ rule: 'r1', count: 2 }]);
-  // 夹具台账写死 2026-11 的月份事实；最近记录月由台账末行派生（脚本口径），断言随夹具数据不随墙钟
-  assert.equal(d.decisions.judgmentLatestMonth, JSON.parse(fs.readFileSync(path.join(root, '.agents', 'judgments.jsonl'), 'utf8')).ts.slice(0, 7));
+  // 最近记录月由台账末行派生（脚本口径按本地月归桶），断言随夹具数据不随墙钟
+  assert.equal(d.decisions.judgmentLatestMonth, localMonthOf(JSON.parse(fs.readFileSync(path.join(root, '.agents', 'judgments.jsonl'), 'utf8')).ts));
   assert.equal(d.decisions.judgmentWarn, 1);
   assert.equal(d.decisions.delegations.length, 1);
   assert.equal(d.decisions.delegations[0].task, '交付报表导出');
@@ -247,4 +249,47 @@ test('CLI contract: --help exits 0, bad --days exits 2', () => {
   const ok = spawnSync(process.execPath, [SCRIPT, '--root', root, '--days', '14'], { encoding: 'utf8' });
   assert.equal(ok.status, 0);
   assert.match(ok.stdout, /# Owner 摘要（近 14 天）/);
+});
+
+test('agg-judgments buckets boundary instants by the local month', () => {
+  const agg = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'agg-judgments.mjs');
+  const dir = makeTmp('owner-digest-agg-month-');
+  const runner = path.join(dir, 'check.mjs');
+  fs.writeFileSync(runner, `
+    import assert from 'node:assert/strict';
+    const { aggFromRows, prevMonthKey } = await import(${JSON.stringify(pathToFileURL(agg).href)});
+    const { byMonth } = aggFromRows([{ ts: '2026-11-30T20:30:00Z', rules: [] }], '2026-12');
+    assert.equal(byMonth['2026-12']?.runs, 1);
+    assert.equal(byMonth['2026-11'], undefined);
+    assert.equal(prevMonthKey('2026-11-30T20:00:00Z'), '2026-11');
+    console.log('agg month ok');
+  `);
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload({ instant: '2026-11-30T20:00:00Z', offsetHours: 8 }), runner], {
+    cwd: KIT,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('mergeJudgmentRows keeps shard month keys while bucketing local instants locally', () => {
+  const agg = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'agg-judgments.mjs');
+  const dir = makeTmp('owner-digest-agg-shard-month-');
+  const runner = path.join(dir, 'check.mjs');
+  fs.writeFileSync(runner, `
+    import assert from 'node:assert/strict';
+    const { mergeJudgmentRows } = await import(${JSON.stringify(pathToFileURL(agg).href)});
+    const rows = mergeJudgmentRows(
+      [{ ts: '2026-11-30T20:30:00Z', rules: [{ rule: 'local', level: 'WARN', count: 1 }] }],
+      [{ ts: '2026-12-01T00:00:00.000Z', rules: [{ rule: 'shard', level: 'BLOCK', count: 2 }] }],
+    );
+    const byMonth = Object.fromEntries(rows.map((row) => [row.ts.slice(0, 7), row.rules.map((r) => r.rule)]));
+    assert.deepEqual(byMonth, { '2026-11': ['local'], '2026-12': ['shard'] });
+    console.log('merge month ok');
+  `);
+  // 本地（UTC−5）：2026-11-30T20:30Z = 11-30 15:30 → 2026-11；分片月键 2026-12-01T00:00Z 不得被回退。
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload({ instant: '2026-11-30T20:00:00Z', offsetHours: -5 }), runner], {
+    cwd: KIT,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
 });

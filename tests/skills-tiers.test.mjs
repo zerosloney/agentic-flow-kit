@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import { fakeClockPreload } from './helpers/fake-clock-preload.mjs';
+import { localMonthOf } from '../templates/engine/.agents/scripts/local-date.mjs';
 import { makeT } from '../src/i18n.mjs';
 import {
   SKILL_TIERS,
@@ -195,4 +197,46 @@ test('skills/tiers: tier lists stay in sync with the shipped skill directories',
     ['codebase-design', 'domain-modeling', 'grilling', 'interrogate', 'papercut-fix', 'why'],
     'new skills must be explicitly classified into a tier',
   );
+});
+
+test('skills/tiers: auditSkills counts data months by the local month, not the UTC month', () => {
+  const root = makeTmp('skills-tiers-month-');
+  const logDir = path.join(root, '.agents', 'cache', 'session-logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, 'session.jsonl'), [
+    JSON.stringify({ ts: '2026-11-30T20:30:00Z', type: 'note', text: 'first' }),
+    JSON.stringify({ ts: '2026-12-01T00:00:00Z', type: 'note', text: 'second' }),
+    '',
+  ].join('\n'));
+  const dir = makeTmp('skills-tiers-month-run-');
+  const runner = path.join(dir, 'check.mjs');
+  fs.writeFileSync(runner, `
+    import assert from 'node:assert/strict';
+    const { auditSkills } = await import(${JSON.stringify(pathToFileURL(path.join(KIT, 'src', 'skills', 'tiers.mjs')).href)});
+    const r = auditSkills(${JSON.stringify(root)}, { days: 90, minMonths: 2 });
+    assert.equal(r.telemetry.dataMonths, 1);
+    assert.equal(r.telemetry.sufficient, false);
+    console.log('tiers month ok');
+  `);
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload({ instant: '2026-11-30T20:00:00Z', offsetHours: 8 }), runner], {
+    cwd: KIT,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('skills/tiers: local month helper stays in sync with engine localMonthOf (protection case)', () => {
+  // 保护用例：防 src/skills/tiers.mjs 的私有 localMonthOf 与引擎 local-date.mjs 的 localMonthOf 漂移。
+  // auditSkills 只暴露数据月计数，故比计数；UTC 时区机器上切片与本地月同值、本用例不具区分力——
+  // 行为面的红/绿由上面假时钟 +8 的「counts data months by the local month」用例承担。
+  const instants = ['2026-11-30T20:30:00Z', '2026-12-01T00:30:00Z', '2025-01-01T00:00:00Z'];
+  const root = makeTmp('skills-tiers-month-pin-');
+  const logDir = path.join(root, '.agents', 'cache', 'session-logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, 'session.jsonl'), instants
+    .map((ts, i) => JSON.stringify({ ts, type: 'note', text: `event-${i}` }))
+    .join('\n') + '\n');
+  const expected = new Set(instants.map((ts) => localMonthOf(ts))).size;
+  const result = auditSkills(root, { days: 10000, minMonths: 1 });
+  assert.equal(result.telemetry.dataMonths, expected);
 });

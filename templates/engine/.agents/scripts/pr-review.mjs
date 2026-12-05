@@ -36,7 +36,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { localToday } from './local-date.mjs';
+import { localDateOf, localMonthOf, localToday } from './local-date.mjs';
 
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 const CFG_PATH = '.agents/config/pr-review.json';
@@ -186,7 +186,7 @@ function today() {
 }
 
 function monthOf(iso = nowIso()) {
-  return iso.slice(0, 7);
+  return localMonthOf(iso);
 }
 
 function sha256(text) {
@@ -1446,7 +1446,7 @@ function cmdSummary(p) {
   const pre = confirmed.filter((f) => f.provenance === 'pre-existing').length;
   const rem = `pr-review ${art.run.runId}（${short(art.run.base)}..${short(art.run.head)}，${art.run.files.length} 文件）；Important ${imp} / Nit ${nit}（其中 Pre-existing ${pre}）；escalated ${escalated.length}；style dropped ${art.counts?.styleDropped || 0}`;
   // 日期取 run 的 createdAt（补写旧 run 时不该记成今天）
-  const rowDate = String(art.run.createdAt || nowIso()).slice(0, 10);
+  const rowDate = localDateOf(art.run.createdAt || nowIso());
   const row = `| ${rowDate} | ${sanitizeCell(`pr-review \`${art.run.runId}\``)} | panel（finder ${art.run.lenses.length} / verifier ${CFG.verifiersPerFinding}×${confirmed.length + rejected.length + escalated.length}） | ${total} | ${adopted} | ${rejectedCount} | ${misreport} | ${sanitizeCell(rem)} |`;
 
   if (p.flag('--dry-run')) {

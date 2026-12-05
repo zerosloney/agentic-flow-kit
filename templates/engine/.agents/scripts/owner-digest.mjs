@@ -36,13 +36,14 @@ import { readText, readJsonl, within, gitSubjects, reworkStats, incidentOpen } f
 import { readLedger, parseResult, reportBudgetStats } from './agg-delegations.mjs';
 import { readAllJudgments } from './agg-judgments.mjs';
 import { scanReviews } from './metrics-core.mjs';
+import { localMonthOf } from './local-date.mjs';
 
 export function collect(root, { days = 7, now = Date.now() } = {}) {
   const since = now - days * 86400000;
   const missing = [];
   const errors = [];
-  const startM = new Date(since).toISOString().slice(0, 7);
-  const endM = new Date(now).toISOString().slice(0, 7);
+  const startM = localMonthOf(since);
+  const endM = localMonthOf(now);
   const out = { days, since: new Date(since).toISOString() };
 
   // ── 已完成 ──

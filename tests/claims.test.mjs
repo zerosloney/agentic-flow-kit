@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { addClaim, recheckClaims } from '../templates/engine/.agents/scripts/claims.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DREAM = path.join(HERE, '..', 'templates', 'engine', '.agents', 'scripts', 'dream-run.mjs');
+const CLAIMS = path.join(HERE, '..', 'templates', 'engine', '.agents', 'scripts', 'claims.mjs');
 
 function tmp() {
   return makeTmp('claims-');
@@ -91,4 +92,35 @@ test('dream-run report name and header use the local calendar day, not the UTC d
   const report = path.join(root, 'tmp', 'dream-report-2026-12-05.md');
   assert.ok(fs.existsSync(report), `应生成本地日命名的报告 ${report}\n${r.stdout}\n${r.stderr}`);
   assert.match(fs.readFileSync(report, 'utf8'), /^# 离线梦境审计报告 2026-12-05$/m);
+});
+
+// 月份键（BACKLOG #60）：claims 分片文件名按本地月命名，不是 UTC 月。
+// 预载伪造时钟：UTC 2026-11-30T20:30Z = 本地（UTC+8）2026-12-01 04:30。
+test('addClaim names the shard by the local month, not the UTC month', () => {
+  const root = tmp();
+  const quote = 'authority line stays';
+  fs.writeFileSync(path.join(root, 'rule.txt'), `prefix\n${quote}\n`);
+  const dir = makeTmp('claims-month-run-');
+  const runner = path.join(dir, 'check.mjs');
+  fs.writeFileSync(runner, `
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const { addClaim } = await import(${JSON.stringify(pathToFileURL(CLAIMS).href)});
+    const root = ${JSON.stringify(root)};
+    addClaim({
+      root,
+      claim: 'future sessions may trust this line',
+      path: 'rule.txt',
+      quote: ${JSON.stringify(quote)},
+      now: new Date('2026-11-30T20:30:00Z'),
+    });
+    assert.deepEqual(fs.readdirSync(path.join(root, 'workflow', 'claims.d')), ['2026-12.jsonl']);
+    console.log('claims month ok');
+  `);
+  const r = spawnSync(process.execPath, ['--import', fakeClockPreload({ instant: '2026-11-30T20:00:00Z', offsetHours: 8 }), runner], {
+    cwd: HERE,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
 });

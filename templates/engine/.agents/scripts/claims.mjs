@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { localMonthOf } from './local-date.mjs';
 
 const QUOTE_MIN = 8;
 const QUOTE_MAX = 200;
@@ -34,7 +35,7 @@ export function addClaim({ root, claim, path: rel, quote, now = new Date() }) {
   };
   const dir = path.join(path.resolve(root), 'workflow', 'claims.d');
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${row.ts.slice(0, 7)}.jsonl`);
+  const file = path.join(dir, `${localMonthOf(row.ts)}.jsonl`);
   fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
   return row;
 }

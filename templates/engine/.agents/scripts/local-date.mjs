@@ -14,6 +14,11 @@ export function localDateOf(value = new Date()) {
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 }
 
+// 某一时刻在本地时区的日历月 → 'YYYY-MM'（复用 localDateOf，分桶与分片命名共用单源）。
+export function localMonthOf(value = new Date()) {
+  return localDateOf(value).slice(0, 7);
+}
+
 // 本地日历日的今天。
 export function localToday() {
   return localDateOf(new Date());
