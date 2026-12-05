@@ -801,3 +801,233 @@ test('BACKLOG #59 (q): untracked incident with both gates unsatisfied reports th
   assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
   assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
 });
+
+// BACKLOG #65：入口门拒绝时也要给出 --batch 提示（提示单源 = stage-gates.BATCH_HINT）——
+// 首次确认被「同主题入口未确认」拦下时，成功路径的提示还没机会出现，那句原话却已被用掉。
+test('BACKLOG #65: entry-gate refusal prints the --batch hint', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-batch-hint';
+  const planRel = `workflow/plans/${base}.md`;
+  // 同名 incident 的「时间线」没有「用户确认」条目 → plan 入口门 fail-closed（exit 2）。
+  writePlan(root, planRel);
+  writeIncident(root, `workflow/incidents/${base}.md`, 'open', { timeline: false });
+  const r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：就按这个计划做', '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /同主题入口未确认/, out);
+  assert.ok(out.includes('ℹ️  确认提示：这句用户原话若同时覆盖多份 L1 文档，应在首次确认时就用 --batch 一次代录——逐份确认后，同一句原话不能再用于其他文档。'), out);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+});
+
+// BACKLOG #66：L1 --batch --reconfirm 的低泳道行也要带 brief——首次批准行有该标记，
+// 重确认行漏写会让 check-loop §15 的「全行 brief 批次豁免」失效，误报「确认并录」。
+test('BACKLOG #66: --batch --reconfirm rows carry brief and s15 does not warn 确认并录', () => {
+  const root = tmpRoot();
+  const SCRIPTS = path.join(KIT, 'templates', 'engine', '.agents', 'scripts');
+  fs.mkdirSync(path.join(root, '.agents', 'config'), { recursive: true });
+  fs.copyFileSync(
+    path.join(KIT, 'templates', 'engine', '.agents', 'config', 'workflow-enums.txt'),
+    path.join(root, '.agents', 'config', 'workflow-enums.txt'),
+  );
+  const relA = 'workflow/plans/2026-12-05-reconfirm-a.md';
+  const relB = 'workflow/plans/2026-12-05-reconfirm-b.md';
+  writePlan(root, relA);
+  writePlan(root, relB);
+
+  const first = run(['run', 'confirm-doc.mjs', '--', relA, relB, '--delegated', '原话：这两份 L1 档一次性放行', '--batch', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  const again = run(['run', 'confirm-doc.mjs', '--', relA, relB, '--delegated', '原话：这两份计划再确认一次', '--batch', '--reconfirm', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(again.status, 0, `${again.stdout}\n${again.stderr}`);
+
+  const reconfirmRows = ledgerRowsAll(root).filter((row) => row.reconfirm === true);
+  assert.equal(reconfirmRows.length, 2, '两份都应写入重确认行');
+  assert.ok(reconfirmRows.every((row) => row.brief === true), JSON.stringify(reconfirmRows));
+
+  const loop = spawnSync(process.execPath, [path.join(SCRIPTS, 'check-loop.mjs')], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      FLOW_KIT_TEST: '1',
+      FLOW_KIT_RUNTIME_SCRIPTS: SCRIPTS,
+      CHECK_LOOP_VERBOSE: '1',
+      CHECK_LOOP_ROOT: '',
+      CHECK_LOOP_FULL: '1',
+    },
+  });
+  const loopOut = `${loop.stdout}${loop.stderr}`;
+  assert.ok(!loopOut.includes('确认并录'), `重确认批次不应触发「确认并录」：\n${loopOut}`);
+});
+
+// BACKLOG #56 回滚对账门（仅委托代录）：
+// (r) 台账末行 approved > 状态行 draft → 手改回退，拒绝且不新增 approved 行。
+test('BACKLOG #56 (r): hand-editing an approved plan back to draft is refused (R1)', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-12-05-rollback-a.md';
+  writePlan(root, rel);
+  const first = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：计划可以批准', '--root', root], root);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  const abs = path.join(root, rel);
+  fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace(/^状态: approved$/m, '状态: draft'));
+  const rowsBefore = ledgerRowsAll(root).length;
+
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：这份计划重新批准一次', '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过台账对账门/, out);
+  assert.match(out, /状态行为「draft」，但台账末行已是 approved/, out);
+  assert.equal(ledgerRowsAll(root).length, rowsBefore, '不应新增台账行');
+  assert.equal(ledgerRowsAll(root).filter((row) => row.doc === rel && row.stage === 'approved').length, 1, '不应写出第二行 approved');
+});
+
+// (s) 批准后删除确认分片，再 --reconfirm → R2，拒绝且不写盘。
+test('BACKLOG #56 (s): reconfirm after deleting the confirmation shard is refused (R2)', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-12-05-rollback-b.md';
+  writePlan(root, rel);
+  commitAll(root, 'c0: draft plan'); // git 首加日 = 今天（不落入 legacy-era 存量豁免）
+  const first = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：计划可以批准', '--root', root], root);
+  assert.equal(first.status, 0, `${first.stdout}\n${first.stderr}`);
+  const shardDir = path.join(root, '.agents', 'confirmations.d');
+  for (const f of fs.readdirSync(shardDir)) fs.unlinkSync(path.join(shardDir, f));
+  const rowsBefore = ledgerRowsAll(root).length;
+  const textBefore = fs.readFileSync(path.join(root, rel), 'utf8');
+
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--reconfirm', '--delegated', '原话：改后重新确认这份计划', '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过台账对账门/, out);
+  assert.match(out, /文档带确认痕迹/, out);
+  assert.match(out, /确认台账没有它的行/, out);
+  assert.equal(ledgerRowsAll(root).length, rowsBefore, '不应新增台账行');
+  assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), textBefore, '不应写盘');
+});
+
+// (t) 对照：全新 draft、无台账行 → 首次批准照常通过（无假阳性）。
+test('BACKLOG #56 (t): a fresh draft with no ledger row still confirms (no false positive)', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-12-05-fresh-c.md';
+  writePlan(root, rel);
+  commitAll(root, 'c0: fresh draft');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：这份新计划批准', '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: approved$/m);
+  assert.ok(ledgerRowsAll(root).some((row) => row.doc === rel && row.stage === 'approved'));
+});
+
+// (u) 存量豁免：建档日早于 2026-12-05、状态 approved、无台账行 → 不被 R2 拦（走到后续 done 门）。
+test('BACKLOG #56 (u): stock docs filed before the anchor are not blocked by R2', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-11-18-stock-d.md';
+  seedHead(root); // 仓库已有 HEAD；文档此后才落盘且未入库
+  writePlan(root, rel, 'approved');
+  // 带确认指纹才进入 R2 的判据面——本例要验的是「命中 stockExempt 后放行」，而不是「无指纹早退」。
+  const abs = path.join(root, rel);
+  fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('级别: L1', '级别: L1\n确认指纹: 0000000000000000'));
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：这份存量计划关单', '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.ok(!out.includes('确认台账没有它的行'), `存量件不应被 R2 拦：\n${out}`);
+  assert.match(out, /未过 done 前置门/, out);
+});
+
+// ---- BACKLOG #63：归档后重新暂存 + 未跟踪件也要搬（2026-12-05）----
+// 归档块曾直接 git mv：索引只带走旧内容（confirm-doc 刚写的终态留在工作区）；候选混有未跟踪
+// 文件时 git mv 抛错整段中断（前面的已搬、后面的没搬）。本组锁定：全部移动完成后统一 git add，
+// 把归档件当前内容与源路径删除一并暂存；git mv 搬不动的源（如未跟踪件）回退 renameSync。
+function commitOnly(root, paths, msg) {
+  for (const args of [['add', '--', ...paths], ['commit', '-q', '-m', msg]]) {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  }
+}
+
+function archivedRel(month, kind, base) {
+  return `workflow/archive/${month}/${kind}/${base}.md`;
+}
+
+function indexText(root, rel) {
+  const r = spawnSync('git', ['show', `:${rel}`], { cwd: root, encoding: 'utf8' });
+  return { status: r.status, text: String(r.stdout || '').replace(/\r\n/g, '\n'), stderr: r.stderr };
+}
+
+test('BACKLOG #63 (a): 归档后重新暂存 confirm-doc 写入的终态（索引含 done）', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-b63-tracked';
+  const planRel = `workflow/plans/${base}.md`;
+  writePlan(root, planRel, 'approved', { acceptance: true });
+  fs.mkdirSync(path.join(root, 'workflow', 'archive'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'workflow', 'archive', '.gitkeep'), '');
+  commitAll(root, 'c0: approved plan');
+
+  const r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：按这份计划关单', '--root', root], root, { CONFIRM_DOC_ARCHIVE: '1' });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+
+  const archived = archivedRel(new Date().toISOString().slice(0, 7), 'plans', base);
+  assert.ok(fs.existsSync(path.join(root, archived)), `归档目标应存在：${archived}`);
+  assert.equal(fs.existsSync(path.join(root, planRel)), false, '活跃路径应已移走');
+  const idx = indexText(root, archived);
+  assert.equal(idx.status, 0, `归档件应已进索引：${idx.stderr}`);
+  assert.match(idx.text, /^状态: done$/m, `索引里仍是归档前内容：\n${idx.text}`);
+});
+
+test('BACKLOG #63 (b): 混合跟踪（plan 已跟踪 / incident 未跟踪）归档后两份都已暂存', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-b63-mixed';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writePlan(root, planRel);
+  fs.mkdirSync(path.join(root, 'workflow', 'archive'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'workflow', 'archive', '.gitkeep'), '');
+  commitAll(root, 'c0: draft plan');
+  writeIncident(root, incRel); // 建档在 c0 之后：incident 保持未跟踪
+  const env = { CONFIRM_DOC_ARCHIVE: '1' };
+
+  // ① plan draft→approved（更早的调用；BACKLOG #59 要求 incident 推 fixed 时同主题 plan 已获批）
+  let r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：计划可以批准', '--root', root], root, env);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  commitOnly(root, [planRel], 'c1: approved plan');
+
+  // ② plan approved→done（incident 仍 open，家族未全终态 → 不归档）
+  r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：按这份计划关单', '--root', root], root, env);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.ok(fs.existsSync(path.join(root, planRel)), 'incident 未终态前家族不应归档');
+
+  // ③ incident open→fixed→closed（closed 后全终态触发归档；incident 全程未跟踪）
+  r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已完成，可以确认', '--root', root], root, env);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已验证，可以关单', '--root', root], root, env);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+
+  const month = new Date().toISOString().slice(0, 7);
+  assert.equal(fs.existsSync(path.join(root, planRel)), false, '归档后 plan 活跃路径应已移走');
+  assert.equal(fs.existsSync(path.join(root, incRel)), false, '归档后 incident 活跃路径应已移走');
+  for (const rel of [archivedRel(month, 'plans', base), archivedRel(month, 'incidents', base)]) {
+    const abs = path.join(root, rel);
+    assert.ok(fs.existsSync(abs), `归档目标应存在：${rel}`);
+    const ls = spawnSync('git', ['ls-files', '--error-unmatch', rel], { cwd: root, encoding: 'utf8' });
+    assert.equal(ls.status, 0, `归档件应已暂存：${rel}\n${ls.stderr}`);
+    const idx = indexText(root, rel);
+    assert.equal(idx.status, 0, `${rel}: ${idx.stderr}`);
+    assert.equal(idx.text, fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n'), `索引内容应等于工作区内容：${rel}`);
+  }
+});
+
+// ---- BACKLOG #63 (C2)：未知选项必须在任何写入前拒绝（第 7 轮盲评 s04 实证）----
+// 参数解析曾把不认识的 --xxx 当文档路径 → 「--delegated 一次仅接受一份文档（现 2 份：… --dry-run）」，
+// 提示误导。本组锁定：未知选项显式报错 + 用法行 + exit 2，且零写盘零落账。
+test('BACKLOG #63 (C2): 未知选项 --dry-run 被显式拒绝（不再当作文档路径）', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-12-05-b63-unknown-option.md';
+  writePlan(root, rel);
+  commitAll(root, 'c0: plan');
+  const before = fs.readFileSync(path.join(root, rel), 'utf8');
+
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：这份计划批准', '--dry-run', '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未知选项：--dry-run/, out);
+  assert.ok(!out.includes('一次仅接受一份文档'), `不应把未知选项当文档：\n${out}`);
+  assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), before, '文档不应被写入');
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有行');
+});

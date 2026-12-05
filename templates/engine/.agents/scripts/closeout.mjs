@@ -32,6 +32,8 @@ const DRY = argv.includes('--dry-run');
 const ROOT = path.resolve(argOf('--root') || process.env.FLOW_KIT_PROJECT_ROOT || path.join(SCRIPT_DIR, '..', '..'));
 
 const USAGE = '用法：flow-kit run closeout.mjs <workflow/{intents,specs,plans,incidents}/x.md | workflow/archive/YYYY-MM/{intents,specs,plans,incidents}/x.md> --delegated "<用户原话>" [--msg "<主题>"] [--root <仓库根>] [--dry-run]';
+// BACKLOG #63：--help / -h 是帮助开关，不是文档路径；打印用法后正常退出。
+if (argv.includes('--help') || argv.includes('-h')) { console.log(USAGE); process.exit(0); }
 const RECOVER = (doc) => `恢复：修掉报错原因后重跑同一命令（已完成的步骤幂等跳过）：flow-kit run closeout.mjs ${doc} --delegated "<用户原话>" [--msg "<主题>"]`;
 if (positional.length !== 1) { console.error(`❌ 需且仅需一份文档\n${USAGE}`); process.exit(1); }
 let doc = positional[0].replace(/\\/g, '/');

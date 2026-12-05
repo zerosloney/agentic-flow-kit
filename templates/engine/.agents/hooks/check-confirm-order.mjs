@@ -289,6 +289,10 @@ function main() {
   }
   console.error('把路径写进 plan，跑 confirm-doc.mjs 收到 approved，并让该 plan 进入本次提交（或已经在 HEAD 里是 approved）；');
   console.error('产品 ≤5 文件且未命中 L2/L3 的小改可走 L0 极简道：消息体加一行非空 `L0: <判据>`（见 new-task.md §L0）。');
+  // BACKLOG #58 ①：未配置产品面时全路径保守触发，文档/分片/凭证也被当产品路径——给出声明指引入口。
+  if (FACES && FACES.configured === false) {
+    console.error('   本项目没有 .agents/config/project-faces.json：提交门分不清产品路径，暂存的一切路径都按产品路径要求出现在 approved plan 正文——按 .agents/notes/project-configs.md 声明产品面（ui/code/tests/data）后，workflow 文档、确认分片与凭证不再被当作产品路径。');
+  }
   process.exit(1);
 }
 

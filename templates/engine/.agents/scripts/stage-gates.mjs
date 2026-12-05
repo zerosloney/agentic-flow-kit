@@ -32,6 +32,10 @@ import { externalReviewId } from './touch-set.mjs';
 export const ENTRY_STATUSES = ['approved', 'done'];
 export const INCIDENT_STATUSES = ['open', 'fixed', 'closed'];
 
+// BATCH_HINT：L1 批量确认提示的单源（BACKLOG #56 / #65）。原先只落在 fill-plan 的生成与起草门
+// 拒绝两条路径；confirm-doc 入口门拒绝同样需要（BACKLOG #65），挪到本模块避免两处文案漂移。
+export const BATCH_HINT = 'ℹ️  确认提示：这句用户原话若同时覆盖多份 L1 文档，应在首次确认时就用 --batch 一次代录——逐份确认后，同一句原话不能再用于其他文档。';
+
 // commitmentFingerprint：承诺面指纹（approved 档内容绑定的单源；2026-10-27 approved-content-binding）
 // 语义：用户在 approved 那一刻点头的是「承诺面」——判据文本、红线、目标、改动方案、约束与风险；
 // 关单期的合法动作（勾验收 + 证据回填、确认结果/确认时间回填、复核行改锚）不改承诺面，故归一掉。
@@ -859,14 +863,15 @@ export function incidentTrioGate(root, abs, rel) {
 // 改状态）。存量 plan 沿 planConfirmedFor 口径放行。只由 confirm-doc 的委托代录形态调用。
 // 存量豁免：legacy / declared / no-git / 建档日早于 INCIDENT_FIX_SINCE（取法：①git 首加日 ②frontmatter 日期 ③文件名前缀；都没有按新件）。
 export const INCIDENT_FIX_SINCE = '2026-12-05';
-export function incidentFixGate(root, docRel, { currentBatch } = {}) {
-  const base = path.basename(docRel).replace(/\.md$/, '');
-  const planRel = `workflow/plans/${base}.md`;
+
+// stockExempt：存量豁免判定单源（BACKLOG #59 抽出，BACKLOG #56 回滚对账门 R2 复用）。
+// 返回 '' 或 legacy | declared | no-git | legacy-era；只在显式豁免信号成立时返回非空。
+export function stockExempt(root, docRel, since) {
   const abs = path.join(root, docRel);
   const bodyLines = readBody(abs).split(/\r?\n/);
-  if (bodyLines.some((l) => /^流程: legacy/.test(l))) return { ok: true, skipped: 'legacy', planRel };
-  if (bodyLines.some((l) => l.includes('存量确认态豁免（'))) return { ok: true, skipped: 'declared', planRel };
-  if (!gitReady(root)) return { ok: true, skipped: 'no-git', planRel };
+  if (bodyLines.some((l) => /^流程: legacy/.test(l))) return 'legacy';
+  if (bodyLines.some((l) => l.includes('存量确认态豁免（'))) return 'declared';
+  if (!gitReady(root)) return 'no-git';
   let filed = '';
   try {
     const rel = docRel.replace(/\\/g, '/');
@@ -881,7 +886,15 @@ export function incidentFixGate(root, docRel, { currentBatch } = {}) {
     const m = path.basename(docRel).match(/^(\d{4}-\d{2}-\d{2})-/);
     if (m) filed = m[1];
   }
-  if (filed && filed < INCIDENT_FIX_SINCE) return { ok: true, skipped: 'legacy-era', planRel };
+  if (filed && filed < since) return 'legacy-era';
+  return '';
+}
+
+export function incidentFixGate(root, docRel, { currentBatch } = {}) {
+  const base = path.basename(docRel).replace(/\.md$/, '');
+  const planRel = `workflow/plans/${base}.md`;
+  const stock = stockExempt(root, docRel, INCIDENT_FIX_SINCE);
+  if (stock) return { ok: true, skipped: stock, planRel };
   const hint = '先起草并确认同主题 plan，完成修复后关单时再确认 incident；若只是起草或确认 plan 被「同名 incident 未过目确认」拦住，只需在 incident「时间线」补一条「用户确认」条目——plan 草稿已在就直接重试 confirm-doc（不要重跑 fill-plan，那会重新生成草稿），尚未生成才重跑 fill-plan——不必对 incident 跑 confirm-doc；没有 plan 的修复改走 TTY 人工确认';
   const plan = planConfirmedFor(root, base);
   if (!plan.ok) {
@@ -899,6 +912,69 @@ export function incidentFixGate(root, docRel, { currentBatch } = {}) {
     }
   }
   return { ok: true, planRel };
+}
+
+// ledgerStateGate：回滚对账门（BACKLOG 56，2026-12-05；仅委托代录形态调用）。
+// 背景：确认门被拒后，agent 手改已确认文档的状态行、删除确认分片再「重做」确认——引擎无感，
+// 台账留下「approved、prev=draft」的第二行。本门在入口处对账状态行与台账：
+//   R1 状态行落后于台账：台账末行次序大于状态行（docs draft<approved<done；incidents open<fixed<closed）
+//      → 手改回退，拒绝并指回 --reconfirm（不要删除台账分片）。
+//   R2 文档带确认痕迹但台账无行：frontmatter 带「确认指纹:」（confirm-doc 落账时写的机器残留）
+//      却按文档基名找不到任何台账行（tasks 形态按 row.doc 全等）→ 分片疑似被删除或移走。
+//      存量件（stockExempt：legacy / declared / no-git / 建档日早于生效日）放行，不追溯。
+// 诚实边界：R2 按基名匹配，同名家族（plan 与 incident 同基名）会互相「作证」，删掉一方分片可能被
+// 另一方掩盖；R1 用精确路径不受影响。本门只把「顺手回滚」抬到「主动伪造」，事后对质仍靠 git 与台账。
+// R2 为何以「确认指纹」为锚而不是状态行 / git 历史：状态「approved/fixed」与状态行提交都可被建档时
+// 直接写成已确认态（存量件、夹具），无法区分「分片被删」与「从未经本机制确认」；指纹只在 confirm-doc
+// 落账时写入，是指纹指向的「已落账的确认」存在过的唯一机器残留（缺失指纹的存量件另有 stockExempt）。
+const DOC_STAGE_ORDER = { draft: 0, approved: 1, done: 2 };
+const INCIDENT_STAGE_ORDER = { open: 0, fixed: 1, closed: 2 };
+export function ledgerStateGate(root, docRel, { st, hasFingerprint = false, rows = [] } = {}) {
+  const rel = String(docRel || '').replace(/\\/g, '/');
+  const norm = (p) => String(p || '').replace(/\\/g, '/');
+  const docRows = (rows || []).filter((r) => r && norm(r.doc) === rel && typeof r.stage === 'string');
+  // R1：台账末行 vs 状态行（只比较同一 family 的次序；跨 family 不比较）
+  const last = docRows[docRows.length - 1];
+  if (last) {
+    const docOrder = DOC_STAGE_ORDER[st];
+    const incOrder = INCIDENT_STAGE_ORDER[st];
+    const order = docOrder !== undefined && DOC_STAGE_ORDER[last.stage] !== undefined
+      ? DOC_STAGE_ORDER
+      : incOrder !== undefined && INCIDENT_STAGE_ORDER[last.stage] !== undefined
+        ? INCIDENT_STAGE_ORDER
+        : null;
+    if (order && order[last.stage] > order[st]) {
+      return {
+        ok: false,
+        reason: `状态行为「${st}」，但台账末行已是 ${last.stage}（${last.ts || '未知时间'}）`,
+        hint: '状态行疑似被手改回退——已落账的确认不可回退：把状态行恢复为台账末行的状态（不要删除台账分片）；内容有改动用 --reconfirm 重录指纹',
+      };
+    }
+  }
+  // R2：带确认痕迹但按基名无台账行（tasks 形态只认全等路径）
+  const base = path.basename(rel, '.md');
+  const taskForm = /^workflow\/tasks\/[^/]+\//.test(rel);
+  const anyRow = docRows.length > 0 || (rows || []).some((r) => {
+    if (!r || typeof r.doc !== 'string') return false;
+    const rdoc = norm(r.doc);
+    return taskForm ? rdoc === rel : path.basename(rdoc, '.md') === base;
+  });
+  if (anyRow) return { ok: true };
+  if (!hasFingerprint) return { ok: true }; // 无指纹 = 从未经 confirm-doc 落账（见上「为何以指纹为锚」）
+  if (stockExempt(root, rel, '2026-12-05')) return { ok: true };
+  const nonInitial = !['', 'draft', 'open'].includes(String(st || '').trim());
+  const trace = approvedTraceHit(root, rel);
+  // approvedTraceHit 带 -G（隐含 patch），stdout 是「sha + diff」多行——只取首行 sha 入账。
+  const traceSha = typeof trace === 'string' ? (trace.split(/\r?\n/)[0] || '').trim() : '';
+  const evidence = [];
+  if (nonInitial) evidence.push(`状态「${st}」`);
+  evidence.push('确认指纹');
+  if (traceSha) evidence.push(`git 历史 ${traceSha}`);
+  return {
+    ok: false,
+    reason: `文档带确认痕迹（${evidence.join('/')}），但确认台账没有它的行`,
+    hint: '台账分片可能被删除或移走——已落账的确认不可回退：从 git 恢复 .agents/confirmations.d/ 分片后再试，不要重做确认',
+  };
 }
 
 // writeDraftDoc：fill-* 起草写盘单源。已有文档仅 draft 可重生成（pipeline 重试依赖）；其余状态

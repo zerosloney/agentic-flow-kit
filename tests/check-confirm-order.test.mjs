@@ -110,3 +110,26 @@ test('a longer sibling after the path does not authorize', () => {
   assert.match(r.stderr, /src\/a\.js/);
 });
 
+
+// BACKLOG #58 ①：缺 .agents/config/project-faces.json 时，拒绝块末条之后给声明产品面的指引；
+// 配置了产品面的项目（code 面 = src/）不把 workflow 文档当产品路径，也不输出该指引。
+const FACES_GUIDE = '   本项目没有 .agents/config/project-faces.json：提交门分不清产品路径，暂存的一切路径都按产品路径要求出现在 approved plan 正文——按 .agents/notes/project-configs.md 声明产品面（ui/code/tests/data）后，workflow 文档、确认分片与凭证不再被当作产品路径。';
+
+test('缺 project-faces.json：拒绝提交并指引声明产品面', () => {
+  const dir = repo();
+  write(dir, 'workflow/INDEX.md', '# INDEX\n');
+  git(dir, ['add', 'workflow/INDEX.md']);
+  const r = run(dir);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(r.stderr.replace(/\r\n/g, '\n').includes(FACES_GUIDE), r.stderr);
+});
+
+test('已配置 project-faces.json：workflow/INDEX.md 不算产品路径，放行且无指引', () => {
+  const dir = repo();
+  write(dir, '.agents/config/project-faces.json', JSON.stringify({ code: ['src/'] }));
+  write(dir, 'workflow/INDEX.md', '# INDEX\n');
+  git(dir, ['add', '.agents/config/project-faces.json', 'workflow/INDEX.md']);
+  const r = run(dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stderr.replace(/\r\n/g, '\n'), /本项目没有 \.agents\/config\/project-faces\.json/);
+});

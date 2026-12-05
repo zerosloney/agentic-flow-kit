@@ -17,6 +17,15 @@ function run(args, cwd = KIT) {
   });
 }
 
+// 带 node 预载参数的运行器（时区伪造时钟用，参照 tests/fill-plan.test.mjs 的写法）。
+function runWithNodeArgs(args, nodeArgs, cwd = KIT) {
+  return spawnSync(process.execPath, [...nodeArgs, BIN, ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+}
+
 function tmpRepo() {
   const dir = makeTmp('flow-kit-workflow-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
@@ -1467,4 +1476,54 @@ test('CLI workflow help lists compile and workflow-extension subcommands in en a
       assert.match(r.stdout, new RegExp(`^\\s*${sub}\\s`, 'm'), `${lang} help must list ${sub}`);
     }
   }
+});
+
+// BACKLOG #65：workflow new 生成 L1 plan 成功后也给 --batch 提示（提示单源 stage-gates.BATCH_HINT）；
+// --json 输出必须仍是纯 JSON，L2 plan 与 --dry-run 不提示（与 fill-plan 一致）。
+test('CLI workflow new prints the --batch hint for L1 plans only', () => {
+  const dir = tmpRepo();
+  const hint = '应在首次确认时就用 --batch 一次代录';
+
+  const l1 = run(['workflow', 'new', '--topic', 'hint-l1', '--level', 'L1', '--target', dir]);
+  assert.equal(l1.status, 0, l1.stderr);
+  assert.ok(l1.stdout.includes('ℹ️  确认提示：这句用户原话若同时覆盖多份 L1 文档，应在首次确认时就用 --batch 一次代录——逐份确认后，同一句原话不能再用于其他文档。'), l1.stdout);
+
+  const l1Json = run(['workflow', 'new', '--topic', 'hint-l1-json', '--level', 'L1', '--target', dir, '--json']);
+  assert.equal(l1Json.status, 0, l1Json.stderr);
+  const j = JSON.parse(l1Json.stdout);
+  assert.equal(j.ok, true);
+  assert.equal(j.type, 'plan');
+  assert.equal(j.level, 'L1');
+
+  const l2 = run(['workflow', 'new', '--topic', 'hint-l2', '--level', 'L2', '--type', 'plan', '--target', dir]);
+  assert.equal(l2.status, 0, l2.stderr);
+  assert.equal(l2.stdout.includes(hint), false, l2.stdout);
+
+  const dry = run(['workflow', 'new', '--topic', 'hint-dry', '--level', 'L1', '--target', dir, '--dry-run']);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.equal(dry.stdout.includes(hint), false, dry.stdout);
+});
+
+// BACKLOG #58 ③ / #65：workflow new 的文件名日期取本地日历日，不取 UTC 日。
+// 本机 Node（Windows）不认 TZ 环境变量，沿用 fill-plan.test 的 --import 伪造 Date 写法：
+// UTC 时刻 2026-12-04T20:00Z，本地（UTC+8）2026-12-05 04:00——取 UTC 日会写成 2026-12-04。
+test('CLI workflow new file name uses the local calendar day, not the UTC day', () => {
+  const dir = tmpRepo();
+  const preload = 'data:text/javascript,' + encodeURIComponent([
+    'const RealDate = Date;',
+    'const instant = RealDate.parse("2026-12-04T20:00:00Z");',
+    'globalThis.Date = class FakeDate extends RealDate {',
+    '  constructor(...args) { if (args.length) super(...args); else super(instant); }',
+    '  static now() { return instant; }',
+    '  getFullYear() { return 2026; }',
+    '  getMonth() { return 11; }',
+    '  getDate() { return 5; }',
+    '};',
+  ].join('\n'));
+  const r = runWithNodeArgs(['workflow', 'new', '--topic', 'local-day', '--level', 'L1', '--target', dir], ['--import', preload], dir);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  const localRel = 'workflow/plans/2026-12-05-local-day.md';
+  const utcRel = 'workflow/plans/2026-12-04-local-day.md';
+  assert.ok(fs.existsSync(path.join(dir, localRel)), `应按本地日命名：${r.stdout}`);
+  assert.equal(fs.existsSync(path.join(dir, utcRel)), false, '不得按 UTC 日命名');
 });

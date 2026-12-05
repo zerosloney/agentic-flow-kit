@@ -60,7 +60,7 @@ import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint } from './stage-gates.mjs';
+import { BATCH_HINT, confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
 import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
@@ -192,7 +192,19 @@ if (isMain) {
   // 退出形态：--no-shard 或 CONFIRM_SHARDED=0 写主台账 .agents/confirmations.jsonl（批量归并/排障用）。
   let shardMode = process.env.CONFIRM_SHARDED !== '0';
   const docs = [];
+  // 未知选项在解析阶段拒绝（BACKLOG 63 / 第 7 轮盲评 s04）：不认识的 --xxx 原先被当成文档路径，
+  // 报「--delegated 一次仅接受一份文档（现 2 份：… --dry-run）」误导排查方向。已知选项以本段为准：
+  // --root / --delegated / --to 的值由后一个参数消费（不参与判定），其余为布尔开关。
+  const KNOWN_OPTIONS = new Set([
+    '--root', '--delegated', '--to',
+    '--auto', '--batch', '--strict-quote', '--reconfirm', '--shard', '--no-shard',
+  ]);
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith('--') && !KNOWN_OPTIONS.has(argv[i])) {
+      console.error(`❌ 未知选项：${argv[i]}`);
+      console.error('用法：flow-kit run confirm-doc.mjs <doc...> [--delegated "<用户对话原话>" | --auto] [--batch] [--strict-quote] [--reconfirm] [--to superseded|cancelled] [--root <仓库根>] [--no-shard]');
+      process.exit(2);
+    }
     if (argv[i] === '--root') root = path.resolve(argv[++i]);
     else if (argv[i] === '--delegated') delegatedQuote = argv[++i] ?? '';
     else if (argv[i] === '--to') toTarget = argv[++i] ?? '';
@@ -394,6 +406,24 @@ if (isMain) {
       return m ? m.slice(key.length + 1).trim() : '';
     };
     const lane = laneOfDoc(lvl);
+    // 回滚对账门（BACKLOG 56）：仅委托代录形态。手改已确认文档的状态行回退、或删除确认分片后
+    // 重做确认，都要在入口拦下——已落账的确认不可回退（判据单源 stage-gates.ledgerStateGate）。
+    if (delegated) {
+      const hasFingerprint = (() => {
+        if (!/^---\s*$/.test(nl[0] || '')) return false;
+        for (let i = 1; i < nl.length && !/^---\s*$/.test(nl[i]); i++) {
+          if (/^确认指纹:/.test(nl[i])) return true;
+        }
+        return false;
+      })();
+      const stateGate = ledgerStateGate(root, doc, { st, hasFingerprint, rows: priorDelegatedRows });
+      if (!stateGate.ok) {
+        console.error(`❌ ${doc} 未过台账对账门（stage-gates）：${stateGate.reason}`);
+        console.error(`   ${stateGate.hint}（本份未落账、未写盘）`);
+        refused++;
+        continue;
+      }
+    }
     // 重新确认（--reconfirm，approved-content-binding 2026-10-27）：approved 档承诺面被改写后，
     // 用户重新点头的通道——不推进状态，只重录内容指纹 + 承诺面指纹。状态行仍由本脚本写（不需手改
     // frontmatter），台账追加一行 stage=approved（新指纹）→ 检查 15 的承诺面绑定以该行为准。
@@ -435,6 +465,9 @@ if (isMain) {
         quoteGrounding: grounding.reason,
         batch, seq, of: docs.length,
         reconfirm: true, // 重新确认标记（纯增字段、向后兼容）：区别于首次批准行
+        // 简洁审计标记（BACKLOG #66）：与首次批准行同口径——低泳道批次带 brief，检查 15 的
+        // 「全行 brief 批次豁免」才成立；漏写会让 --batch --reconfirm 被误报「确认并录」。
+        ...(lane === 'low' ? { brief: true } : {}),
         policyVersion, // 规范版本归属（BACKLOG 33，单源 loadKitPolicy）：确认时刻 kit 规范版本
       }, { shard: shardMode });
       console.log(`✓ ${doc} 重新确认（状态仍为 approved；内容指纹 ${rfp.slice(0, 16)}，承诺面指纹 ${rcommit}）`);
@@ -458,6 +491,9 @@ if (isMain) {
       if (!gate.ok) {
         console.error(`❌ ${doc} 未过逐阶段前置门（stage-gates）：${gate.reason}`);
         console.error(`   ${gate.hint}（本份未落账、未写盘）`);
+        // BACKLOG #65：入口未确认被拒时补 --batch 提示（提示单源 stage-gates.BATCH_HINT）——
+        // 首次确认就卡在入口，成功路径的提示无从出现，那句原话却已被用掉。
+        if (gate.reason.startsWith('同主题入口未确认')) console.error(`   ${BATCH_HINT}`);
         refused++;
         continue;
       }
@@ -797,13 +833,40 @@ if (isMain) {
       const touched = new Set(docs.map((d) => path.basename(d)));
       const mine = r.candidates.filter((x) => touched.has(x.file));
       if (mine.length) {
+        // 先全部移动、再统一暂存（BACKLOG 63）：git mv 只把索引里的**旧内容**搬到新路径，
+        // confirm-doc 刚写入的终态留在工作区 → 后续提交的归档件仍是 approved。且未跟踪源会让
+        // git mv 抛错，整段中断造成家族半归档。故逐文件尝试（失败回退 renameSync，单件失败只告警
+        // 不中断其余件），全部完成后再对 [归档件 + 仍在索引里的源] 执行一次 git add。
+        const moved = [];
         for (const x of mine) {
-          const destDir = path.join(root, 'workflow', 'archive', x.month, x.dir);
-          fs.mkdirSync(destDir, { recursive: true });
-          execFileSync('git', ['mv', x.rel, path.join('workflow', 'archive', x.month, x.dir, x.file)], { cwd: root });
+          const destRel = `workflow/archive/${x.month}/${x.dir}/${x.file}`;
+          const destAbs = path.join(root, destRel);
+          try {
+            fs.mkdirSync(path.dirname(destAbs), { recursive: true });
+            try {
+              execFileSync('git', ['mv', x.rel, destRel], { cwd: root });
+            } catch {
+              fs.renameSync(path.join(root, x.rel), destAbs);
+            }
+          } catch (err) {
+            console.error(`⚠️ 归档单篇失败（继续其余件）：${x.rel} → ${destRel}：${err.message}`);
+            continue;
+          }
+          moved.push({ src: x.rel, dest: destRel });
+        }
+        if (moved.length) {
+          try {
+            // git mv 成功的源删除已在索引里，再列入 pathspec 会 pathspec 不匹配使整条 add 失败；
+            // 只补仍在索引中的源（renameSync 回退、源曾被跟踪的情形），其余源删除无需重复暂存。
+            const trackedSrc = execFileSync('git', ['ls-files', '-z', '--', ...moved.map((m) => m.src)], { cwd: root, encoding: 'utf8' })
+              .split('\0').filter(Boolean);
+            execFileSync('git', ['add', '--', ...moved.map((m) => m.dest), ...trackedSrc], { cwd: root });
+          } catch (err) {
+            console.error(`⚠️ 归档跳过（fail-open，不影响已完成的确认）：${err.message}`);
+          }
         }
         const fams = new Set(mine.map((x) => x.file));
-        console.log(`📦 归档 ${mine.length} 篇 / ${fams.size} 族 → workflow/archive/<终态月>/（家族原子；活跃目录不再累积终态件）`);
+        console.log(`📦 归档 ${moved.length} 篇 / ${fams.size} 族 → workflow/archive/<终态月>/（家族原子；活跃目录不再累积终态件）`);
       }
     } catch (err) {
       console.error(`⚠️ 归档跳过（fail-open，不影响已完成的确认）：${err.message}`);

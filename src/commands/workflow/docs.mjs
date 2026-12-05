@@ -373,7 +373,10 @@ export async function newCommand(ctx) {
     spec: 'specs',
     incident: 'incidents',
   };
-  const today = new Date().toISOString().slice(0, 10);
+  // 文件名日期取本地日历日（BACKLOG #58 ③）——UTC 日会在东八区 0–8 点比本地早一天，
+  // 与按本地日期命名的文档口径不一致。单源 = local-date.mjs（fill-plan 同款）。
+  const { localToday } = await import(pathToFileURL(path.join(RUNTIME_SCRIPTS, 'local-date.mjs')).href);
+  const today = localToday();
   const fileName = `${today}-${cleanTopic}.md`;
   const relPath = `workflow/${dirMap[type]}/${fileName}`;
   const absPath = path.join(target, 'workflow', dirMap[type], fileName);
@@ -453,5 +456,11 @@ export async function newCommand(ctx) {
   }
 
   console.log(t('workflow.newCreated', { file: relPath, type, level, module: moduleName }));
+  // BACKLOG #65：L1 plan 生成成功后给出 --batch 提示（提示单源 = stage-gates.BATCH_HINT）。
+  // 与 fill-plan 一致：仅实际生成、非 --json、非 dry-run；L2/L3 不走批量通道。
+  if (type === 'plan' && level === 'L1') {
+    const { BATCH_HINT } = await import(pathToFileURL(path.join(RUNTIME_SCRIPTS, 'stage-gates.mjs')).href);
+    console.log(BATCH_HINT);
+  }
   return 0;
 }

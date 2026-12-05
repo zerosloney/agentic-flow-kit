@@ -92,3 +92,13 @@ test('步骤④被拒后原命令原样重跑：档案文档找回并完成关�
   assert.equal(git(root, ['diff', '--cached', '--name-only']).stdout.trim(), '');
   assert.ok(fs.existsSync(path.join(root, 'src', 'unrelated.txt')), '无关文件不被夹带提交，仍在工作区');
 });
+
+test('--help / -h 打印用法并以 0 退出，不当作文档路径', () => {
+  for (const flag of ['--help', '-h']) {
+    const r = spawnSync(process.execPath, [CLOSEOUT, flag], { encoding: 'utf8' });
+    const out = `${r.stdout}${r.stderr}`.replace(/\r\n/g, '\n');
+    assert.equal(r.status, 0, `${flag}: ${out}`);
+    assert.match(out, /用法/);
+    assert.doesNotMatch(out, /文档路径不合法/);
+  }
+});

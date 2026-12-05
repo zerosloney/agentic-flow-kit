@@ -112,6 +112,7 @@
     "tests/gen-dev-tour.test.mjs": 390,
     "tests/gen-effective-policy.test.mjs": 1115,
     "tests/gen-narrative-claims.test.mjs": 1805,
+    "tests/gen-verify-evidence.test.mjs": 450,
     "tests/gen-wiki-board.test.mjs": 349,
     "tests/govern.test.mjs": 9923,
     "tests/governance-probes.test.mjs": 723,

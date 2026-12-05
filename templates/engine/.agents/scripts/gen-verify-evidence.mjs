@@ -30,6 +30,12 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
+// BACKLOG #63：帮助必须在任何读 / 写之前返回，--help 不再被忽略后直接生成。
+if (argv.includes('--help') || argv.includes('-h')) {
+  console.log('用法：flow-kit run gen-verify-evidence.mjs [--root <dir>] [--check]');
+  console.log('  按本地台账全绿行（同 SHA 取最新）渲染 workflow/verify-evidence.md；--check 只校验入库文件是否最新。');
+  process.exit(0);
+}
 const argOf = (k) => {
   const i = argv.indexOf(k);
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : '';
