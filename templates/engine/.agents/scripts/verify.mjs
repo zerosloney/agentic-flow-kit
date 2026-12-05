@@ -1238,13 +1238,23 @@ async function run() {
       // 业务路径的脏文件——绿行之后新出现的业务改动使凭证过期（HEAD 判不出未提交改动）。
       // 判据单源 = faces.mjs（2026-11-24）：code + ui 前缀（与旧 backend//frontend/ 口径等价）；
       // 未配置 faces → isProductPath 恒 true（保守：任何脏文件都算业务面）。
-      // 只记路径列表（不记内容、不记哈希）：重跑 verify 即刷新；非 git 环境省略该键，
-      // confirm-doc 对存量/缺字段绿行维持 fail-open（与 v1–v7 advisory 同口径）。
+      // 本次运行自身随后会写的产物并入快照（BACKLOG #58）：摘要生成在落账之后，verify 重写
+      // workflow/verify-evidence.md 后该文件相对 HEAD 变脏；不并入的话紧接着的关单会把 verify
+      // 自己的写入当成「绿行之后的新改动」而拒绝凭证。条件与下方摘要生成调用一致
+      //（!testCmd && !engineAssetsAbsent——只有这时摘要才会被重写）；干净树维持缺键
+      //（confirm-doc 对缺键绿行 fail-open，且该场景复现不出本 bug）。
+      // 只记路径列表（不记内容、不记哈希）：重跑 verify 即刷新；非 git 环境（git status 失败）
+      // 省略该键，confirm-doc 对存量/缺字段绿行维持 fail-open（与 v1–v7 advisory 同口径）。
       const st = spawnSync('git', ['status', '--porcelain'], { encoding: 'utf8', cwd: ROOT });
       if (st.status === 0 && st.stdout) {
         entry.dirty = st.stdout.split(/\r?\n/)
           .map((l) => l.slice(3).split(' -> ').pop().trim().replace(/^"|"$/g, '').replace(/\\/g, '/'))
           .filter((p) => p && isProductPath(PROJECT_FACES, p, ['code', 'ui'])).sort();
+        if (entry.dirty.length && !testCmd && !engineAssetsAbsent
+          && !entry.dirty.includes('workflow/verify-evidence.md')) {
+          entry.dirty.push('workflow/verify-evidence.md');
+          entry.dirty.sort();
+        }
       }
       // 脏树摘要（BACKLOG 34）：'' = 干净树 / 16 位 hex = 脏树 / 缺键 = 未知（git 不可用）——
       // 口径见 dirtyTreeDigest 头注；gen-verify-evidence 对非空摘要渲染「非干净树」标注。

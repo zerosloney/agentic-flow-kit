@@ -6,10 +6,24 @@
 // 起草门（stage-gate-machine）：output 落于工作区（路径含 workflow 段）时，须同主题入口已确认，
 // 且入口级别（取入口 frontmatter，非 --level）为 L2/L3 时同名 spec 已确认；未过 → 拒绝生成（exit 2）。
 // L1 例外（2026-10-10）：无同名 intent/incident 时 plan 自己就是入口，--level L1 直接生成。
+import path from 'node:path';
 import { ENUMS } from './workflow-enums.mjs';
 import { draftGateFor, resolveWorkspace, writeDraftDoc } from './stage-gates.mjs';
 
-const TODAY = new Date().toISOString().slice(0, 10);
+// 本地日历日（BACKLOG #58）：frontmatter「日期」须与按本地日期命名的输出文件一致；
+// 原 UTC 取日（toISOString）在东八区 0–8 点会与文件名差一天。
+function localToday() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+
+// 输出文件名前缀 YYYY-MM-DD（文档日期的兜底权威，见 renderPlan 内注释）；无前缀返回 null。
+function dateFromOutput(output) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:-|$)/.exec(path.basename(output, '.md'));
+  return m ? m[1] : null;
+}
+
 const LEVELS = ENUMS['level.all']; // 级别词表单源（.agents/config/workflow-enums.txt）
 
 function parseArgs(argv) {
@@ -64,7 +78,7 @@ const FULL_SECTIONS = [
   L1_SECTIONS[3],
 ];
 
-export function renderPlan({ topic, level = 'L1', date = TODAY, lite = false }) {
+export function renderPlan({ topic, level = 'L1', date = localToday(), lite = false }) {
   if (!LEVELS.includes(level)) throw new Error('level 不在枚举 ' + LEVELS.join('|') + '：' + level);
   const isLiteLevel = level === 'L0' || level === 'L1';
   const sections = isLiteLevel ? ((lite || level === 'L0') ? L1_LITE_SECTIONS : L1_SECTIONS) : FULL_SECTIONS;
@@ -105,7 +119,8 @@ if (isMain) {
   } else {
     console.error('ℹ️  未定位到工作区（output 路径不含 workflow/ 段）——按仓外草稿处理，跳过起草门前置校验');
   }
-  const { body } = renderPlan(a);
+  // 日期：输出文件名前缀优先（文档日期的兜底权威），无前缀取本地日历日（BACKLOG #58）。
+  const { body } = renderPlan({ ...a, date: dateFromOutput(a.output) || localToday() });
   if (a.dryRun) {
     // --dry-run：只打印将写入的路径与内容，不创建/修改任何文件（BACKLOG #50）。
     console.log('[fill-plan] --dry-run（不落盘）将写入：' + a.output);
@@ -116,6 +131,10 @@ if (isMain) {
     const w = writeDraftDoc(a.output, body);
     if (!w.ok) fail(w.reason);
     console.log('✅ 已生成 plan 草稿：' + a.output + '（状态 draft / 级别 ' + a.level + ' / ' + ((a.level === 'L0' || a.level === 'L1') ? ((a.lite || a.level === 'L0') ? (a.level + '-lite 三节（plan 即入口）') : 'L1 五节（plan 即入口）') : '完整 4 节') + '）');
+    // BACKLOG #56：同一句用户原话只能用于首次代录的文档，L1 多份须首次确认时 --batch 一次代录。
+    if (a.level === 'L1') {
+      console.log('ℹ️  确认提示：这句用户原话若同时覆盖多份 L1 文档，应在首次确认时就用 --batch 一次代录——逐份确认后，同一句原话不能再用于其他文档。');
+    }
   }
 }
 export default renderPlan;

@@ -64,6 +64,9 @@ test('verify 全绿行：干净树落 dirtyTree 空串（可判定零值），�
   assert.ok(green, '应有 all-gates 绿行');
   assert.equal(green.headShort, git(dir, 'rev-parse', '--short', 'HEAD'));
   assert.equal(green.dirtyTree, '', '干净树 → 空串');
+  // 干净树维持缺键：confirm-doc 对缺键绿行 fail-open 是既有口径；该场景下 verify 自产摘要
+  // 重写也不会触发「凭证已过期」（BACKLOG #58 只影响快照非空的脏树现场）。
+  assert.equal(green.dirty, undefined, '干净树绿行不落 dirty 键');
   // 审计 D39：stub 行不渲染进摘要——入库文件不得出现无标记的桩门全绿行（verify-scope 会当全量锚）
   const md = fs.readFileSync(path.join(dir, 'workflow', 'verify-evidence.md'), 'utf8');
   assert.ok(!md.includes(`\`${green.headShort}\``), 'stub 凭证不应渲染进摘要');
@@ -76,12 +79,21 @@ test('verify 全绿行：脏树落 16 位 hex 摘要，且随未提交内容变�
   assert.equal(r1.status, 0, `脏树首跑应全绿:\n${r1.stdout}${r1.stderr}`);
   const d1 = lastGreen(dir).dirtyTree;
   assert.match(d1, /^[0-9a-f]{16}$/, '脏树摘要应为 16 位 hex');
+  // 首跑摘要入库后手动改脏：重跑落账前的 porcelain 已按精确文件路径可见该摘要，
+  // 验证「并入自产路径」的追加是去重而非重复追加（BACKLOG #58）。
+  git(dir, 'add', 'workflow/verify-evidence.md');
+  git(dir, 'commit', '-q', '-m', 'c1');
+  fs.appendFileSync(path.join(dir, 'workflow', 'verify-evidence.md'), '\n<!-- dirty -->\n');
   fs.writeFileSync(path.join(dir, 'README.md'), 'v2\n');
   const r2 = runVerifyStub(dir, 'node -e "process.exit(0)"');
   assert.equal(r2.status, 0, `脏树重跑应全绿:\n${r2.stdout}${r2.stderr}`);
   const d2 = lastGreen(dir).dirtyTree;
   assert.match(d2, /^[0-9a-f]{16}$/);
   assert.notEqual(d1, d2, '未提交内容变化 → 摘要随之变化');
+  // BACKLOG #58：既有脏路径与自产摘要路径合并、去重、排序（重跑时摘要已在 porcelain 里，
+  // 追加同一路径不得重复）。
+  assert.deepEqual(lastGreen(dir).dirty, ['README.md', 'workflow/verify-evidence.md'],
+    '既有脏路径 + 自产摘要合并去重并保持排序');
 });
 
 test('verify 失败行：同样带 dirtyTree（干净树 = 空串）', () => {

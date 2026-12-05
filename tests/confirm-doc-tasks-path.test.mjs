@@ -320,3 +320,84 @@ test('cross-doc quote reuse: a third document is still refused, single and --bat
   assert.match(fs.readFileSync(path.join(root, docC), 'utf8'), /^状态: draft$/m);
   assert.ok(!readLedger(root).some((row) => row.doc === docC && row.quote === quote));
 });
+
+// ---- BACKLOG #58：verify 自产摘要不得让「刚落的绿凭证」立即过期 -------------------------------
+// verify.mjs 先落绿行（dirty 快照取自落账瞬间），随后才跑 gen-verify-evidence 重写
+// workflow/verify-evidence.md。若快照不含该路径，紧接着的 confirm-doc approved→done 会以
+// 「凭证已过期（workflow/verify-evidence.md）」拒绝——拒的正是 verify 自己刚写的文件。
+// 夹具用 policyVersion 8：verifySince + verifyHardSince 同时生效，2026-12-05 已在 hard 锚后，
+// 走 hard 拒绝（不改盘、exit 2）。--stub-gate 绿行按审计 D39 不算有效凭证，测试原样去掉 stub
+// 标记写回台账（否则 latestFreshVerifyLine 直接过滤掉它，走不到脏路径比对），以消费 verify
+// 实际记录的 dirty 快照。
+const VERIFY = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'verify.mjs');
+const SUMMARY_REL = 'workflow/verify-evidence.md';
+
+function greenFixture() {
+  const root = tmpRoot();
+  fs.writeFileSync(path.join(root, '.gitignore'), '.agents/\ntmp/\n');
+  fs.writeFileSync(path.join(root, 'README.md'), 'x\n');
+  fs.mkdirSync(path.join(root, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.agents', 'config', 'engine.json'), '{"policyVersion": 8}\n');
+  // 已入库的旧摘要：verify 尾部整体重生成 → 相对 HEAD 变脏（BACKLOG #58 的触发面）
+  fs.mkdirSync(path.join(root, 'workflow'), { recursive: true });
+  fs.writeFileSync(path.join(root, SUMMARY_REL), '# 旧摘要（verify 将重生成）\n');
+  const rel = 'workflow/plans/2026-12-05-backlog-58.md';
+  writePlan(root, rel, 'approved', { acceptance: true });
+  commitAll(root, 'c0');
+  // 改前 verify 只在 porcelain 非空时才落 dirty 键（干净树缺键走 fail-open，复现不出本 bug）；
+  // 保留一处业务脏路径复现真实「有未提交改动」的验证现场（.agents/ 与 tmp/ 按装机约定
+  // gitignore，不进快照）。
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'app.js'), 'export const v = 2;\n');
+  return { root, rel };
+}
+
+function runVerifyTail(root) {
+  return spawnSync(process.execPath, [VERIFY, '--stub-gate', 'node -e "process.exit(0)"'], {
+    cwd: root, encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: root, CHECK_LOOP_ROOT: root },
+  });
+}
+
+// 去掉 stub 标记原样写回 green 行；mutate 可选，用于对照断言构造「修复前形态」的快照。
+function rewriteGreenWithoutStub(root, mutate = () => {}) {
+  const p = path.join(root, '.agents', 'verifications.jsonl');
+  const rows = fs.readFileSync(p, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  const green = rows.filter((r) => r.exitCode === 0 && r.suite === 'all-gates').at(-1);
+  assert.ok(green, '应有 all-gates 绿行');
+  delete green.stub;
+  mutate(green);
+  fs.writeFileSync(p, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
+  return green;
+}
+
+test('BACKLOG #58: verify 自产摘要并入 dirty 快照，紧接着关单不再判「凭证已过期」', () => {
+  const { root, rel } = greenFixture();
+  const vr = runVerifyTail(root);
+  assert.equal(vr.status, 0, `stub 夹具应全绿：\n${vr.stdout}\n${vr.stderr}`);
+  const changed = spawnSync('git', ['status', '--porcelain', '--', SUMMARY_REL], { cwd: root, encoding: 'utf8' });
+  assert.equal(changed.status, 0);
+  assert.match(changed.stdout, /^ M workflow\/verify-evidence\.md$/m, '前提：摘要被改写成脏文件');
+
+  const green = rewriteGreenWithoutStub(root);
+
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：按这份计划关单', '--root', root], root);
+  assert.equal(r.status, 0, `关单不应被 verify 自产摘要判过期：\n${r.stdout}\n${r.stderr}`);
+  assert.ok(!`${r.stdout}${r.stderr}`.includes('凭证已过期'), `不应再出现过期拒绝：\n${r.stdout}\n${r.stderr}`);
+  assert.ok(green.dirty.includes(SUMMARY_REL), '绿行 dirty 快照应含本次运行自产的摘要路径');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: done$/m);
+});
+
+test('BACKLOG #58 对照：绿行 dirty 不含摘要路径且摘要当前有改动 → 仍判凭证过期', () => {
+  const { root, rel } = greenFixture();
+  assert.equal(runVerifyTail(root).status, 0, 'stub 夹具应全绿');
+  // 构造「修复前形态」：快照剔掉摘要路径，而文件当前仍被 verify 改脏——既有过期语义必须保留。
+  rewriteGreenWithoutStub(root, (row) => {
+    row.dirty = row.dirty.filter((p) => p !== SUMMARY_REL);
+  });
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：按这份计划关单', '--root', root], root);
+  assert.equal(r.status, 2, `应拒绝：\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /凭证已过期/);
+  assert.ok(r.stderr.includes(SUMMARY_REL), `拒绝原因应点名摘要路径：\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: approved$/m, 'hard 拒绝不改盘');
+});
