@@ -74,6 +74,12 @@ test('broken rule config fails closed', () => {
 test('ui face routes to notify rules (and a clean write passes)', () => {
   const dir = fixture();
   write(dir, '.agents/config/project-faces.json', json({ ui: ['frontend/src/'], code: [], tests: [], data: [] }));
+  // notify 守卫未配置即 SKIP：显式配置后 ui face 才应路由到 notify.* 规则。
+  write(
+    dir,
+    '.agents/hooks/notify-guard.json',
+    json({ targets: ['frontend/src'], ext: ['.vue'], pattern: 'message\\.(error|warning|warn|info)\\s*\\(' }),
+  );
   write(dir, 'frontend/src/a.vue', 'const ok = 1;\n');
 
   const bad = runHook(dir, 'frontend/src/a.vue', "message.error('x');\n");

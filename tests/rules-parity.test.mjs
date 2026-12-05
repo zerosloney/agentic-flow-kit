@@ -171,8 +171,13 @@ test('parity: noNavigationProperties (type-graph assertion)', () => {
   assert.equal(rules(dir).status, 0);
 });
 
-test('parity: notify guard defaults (violation, allowfile, comment line)', () => {
+test('parity: notify guard config (violation, allowfile, comment line)', () => {
   const dir = fixture();
+  write(dir, '.agents/hooks/notify-guard.json', json({
+    targets: ['frontend/src'], ext: ['.vue', '.ts'],
+    pattern: 'message\\.(error|warning|warn|info)\\s*\\(',
+    allowFiles: ['frontend/src/utils/notify.ts'],
+  }));
   write(dir, 'frontend/src/a.vue', "message.error('x');\n");
   assert.equal(gate(dir, 'check-notify-guard.mjs').status, 1);
   assert.equal(rules(dir).status, 1);
@@ -185,6 +190,14 @@ test('parity: notify guard defaults (violation, allowfile, comment line)', () =>
   write(dir, 'frontend/src/a.vue', '// message.error in comment\n');
   assert.equal(gate(dir, 'check-notify-guard.mjs').status, 0);
   assert.equal(rules(dir).status, 0);
+});
+
+test('notify guard unconfigured = loud-skip（gate SKIP，不再内置默认扫描面）', () => {
+  const dir = fixture();
+  write(dir, 'frontend/src/a.vue', "message.error('x');\n");
+  const g = gate(dir, 'check-notify-guard.mjs');
+  assert.equal(g.status, 0);
+  assert.match(g.stderr, /SKIP/);
 });
 
 test('parity: notify guard config override (targets/ext/pattern)', () => {
@@ -228,6 +241,12 @@ test('CLI --prefix scopes evaluation to one rule group', () => {
   }));
   write(dir, 'src/a/B.cs', 'class B { /* Foo */ }\n');
   write(dir, 'frontend/src/a.vue', "message.error('x');\n");
+  // notify 守卫未配置 = SKIP（不内置默认扫描面）：显式配置后才应命中 notify.* 规则。
+  write(dir, '.agents/hooks/notify-guard.json', json({
+    targets: ['frontend/src'],
+    ext: ['.vue', '.ts'],
+    pattern: 'message\\.(error|warning|warn|info)\\s*\\(',
+  }));
   const runPrefix = (p) => spawnSync(process.execPath, [BIN, 'rules', 'check', '--full', '--prefix', p, '--target', dir], { encoding: 'utf8' });
   assert.equal(runPrefix('arch.').status, 1);
   assert.equal(runPrefix('notify.').status, 1);

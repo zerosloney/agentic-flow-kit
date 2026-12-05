@@ -10,16 +10,12 @@ import { ARG_KEYS, ARG_ITEM_KEYS } from '../src/rules/model.mjs';
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(KIT, rel), 'utf8').replace(/\r\n/g, '\n');
 
-test('notify guard defaults are identical in the adapter and in the legacy gate script', () => {
-  const body = (rel, name) => {
-    const m = new RegExp(`const ${name} = \\{\\n([\\s\\S]*?)\\n\\};`).exec(read(rel));
-    assert.ok(m, `${rel}: ${name} not found`);
-    return m[1];
-  };
-  assert.equal(
-    body('src/rules/adapters.mjs', 'NOTIFY_DEFAULTS'),
-    body('templates/engine/.agents/hooks/check-notify-guard.mjs', 'DEFAULTS'),
-  );
+test('notify guard: legacy gate carries no built-in scan defaults (unconfigured = SKIP)', () => {
+  // 2026-11 起 gate 未配置即 loud-skip，不再内置技术栈默认扫描面（frontend/src/.ts/.vue 等）。
+  // 注：rules 引擎侧适配器（src/rules/adapters.mjs NOTIFY_DEFAULTS）仍保留默认值，二者口径待上游收敛。
+  const body = read('templates/engine/.agents/hooks/check-notify-guard.mjs');
+  assert.doesNotMatch(body, /DEFAULTS/, 'gate 不得再内置技术栈默认扫描面');
+  assert.match(body, /SKIP——未配置/);
 });
 
 test('product gate id slug is the same in the adapter and in verify (rule id = product.<slug>)', () => {

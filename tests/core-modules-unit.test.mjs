@@ -36,7 +36,7 @@ import {
   configureGit,
   doctorGit,
 } from '../src/git/config.mjs';
-import { NOTIFY_DEFAULTS, adaptLegacy } from '../src/rules/adapters.mjs';
+import { adaptLegacy } from '../src/rules/adapters.mjs';
 import {
   DESCRIPTION_BUDGET,
   BODY_BUDGET_LINES,
@@ -557,7 +557,7 @@ describe('git/config', () => {
 // ---- src/rules/adapters.mjs ----
 
 describe('rules/adapters', () => {
-  test('adaptLegacy on an empty target only projects the built-in notify default', () => {
+  test('adaptLegacy on an empty target projects no rules (notify guard unconfigured = SKIP)', () => {
     withTmp((dir) => {
       const empty = adaptLegacy(dir);
       assert.equal(empty.name, 'legacy');
@@ -565,14 +565,14 @@ describe('rules/adapters', () => {
       assert.deepEqual(empty.faces, {});
       assert.deepEqual(empty.unsupported, []);
       assert.deepEqual(empty.warnings, []);
-      // notify 守卫无配置时也按内建默认投影；local-gates 无 testDb 段则不产生规则
-      assert.deepEqual(empty.rules.map((r) => r.id), ['notify.message-guard']);
+      // notify 守卫未配置 = 与 check-notify-guard.mjs 同口径 SKIP；local-gates 无 testDb 段则无规则
+      assert.deepEqual(empty.rules.map((r) => r.id), []);
       write(dir, '.agents/config/local-gates.json', JSON.stringify({ other: 1 }));
-      assert.deepEqual(adaptLegacy(dir).rules.map((r) => r.id), ['notify.message-guard']);
+      assert.deepEqual(adaptLegacy(dir).rules.map((r) => r.id), []);
     });
   });
 
-  test('adaptLegacy projects faces, local gates and default notify guard', () => {
+  test('adaptLegacy projects faces, local gates and configured notify guard', () => {
     withTmp((dir) => {
       write(dir, '.agents/config/project-faces.json', JSON.stringify({ ui: ['web'], code: ['src'], tests: 'nope' }));
       write(
@@ -580,6 +580,13 @@ describe('rules/adapters', () => {
         '.agents/config/local-gates.json',
         JSON.stringify({ testDb: { env: 'TEST_DB', forbiddenDatabases: ['prod'] }, unrelated: true }),
       );
+      const notifyConfig = {
+        targets: ['web/src'],
+        ext: ['.ts', '.vue'],
+        pattern: 'message\\.(error|warning|warn|info)\\s*\\(',
+        allowFiles: ['web/src/utils/notify.ts'],
+      };
+      write(dir, '.agents/hooks/notify-guard.json', JSON.stringify(notifyConfig));
       const res = adaptLegacy(dir);
       assert.deepEqual(res.faces, { ui: ['web'], code: ['src'], tests: [], data: [] });
 
@@ -589,13 +596,13 @@ describe('rules/adapters', () => {
       assert.deepEqual(local.assert, { kind: 'env', args: { name: 'TEST_DB', forbiddenValues: ['prod'] } });
       assert.deepEqual(local.message, { zh: 'TEST_DB 必须已设置且不指向禁用库', en: 'TEST_DB 必须已设置且不指向禁用库' });
 
-      // 未配置 notify-guard.json → 内建默认
+      // 配置存在 → 按配置投影，不随包内置技术栈默认
       const notify = findRule(res.rules, 'notify.message-guard');
       assert.equal(notify.face, 'ui');
-      assert.deepEqual(notify.assert.args.targets, NOTIFY_DEFAULTS.targets);
-      assert.deepEqual(notify.assert.args.ext, NOTIFY_DEFAULTS.ext);
-      assert.equal(notify.assert.args.pattern, NOTIFY_DEFAULTS.pattern);
-      assert.deepEqual(notify.assert.args.allow, NOTIFY_DEFAULTS.allowFiles.map((glob) => ({ glob })));
+      assert.deepEqual(notify.assert.args.targets, notifyConfig.targets);
+      assert.deepEqual(notify.assert.args.ext, notifyConfig.ext);
+      assert.equal(notify.assert.args.pattern, notifyConfig.pattern);
+      assert.deepEqual(notify.assert.args.allow, notifyConfig.allowFiles.map((glob) => ({ glob })));
       assert.equal(notify.assert.args.optional, true);
     });
   });
@@ -731,12 +738,14 @@ describe('rules/adapters', () => {
       assert.equal(args.pattern, 'toast\\(');
       assert.deepEqual(args.allow, [{ glob: 'web/src/notify.ts' }]);
     });
+    const base = { targets: ['web/src'], ext: ['.tsx'], pattern: 'toast\\(' };
     const bad = [
-      [{ targets: 'web/src' }, /「targets」必须是非空字符串数组/],
-      [{ ext: [''] }, /「ext」必须是非空字符串数组/],
-      [{ pattern: 5 }, /「pattern」必须是非空字符串/],
-      [{ pattern: '(' }, /正则非法/],
-      [{ wat: 1 }, /未知字段「wat」/],
+      [{ ...base, targets: 'web/src' }, /「targets」必须是非空字符串数组/],
+      [{ ...base, ext: [''] }, /「ext」必须是非空字符串数组/],
+      [{ ...base, pattern: 5 }, /「pattern」必须是非空字符串/],
+      [{ ...base, pattern: '(' }, /正则非法/],
+      [{ ...base, wat: 1 }, /未知字段「wat」/],
+      [{ ext: ['.tsx'], pattern: 'toast\\(' }, /「targets」为必填项/],
     ];
     for (const [config, re] of bad) {
       withTmp((dir) => {

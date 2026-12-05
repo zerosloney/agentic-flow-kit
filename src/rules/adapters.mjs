@@ -168,32 +168,29 @@ function adaptLocalGates(root, rules) {
   });
 }
 
-/** 通知守卫：配置存在用配置，否则用与 check-notify-guard.mjs 一致的内建默认；坏配置 fail-closed（exit 2）。 */
-export const NOTIFY_DEFAULTS = {
-  targets: ['frontend/src'],
-  ext: ['.vue', '.ts'],
-  pattern: 'message\\.(error|warning|warn|info)\\s*\\(',
-  allowFiles: ['frontend/src/utils/notify.ts'],
-};
+/** 通知守卫：配置存在且合法才注册规则；未配置 = 与 check-notify-guard.mjs 一致的 SKIP（不内置技术栈默认），坏配置 fail-closed（bad→exit 2）。 */
 const NOTIFY_FILE = '.agents/hooks/notify-guard.json';
 
 function adaptNotifyGuard(root, rules) {
   const data = readRulesFile(root, NOTIFY_FILE);
-  const cfg = data && typeof data === 'object' ? data : {};
-  const strict = (key) => {
-    const v = cfg[key];
-    if (v === undefined) return [];
-    if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s === '')) bad(NOTIFY_FILE, `「${key}」必须是非空字符串数组`);
+  // 与 check-notify-guard.mjs 同口径：未配置即 SKIP，扫描面是项目事实，不随包内置默认。
+  if (data == null) return;
+  if (typeof data !== 'object' || Array.isArray(data)) bad(NOTIFY_FILE, '必须是对象');
+  legacyKeys(data, ['targets', 'ext', 'pattern', 'allowFiles'], NOTIFY_FILE, { label: '顶层' });
+  const strict = (key, { required = false } = {}) => {
+    const v = data[key];
+    if (v === undefined) {
+      if (required) bad(NOTIFY_FILE, `「${key}」为必填项`);
+      return [];
+    }
+    if (!Array.isArray(v) || v.length === 0 || v.some((s) => typeof s !== 'string' || s === '')) bad(NOTIFY_FILE, `「${key}」必须是非空字符串数组`);
     return v;
   };
-  if (data) {
-    legacyKeys(data, ['targets', 'ext', 'pattern', 'allowFiles'], NOTIFY_FILE, { label: '顶层' });
-    if (data.pattern !== undefined && !isStr(data.pattern)) bad(NOTIFY_FILE, '「pattern」必须是非空字符串');
-  }
-  const targets = strict('targets').length ? strict('targets') : NOTIFY_DEFAULTS.targets;
-  const ext = strict('ext').length ? strict('ext') : NOTIFY_DEFAULTS.ext;
-  const allowFiles = strict('allowFiles').length ? strict('allowFiles') : NOTIFY_DEFAULTS.allowFiles;
-  const pattern = isStr(cfg.pattern) ? cfg.pattern : NOTIFY_DEFAULTS.pattern;
+  const targets = strict('targets', { required: true });
+  const ext = strict('ext', { required: true });
+  const allowFiles = strict('allowFiles');
+  const pattern = data.pattern;
+  if (!isStr(pattern)) bad(NOTIFY_FILE, '「pattern」必须是非空字符串');
   try {
     new RegExp(pattern);
   } catch (e) {

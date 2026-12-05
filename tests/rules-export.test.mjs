@@ -81,6 +81,13 @@ test('rules export - handles --out, --force, and --json', () => {
     fs.writeFileSync(path.join(root, '.agents', 'config', 'project-faces.json'), JSON.stringify({
       ui: ['src/ui'],
     }), 'utf8');
+    // notify 守卫未配置即 SKIP（不内置默认扫描面）：显式配置以产出至少一条规则供导出统计。
+    fs.mkdirSync(path.join(root, '.agents', 'hooks'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, '.agents', 'hooks', 'notify-guard.json'),
+      JSON.stringify({ targets: ['src/ui'], ext: ['.ts'], pattern: 'message\\.error\\s*\\(' }),
+      'utf8',
+    );
 
     const t = makeT('zh-CN');
 
