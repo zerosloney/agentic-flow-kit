@@ -530,3 +530,14 @@ test('pipeline-run checkRuntimeDefenseGate treats non-object taint events as cor
     assert.equal(res.code, 'TAINT_LEDGER_CORRUPT', payload);
   }
 });
+
+test('corrupt runtime-defense.json fails closed instead of permissive defaults', () => {
+  const dir = makeTmp('flow-kit-rd-corrupt-');
+  const cfg = path.join(dir, '.agents', 'config', 'runtime-defense.json');
+  fs.mkdirSync(path.dirname(cfg), { recursive: true });
+  fs.writeFileSync(cfg, '{ not json !!', 'utf8');
+  assert.throws(
+    () => readRuntimeDefenseConfig(dir),
+    (err) => err && err.code === 'RUNTIME_DEFENSE_CONFIG_CORRUPT',
+  );
+});

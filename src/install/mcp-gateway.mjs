@@ -381,7 +381,9 @@ export function evaluateMcpCall({
               }
               if (tTime >= oneHourAgo) {
                 callsInHour += 1;
-                tokensInHour += (item.tokens || 0);
+                // 只有正的有限数值才可累计：负数会倒扣配额，字符串会拼接出天文数字，两者都构成配额绕过。
+                const rowTokens = Number(item.tokens);
+                if (Number.isFinite(rowTokens) && rowTokens > 0) tokensInHour += rowTokens;
                 if (tTime >= oneMinAgo) {
                   callsInMin += 1;
                 }
@@ -418,16 +420,20 @@ export function evaluateMcpCall({
             tool,
           };
         }
-        if (limits.maxTokensPerHour && tokensInHour + (tokens || 0) > limits.maxTokensPerHour) {
-          return {
-            allowed: false,
-            decision: 'DENIED_RATE_LIMIT',
-            reason: `Hourly token quota exceeded (${limits.maxTokensPerHour} tokens/hour)`,
-            level,
-            role,
-            server,
-            tool,
-          };
+        if (limits.maxTokensPerHour) {
+          const requestedTokens = Number(tokens);
+          const billedTokens = Number.isFinite(requestedTokens) ? Math.max(0, requestedTokens) : 0;
+          if (tokensInHour + billedTokens > limits.maxTokensPerHour) {
+            return {
+              allowed: false,
+              decision: 'DENIED_RATE_LIMIT',
+              reason: `Hourly token quota exceeded (${limits.maxTokensPerHour} tokens/hour)`,
+              level,
+              role,
+              server,
+              tool,
+            };
+          }
         }
       }
     }

@@ -186,3 +186,16 @@ test('exportAsbom: CycloneDX 1.5 and SPDX 2.3 exports', () => {
   const rawJson = exportAsbom(asbom, { format: 'json' });
   assert.equal(rawJson.schema, ASBOM_SCHEMA);
 });
+
+test('exportAsbom identifiers are deterministic for identical content', () => {
+  const dir = makeTmp('flow-kit-sbom-det-');
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# rules', 'utf8');
+  const a = buildAsbom(dir);
+  const b = buildAsbom(dir);
+  const cdxA = exportAsbom(a, { format: 'cyclonedx' });
+  const cdxB = exportAsbom(b, { format: 'cyclonedx' });
+  assert.equal(cdxA.serialNumber, cdxB.serialNumber);
+  const spdxA = exportAsbom(a, { format: 'spdx' });
+  const spdxB = exportAsbom(b, { format: 'spdx' });
+  assert.equal(spdxA.documentNamespace, spdxB.documentNamespace);
+});

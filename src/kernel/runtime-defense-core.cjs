@@ -112,8 +112,11 @@ function readRuntimeDefenseConfig(target) {
         ...(parsed.sandboxEgress || {}),
       },
     };
-  } catch {
-    return DEFAULT_RUNTIME_DEFENSE_CONFIG;
+  } catch (cause) {
+    // 损坏的运行时防线配置不得静默回退成宽松默认；缺失文件才是合法默认。
+    const err = new Error(`runtime-defense config is unreadable: ${cause.message}. Failing closed.`);
+    err.code = 'RUNTIME_DEFENSE_CONFIG_CORRUPT';
+    throw err;
   }
 }
 

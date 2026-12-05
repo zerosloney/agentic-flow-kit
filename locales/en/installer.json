@@ -931,5 +931,6 @@
   "govern.gatewayInitSuccess": "Initialized multi-agent boundary contracts configuration (.agents/config/agent-contracts.json)",
   "govern.gatewayValidateAllowed": "Role [{{role}}] operation on [{{path}}] allowed",
   "govern.gatewayValidateBlocked": "Role [{{role}}] operation on [{{path}}] blocked by gateway: {{reason}}",
-  "govern.gatewayAuditEmpty": "No breach or anomaly events recorded in agent gateway audit log"
+  "govern.gatewayAuditEmpty": "No breach or anomaly events recorded in agent gateway audit log",
+  "error.payloadInvalid": "Invalid payload file: {{file}}"
 }

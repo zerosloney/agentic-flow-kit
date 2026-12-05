@@ -563,3 +563,49 @@ test('CLI handoff verify tolerates non-array artifacts instead of crashing (2026
   const listed = JSON.parse(listRes.stdout).handoffs.find((h) => h.name === 'bad-artifacts.json');
   assert.equal(listed.artifactsCount, 0);
 });
+
+test('createHandoffEnvelope scans structured dagContext and verifications, rejecting credentials', () => {
+  const dir = initRepo();
+  assert.throws(
+    () => createHandoffEnvelope({
+      target: dir,
+      fromRole: 'a',
+      toRole: 'b',
+      summary: 'clean text',
+      dagContext: { note: 'AKIAIOSFODNN7EXAMPLE' }, // secrets-lite:allow
+    }),
+    /CONTEXT_TAINTED|Context contamination/,
+  );
+  assert.throws(
+    () => createHandoffEnvelope({
+      target: dir,
+      fromRole: 'a',
+      toRole: 'b',
+      summary: 'clean text',
+      verifications: [{ output: 'sk-abcdefghijklmnopqrstuvwxyz-0123456789' }],
+    }),
+    /Context contamination/,
+  );
+});
+
+test('handoff artifact path check rejects a symlink that escapes the target', () => {
+  const dir = initRepo();
+  const outside = makeTmp('handoff-outside-');
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside content', 'utf8');
+  const linkPath = path.join(dir, 'link.txt');
+  try {
+    fs.symlinkSync(path.join(outside, 'secret.txt'), linkPath);
+  } catch {
+    return; // symlink privilege unavailable on this platform: do not fake a pass
+  }
+  assert.throws(
+    () => createHandoffEnvelope({
+      target: dir,
+      fromRole: 'a',
+      toRole: 'b',
+      summary: 'clean text',
+      artifacts: ['link.txt'],
+    }),
+    /escapes target directory|Artifact not found or invalid/,
+  );
+});

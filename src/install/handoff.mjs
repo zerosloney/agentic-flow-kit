@@ -60,12 +60,29 @@ function flattenForScan(value) {
   }
 }
 
+function isWithinLogical(base, candidate) {
+  const normalizedBase = base.endsWith(path.sep) ? base : base + path.sep;
+  return candidate === base || candidate.startsWith(normalizedBase);
+}
+
 function resolveArtifactWithinTarget(target, relPath) {
   if (typeof relPath !== 'string' || !relPath.trim()) return null;
   const targetAbs = path.resolve(target);
-  const targetBase = targetAbs.endsWith(path.sep) ? targetAbs : targetAbs + path.sep;
   const abs = path.resolve(targetAbs, relPath);
-  if (abs === targetAbs || !abs.startsWith(targetBase)) return null;
+  if (!isWithinLogical(targetAbs, abs)) return null;
+  // 符号链接可能让实际读取位置落在 target 之外：目标存在时按真实路径再判一次。
+  try {
+    const realAbs = fs.realpathSync.native(abs);
+    let realTarget;
+    try {
+      realTarget = fs.realpathSync.native(targetAbs);
+    } catch {
+      realTarget = targetAbs;
+    }
+    if (!isWithinLogical(realTarget, realAbs)) return null;
+  } catch {
+    // 文件不存在：交给调用方的缺失分支处理；词法判定已通过。
+  }
   return abs;
 }
 
@@ -117,9 +134,13 @@ export function createHandoffEnvelope({
   // 1. 扫描元数据与假设防污染
   // 分级口径：凭证泄露（SECRET_LEAK / SECRET_FILE / ARTIFACT_SECRET）硬拒；
   // 可疑指令（SUSPICIOUS_DIRECTIVE）是启发式的，仅记入 warnings，不阻断交接。
-  const summaryTaint = scanTaint(summary);
-  const assumptionsTaint = scanTaint(assumptions.join('\n'));
-  const allFindings = [...summaryTaint.findings, ...assumptionsTaint.findings];
+  // 扫描面覆盖所有携带自由文本的字段：task/summary/assumptions/verifications/dagContext。
+  // flattenForScan 用 JSON 暴露结构化字段里的真实内容，避免 [object Object] 逃过扫描。
+  const scanFields = [task, summary, assumptions, verifications, dagContext];
+  const allFindings = [];
+  for (const value of scanFields) {
+    allFindings.push(...scanTaint(flattenForScan(value)).findings);
+  }
 
   // 2. 收集与校验工件
   const artifactEntries = [];
@@ -167,10 +188,10 @@ export function createHandoffEnvelope({
     createdAt,
     fromRole: String(fromRole).toLowerCase(),
     toRole: String(toRole).toLowerCase(),
-    task: String(task),
-    summary: String(summary),
+    task: flattenForScan(task),
+    summary: flattenForScan(summary),
     artifacts: artifactEntries,
-    assumptions: Array.isArray(assumptions) ? assumptions.map(String) : [],
+    assumptions: Array.isArray(assumptions) ? assumptions.map(flattenForScan) : [],
     verifications: Array.isArray(verifications) ? verifications : [],
     contextIsolation: {
       // clean 表示未发现任何污点；warnings 列出全部发现（凭证与可疑指令都记录）。
@@ -251,10 +272,15 @@ export function verifyHandoffEnvelope({
 
   // 防污染重新复核（与创建侧同一分级口径）：
   // 凭证泄露类发现进 problems 并导致 ok:false；可疑指令只进 warnings，不阻断交接。
-  const assumptionsText = Array.isArray(envelope.assumptions)
-    ? envelope.assumptions.map(flattenForScan).join('\n')
-    : flattenForScan(envelope.assumptions);
-  const taint = scanTaint(`${String(envelope.summary ?? '')}\n${assumptionsText}`);
+  // 与创建侧扫描面保持一致：task/summary/assumptions/verifications/dagContext。
+  const verifyScanText = [
+    flattenForScan(envelope.task),
+    flattenForScan(envelope.summary),
+    flattenForScan(envelope.assumptions),
+    flattenForScan(envelope.verifications),
+    flattenForScan(envelope.dagContext),
+  ].join('\n');
+  const taint = scanTaint(verifyScanText);
   for (const f of taint.findings) {
     if (f.type === 'SUSPICIOUS_DIRECTIVE') {
       warnings.push(`Context taint warning: ${f.type} (${f.name})`);

@@ -44,6 +44,7 @@ export function canonical(value) {
   if (value && typeof value === 'object') {
     return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
   }
+  if (typeof value === 'string') return JSON.stringify(value.replace(/\r\n/g, '\n'));
   return JSON.stringify(value);
 }
 

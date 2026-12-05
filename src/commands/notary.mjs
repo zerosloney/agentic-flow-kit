@@ -44,7 +44,8 @@ export function keygenCommand({ args, t }) {
 
   const pair = generateKeyPair(type);
   fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(privPath, pair.privateKey, 'utf8');
+  // POSIX 上私钥落盘即收紧到 0600；win32 的 mode 参数不生效但无副作用。
+  fs.writeFileSync(privPath, pair.privateKey, { encoding: 'utf8', mode: 0o600 });
   fs.writeFileSync(pubPath, pair.publicKey, 'utf8');
 
   const result = {
@@ -86,7 +87,16 @@ export function signCommand({ args, t }) {
 
   if (targetType === 'attestation') {
     payloadPath = args.file ? path.resolve(args.file) : path.join(target, '.agents', 'attestation.json');
-    if (fs.existsSync(payloadPath)) {
+    if (args.file) {
+      // 用户显式指定 --file 时，缺失或不可解析必须显式失败，不能静默换成新生成的证明。
+      if (!fs.existsSync(payloadPath)) {
+        fail('FILE_NOT_FOUND', t('error.fileNotFound', { file: payloadPath }));
+      }
+      payload = readJsonFile(payloadPath);
+      if (!payload) {
+        fail('INVALID_JSON', t('error.payloadInvalid', { file: payloadPath }));
+      }
+    } else if (fs.existsSync(payloadPath)) {
       payload = readJsonFile(payloadPath);
     }
     if (!payload) {

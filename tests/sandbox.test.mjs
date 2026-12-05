@@ -903,3 +903,13 @@ test('classifyCommandRisk and strict routeCommand block L0 prefix chaining, redi
     (err) => err.code === 'BAD_POLICY',
   );
 });
+
+test('sandbox exec fails closed when the project config violates managed isolation', () => {
+  const dir = tmpRepo();
+  const cfgPath = path.join(dir, SANDBOX_CONFIG_REL);
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  fs.writeFileSync(cfgPath, JSON.stringify({ version: 1, mode: 'auto', network: 'host' }), 'utf8');
+  const r = run(['sandbox', 'exec', '--dry-run', 'git status', '--target', dir], dir);
+  assert.notEqual(r.status, 0, 'weakened config must not be ignored at exec time');
+  assert.match(r.stderr, /integrity|SANDBOX_POLICY_VIOLATION/i);
+});

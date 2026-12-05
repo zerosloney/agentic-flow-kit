@@ -7,10 +7,30 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { canonical, sha256 } from '../install/notary.mjs';
+import { HOSTS } from '../hosts/registry.mjs';
 
 export const ASBOM_SCHEMA = 'flow-kit-asbom/v1';
 export const ASBOM_DIR_REL = path.join('.agents', 'sbom');
 export const ASBOM_REL = path.join(ASBOM_DIR_REL, 'a-sbom.json');
+
+// 由内容摘要派生稳定的 UUID 形状标识：同一份 SBOM 重复导出逐字节一致，签名与比对才有意义。
+function digestUuid(seed) {
+  const hex = String(seed || '')
+    .toLowerCase()
+    .replace(/^sha256:/, '')
+    .replace(/[^0-9a-f]/g, '')
+    .padEnd(32, '0')
+    .slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+function rootMemoryFiles() {
+  const files = new Set(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']);
+  for (const host of Object.values(HOSTS || {})) {
+    if (host && typeof host.rootMemory === 'string' && host.rootMemory) files.add(host.rootMemory);
+  }
+  return files;
+}
 
 function normalizeNewlines(str) {
   return String(str || '').replace(/\r\n/g, '\n');
@@ -48,12 +68,7 @@ function getGitMetadata(target) {
  */
 export function collectPromptRules(target) {
   const components = [];
-  const candidateFiles = [
-    'AGENTS.md',
-    'CLAUDE.md',
-    'GEMINI.md',
-    '.agents/config/rules.json',
-  ];
+  const candidateFiles = [...rootMemoryFiles(), '.agents/config/rules.json'];
 
   for (const rel of candidateFiles) {
     const fullPath = path.join(target, rel);
@@ -392,7 +407,7 @@ export function exportAsbom(asbom, { format = 'json' } = {}) {
     return {
       bomFormat: 'CycloneDX',
       specVersion: '1.5',
-      serialNumber: `urn:uuid:${crypto.randomUUID()}`,
+      serialNumber: `urn:uuid:${digestUuid(`${asbom.rootDigest || ''}:cyclonedx`)}`,
       version: 1,
       metadata: {
         timestamp: asbom.metadata?.generatedAt || new Date().toISOString(),
@@ -442,7 +457,7 @@ export function exportAsbom(asbom, { format = 'json' } = {}) {
       dataLicense: 'CC0-1.0',
       SPDXID: 'SPDXRef-DOCUMENT',
       name: 'AI-Software-Bill-Of-Materials',
-      documentNamespace: `https://agentic-flow-kit.dev/spdx/${crypto.randomUUID()}`,
+      documentNamespace: `https://agentic-flow-kit.dev/spdx/${digestUuid(`${asbom.rootDigest || ''}:spdx`)}`,
       creationInfo: {
         created: asbom.metadata?.generatedAt || new Date().toISOString(),
         creators: [`Tool: agentic-flow-kit-${asbom.metadata?.kitVersion || '2.15.1'}`],

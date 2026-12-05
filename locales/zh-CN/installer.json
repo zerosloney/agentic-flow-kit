@@ -931,5 +931,6 @@
   "govern.gatewayInitSuccess": "已初始化多智能体防漂移契约配置 (.agents/config/agent-contracts.json)",
   "govern.gatewayValidateAllowed": "角色 [{{role}}] 操作 [{{path}}] 合规允许",
   "govern.gatewayValidateBlocked": "角色 [{{role}}] 操作 [{{path}}] 被网关阻断: {{reason}}",
-  "govern.gatewayAuditEmpty": "多智能体网关审计日志中暂无越权或异常事件"
+  "govern.gatewayAuditEmpty": "多智能体网关审计日志中暂无越权或异常事件",
+  "error.payloadInvalid": "无效的载荷文件：{{file}}"
 }

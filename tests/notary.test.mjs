@@ -15,6 +15,9 @@ import {
   resolvePublicKeyPath,
   resolvePrivateKeyPath,
   ALGORITHMS,
+  canonical,
+  getPayloadDigest,
+  sha256,
 } from '../src/install/notary.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -320,4 +323,34 @@ test('installed gitignore keeps the notary private key out of git', () => {
   const gitignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
   assert.equal(check.status, 0, `private key is not ignored:\n${check.stderr}${gitignore}`);
   assert.match(check.stdout, /\.agents\/keys\//);
+});
+
+test('canonical and getPayloadDigest normalize CRLF identically across representations', () => {
+  const crlf = getPayloadDigest({ a: 'x\r\ny' });
+  const lf = getPayloadDigest({ a: 'x\ny' });
+  assert.equal(crlf, lf, 'nested-string CRLF must normalize like the top-level string path');
+  assert.equal(crlf, sha256(Buffer.from(canonical({ a: 'x\r\ny' }), 'utf8')));
+});
+
+test('CLI notary keygen writes the private key with 0600 on POSIX', { skip: process.platform === 'win32' }, () => {
+  const dir = initRepo();
+  const r = run(['keygen', '--json', '--target', dir, '--out', path.join(dir, 'keys')], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const data = JSON.parse(r.stdout);
+  const mode = fs.statSync(data.privateKeyPath).mode & 0o777;
+  assert.equal(mode & 0o077, 0, `private key mode should not grant group/other access, got ${mode.toString(8)}`);
+});
+
+test('CLI notary sign fails loudly when --file points at a missing payload', () => {
+  const dir = initRepo();
+  const keygen = run(['keygen', '--json', '--target', dir], dir);
+  assert.equal(keygen.status, 0, keygen.stderr);
+  const data = JSON.parse(keygen.stdout);
+  const missing = path.join(dir, 'nope.json');
+  const r = run([
+    'sign', 'attestation',
+    '--target', dir, '--key', data.privateKeyPath, '--file', missing,
+  ], dir);
+  assert.notEqual(r.status, 0, 'missing --file must fail instead of silently signing a fresh attestation');
+  assert.match(r.stderr, /不存在|not found|FILE_NOT_FOUND/i);
 });

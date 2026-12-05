@@ -784,7 +784,19 @@ export function executeSandbox({
   command,
   options = {},
 }) {
-  const { config } = loadSandboxConfig(target);
+  const loaded = loadSandboxConfig(target);
+  const { config } = loaded;
+  // D30 完整性缺口与损坏配置在 route 上已有守卫；exec 必须同样 fail-closed，
+  // 不能让一个削弱隔离或无法解析的 sandbox.json 在真正执行时被静默忽略。
+  if (loaded.error || (loaded.integrity && !loaded.integrity.ok)) {
+    const detail = loaded.error
+      ? `config unreadable: ${loaded.error}`
+      : loaded.integrity.violations.map((v) => v.detail).join('; ');
+    const err = new Error(`Sandbox config integrity check failed (${SANDBOX_CONFIG_REL}): ${detail}`);
+    err.code = 'SANDBOX_POLICY_VIOLATION';
+    err.integrity = loaded.integrity || null;
+    throw err;
+  }
   const manifest = readManifest(target);
   const stack = options.stack || manifest?.stack || 'node';
   const engineInfo = detectContainerEngine(config.engine || options.engine || 'auto');

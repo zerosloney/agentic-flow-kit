@@ -64,8 +64,11 @@ export function readTrustStore(target) {
       enforceSignedSkills: Boolean(parsed.enforceSignedSkills),
       allowedSigners: Array.isArray(parsed.allowedSigners) ? parsed.allowedSigners : [],
     };
-  } catch {
-    return DEFAULT_TRUST_STORE;
+  } catch (cause) {
+    // 损坏的信任库不得静默回退成宽松默认（等于关闭验签）；缺失文件才是合法默认。
+    const err = new Error(`Trust store is unreadable (${file}): ${cause.message}. Failing closed.`);
+    err.code = 'TRUST_STORE_CORRUPT';
+    throw err;
   }
 }
 

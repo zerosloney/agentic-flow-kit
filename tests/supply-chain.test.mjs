@@ -12,6 +12,7 @@ import {
   scanSkillForPoison,
   verifySkillSupplyChain,
   auditWorkspaceSupplyChain,
+  TRUST_STORE_REL,
 } from '../src/governance/supply-chain.mjs';
 import { generateKeyPair, signPayload, writeSignatureFile } from '../src/install/notary.mjs';
 import { buildAsbom, writeAsbom } from '../src/governance/sbom.mjs';
@@ -194,4 +195,15 @@ test('verifySkillSupplyChain: trusted fingerprint does not excuse a bad signatur
   const forged = verifySkillSupplyChain(tmp, 'forged');
   assert.equal(forged.safe, false);
   assert.equal(forged.signatureValid, false);
+});
+
+test('readTrustStore fails closed on corrupt JSON instead of permissive defaults', () => {
+  const tmp = makeTmp('flow-kit-trust-corrupt-');
+  const file = path.join(tmp, TRUST_STORE_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{ broken json', 'utf8');
+  assert.throws(
+    () => readTrustStore(tmp),
+    (err) => err && err.code === 'TRUST_STORE_CORRUPT',
+  );
 });

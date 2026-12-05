@@ -617,3 +617,22 @@ test('readGatewayPolicy normalizes hand-written roles to array allow/deny (fail-
   assert.equal(aliasPolicy.role, 'implementer');
   assert.ok(aliasPolicy.allow.includes('*'));
 });
+
+test('hourly token quota cannot be bypassed by negative or string token rows', () => {
+  const tmp = makeTmp('flow-kit-mcp-quota-bypass-');
+  const auditPath = path.join(tmp, MCP_AUDIT_LOG_REL);
+  fs.mkdirSync(path.dirname(auditPath), { recursive: true });
+  const now = new Date().toISOString();
+  const rows = [
+    { schema: 'flow-kit-mcp-audit/v1', timestamp: now, role: 'coder', tool: 'wiki_search', decision: 'ALLOWED', tokens: -99999 },
+    { schema: 'flow-kit-mcp-audit/v1', timestamp: now, role: 'coder', tool: 'wiki_search', decision: 'ALLOWED', tokens: '1048576' },
+  ];
+  fs.writeFileSync(auditPath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  const policy = {
+    ...DEFAULT_GATEWAY_POLICY,
+    rateLimits: { maxCallsPerMinute: 100, maxCallsPerHour: 100, maxTokensPerCall: 5000, maxTokensPerHour: 10000 },
+  };
+  const res = evaluateMcpCall({ target: tmp, policy, role: 'coder', tool: 'wiki_search', tokens: 9000 });
+  assert.equal(res.allowed, false, 'negative rows must not lower the hourly counter, strings must not concatenate');
+  assert.equal(res.decision, 'DENIED_RATE_LIMIT');
+});
