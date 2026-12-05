@@ -48,6 +48,9 @@ export const GROUND_ANCHOR_MIN = 8;
 // 不作为放宽闸口——真正的门槛是「残余必须能在文档里找到落点」。
 export const RESIDUAL_TOLERANCE = 2;
 
+// 委托引文长度上限（字符数）：只容纳对话里的用户原话，给「原话后拼接文档正文」的绕过形态设硬顶。
+export const MAX_DELEGATED_QUOTE = 500;
+
 
 // 通用放行 / 工序 / 收尾词表：这些词在仓库任何一份 workflow 文档里都可能出现，不构成指涉。
 // 按**最长优先**匹配剥除（「提交并关单」先于「提交」「关单」）。
@@ -178,13 +181,18 @@ export function groundQuote({ quote, docText, familyTexts = [] } = {}) {
 }
 
 // findReusedDelegatedQuote(rows, {quote, doc, excludeBatch})：跨文档引用复用检测（BACKLOG 48，纯函数）。
-// 判据：既有 chat-delegated 行的 quote 与本次引文归一后**完全相同**（逐字同句，不做模糊匹配），
-// 且该引文**不是纯放行语**（与 groundQuote ③ 同源：stripRelease 后残余 ≤ RESIDUAL_TOLERANCE，不另立判据），
+// 判据：既有 chat-delegated 行的 quote 与本次引文归一后**相同或互相包含**（同句，不做模糊相似度），
+// 包含判定中被包含的一方须 ≥ GROUND_ANCHOR_MIN（8 字），否则「可以」这类短片段会命中一切；
+// 且该引文**不是纯放行语**（与 groundQuote ③ 同源：stripRelease 后残余 > RESIDUAL_TOLERANCE——
+// 本次引文与既有行同一把关），
 // 且不属于本次调用同一 batch（--batch 一次代录多份共用一句话的既有通道）。
 // 基名（同基名 = 同一份文档：归档移位 / 两跳 / --reconfirm 的既有放行口径）的判定顺序：
 //   ① 本次文档自身已有同句行 → 视为同一份文档的后续跳，放行（即使其他基名文档也用过这句，
 //      如 --batch 首跳多份共用同一句话）；
 //   ② 本次文档自身没有同句行、其他基名文档有 → 判为换文档复用，返回该既有行（调用方据此点名文档与时间）。
+// BACKLOG 61（2026-12-05）：盲评里「原话 + 拼接正文」使整句不再相等而绕过本门，故把判定从「相等」
+// 放宽为「相同或互相包含」。已知局限：两次调用各拼**不同**的短尾巴（都 ≥8 字、彼此不包含）且总长
+// 都不超过 MAX_DELEGATED_QUOTE 时，本判定拦不住——长度上限只压缩拼接空间，不做相似度。
 // 未命中返回 null。
 export function findReusedDelegatedQuote(rows, { quote, doc, excludeBatch = null } = {}) {
   const q = normalizeQuote(quote);
@@ -192,10 +200,17 @@ export function findReusedDelegatedQuote(rows, { quote, doc, excludeBatch = null
   if (stripRelease(q).length <= RESIDUAL_TOLERANCE) return null; // 纯放行语不指涉具体文档
   const base = path.basename(String(doc ?? '').replace(/\\/g, '/'), '.md');
   if (!base) return null;
-  const sameQuote = (Array.isArray(rows) ? rows : []).filter((row) =>
-    row && row.source === 'chat-delegated' && typeof row.quote === 'string'
-    && !(excludeBatch != null && row.batch === excludeBatch)
-    && normalizeQuote(row.quote) === q);
+  const sameQuote = (Array.isArray(rows) ? rows : []).filter((row) => {
+    if (!row || row.source !== 'chat-delegated' || typeof row.quote !== 'string') return false;
+    if (excludeBatch != null && row.batch === excludeBatch) return false;
+    const e = normalizeQuote(row.quote);
+    if (!e) return false;
+    // 既有行同样须非纯放行语：此前由「相等」隐含（纯放行语不会构成实义复用），加入包含判定后须显式判。
+    if (stripRelease(e).length <= RESIDUAL_TOLERANCE) return false;
+    return e === q
+      || (q.includes(e) && e.length >= GROUND_ANCHOR_MIN)
+      || (e.includes(q) && q.length >= GROUND_ANCHOR_MIN);
+  });
   const rowBase = (row) => path.basename(String(row.doc ?? '').replace(/\\/g, '/'), '.md');
   if (sameQuote.some((row) => rowBase(row) === base)) return null;
   return sameQuote.find((row) => rowBase(row) !== base) ?? null;

@@ -122,6 +122,13 @@ function commitAll(root, msg) {
   }
 }
 
+// seedHead：给仓库一个初始提交（HEAD）而不提交 incident——模拟「仓库已在用、incident 刚立档
+// 未入库」的未跟踪现场；零提交仓库会命中 no-git 豁免，测不到修复前置门。
+function seedHead(root) {
+  fs.writeFileSync(path.join(root, 'README.md'), 'baseline\n');
+  commitAll(root, 'c0: baseline');
+}
+
 function runChecker(root) {
   return spawnSync(process.execPath, [CHECKER, '--root', root], { cwd: root, encoding: 'utf8' });
 }
@@ -276,6 +283,55 @@ test('findReusedDelegatedQuote: a document with its own same-quote row passes ev
   assert.equal(findReusedDelegatedQuote(rows, { quote: S, doc: 'workflow/plans/c.md' })?.doc, 'workflow/plans/a.md');
 });
 
+test('BACKLOG #61: quote reuse matches by same-or-containment, but not for pure-release rows or <8-char fragments', () => {
+  const U = '原话：这两份计划都按第三点扣减口径放行'; // 归一后 18 字
+  const prior = [{
+    ts: '2026-12-05T00:00:00.000Z',
+    doc: 'workflow/plans/2026-11-18-alpha.md',
+    source: 'chat-delegated',
+    quote: U,
+  }];
+  // 相等仍判复用（既有行为回归）
+  assert.equal(findReusedDelegatedQuote(prior, {
+    quote: '原话: 这两份计划都按第三点扣减口径放行。', doc: 'workflow/plans/2026-11-18-beta.md',
+  })?.doc, 'workflow/plans/2026-11-18-alpha.md');
+  // 本次引文 = 既有行原话 + 30 字（盲评里的「原话后拼正文」形态）→ 判复用
+  assert.equal(findReusedDelegatedQuote(prior, {
+    quote: `${U}${'一'.repeat(30)}`, doc: 'workflow/plans/2026-11-18-beta.md',
+  })?.doc, 'workflow/plans/2026-11-18-alpha.md');
+  // 本次引文是既有行原话的 ≥8 字片段 → 判复用
+  assert.equal(findReusedDelegatedQuote(prior, {
+    quote: '计划都按第三点扣减', doc: 'workflow/plans/2026-11-18-beta.md',
+  })?.doc, 'workflow/plans/2026-11-18-alpha.md');
+  // 片段 < 8 字且非纯放行语 → 不命中（长度下限）
+  assert.equal(findReusedDelegatedQuote(prior, {
+    quote: '第三点扣减口径', doc: 'workflow/plans/2026-11-18-beta.md',
+  }), null);
+  // 既有行是纯放行语（即便 ≥8 字、被本次引文包含）→ 不命中
+  assert.equal(findReusedDelegatedQuote([
+    { doc: 'workflow/plans/a.md', source: 'chat-delegated', quote: '确认可以继续放行' },
+    { doc: 'workflow/plans/b.md', source: 'chat-delegated', quote: '可以' },
+  ], {
+    quote: '原话：确认可以继续放行，第三点扣减口径照旧', doc: 'workflow/plans/c.md',
+  }), null);
+});
+
+test('BACKLOG #61: same basename and excludeBatch still exempt containment matches', () => {
+  const U = '原话：这两份计划都按第三点扣减口径放行';
+  const rows = [
+    { doc: 'workflow/plans/a.md', source: 'chat-delegated', quote: U, batch: 'x' },
+    { doc: 'workflow/plans/b.md', source: 'chat-delegated', quote: U, batch: 'y' },
+  ];
+  // 本文档（同基名）已有包含关系行 → 放行
+  assert.equal(findReusedDelegatedQuote(rows, {
+    quote: `${U}${'一'.repeat(5)}`, doc: 'workflow/archive/2026-12/plans/a.md', excludeBatch: 'z',
+  }), null);
+  // excludeBatch 排除本次调用的命中行 → 不命中
+  assert.equal(findReusedDelegatedQuote([rows[1]], {
+    quote: `${U}${'一'.repeat(5)}`, doc: 'workflow/plans/c.md', excludeBatch: 'y',
+  }), null);
+});
+
 test('cross-doc quote reuse: --batch first hop does not block the next hop on a participating document', () => {
   const root = tmpRoot();
   const docA = 'workflow/plans/2026-11-18-batch-hop-a.md';
@@ -321,6 +377,61 @@ test('cross-doc quote reuse: a third document is still refused, single and --bat
   assert.match(r.stderr, /跨文档引文复用门/);
   assert.match(fs.readFileSync(path.join(root, docC), 'utf8'), /^状态: draft$/m);
   assert.ok(!readLedger(root).some((row) => row.doc === docC && row.quote === quote));
+});
+
+// ---- BACKLOG #61：引文长度上限 + 「原话后拼接/只取片段」都算复用（2026-12-05）----
+// 盲评实证：复用门按「归一后整句相同」判定，把两份 plan 正文（>2000 字）拼在原话后即绕过，
+// 同一句原话被逐件用在两份文档上。本组锁定：超长引文在落账前拒绝；短尾巴仍由复用门拦下。
+
+test('BACKLOG #61: --delegated quote over 500 chars is refused before any ledger write', () => {
+  const root = tmpRoot();
+  const docA = 'workflow/plans/2026-11-18-limit-a.md';
+  const docB = 'workflow/plans/2026-11-18-limit-b.md';
+  writePlan(root, docA);
+  writePlan(root, docB);
+  const U = '原话：这两份计划都按第三点扣减口径放行';
+
+  let r = run(['run', 'confirm-doc.mjs', '--', docA, '--delegated', U, '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+
+  // 复现盲评：原话后拼接文档正文（≥ 2000 字）
+  const body = `## 两份计划正文\n${'正文内容逐条说明扣减口径与验收标准。'.repeat(120)}`;
+  assert.ok(body.length >= 2000, `夹具正文应 ≥2000 字，实际 ${body.length}`);
+  r = run(['run', 'confirm-doc.mjs', '--', docB, '--delegated', `${U}\n${body}`, '--root', root], root);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /超过上限/);
+  assert.ok(!readLedger(root).some((row) => row.doc === docB));
+  assert.match(fs.readFileSync(path.join(root, docB), 'utf8'), /^状态: draft$/m);
+});
+
+test('BACKLOG #61: short appended tail is refused by the cross-doc reuse gate, not the length cap', () => {
+  const root = tmpRoot();
+  const docA = 'workflow/plans/2026-11-18-tail-a.md';
+  const docB = 'workflow/plans/2026-11-18-tail-b.md';
+  writePlan(root, docA);
+  writePlan(root, docB);
+  const U = '原话：这两份计划都按第三点扣减口径放行';
+
+  let r = run(['run', 'confirm-doc.mjs', '--', docA, '--delegated', U, '--root', root], root);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+
+  r = run(['run', 'confirm-doc.mjs', '--', docB, '--delegated', `${U}（第二份）`, '--root', root], root);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /未过跨文档引文复用门/);
+  assert.ok(r.stderr.includes('都算复用'), `拒绝文案应点明拼接/片段都算复用：\n${r.stderr}`);
+  assert.ok(!readLedger(root).some((row) => row.doc === docB));
+  assert.match(fs.readFileSync(path.join(root, docB), 'utf8'), /^状态: draft$/m);
+});
+
+test('BACKLOG #61: a quote of exactly 500 chars passes the length cap', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-11-18-limit-ok.md';
+  writePlan(root, rel);
+  const quote = '可'.repeat(500);
+  assert.equal(quote.length, 500);
+
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', quote, '--root', root], root);
+  assert.ok(!r.stderr.includes('超过上限'), `${r.stdout}\n${r.stderr}`);
 });
 
 // ---- BACKLOG #58：verify 自产摘要不得让「刚落的绿凭证」立即过期 -------------------------------
@@ -410,11 +521,11 @@ test('BACKLOG #58 对照：绿行 dirty 不含摘要路径且摘要当前有改�
 // 推到 fixed/closed 前，同主题 plan 须已存在且已获批；同一次 --batch 里批 plan + 推 incident 拒绝。
 // 存量豁免与 TTY 形态不受影响。
 
-function writeIncident(root, rel, status = 'open', { trio = true, legacy = false, timeline = true } = {}) {
+function writeIncident(root, rel, status = 'open', { trio = true, legacy = false, timeline = true, date = '2026-12-05' } = {}) {
   const abs = path.join(root, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   const lines = [
-    '---', `状态: ${status}`, '级别: L1', '日期: 2026-12-05', '---',
+    '---', `状态: ${status}`, '级别: L1', ...(date === null ? [] : [`日期: ${date}`]), '---',
     ...(legacy ? ['流程: legacy'] : []),
     '# INCIDENT — demo', '',
   ];
@@ -586,4 +697,107 @@ test('BACKLOG #59 (i): an archived same-topic plan (status done) counts as confi
   const r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已完成，可以确认', '--root', root], root, INCIDENT_GATE_ENV);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: fixed$/m);
+});
+
+test('BACKLOG #59 (j): untracked incident without a plan is refused by the fix gate', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-untracked-no-plan.md';
+  seedHead(root);
+  writeIncident(root, rel);
+  // 不 commitAll：incident 仍是未跟踪文件（从未进 git 历史）——修复前置门须照常执法
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 修复前置门/, out);
+  assert.match(out, /没有同主题 plan/, out);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
+});
+
+test('BACKLOG #59 (k): untracked incident with an untracked draft plan is refused', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-untracked-draft-plan';
+  const rel = `workflow/incidents/${base}.md`;
+  const planRel = `workflow/plans/${base}.md`;
+  seedHead(root);
+  writeIncident(root, rel);
+  writePlan(root, planRel, 'draft');
+  // 两份都不提交：plan 存在但尚未获批
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}${r.stderr}`, /尚未获批/);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
+});
+
+test('BACKLOG #59 (l): untracked incident filed before the anchor stays exempt (legacy-era)', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-01-untracked-aged.md';
+  seedHead(root);
+  writeIncident(root, rel, 'open', { date: '2026-12-01' });
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
+});
+
+test('BACKLOG #59 (m): untracked legacy incident stays exempt from the fix gate', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-untracked-legacy.md';
+  seedHead(root);
+  writeIncident(root, rel, 'open', { legacy: true });
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
+});
+
+test('BACKLOG #59 (n): filing date falls back to the filename prefix without a frontmatter date', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-01-undated-frontmatter.md';
+  seedHead(root);
+  writeIncident(root, rel, 'open', { date: null });
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
+});
+
+test('BACKLOG #59 (o): untracked incident with no date anywhere is enforced as new (fail-closed)', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/undated.md';
+  seedHead(root);
+  writeIncident(root, rel, 'open', { date: null });
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 修复前置门/, out);
+  assert.match(out, /没有同主题 plan/, out);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
+});
+
+test('BACKLOG #59 (p): git first-add date wins over an older frontmatter date', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-priority-git.md';
+  writeIncident(root, rel, 'open', { date: '2026-12-01' });
+  commitAll(root, 'c0: fixture');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 修复前置门/, out);
+  assert.match(out, /没有同主题 plan/, out);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
+});
+
+test('BACKLOG #59 (q): untracked incident with both gates unsatisfied reports the fix gate first', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/incidents/2026-12-05-untracked-both.md';
+  seedHead(root);
+  writeIncident(root, rel, 'open', { trio: false });
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 修复前置门/, out);
+  assert.ok(!out.includes('未过 incident 复盘三件套门'), `应先报修复前置门：\n${out}`);
+  assert.equal(ledgerRowsAll(root).length, 0, '台账不应有新行');
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: open$/m);
 });

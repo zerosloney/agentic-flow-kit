@@ -857,10 +857,32 @@ export function incidentTrioGate(root, abs, rel) {
 // 判据：同主题 plan 须存在且已确认（单源 planConfirmedFor——归档感知、台账按原路径匹配、含存量
 // legacy 口径）；批准行不能全部来自本次调用（同一次 --batch 先批 plan 再推 incident = 一次放行顺手
 // 改状态）。存量 plan 沿 planConfirmedFor 口径放行。只由 confirm-doc 的委托代录形态调用。
+// 存量豁免：legacy / declared / no-git / 建档日早于 INCIDENT_FIX_SINCE（取法：①git 首加日 ②frontmatter 日期 ③文件名前缀；都没有按新件）。
+export const INCIDENT_FIX_SINCE = '2026-12-05';
 export function incidentFixGate(root, docRel, { currentBatch } = {}) {
   const base = path.basename(docRel).replace(/\.md$/, '');
   const planRel = `workflow/plans/${base}.md`;
-  const hint = '先起草并确认同主题 plan，完成修复后关单时再确认 incident；若只是起草 plan 被「同名 incident 未过目确认」拦住，只需在 incident「时间线」补一条「用户确认」条目后重跑 fill-plan，不必对 incident 跑 confirm-doc；没有 plan 的修复改走 TTY 人工确认';
+  const abs = path.join(root, docRel);
+  const bodyLines = readBody(abs).split(/\r?\n/);
+  if (bodyLines.some((l) => /^流程: legacy/.test(l))) return { ok: true, skipped: 'legacy', planRel };
+  if (bodyLines.some((l) => l.includes('存量确认态豁免（'))) return { ok: true, skipped: 'declared', planRel };
+  if (!gitReady(root)) return { ok: true, skipped: 'no-git', planRel };
+  let filed = '';
+  try {
+    const rel = docRel.replace(/\\/g, '/');
+    const added = spawnSync('git', ['log', '--diff-filter=A', '--format=%aI', '-1', '--', rel], { cwd: root, encoding: 'utf8' }).stdout.trim();
+    if (/^\d{4}-/.test(added)) filed = added.slice(0, 10);
+  } catch { filed = ''; }
+  if (!filed) {
+    const fmDate = readFm(abs, '日期') || readFm(abs, '发现');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fmDate)) filed = fmDate;
+  }
+  if (!filed) {
+    const m = path.basename(docRel).match(/^(\d{4}-\d{2}-\d{2})-/);
+    if (m) filed = m[1];
+  }
+  if (filed && filed < INCIDENT_FIX_SINCE) return { ok: true, skipped: 'legacy-era', planRel };
+  const hint = '先起草并确认同主题 plan，完成修复后关单时再确认 incident；若只是起草或确认 plan 被「同名 incident 未过目确认」拦住，只需在 incident「时间线」补一条「用户确认」条目——plan 草稿已在就直接重试 confirm-doc（不要重跑 fill-plan，那会重新生成草稿），尚未生成才重跑 fill-plan——不必对 incident 跑 confirm-doc；没有 plan 的修复改走 TTY 人工确认';
   const plan = planConfirmedFor(root, base);
   if (!plan.ok) {
     // planConfirmedFor 缺档时返回的对象不带 status（judgeDoc 的失败形态带 status）——据此区分

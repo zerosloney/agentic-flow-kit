@@ -16,6 +16,7 @@
 //     落态记账——免 TTY、免逐份问答，但台账行如实记 source:"chat-delegated" + quote:<原话>，
 //     永不伪装 TTY 行。调用纪律（AI 须先取得用户对话内明确确认）由 AGENTS.md 确认门条款承载，
 //     quote 原话入账供事后对质。
+//   BACKLOG 61（2026-12-05）：--delegated 引文上限 500 字——引文只能是对话里的用户原话，拼接文档正文直接拒绝。
 //   委托代录另受 incident 修复前置门约束（BACKLOG 59，2026-12-05）：incidents →fixed/→closed 前，
 //   同主题 plan（workflow/plans/<base>.md）须已存在且已确认，且其批准行不能全部来自本次调用
 //   （判据单源 stage-gates.incidentFixGate）；未过拒绝落账。TTY 形态与存量件（三件套门 skipped）不受影响。
@@ -61,7 +62,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
-import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, findReusedDelegatedQuote } from './quote-grounding.mjs';
+import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
 
 // freshVerify(root)：返回 24h 窗口内最新绿行对象（判定单源 policy.latestFreshVerifyLine）。只读，
@@ -258,6 +259,10 @@ if (isMain) {
     console.error('用法：--delegated 须带用户对话原话（flow-kit run confirm-doc.mjs <doc...> --delegated "<用户原话>"）——原话入台账供事后对质，不可缺省');
     process.exit(1);
   }
+  if (delegated && String(delegatedQuote).trim().length > MAX_DELEGATED_QUOTE) {
+    console.error(`❌ --delegated 引文 ${String(delegatedQuote).trim().length} 字，超过上限 ${MAX_DELEGATED_QUOTE} 字：引文只能是对话里的用户原话，不要把文档正文拼进来（本次未落账、未写盘）`);
+    process.exit(1);
+  }
   // TTY 门（仅 TTY 模式；先于文档参数校验）：AI 会话内非委托调用一律拒绝
   // CONFIRM_DOC_TEST_TTY：**仅测试用**逃生门——本测试环境无 TTY，而 TTY 多文档分支
   // （batch 相同 / seq 递增 / of=N）是并录审计的判别基础，必须可测（复核 P2-2）。
@@ -348,14 +353,14 @@ if (isMain) {
   const priorDelegatedRows = delegated ? loadAllConfirmations(root) : [];
   // 跨文档引文复用门（BACKLOG 48，2026-12-04）：同一句有实义的用户原话只对其首次代录的那份文档有效，
   // 换一份文档再用同一句 = 拿旧放行冒认新文档。判定单源 = quote-grounding.findReusedDelegatedQuote
-  // （归一后整句相同、基名不同、非纯放行语、排除本进程同一 batch）。命中在任何写盘之前拒绝。
+  // （归一后相同或互相包含——BACKLOG 61 起包含 ≥8 字片段也算复用；基名不同、非纯放行语、排除本进程同一 batch）。命中在任何写盘之前拒绝。
   const refuseReusedQuote = (doc) => {
     if (!delegated) return false;
     const reused = findReusedDelegatedQuote(priorDelegatedRows, {
       quote: delegatedQuote, doc, excludeBatch: batch,
     });
     if (!reused) return false;
-    console.error(`❌ ${doc} 未过跨文档引文复用门：这句原话已于 ${reused.ts || '未知时间'} 用于另一份文档 ${reused.doc}——同一句有实义的原话不能换一份文档再用（本份未落账、未写盘）`);
+    console.error(`❌ ${doc} 未过跨文档引文复用门：这句原话已于 ${reused.ts || '未知时间'} 用于另一份文档 ${reused.doc}——同一句有实义的原话不能换一份文档再用（原话后面拼进别的内容、或只取其中的片段，都算复用）（本份未落账、未写盘）`);
     console.error('   已落账的确认不可回退：不要手改状态行或删除台账分片来「重来」，已确认的文档保持现状');
     console.error('   就本文档向用户另行取得原话，或改走 TTY 确认；L1 多份属同一次放行的，应在首次确认时就用 --batch 一次代录');
     refused++;
@@ -592,10 +597,11 @@ if (isMain) {
     // closeout skill §0 第 2 项自核，跳过即可合规关单；存量豁免与锚见该函数。
     if (doc.startsWith('workflow/incidents/') && (target === 'fixed' || target === 'closed')) {
       const trio = incidentTrioGate(root, abs, doc);
-      // incident 修复前置门（BACKLOG 59，2026-12-05）：只约束委托代录——TTY 人工确认与存量件
-      // （三件套门 skipped：legacy / declared / no-git / no-date / legacy-era）不受本门约束。
+      // incident 修复前置门（BACKLOG 59，2026-12-05）：只约束委托代录——TTY 人工确认不受本门约束。
+      // 本门对未提交（未跟踪）的 incident 同样生效；豁免只认 legacy / declared / 非 git /
+      // 建档日早于 INCIDENT_FIX_SINCE（详见 stage-gates.incidentFixGate）。
       // 排在复盘三件套门之前：「修复方案还没获批」比「缺复盘三件套」更根本。
-      if (delegated && !trio.skipped) {
+      if (delegated) {
         const fix = incidentFixGate(root, doc, { currentBatch: batch });
         if (!fix.ok) {
           console.error(`❌ ${doc} 未过 incident 修复前置门：${fix.reason}——委托代录把 incident 推到 fixed / closed 之前，修复方案须已获用户批准`);
