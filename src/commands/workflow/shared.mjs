@@ -192,7 +192,7 @@ export function renderIncident({ topic, level = 'L1', module = 'general', date }
 
 ## 时间线
 - <发现 → 定位 → 止血 → 恢复，带时刻>
-- 用户确认：草稿过目通过（${date}）
+<!-- 草稿经用户过目/确认后，再在本小节补一行确认条目（原话或标 chat-delegated）；未过目不写 -->
 
 ## 影响面
 - <页面 / 接口 / 数据范围>

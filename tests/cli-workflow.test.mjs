@@ -545,6 +545,41 @@ test('CLI workflow new creates L2 intent by default and handles spec and inciden
   assert.match(incContent, /影响环境: none/);
 });
 
+// 与 templates/engine/.agents/scripts/stage-gates.mjs 的 MARK_RE 同形（逐行匹配，故无需 m 标记）
+const INCIDENT_MARK_RE = /^\s*[-*]\s*(?:\d{4}-\d{2}-\d{2}|<日期>)?\s*\**用户确认\**(?=\s*[：:]|\s*$)/;
+
+function incidentTimeline(content) {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const start = lines.findIndex((l) => /^##\s*(?:\d+[.、)]\s*)?时间线/.test(l));
+  if (start === -1) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^##\s/.test(l));
+  return (end === -1 ? rest : rest.slice(0, end)).join('\n');
+}
+
+test('CLI workflow new --type incident does not pre-fill a machine-readable 用户确认 entry', () => {
+  const dir = tmpRepo();
+  const today = new Date().toISOString().slice(0, 10);
+  const r = run(['workflow', 'new', '--topic', 'draft-confirm-incident', '--type', 'incident', '--level', 'L1', '--target', dir, '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  const incPath = path.join(dir, 'workflow', 'incidents', `${today}-draft-confirm-incident.md`);
+  const content = fs.readFileSync(incPath, 'utf8');
+
+  assert.ok(!content.includes('草稿过目通过'), 'incident scaffold must not pre-fill a confirmation text');
+  const timeline = incidentTimeline(content);
+  assert.ok(timeline !== null, 'incident scaffold must contain a 时间线 section');
+  const offending = timeline.split('\n').filter((line) => INCIDENT_MARK_RE.test(line));
+  assert.deepEqual(offending, [], `时间线 must not contain MARK_RE hits, got: ${offending.join(' | ')}`);
+});
+
+test('incident template body (HTML comments stripped) contains no machine-readable 用户确认 entry', () => {
+  const templatePath = path.join(KIT, 'templates', 'scaffold', 'workflow', 'incidents', '_TEMPLATE.md');
+  const raw = fs.readFileSync(templatePath, 'utf8');
+  const body = raw.replace(/<!--[\s\S]*?-->/g, '');
+  const offending = body.split(/\r?\n/).filter((line) => INCIDENT_MARK_RE.test(line));
+  assert.deepEqual(offending, [], `template body must not pre-fill MARK_RE hits, got: ${offending.join(' | ')}`);
+});
+
 test('CLI workflow new prevents collision without --force, allows overwrite with --force, and reads workflow-modules.txt', () => {
   const dir = tmpRepo();
   const today = new Date().toISOString().slice(0, 10);
