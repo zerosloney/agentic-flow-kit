@@ -5,8 +5,8 @@
 // 提交时刻的顺序信号：暂存了产品路径时，每条路径必须出现在「本次提交能看见」的
 // workflow/plans 正文里，且该 plan 状态为 approved。
 //   看得见 = 已暂存用暂存 blob；否则用 HEAD；未跟踪的工作区文件不算（AI 可自写 approved 不留 git 痕迹）。
-//   done 的历史 plan 不算覆盖（否则旧 plan 里出现过的路径永远放行）；豁免 B（L1 单笔提交）：
-//   覆盖性 plan 文件本身与产品路径同批暂存时 done 亦可（plan(done)+代码+确认分片+凭证一笔入库）。
+//   done 的历史 plan 不算覆盖（否则旧 plan 里出现过的路径永远放行）；豁免 B（L1 两笔提交的第二笔）：
+//   覆盖性 plan 文件本身与产品路径同批暂存时 done 亦可（plan(done)+确认分片+凭证一笔入库；带代码的第一笔里 plan 是 approved，走常规覆盖）。
 //   draft 不算。工作区已改成 approved 但没暂存、HEAD 仍是 draft，也不算。
 // 豁免 A（L0 极简道）：消息体含非空 `L0: <判据>` 行（argv[2] = commit-msg 传入的消息文件）
 //   且暂存产品文件 ≤5（2026-11-10 档二：3→5）→ 放行，judgments 落账记 L0 计数；无消息文件参数时豁免不生效（fail-closed）。
@@ -48,7 +48,7 @@ export function statusOf(text) {
 }
 
 // 覆盖性 plan 过滤（2026-11-09 抽 export：check-commit-plan-ref 复用同判据——消息短名校验的覆盖集来源）。
-// approved 照旧；done 仅当 plan 文件本身在同批暂存（豁免 B，L1 单笔提交）。
+// approved 照旧；done 仅当 plan 文件本身在同批暂存（豁免 B，L1 两笔提交的第二笔）。
 export function coveringDocs(docs, staged = new Set()) {
   return docs.filter((d) => d.text
     && (d.status === 'approved' || (d.status === 'done' && staged.has(d.rel))));

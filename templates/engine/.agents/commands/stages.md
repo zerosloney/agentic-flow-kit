@@ -85,7 +85,7 @@ L1 的立档、实现、验证与关单都在 `.agents/commands/new-task.md` §L
 **Process**:
 1. **HALT**: 输出草稿全文 $\rightarrow$ 等待用户确认
 2. **状态迁移**: $\text{draft} \rightarrow \text{approved}$（口径见 `new-task.md` 快速道第 4 步）
-3. **留痕提交**: L2/L3 立即 `docs(workflow)` 单独提交；**L1 单笔提交**——验证绿后连跳 done，plan(done)+代码+确认分片+凭证同笔入树，无独立关单提交（口径单源 `new-task.md` 快速道第 4/6 步）。
+3. **留痕提交**: L2/L3 立即 `docs(workflow)` 单独提交；**L1 两笔提交**——验证绿后先提交 approved plan + 代码，再跳 done，plan(done)+确认分片+凭证第二笔入树（口径单源 `new-task.md` 快速道第 6 步）。
 **Next**: L1 $\rightarrow$ `.agents/commands/new-task.md` §L1 快速道 / L2,L3 $\rightarrow$ Design 章
 
 ## 🚫 禁止项
@@ -255,7 +255,7 @@ L1 不在本章起草 plan，回 `.agents/commands/new-task.md` §L1 快速道�
 **Output**: 复核结论 (Approved / Reject) + 意见级台账行；署名与落盘口径见 role「复核口径」
 
 ## 5. 确认后关单 (Closure)
-L1 关单即 `.agents/commands/new-task.md` 快速道第 6 步的单笔提交（默认不开关单技能，仅 plan 独立关单场景打开——口径单源 new-task.md 第 6 步）；本节从 L2/L3 新需求和修复类起。
+L1 关单即 `.agents/commands/new-task.md` 快速道第 6 步的两笔提交（带代码的第一笔默认不开关单技能，第二笔与 plan 独立关单可用——口径单源 new-task.md 第 6 步）；本节从 L2/L3 新需求和修复类起。
 **Process**:
 1. **验证与关单**: 按 `.agents/skills/workflow-closeout/SKILL.md`。
 2. **验收勾验**:

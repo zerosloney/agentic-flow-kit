@@ -14,7 +14,7 @@ description: 关单序列：verify --scope、验收勾验、closeout.mjs 落终�
 ## 前置
 `approved`（incident 为 `fixed`）已经在当前分支的 git 历史里。还是 `draft` 或 `open` 时，先 `confirm-doc` 到 `approved` / `fixed` 并单独提交，再走下面的关单。
 
-**L1 单笔提交例外（2026-11-08 档 2-D 起，`new-task.md` 快速道第 6 步）**：L1 的 approved→done 连续两跳后，plan(done) + 代码 + 确认分片 + verify 凭证**同笔入库**——approved 不必单独先行入库，也**不走本技能与 closeout.mjs**（其候选路径清单不含产品代码，外来路径护栏会拒），直接 git 提交。同一份文档两跳可用同一次放行原话；跨文档禁复用。本技能仅剩「plan 独立关单」（代码已在前笔入库）与 L2/L3 / incident 场景。
+**L1 快速道关单（两笔提交；2026-12-05 订正，口径单源 `new-task.md` 快速道第 6 步）**：先提交 approved plan + 代码——done 前置门要求 git 历史里留有 approved 态，这一笔**不走本技能与 closeout.mjs**（其候选路径清单不含产品代码，外来路径护栏会拒），直接 git 提交；随后 approved→done，plan(done) + 确认分片 + verify 凭证再提交一笔，这一笔可走本技能。同一份文档两跳可用同一次放行原话；跨文档禁复用——同一句原话覆盖几份 L1 文档的，首次确认就用 `--batch` 一次代录，之后不能再用到别的文档。本技能用于 L1 的第二笔、「plan 独立关单」（代码已在前笔入库）与 L2/L3 / incident 场景。
 
 状态行只由 `confirm-doc.mjs` 改。代录使用用户对话里的原话。提交不用 `--no-verify`。自做 L1 不往 `workflow/delegations.md` 写结果行；委派任务和 L2/L3 自做仍按 `stages.md` Test §5 留痕。**承诺面被改写时的出路**：`confirm-doc.mjs <doc> --reconfirm --delegated "<用户原话>"`——重录指纹与承诺面指纹，状态仍为 approved（状态行仍由脚本写，不手改 frontmatter）。
 
@@ -33,14 +33,14 @@ description: 关单序列：verify --scope、验收勾验、closeout.mjs 落终�
 ### 1. 验证
 跑 `flow-kit run verify.mjs --scope`。快速道第 5 步刚刚跑过可沿用，判据不再靠记忆：全绿行落账时记 `dirty`（当时 `backend/` `frontend/` 脏路径快照），关单时 confirm-doc 比对当前业务脏路径——verify 之后新出现的业务改动即判凭证过期（24h 窗口照旧）。存量绿行（无 dirty 字段）维持原口径。
 
-完成标准：有一次退出码 0，且关单时未被判「凭证过期」（被判则重跑 verify 刷新快照）。scope 判定要全量时脚本自己回落，不手改 `workflow/verify-evidence.md`。时序：verify 绿行须**先于** done 跳转产生（dirty 快照记录当时业务脏路径；L1 单笔提交同批的代码在 verify 时已在工作区、属绿行已见路径，不判过期）。
+完成标准：有一次退出码 0，且关单时未被判「凭证过期」（被判则重跑 verify 刷新快照）。scope 判定要全量时脚本自己回落，不手改 `workflow/verify-evidence.md`。时序：verify 绿行须**先于** done 跳转产生（dirty 快照记录当时业务脏路径；L1 第一笔同批的代码在 verify 时已在工作区、属绿行已见路径，不判过期）。
 
 范围对账（advisory，2026-11-11 dev-tour 接线）：跑 `flow-kit run gen-dev-tour.mjs workflow/plans/<name>.md --scope-report`——「文档外实际改动」非空时先解释或回填 plan 再关单（口径同 dev-tour 触发条件；与 `check-scope.mjs` 越界硬门互补，此处只提示不拦，恒 exit 0）。
 
 ### 2. 勾验收
 在文档里逐条勾上验收项并写上证据，格式固定：`- [x] 验收项` 同行或紧随续行写「证据：<命令输出 / 路径 / 实测记录>」。判据单源 `stage-gates.mjs / acceptanceEvidenceGate`（关单格式门）：未勾项、缺「证据：」标注的勾选项、L2/L3 spec 无「验收判据」数据行都会在 confirm-doc 处被拒。L1 勾 plan。L2/L3 新需求勾 intent。修复勾 incident，路径是 `open` → `fixed` → `closed`。
 
-完成标准：每一条验收都能指到证据（命令输出、路径或实测记录）；L1 单笔提交时勾验与证据回填须在**提交前**完成（勾选进同笔的 plan(done) blob）。
+完成标准：每一条验收都能指到证据（命令输出、路径或实测记录）；L1 两笔提交时勾验与证据回填须在**第二笔提交前**完成（勾选进第二笔的 plan(done) blob）。
 
 **勾选语义（口径声明，2026-11-10）**：文档勾选分三类，done 与勾选总数无关——① 任务拆解勾选＝过程留痕 / 会话重入锚（如 `stages.md` §1 捷径检查读勾选态对齐进度），未全勾≠未完成，不构成不关单理由；② 入口红线问卷为否定声明，L1 全不勾即「未触达」的正确态；③ done 的唯一勾选判据＝验收标准节逐条 `[x]` 清零＋证据行（本节 acceptanceEvidenceGate）。禁为「齐整」伪造回填勾选。
 
@@ -81,7 +81,7 @@ incident 从 `fixed` 到 `closed` 再跑一次。spec 标 `done` 时，第 1 步
 - 暂存区夹带外来路径：脚本拒绝提交并列出；单独提交或撤销这些路径后重跑（代录与索引已完成，重跑只提交）。
 - 钩子拒绝提交：修钩子原因后重跑，不要 `--no-verify`。
 
-> L1 单笔提交不走本入口（见「前置」例外段）——那条路径只有一笔 git 提交，无独立关单提交。
+> L1 快速道的第一笔提交（approved plan + 代码）不走本入口（见「前置」）——closeout.mjs 的候选路径清单不含产品代码；第二笔可以走。
 
 ### 6. 回填特性文档
 

@@ -85,7 +85,7 @@ The level is already set by `new-task.md`; this chapter branches by level and mu
 **Process**:
 1. **HALT**: output the full draft $\rightarrow$ wait for user confirmation
 2. **Status transition**: $\text{draft} \rightarrow \text{approved}$ (policy per `new-task.md` Fast Track step 4)
-3. **Trace commit**: L2/L3 immediately commit separately as `docs(workflow)`; **L1 single commit** — after verification is green, jump to done; plan(done)+code+confirmation shard+credentials land in the tree in the same commit, with no separate closeout commit (policy single source `new-task.md` Fast Track steps 4/6).
+3. **Trace commit**: L2/L3 immediately commit separately as `docs(workflow)`; **L1 two commits** — after verification is green, commit the approved plan with the code, then jump to done; plan(done)+confirmation shard+credentials land as the second commit (policy single source `new-task.md` Fast Track step 6).
 **Next**: L1 $\rightarrow$ `.agents/commands/new-task.md` §L1 Fast Track / L2,L3 $\rightarrow$ Design chapter
 
 ## 🚫 Prohibitions
@@ -254,7 +254,7 @@ This chapter is for L2/L3, DB-switch smoke tests, flaky, and independent review.
 **Output**: review conclusion (Approved / Reject) + opinion-level ledger line; signature and persistence policy per the role's "Review Policy"
 
 ## 5. Closeout After Confirmation (Closure)
-L1 closeout is the single commit in `.agents/commands/new-task.md` Fast Track step 6 (closeout skill opened only for plan-independent-closeout — policy single source new-task.md step 6); this section covers L2/L3 new requirements and fix-type work.
+L1 closeout is the two commits in `.agents/commands/new-task.md` Fast Track step 6 (closeout skill: second commit or plan-independent closeout only — policy single source new-task.md step 6); this section covers L2/L3 new requirements and fix-type work.
 **Process**:
 1. **Verify and close out**: per `.agents/skills/workflow-closeout/SKILL.md`.
 2. **Acceptance check-off**:
