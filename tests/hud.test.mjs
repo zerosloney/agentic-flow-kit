@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { makeT } from '../src/i18n.mjs';
-import { gatherHudState, renderHudView, hudWatchLoop } from '../src/tui/hud.mjs';
+import { gatherHudState, renderHudView, hudWatchLoop, createHud } from '../src/tui/hud.mjs';
 import { createBudgetState, recordNodeBudgetUsage } from '../src/workflow/dag/budget.mjs';
 import { createHandoffEnvelope, writeHandoffFile } from '../src/install/handoff.mjs';
 import { generateKeyPair } from '../src/install/notary.mjs';
@@ -360,4 +360,17 @@ test('gatherHudState and renderHudView expose DAG pipeline & budget panel when s
   assert.match(view, /DAG Pipeline & Budget/);
   assert.match(view, /smart-delivery/);
   assert.match(view, /DEGRADED/);
+});
+
+test('createHud injects streams and the non-TTY path writes to the injected stdout', async () => {
+  const dir = makeTmp('flow-kit-hud-inject-');
+  const input = new EventEmitter();
+  input.isTTY = false;
+  const chunks = [];
+  const output = { isTTY: false, write: (c) => chunks.push(c) };
+  const hud = createHud({ target: dir, t, interval: 60, inputStream: input, outputStream: output });
+  const code = await hud.watch();
+  assert.equal(typeof code, 'number');
+  assert.ok(chunks.length >= 1);
+  assert.ok(String(chunks.join('')).includes('hud'), 'snapshot must render via injected stdout');
 });

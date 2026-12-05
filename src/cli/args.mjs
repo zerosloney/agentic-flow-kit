@@ -87,8 +87,25 @@ function argError(code, message) {
   return err;
 }
 
+// 已知旗标闭集（布尔 ∪ 取值 ∪ 双模）：不在其中的旗标收进 args.unknown，
+// 由 main.mjs 在命令分派前按用法错误拒掉，不再静默吞掉拼错/拼错的旗标。
+const KNOWN_FLAGS = new Set([
+  ...BOOLEAN_FLAGS,
+  ...VALUE_FLAGS,
+  'version',
+  'summary',
+  'status',
+  // 命令分发后由各子命令消费的旗标（经 flag()/flags.has() 读取，避免被未知旗标闸误杀）。
+  'allow-dirty', 'break', 'circuit-break', 'clean', 'done', 'dual-review', 'en',
+  'force-queue', 'heal', 'heterogeneous', 'interactive-gate', 'isolate',
+  'keep-worktrees', 'list-proposals', 'lite', 'no-open', 'posture', 'record',
+  'self-heal', 'sign', 'sync', 'violations', 'with-contracts', 'worktree',
+  'full', 'verbose', 'module',
+  'help', 'h', 'v',
+]);
+
 export function parseArgs(argv) {
-  const args = { _: [], agents: [], models: [], hostManifests: [], surfaces: [], stacks: [], repos: [], flags: new Set() };
+  const args = { _: [], agents: [], models: [], hostManifests: [], surfaces: [], stacks: [], repos: [], flags: new Set(), unknown: [] };
   const takeValue = (i, key) => {
     const next = argv[i + 1];
     if (next == null || (next.startsWith('--') && next !== '-')) {
@@ -110,6 +127,7 @@ export function parseArgs(argv) {
       if (RESERVED_KEYS.has(key)) throw argError('BAD_ARGS', `flag --${key} is reserved`);
       const value = raw.slice(eq + 1);
       if (VALUE_FLAGS.has(key) && value === '') throw argError('MISSING_ARG', `flag --${key} requires a value`);
+      if (!KNOWN_FLAGS.has(key)) args.unknown.push(key);
       if (key === 'agent') args.agents.push(value);
       else if (key === 'model') args.models.push(value);
       else if (key === 'host-manifest') args.hostManifests.push(value);
@@ -121,9 +139,18 @@ export function parseArgs(argv) {
     }
     const key = raw.slice(2);
     if (isBooleanFlag(key, args)) {
-      args.flags.add(key);
+      // 布尔旗标后紧跟字面量 true/false 视为显式取值：`--flag false` 等价 `--flag=false`，
+      // 否则 'false' 会被误收为位置参数。
+      const next = argv[i + 1];
+      if (next === 'true' || next === 'false') {
+        i += 1;
+        if (next === 'true') args.flags.add(key);
+      } else {
+        args.flags.add(key);
+      }
       continue;
     }
+    if (!KNOWN_FLAGS.has(key)) args.unknown.push(key);
     if (RESERVED_KEYS.has(key)) throw argError('BAD_ARGS', `flag --${key} is reserved`);
     const value = takeValue(i, key);
     if (value != null) {

@@ -279,6 +279,11 @@ export function renderHudView(state, t) {
   return out.join('\n');
 }
 
+export function createHud({ target, t, lang = 'zh-CN', interval = 2, gateTtlMs = 30000,
+  inputStream = process.stdin, outputStream = process.stdout, proc = process } = {}) {
+  return { watch: () => hudWatchLoop({ target, t, lang, interval, gateTtlMs, inputStream, outputStream, proc }) };
+}
+
 /**
  * 终端交互实时刷新循环 (Watch Mode)
  */

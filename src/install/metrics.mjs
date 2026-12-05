@@ -21,7 +21,10 @@ function readJsonl(file) {
   for (const line of readText(file).split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
-      rows.push(JSON.parse(line));
+      const row = JSON.parse(line);
+      // null / 非对象行（如字面量 null）不是台账记录：跳过，防下游 r.ts / r.exitCode 访问抛错。
+      if (row == null || typeof row !== 'object') continue;
+      rows.push(row);
     } catch {
       // ignore malformed line
     }
@@ -372,8 +375,11 @@ export function checkMetricsThresholds(metrics, thresholds = {}) {
 
   // 安全修复批 2026-11-23（fail-closed）：阈值已声明而对应指标为 null/缺失时计 violation，
   // 不再静默跳过（null > x 恒 false 曾让空台账直接判过）
+  // 2026-12-05：阈值本身非数值（如 'abc' → Number 后 NaN）同样计 violation，不得静默禁用该阈值。
   if (thresholds.maxCfr != null) {
-    if (metrics.dora.changeFailureRate == null) {
+    if (!Number.isFinite(Number(thresholds.maxCfr))) {
+      violations.push(`CFR threshold is not a number (got: ${thresholds.maxCfr})`);
+    } else if (metrics.dora.changeFailureRate == null) {
       violations.push(`CFR data missing (threshold declared: max ${thresholds.maxCfr}%)`);
     } else if (metrics.dora.changeFailureRate > Number(thresholds.maxCfr)) {
       violations.push(`CFR (${metrics.dora.changeFailureRate}%) exceeds threshold (${thresholds.maxCfr}%)`);
@@ -381,7 +387,9 @@ export function checkMetricsThresholds(metrics, thresholds = {}) {
   }
 
   if (thresholds.maxMttr != null) {
-    if (metrics.dora.mttrSeconds == null) {
+    if (!Number.isFinite(Number(thresholds.maxMttr))) {
+      violations.push(`MTTR threshold is not a number (got: ${thresholds.maxMttr})`);
+    } else if (metrics.dora.mttrSeconds == null) {
       violations.push(`MTTR data missing (threshold declared: max ${thresholds.maxMttr}s)`);
     } else if (metrics.dora.mttrSeconds > Number(thresholds.maxMttr)) {
       violations.push(`MTTR (${metrics.dora.mttrSeconds}s) exceeds threshold (${thresholds.maxMttr}s)`);
@@ -389,7 +397,9 @@ export function checkMetricsThresholds(metrics, thresholds = {}) {
   }
 
   if (thresholds.minPassRate != null) {
-    if (metrics.aiEngineering.passRate == null) {
+    if (!Number.isFinite(Number(thresholds.minPassRate))) {
+      violations.push(`Pass Rate threshold is not a number (got: ${thresholds.minPassRate})`);
+    } else if (metrics.aiEngineering.passRate == null) {
       violations.push(`Pass Rate data missing (threshold declared: min ${thresholds.minPassRate}%)`);
     } else if (metrics.aiEngineering.passRate < Number(thresholds.minPassRate)) {
       violations.push(`Pass Rate (${metrics.aiEngineering.passRate}%) below required minimum (${thresholds.minPassRate}%)`);
@@ -397,7 +407,9 @@ export function checkMetricsThresholds(metrics, thresholds = {}) {
   }
 
   if (thresholds.maxRework != null) {
-    if (metrics.aiEngineering.reworkRate == null) {
+    if (!Number.isFinite(Number(thresholds.maxRework))) {
+      violations.push(`Rework rate threshold is not a number (got: ${thresholds.maxRework})`);
+    } else if (metrics.aiEngineering.reworkRate == null) {
       violations.push(`Rework rate data missing (threshold declared: max ${thresholds.maxRework}%)`);
     } else if (metrics.aiEngineering.reworkRate > Number(thresholds.maxRework)) {
       violations.push(`Rework rate (${metrics.aiEngineering.reworkRate}%) exceeds threshold (${thresholds.maxRework}%)`);

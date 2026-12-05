@@ -24,8 +24,16 @@ export function classifySkillSource(spec) {
   return 'npm';
 }
 
+// win32 下 run() 走 cmd.exe，spawnSync(shell:true) 只按空格拼接参数、不转义：
+// 含空白的参数（如带空格的临时目录前缀）会被拆散。按 cmd 双引号规则包引号（内嵌引号加倍）。
+export function quoteWinArg(arg) {
+  const s = String(arg);
+  if (!/\s/.test(s)) return s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 function run(cmd, args, opts = {}) {
-  return spawnSync(cmd, args, {
+  return spawnSync(cmd, process.platform === 'win32' ? args.map(quoteWinArg) : args, {
     encoding: 'utf8',
     shell: process.platform === 'win32',
     ...opts,

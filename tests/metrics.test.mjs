@@ -556,3 +556,25 @@ test('computeAiDoraMetrics, exportOpenTelemetryMetrics, and renderMetricsMarkdow
   assert.match(md, /多智能体 DAG 运行效能/);
   assert.match(md, /4000 tokens/);
 });
+
+test('checkMetricsThresholds treats a declared non-numeric threshold as a violation', () => {
+  const mockMetrics = {
+    dora: { changeFailureRate: 10, mttrSeconds: 100 },
+    aiEngineering: { passRate: 90, reworkRate: 0 },
+  };
+  const res = checkMetricsThresholds(mockMetrics, { maxCfr: 'abc' });
+  assert.equal(res.ok, false);
+  assert.ok(res.violations.some((v) => /CFR threshold is not a number/.test(v)));
+});
+
+test('computeAiDoraMetrics skips literal null ledger rows instead of throwing', () => {
+  const tmp = makeTmp();
+  const agentsDir = path.join(tmp, '.agents');
+  fs.mkdirSync(agentsDir, { recursive: true });
+  const now = new Date().toISOString();
+  fs.writeFileSync(path.join(agentsDir, 'verifications.jsonl'), `null\n{"ts":"${now}","exitCode":0}\n`, 'utf8');
+
+  const res = computeAiDoraMetrics(tmp, { days: 14 });
+  assert.equal(res.aiEngineering.totalVerifications, 1);
+  assert.equal(res.aiEngineering.passRate, 100);
+});

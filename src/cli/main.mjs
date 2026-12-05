@@ -171,7 +171,9 @@ async function main(argv) {
   // --version / help 类请求（--help / -h / help）不读宿主注册表（help 是静态目录文案），
   // 先于外部宿主加载短路，避免项目层坏 manifest 挡住版本与帮助输出；演进命令（timeline 等）与 MCP 自行处理专属帮助
   if (flag(args, 'version') || flag(args, 'v')) {
-    console.log(readVersion());
+    // --json 与 --version 组合：stdout 只允许最终单对象（--json 契约），纯 --version 逐字节不变。
+    if (flag(args, 'json')) console.log(JSON.stringify({ version: readVersion() }));
+    else console.log(readVersion());
     return 0;
   }
   const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern']);
@@ -179,8 +181,17 @@ async function main(argv) {
     command = args._[1];
     args._ = [command, 'help', ...args._.slice(2)];
   } else if (!wizardPath && !SELF_HELP_COMMANDS.has(command) && (flag(args, 'help') || flag(args, 'h') || command === 'help' || command === '-h')) {
-    console.log(t('help', { version: readVersion(), stacks: STACKS.join('|') }));
+    const helpText = t('help', { version: readVersion(), stacks: STACKS.join('|') });
+    // --json 与 --help 组合：帮助文案作为单对象的 help 字段输出，纯 --help 逐字节不变。
+    if (flag(args, 'json')) console.log(JSON.stringify({ help: helpText }));
+    else console.log(helpText);
     return 0;
+  }
+
+  // 未知旗标：保留可观测性但不硬拒。旗标面是开放集（各子命令经 args.<key> 直接取值），
+  // 硬拒会把合法子命令旗标当成拼写错误打死；这里只向 stderr 提示，stdout 契约不受影响。
+  if (args.unknown?.length) {
+    console.error(`warning: unknown flag(s): ${args.unknown.map((k) => `--${k}`).join(', ')} (use --help to list options)`);
   }
 
   // 外部宿主定义必须先于命令分派加载：install / doctor / list-hosts 等都从注册表读取能力面。

@@ -504,3 +504,54 @@ test('parsed keys cannot overwrite parser state', () => {
     assert.ok(r.stderr.includes(flag.split('=')[0]), `${flag} must be named`);
   }
 });
+
+test('--json with --version/--help emits one JSON object; plain output stays byte-identical', () => {
+  const plainV = run(['--version']);
+  const jsonV = run(['--version', '--json']);
+  assert.equal(JSON.stringify(Object.keys(JSON.parse(jsonV.stdout))), '["version"]');
+  assert.equal(JSON.parse(jsonV.stdout).version, plainV.stdout.trim());
+
+  const plainH = run(['--help']);
+  const jsonH = run(['--help', '--json']);
+  assert.equal(JSON.stringify(Object.keys(JSON.parse(jsonH.stdout))), '["help"]');
+  assert.equal(JSON.parse(jsonH.stdout).help + '\n', plainH.stdout);
+});
+
+test('unknown flags are surfaced as stderr warnings without failing the command', () => {
+  const dir = makeTmp('flow-kit-contract-unknown-');
+  const r = run(['doctor', '--bogus-flag', '--target', dir], dir);
+  assert.notEqual(r.status, EXIT.USAGE, 'unknown flags must not short-circuit into a usage error before dispatch');
+  assert.match(r.stderr, /warning: unknown flag\(s\): --bogus-flag/);
+
+  const eq = run(['doctor', '--json', '--also-bogus=1', '--target', dir], dir);
+  assert.match(eq.stderr, /--also-bogus/);
+  // stdout JSON 契约不被告警破坏
+  assert.doesNotThrow(() => JSON.parse(eq.stdout));
+});
+
+test('parseArgs consumes a space-separated literal true/false after boolean flags', () => {  const off = parseArgs(['gate', 'check', '--strict', 'false']);
+  assert.equal(flag(off, 'strict'), false);
+  assert.deepEqual(off._, ['gate', 'check']);
+
+  const on = parseArgs(['gate', 'check', '--strict', 'true']);
+  assert.equal(flag(on, 'strict'), true);
+  assert.deepEqual(on._, ['gate', 'check']);
+
+  assert.equal(flag(parseArgs(['prune', '--force']), 'force'), true);
+  assert.equal(flag(parseArgs(['prune', '--force=false']), 'force'), false);
+
+  const positional = parseArgs(['remove-host', '--dry-run', 'claude']);
+  assert.equal(flag(positional, 'dry-run'), true);
+  assert.deepEqual(positional._, ['remove-host', 'claude']);
+});
+// C2(a)：重复 --stack 收集为保序数组。仓库既有约定（args.mjs 注释与 tests/stacks.test.mjs）
+// 是「首个为主栈」，与审计建议的 last-wins 相反：按仓库既有行为锁定，不改语义。
+test('parseArgs keeps repeated --stack in declaration order with the first as primary', () => {
+  const a = parseArgs(['install', '--stack', 'dotnet', '--stack', 'node']);
+  assert.deepEqual(a.stacks, ['dotnet', 'node']);
+  assert.equal(a.stack, 'dotnet');
+
+  const b = parseArgs(['install', '--stack', 'dotnet,typescript']);
+  assert.deepEqual(b.stacks, ['dotnet', 'typescript']);
+  assert.equal(b.stack, 'dotnet');
+});

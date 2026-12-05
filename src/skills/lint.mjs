@@ -134,8 +134,12 @@ export function lintSkillDir(dir, { expectName, evalTaskIds = null, existing = f
     errors.push(`name「${meta.name}」与目录「${expectName}」不一致`);
   }
   if (!meta.description) errors.push('frontmatter 缺少 description');
-  else if (meta.description.length > DESCRIPTION_BUDGET) {
-    errors.push(`description 超出预算 ${DESCRIPTION_BUDGET} 字符（现 ${meta.description.length}）`);
+  else {
+    // 预算按码点计数（emoji 等代理对算 1 个字符）：UTF-16 length 会把多字节字符虚计成 2。
+    const len = [...meta.description].length;
+    if (len > DESCRIPTION_BUDGET) {
+      errors.push(`description 超出预算 ${DESCRIPTION_BUDGET} 字符（现 ${len}）`);
+    }
   }
   if (!String(body || '').trim()) warnings.push('SKILL.md 正文为空');
   else {

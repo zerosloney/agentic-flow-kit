@@ -102,6 +102,12 @@ function addSkillLocked({ args, t, lang, target }) {
   });
   try {
     const name = source.name;
+    // meta 兜底告警：SKILL.md 的 name 与来源目录名不一致时技能会改道安装到 name 目录，
+    // 此前该分歧被静默吞掉（remove/remove-host 按目录名找不到条目）——点名输出到 stderr。
+    const srcDirName = path.basename(source.dir);
+    if (source.type === 'local' && !args.name && name !== srcDirName) {
+      console.error(`⚠️ SKILL.md name「${name}」与来源目录「${srcDirName}」不一致，将按 name 安装到 ${SKILLS_REL}/${name}/`);
+    }
     const dest = path.join(target, SKILLS_REL, name);
     const lock = readLock(target);
     const exists = fs.existsSync(dest);
@@ -200,11 +206,29 @@ function removeSkillLocked({ args, t, target }) {
   if (!name) throw usageError('remove-skill 缺少技能名', 'MISSING_ARG');
   const lock = readLock(target);
   const entry = lock.skills?.[name] || manifest.skills?.[name];
-  if (!entry) throw usageError(`技能未登记：${name}`, 'SKILL_NOT_FOUND');
-
-  const skillRels = Object.keys(entry.files || {}).map((rel) => `${SKILLS_REL}/${name}/${rel}`);
+  // 条目已丢（lock/manifest 被清）但磁盘仍有技能文件或宿主指针残留时按磁盘发现继续清理，
+  // 避免半清理状态卡死在 SKILL_NOT_FOUND 而指针目录永远删不掉。
+  const skillDir = path.join(target, SKILLS_REL, name);
+  const diskRels = [];
+  if (fs.existsSync(skillDir)) {
+    const walk = (dir, prefix) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const rel = `${prefix}/${ent.name}`;
+        if (ent.isDirectory()) walk(path.join(dir, ent.name), rel);
+        else diskRels.push(rel);
+      }
+    };
+    walk(skillDir, `${SKILLS_REL}/${name}`);
+  }
   const prefixes = hostPointerPrefixes(manifest, name);
   const pointerRels = Object.keys(manifest.files || {}).filter((rel) => prefixes.some((p) => rel.startsWith(p)));
+  if (!entry && !diskRels.length && !pointerRels.length) {
+    throw usageError(`技能未登记：${name}`, 'SKILL_NOT_FOUND');
+  }
+
+  const skillRels = entry
+    ? Object.keys(entry.files || {}).map((rel) => `${SKILLS_REL}/${name}/${rel}`)
+    : diskRels;
   const rels = [...new Set([...skillRels, ...pointerRels])];
 
   const modified = [];
