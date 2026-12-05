@@ -60,7 +60,7 @@ import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { BATCH_HINT, confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
+import { BATCH_HINT, confirmGateFor, doneGateFor, acceptanceEvidenceGate, ACCEPTANCE_SECTION_RE, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
 import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
@@ -599,7 +599,8 @@ if (isMain) {
       }
     }
     // 测试绿凭证前置（verify-evidence 立 advisory 灰度第一档；2026-10-09 AI-Native 架构审查
-    // 升灰度第二档）：→done 且文档含「验收标准」节且 policy v5+（verifySince）→ 24h 窗口内须有
+    // 升灰度第二档）：→done 且文档含验收节（验收标准 / lite 的验证与验收，判据单源
+    // stage-gates.ACCEPTANCE_SECTION_RE）且 policy v5+（verifySince）→ 24h 窗口内须有
     // verifications.jsonl 绿行（判定单源 policy.latestFreshVerifyLine，夹具 testCmd 行不算）。
     // 绿行之后改动判定（closeout-skill-hardening 2026-11-08）：24h 只看时间窗，判不出「跑门后又改
     // 业务代码」。verify.mjs 全绿行落账时记 dirty（当时业务脏路径）；当前业务脏路径出现绿行未见
@@ -608,7 +609,7 @@ if (isMain) {
     // （v1–v7）逐字节维持原 advisory。CONFIRM_DOC_TEST_NOW 仅测试注入日期，生产不设=取当日。
     if (target === 'done') {
       const pol = loadKitPolicy(root);
-      if (typeof pol.verifySince === 'string' && /^##\s*[^#]*验收标准/m.test(text)) {
+      if (typeof pol.verifySince === 'string' && ACCEPTANCE_SECTION_RE.test(text)) {
         const row = freshVerify(root);
         const stale = row && Array.isArray(row.dirty)
           ? businessDirty(root, projectFaces).filter((p) => !row.dirty.includes(p))

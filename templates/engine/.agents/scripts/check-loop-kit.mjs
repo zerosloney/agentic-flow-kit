@@ -14,7 +14,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { loadEnums } from './workflow-enums.mjs';
 import { auditEnabled, loadKitPolicy, hasFreshVerifyLine } from './policy.mjs';
-import { laneOfDoc } from './stage-gates.mjs';
+import { laneOfDoc, ACCEPTANCE_SECTION_RE } from './stage-gates.mjs';
 // MARK_RE：incident 留痕形态的单源（第七轮复核 N3——此前 check-loop 内联复制一份同口径字面量，
 // 两处靠注释与人工同步；改为复用 stage-gates.mjs 的导出，从结构上消除漂移可能）
 import { MARK_RE, commitmentFingerprint } from './stage-gates.mjs';
@@ -556,7 +556,7 @@ export {
   loadEnums, auditEnabled, loadKitPolicy, hasFreshVerifyLine, readVerifyLedgerText, laneOfDoc, MARK_RE,
   SCRIPT_DIR, GIT, REV_ARG, REV, RANGE_OLD, FULL_SCAN, LOOP_MODE, ROOT, MAIN_ROOT, ENUMS, inSet, stOkDoc,
   spawnGit, gitOut, linesOf, fmGet, WF, DOC_DIRS, blockers, warnings, kitPolicy, isTracked, docFiles,
-  addedDateOf, warnEvidenceExempt, VERIFY_GREEN_RE, verifyEvidenceTruth,
+  addedDateOf, warnEvidenceExempt, VERIFY_GREEN_RE, verifyEvidenceTruth, ACCEPTANCE_SECTION_RE,
   versionGreater, fmStatus, bindingSha256, readdirOrNull, isDirectoryOrNull,
   commitmentFingerprint,
 };

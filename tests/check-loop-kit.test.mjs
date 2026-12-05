@@ -102,3 +102,36 @@ test('addedDateOf dates a Chinese-named doc from git history', async () => {
     else process.env.CHECK_LOOP_ROOT = prev;
   }
 });
+
+// BACKLOG #62 续：§8 与关单格式门同源。lite plan 的节名是「验证与验收（lite）」；§8 内联正则曾只认
+// 「验收标准」，关单门放行后 §8 仍按「缺 ## 验收标准」hard。文件名以数字开头过 docFiles 的扫描面，
+// 但不构成 §15 的自报日期（前 10 位须为 YYYY-MM-DD），避免把 done plan 拉进确认指纹对账。
+function writeLitePlan(dir, name) {
+  const file = path.join(dir, 'workflow', 'plans', name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, [
+    '---', '状态: done', '级别: L1', '---', '', '# PLAN — lite demo', '',
+    '## 入口', '- 来源：工单', '- 目标：验证 lite 节名与 §8 同源', '',
+    '## 验证与验收（lite）', '- [x] lite plan 的验收节被 §8 识别', '  证据：node --test tests/check-loop-kit.test.mjs', '',
+  ].join('\n'));
+  return file;
+}
+
+function makeLitePlanRepo(name) {
+  const dir = makeTmp('flow-kit-check-loop-kit-');
+  fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
+  fs.copyFileSync(ENUMS_SRC, path.join(dir, '.agents', 'config', 'workflow-enums.txt'));
+  writeLitePlan(dir, name);
+  git(dir, ['init', '-q']);
+  git(dir, ['add', '-A']);
+  git(dir, ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init']);
+  return dir;
+}
+
+test('§8 recognizes the lite acceptance heading (验证与验收（lite）)', () => {
+  const dir = makeLitePlanRepo('1-lite-acceptance.md');
+  const r = runLoop(dir, { full: true });
+  const out = `${r.stdout}${r.stderr}`;
+  assert.equal(r.status, 0, `lite plan 的验收节应被 §8 识别：\n${out}`);
+  assert.ok(!out.includes('缺「## 验收标准」节'), out);
+});

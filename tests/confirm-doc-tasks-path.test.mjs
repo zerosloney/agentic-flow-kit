@@ -49,15 +49,16 @@ function readLedger(root) {
 }
 
 // 跨文档引文复用门（BACKLOG 48）夹具：plan 文档；acceptance=true 时带可关单的验收节
-// （done 前置的格式门要求 [x] 项逐条「证据：」标注）。
-function writePlan(root, rel, status = 'draft', { acceptance = false } = {}) {
+// （done 前置的格式门要求 [x] 项逐条「证据：」标注）。heading 覆盖节名（lite 模板节名为
+// 「验证与验收（lite）」，BACKLOG #62）；unchecked=true 模拟未勾验项。
+function writePlan(root, rel, status = 'draft', { acceptance = false, heading = '验收标准', unchecked = false } = {}) {
   const abs = path.join(root, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   const lines = [
     '---', `状态: ${status}`, '级别: L1', '日期: 2026-11-18', '---',
     '# PLAN — demo', '', '## 入口', '- 来源：工单', '- 目标：验证跨文档引文复用门',
   ];
-  if (acceptance) lines.push('', '## 验收标准', '- [x] 两跳确认放行', '  证据：node --test tests/confirm-doc-tasks-path.test.mjs');
+  if (acceptance) lines.push('', `## ${heading}`, `- [${unchecked ? ' ' : 'x'}] 两跳确认放行`, '  证据：node --test tests/confirm-doc-tasks-path.test.mjs');
   fs.writeFileSync(abs, `${lines.join('\n')}\n`);
   return abs;
 }
@@ -120,6 +121,18 @@ function commitAll(root, msg) {
     const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   }
+}
+
+// commitAllDated：指定 author/committer date 提交（BACKLOG #62 生效日判定读 git 首加 author date）。
+function commitAllDated(root, msg, date) {
+  for (const args of [['config', 'user.email', 'test@example.com'], ['config', 'user.name', 'tester'], ['add', '-A']]) {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  }
+  const r = spawnSync('git', ['commit', '-q', '-m', msg], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+  });
+  assert.equal(r.status, 0, `git commit: ${r.stderr}`);
 }
 
 // seedHead：给仓库一个初始提交（HEAD）而不提交 incident——模拟「仓库已在用、incident 刚立档
@@ -976,7 +989,7 @@ test('BACKLOG #63 (b): 混合跟踪（plan 已跟踪 / incident 未跟踪）归�
   const base = '2026-12-05-b63-mixed';
   const planRel = `workflow/plans/${base}.md`;
   const incRel = `workflow/incidents/${base}.md`;
-  writePlan(root, planRel);
+  writePlan(root, planRel, 'draft', { acceptance: true }); // #62：同名 incident open 时修复族 plan 自身也须过验收门
   fs.mkdirSync(path.join(root, 'workflow', 'archive'), { recursive: true });
   fs.writeFileSync(path.join(root, 'workflow', 'archive', '.gitkeep'), '');
   commitAll(root, 'c0: draft plan');
@@ -1030,4 +1043,106 @@ test('BACKLOG #63 (C2): 未知选项 --dry-run 被显式拒绝（不再当作文
   assert.ok(!out.includes('一次仅接受一份文档'), `不应把未知选项当文档：\n${out}`);
   assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), before, '文档不应被写入');
   assert.equal(ledgerRowsAll(root).length, 0, '台账不应有行');
+});
+
+// ---- BACKLOG #62：lite 节名兼容 + 修复族关单验收证据门（2026-12-05）----
+// 其一：fill-plan --lite / workflow new --lite 的节名是「验证与验收（lite）」，门此前只认
+// 「验收标准」→ 独立 lite plan 关单必被拒、测试绿凭证门不触发。其二：修复族（同名 incident 仍
+// open）的 plan 此前整门跳过；L1 非事故只立档、incident 留 open 的路径到 done 仍无验收勾验。
+// 本组锁定：两种节名同判；修复族 plan 生效日 2026-12-05 起新建档（git 首加 author date）才执法，
+// incident 已 fixed/closed 或在途件维持跳过。
+const LITE_HEADING = '验证与验收（lite）';
+
+test('BACKLOG #62 (a): lite plan（验证与验收（lite））全勾带证据 → done 放行', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-12-05-b62-lite-ok.md';
+  writePlan(root, rel, 'approved', { acceptance: true, heading: LITE_HEADING });
+  commitAllDated(root, 'c0: approved lite plan', '2026-12-05T10:00:00+08:00');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：按这份计划关单', '--root', root], root,
+    { CONFIRM_DOC_NO_ARCHIVE: '1' });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: done$/m);
+});
+
+test('BACKLOG #62 (b): lite plan 有未勾项 → 仍被拒（未勾验，而非缺节）', () => {
+  const root = tmpRoot();
+  const rel = 'workflow/plans/2026-12-05-b62-lite-unchecked.md';
+  writePlan(root, rel, 'approved', { acceptance: true, heading: LITE_HEADING, unchecked: true });
+  commitAllDated(root, 'c0: approved lite plan', '2026-12-05T10:00:00+08:00');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：按这份计划关单', '--root', root], root,
+    { CONFIRM_DOC_NO_ARCHIVE: '1' });
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过关单格式门/, out);
+  assert.match(out, /未勾验项/, out);
+  assert.ok(!out.includes('缺「## 验收标准」节'), `应识别 lite 节而非判缺节：\n${out}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: approved$/m, '拒绝不改盘');
+});
+
+test('BACKLOG #62 (c): 修复族 plan、同名 incident open、2026-12-05 起建档 → 自身须过验收门', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-b62-repair';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writePlan(root, planRel, 'approved');
+  writeIncident(root, incRel, 'open');
+  commitAllDated(root, 'c0: approved repair plan + open incident', '2026-12-05T10:00:00+08:00');
+
+  let r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：按这份计划关单', '--root', root], root,
+    { CONFIRM_DOC_NO_ARCHIVE: '1' });
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  let out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过关单格式门/, out);
+  assert.match(out, /缺「## 验收标准」节/, out);
+  assert.match(fs.readFileSync(path.join(root, planRel), 'utf8'), /^状态: approved$/m, '拒绝不改盘');
+
+  // 补齐勾验与证据后放行（incident 仍 open，验收在 plan 自身）
+  writePlan(root, planRel, 'approved', { acceptance: true });
+  r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：这份计划补齐了验收证据', '--root', root], root,
+    { CONFIRM_DOC_NO_ARCHIVE: '1' });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, planRel), 'utf8'), /^状态: done$/m);
+});
+
+test('BACKLOG #62 (d): 同名 incident 已 fixed → 修复族 plan 维持跳过', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-b62-repair-fixed';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writePlan(root, planRel, 'approved');
+  writeIncident(root, incRel, 'fixed');
+  commitAllDated(root, 'c0: approved plan + fixed incident', '2026-12-05T10:00:00+08:00');
+  const r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：按这份计划关单', '--root', root], root,
+    { CONFIRM_DOC_NO_ARCHIVE: '1' });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, planRel), 'utf8'), /^状态: done$/m);
+});
+
+test('BACKLOG #62 (e): 修复族 plan 建档日早于 2026-12-05 → 在途件放行', () => {
+  const root = tmpRoot();
+  const base = '2026-12-04-b62-repair-inflight';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writePlan(root, planRel, 'approved');
+  writeIncident(root, incRel, 'open');
+  commitAllDated(root, 'c0: approved plan + open incident', '2026-12-04T10:00:00+08:00');
+  const r = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：按这份计划关单', '--root', root], root,
+    { CONFIRM_DOC_NO_ARCHIVE: '1' });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, planRel), 'utf8'), /^状态: done$/m);
+});
+
+test('BACKLOG #62 (f): lite plan 触发绿凭证门，24h 内无绿行 → hard 拒绝', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, '.agents', 'config'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.agents', 'config', 'engine.json'), '{"policyVersion": 8}\n');
+  const rel = 'workflow/plans/2026-12-05-b62-lite-verify.md';
+  writePlan(root, rel, 'approved', { acceptance: true, heading: LITE_HEADING });
+  commitAllDated(root, 'c0: approved lite plan', '2026-12-05T10:00:00+08:00');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：按这份计划关单', '--root', root], root,
+    { CONFIRM_DOC_NO_ARCHIVE: '1', CONFIRM_DOC_TEST_NOW: '2026-12-05' });
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /24h 内无测试绿凭证/, out);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: approved$/m, 'hard 拒绝不改盘');
 });

@@ -6,7 +6,7 @@ import {
   SCRIPT_DIR, GIT, REV_ARG, REV, ROOT, ENUMS, inSet, stOkDoc,
   spawnGit, gitOut, linesOf, fmGet, WF, DOC_DIRS, blockers, warnings, kitPolicy, isTracked, docFiles,
   addedDateOf, warnEvidenceExempt, VERIFY_GREEN_RE, verifyEvidenceTruth,
-  versionGreater, fmStatus, bindingSha256, readdirOrNull, isDirectoryOrNull,
+  versionGreater, fmStatus, bindingSha256, readdirOrNull, isDirectoryOrNull, ACCEPTANCE_SECTION_RE,
 } from '../check-loop-kit.mjs';
 
 export function run() {
@@ -59,7 +59,7 @@ export function run() {
     };
     for (const line of lines) {
       if (/存量对账豁免（/.test(line)) ex = true;
-      if (/^\s*##\s+[^#]*验收标准/.test(line)) { hs = true; insec = true; closeItem(); continue; }
+      if (ACCEPTANCE_SECTION_RE.test(line)) { hs = true; insec = true; closeItem(); continue; }
       if (insec && /^\s*##\s/.test(line)) { insec = false; closeItem(); continue; }
       if (!insec) continue;
       if (/^\s*- \[ \]/.test(line)) { closeItem(); uc = true; continue; }

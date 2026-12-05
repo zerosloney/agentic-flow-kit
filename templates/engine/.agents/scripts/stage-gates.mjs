@@ -712,12 +712,20 @@ export function doneGateFor(root, abs, rel) {
   return { ok: true, hit };
 }
 
+// 验收节名（单源，BACKLOG #62）：手写 L0/L1 plan 与 intent 用「验收标准」；fill-plan --lite /
+// workflow new --lite 生成的节名是「验证与验收（lite）」。本门、confirm-doc 绿凭证触发条件与
+// check-loop §8 共用；`m` + 行首 `\s*` 兼容逐行测试、整篇文本测试与缩进标题（`[^#]*` 保留
+// 编号前缀容忍，issue #56）。
+export const ACCEPTANCE_SECTION_RE = /^\s*##\s*[^#]*(?:验收标准|验证与验收)/m;
+
 // acceptanceEvidenceGate：→done 关单格式门（done-evidence-gate）——关单是最后一次写入，
 // 验收面的机器可读格式必须在落账前就位，否则 s08（验收缺证据）/s23（收敛无判据）在关单后 hard，
 // 只能走「重确认」返工（wiki-backfill-workflow-slim 关单后补标注实证）。两判据与 check-loop 同源：
-//   ① intent / 独立 L1 plan（无同名 intent/incident，s08 口径）：验收节 [x] 项逐条须「证据：」标注
-//      （同行或块内续行，evRe=/证据[：:]/ 同 s08）；存在 [ ] 未勾项即拒（s08「验收未对账」同源）。
+//   ① intent / 独立 L1 plan（无同名 intent/incident，s08 口径）：验收节（「验收标准」或 lite 的
+//      「验证与验收」）[x] 项逐条须「证据：」标注（同行或块内续行，evRe=/证据[：:]/ 同 s08）；
+//      存在 [ ] 未勾项即拒（s08「验收未对账」同源）。
 //      isNew 判据（git 首加 author date ≥ 2026-09-12，s08 accCutoff 同源）才执法；存量与不可判定放行。
+//      修复族（同名 incident 仍 open）自 2026-12-05 起新建档的 L1 plan 同样须过本门（BACKLOG #62）。
 //   ② L2/L3 spec：「## 验收判据」节须存在且表有数据行（s23 SEC_RE 同源；无数据行=收敛对账无机器输入）。
 //   豁免沿 doneGateFor 同款三逃生口：流程: legacy / 存量确认态豁免（ / 非 git。
 export function acceptanceEvidenceGate(root, abs, rel) {
@@ -756,12 +764,18 @@ export function acceptanceEvidenceGate(root, abs, rel) {
   let isTarget = type === 'intents';
   if (type === 'plans') {
     const base = path.basename(rel);
+    const level = readFm(abs, '级别');
     const hasIntent = fs.existsSync(path.join(root, 'workflow', 'intents', base));
-    const hasIncident = fs.existsSync(path.join(root, 'workflow', 'incidents', base));
-    isTarget = (readFm(abs, '级别') === 'L0' || readFm(abs, '级别') === 'L1') && !hasIntent && !hasIncident;
+    const incAbs = path.join(root, 'workflow', 'incidents', base);
+    const hasIncident = fs.existsSync(incAbs);
+    isTarget = (level === 'L0' || level === 'L1') && !hasIntent && !hasIncident;
+    // 修复族（BACKLOG #62）：同名 incident 仍 open 时过去整门跳过（验收在 incident 上勾）；L1 非事故
+    // 只立档、incident 留 open 的路径到 done 仍无验收勾验。2026-12-05 起新建档（首加日 ≥ 锚，在途件
+    // 放行）的 L1 plan 自身也须过本门；incident 已 fixed/closed 或不在活跃目录时维持原跳过。
+    if (!isTarget && level === 'L1' && hasIncident && added >= '2026-12-05' && readFm(incAbs, '状态') === 'open') isTarget = true;
   }
   if (!isTarget) return { ok: true };
-  const secIdx = bodyLines.findIndex((l) => /^##\s*[^#]*验收标准/.test(l));
+  const secIdx = bodyLines.findIndex((l) => ACCEPTANCE_SECTION_RE.test(l));
   if (secIdx === -1) {
     return { ok: false, reason: 'done 前缺「## 验收标准」节（勾验无从核对，s08）', hint: '补验收标准节并逐条勾验补证据后重试关单' };
   }
