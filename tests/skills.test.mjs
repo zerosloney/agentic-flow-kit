@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { hashSkillDir, readLock, writeLock } from '../src/skills/lock.mjs';
+import { sha256Text } from '../src/install/manifest.mjs';
 import { lintSkillDir, DESCRIPTION_BUDGET } from '../src/skills/lint.mjs';
 import { quoteWinArg } from '../src/skills/source.mjs';
 import { EXIT } from '../src/cli/exit.mjs';
@@ -497,24 +497,36 @@ test('remove-skill cleans skill dir and host pointers even when the lock/manifes
   assert.equal(fs.existsSync(path.join(target, '.claude', 'skills', 'orphan-skill')), true);
 
   // 条目丢失：lock 与 manifest.skills 都被清掉，只剩磁盘文件与指针目录。
-  // 指针行哈希按磁盘现状校准（基线另有指针哈希与磁盘不一致的既有问题，与本用例无关）。
   const lock = readLock(target);
   delete lock.skills['orphan-skill'];
   writeLock(target, lock);
   const manifestPath = path.join(target, '.agents', 'install-manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   delete manifest.skills['orphan-skill'];
-  for (const rel of Object.keys(manifest.files)) {
-    if (rel.startsWith('.claude/skills/orphan-skill/') || rel.startsWith('.agents/skills/orphan-skill/')) {
-      manifest.files[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(target, rel))).digest('hex');
-    }
-  }
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
   const r = cli(target, ['remove-skill', 'orphan-skill', '--target', target, '--json']);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.equal(fs.existsSync(path.join(target, '.agents', 'skills', 'orphan-skill')), false);
   assert.equal(fs.existsSync(path.join(target, '.claude', 'skills', 'orphan-skill')), false);
+});
+
+test('remove-skill compares host pointers with manifest text hash, not raw bytes', () => {
+  const target = installedTarget();
+  const work = makeTmp('flow-kit-skill-hash-');
+  const src = makeSkill(work, 'hash-skill');
+  assert.equal(cli(target, ['add-skill', src, '--target', target, '--json']).status, 0);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(target, '.agents', 'install-manifest.json'), 'utf8'));
+  const pointerRel = '.claude/skills/hash-skill/SKILL.md';
+  const expected = manifest.files[pointerRel];
+  assert.ok(expected, 'pointer registered in manifest.files');
+  // 指针文本经 sha256Text（CRLF 归一）记录；CRLF 检出时原始字节哈希必然不等。
+  assert.equal(expected, sha256Text(fs.readFileSync(path.join(target, pointerRel))));
+
+  const r = cli(target, ['remove-skill', 'hash-skill', '--target', target, '--json']);
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  assert.equal(fs.existsSync(path.join(target, '.claude', 'skills', 'hash-skill')), false);
 });
 
 test('remove-skill rejects traversal skill names before any fs access', () => {

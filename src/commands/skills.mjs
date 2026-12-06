@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { flag } from '../cli/args.mjs';
 import { HOSTS } from '../hosts/registry.mjs';
-import { readManifest, requireManifest, writeManifest } from '../install/manifest.mjs';
+import { readManifest, requireManifest, sha256Text, writeManifest } from '../install/manifest.mjs';
 import { acquireInstallLock } from '../install/lock.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { runInstall } from './install.mjs';
@@ -240,7 +240,13 @@ function removeSkillLocked({ args, t, target }) {
     const abs = path.join(target, rel);
     if (!fs.existsSync(abs)) continue;
     const expected = manifest.files?.[rel];
-    if (expected && sha256Buffer(fs.readFileSync(abs)) !== expected) modified.push(rel);
+    if (!expected) continue;
+    // 技能正文由 hashSkillDir 记原始字节哈希；宿主指针随安装管线走 sha256Text（CRLF 归一），
+    // 两种口径按 rel 前缀分流比对，否则 win32 上指针必然被判“用户改动”。
+    const actual = rel.startsWith(`${SKILLS_REL}/${name}/`)
+      ? sha256Buffer(fs.readFileSync(abs))
+      : sha256Text(fs.readFileSync(abs));
+    if (actual !== expected) modified.push(rel);
   }
   if (modified.length && !flag(args, 'force')) {
     throw usageError(`以下文件已被用户改动，拒绝删除（--force 覆盖）：\n- ${modified.join('\n- ')}`, 'SKILL_TAMPERED');
