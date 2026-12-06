@@ -52,6 +52,8 @@ const EXPECTED_IDS = [
   "action-pin",
   "least-privilege",
   "evidence-archive",
+  "delivery-attestation",
+  "deployment-record",
 ];
 
 const GATE_TOKENS = {
@@ -242,6 +244,10 @@ function detect(row, platform, text) {
   if (row.id === "action-pin") return platform === "GitHub Actions" ? detectActionPin(text) : "不适用";
   if (row.id === "least-privilege") return platform === "GitHub Actions" ? detectLeastPrivilege(text) : "平台侧";
   if (row.id === "evidence-archive") return detectEvidenceArchive(platform, text);
+  if (row.id === "delivery-attestation") return text.includes("delivery attest") && text.includes("delivery verify") ? "具备" : "缺失";
+  if (row.id === "deployment-record") {
+    return text.includes("delivery record") && text.includes("ci-artifact.json") && text.includes("--status") ? "具备" : "缺失";
+  }
   return detectGate(platform, text, GATE_TOKENS[row.id]);
 }
 
@@ -251,7 +257,7 @@ const ROWS = {
 };
 
 for (const tier of ["standard", "enterprise"]) {
-  test(`${tier} 能力矩阵恰好覆盖 15 项能力`, () => {
+  test(`${tier} 能力矩阵恰好覆盖 17 项能力`, () => {
     assert.deepEqual(ROWS[tier].map((row) => row.id).sort(), [...EXPECTED_IDS].sort());
   });
 

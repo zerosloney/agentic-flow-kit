@@ -108,6 +108,19 @@
       "description": "合并型配置首次安装时是否已存在；created 且未被改动时卸载可整文件删除。",
       "additionalProperties": { "enum": ["created", "existing"] }
     },
+    "ciAdopted": {
+      "type": "object",
+      "description": "已有 CI 文件按托管块接管：平台与上次写入的块哈希；整文件用户内容不进 manifest.files。",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["platform", "blockHash"],
+        "properties": {
+          "platform": { "enum": ["github", "azure", "gitlab"] },
+          "blockHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
     "bundle": {
       "type": "object",
       "description": "以 --bundle 安装时写：安装所用分发包的名 / 摘要 / 版本。",

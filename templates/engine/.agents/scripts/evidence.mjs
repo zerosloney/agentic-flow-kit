@@ -32,9 +32,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sha256, canonical } from '../../../../src/install/notary.mjs';
 import { readKitVersion } from '../../../../src/install/version.mjs';
+import { EVIDENCE_VERSION as VERSION, verifyEvidenceBundle } from '../../../../src/install/evidence.mjs';
 
 const PREFIX = '[evidence]';
-const VERSION = 'flow-kit-evidence/v1';
 const PLATFORMS = ['local', 'github', 'azure', 'gitlab'];
 // 证据 kind 的固定顺序：既决定复制顺序，也决定 artifacts 数组顺序（digest 依赖顺序）。
 const KINDS = ['test-report', 'gate-report', 'eval', 'sbom', 'attestation'];
@@ -195,51 +195,19 @@ function runPack(options) {
 
 function runVerify(options) {
   const dir = path.resolve(requiredOption(options, 'dir'));
-  const manifestPath = path.join(dir, 'evidence.json');
-  let raw;
+  let result;
   try {
-    raw = fs.readFileSync(manifestPath, 'utf8');
-  } catch {
-    fail(`证据包清单不存在: ${manifestPath}`);
+    result = verifyEvidenceBundle(dir);
+  } catch (error) {
+    fail(error.message);
   }
-  let manifest;
-  try {
-    manifest = JSON.parse(raw);
-  } catch {
-    fail(`证据包清单不是有效 JSON: ${manifestPath}`);
-  }
-  if (manifest?.version !== VERSION) {
-    fail(`清单版本不受支持: ${JSON.stringify(manifest?.version ?? null)}（期望 ${VERSION}）`);
-  }
-  if (!Array.isArray(manifest.artifacts)) fail(`清单缺少 artifacts 数组: ${manifestPath}`);
-
-  const failures = [];
-  for (const artifact of manifest.artifacts) {
-    const rel = typeof artifact?.path === 'string' ? artifact.path : '';
-    const abs = path.resolve(dir, rel);
-    const fromDir = path.relative(dir, abs);
-    // 清单里的相对路径不得逃逸证据包目录。
-    if (!rel || fromDir.startsWith('..') || path.isAbsolute(fromDir)) {
-      failures.push(rel || '(缺少 path)');
-      continue;
-    }
-    let buffer;
-    try {
-      buffer = fs.readFileSync(abs);
-    } catch {
-      failures.push(rel);
-      continue;
-    }
-    if (sha256(buffer) !== artifact.sha256 || buffer.length !== artifact.bytes) failures.push(rel);
-  }
-
-  const ok = failures.length === 0;
+  const { ok, checked, failures } = result;
   if (options.json) {
-    console.log(JSON.stringify({ ok, checked: manifest.artifacts.length, failures }, null, 2));
+    console.log(JSON.stringify({ ok, checked, failures }, null, 2));
   } else if (ok) {
-    console.log(`${PREFIX} 校验通过：${manifest.artifacts.length} 件`);
+    console.log(`${PREFIX} 校验通过：${checked} 件`);
   } else {
-    console.error(`${PREFIX} ❌ 校验失败：${failures.length}/${manifest.artifacts.length} 件不一致`);
+    console.error(`${PREFIX} ❌ 校验失败：${failures.length}/${checked} 件不一致`);
     for (const rel of failures) console.error(`  - ${rel}`);
   }
   process.exit(ok ? 0 : 1);

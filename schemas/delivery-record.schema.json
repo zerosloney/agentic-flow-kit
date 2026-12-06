@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/delivery-record.schema.json",
+  "title": "agentic-flow-kit delivery record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "algorithm", "ok", "problems", "id", "action", "environment", "status", "deploymentId", "actor", "reason", "recordedAt", "delivery", "artifact", "approval", "previous", "rollback", "chain"],
+  "properties": {
+    "schema": { "const": "flow-kit-delivery-record/v1" },
+    "algorithm": { "const": "sha256-chain/v1" },
+    "ok": { "type": "boolean" },
+    "problems": { "type": "array", "items": { "type": "string" } },
+    "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "action": { "enum": ["record", "promote", "rollback"] },
+    "environment": { "enum": ["test", "staging", "production"] },
+    "status": { "enum": ["succeeded", "failed", "rolled-back"] },
+    "deploymentId": { "type": "string", "minLength": 1 },
+    "actor": { "type": ["string", "null"] },
+    "reason": { "type": ["string", "null"] },
+    "recordedAt": { "type": "string", "format": "date-time" },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root", "digest"],
+      "properties": {
+        "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "artifact": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "pattern": "^[^\\\\]+$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "approvedBy", "approvedAt"],
+      "properties": {
+        "required": { "type": "boolean" },
+        "approvedBy": { "type": ["string", "null"] },
+        "approvedAt": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "previous": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "root", "environment", "artifactSha256"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "environment": { "enum": ["test", "staging", "production"] },
+        "artifactSha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "rollback": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["targetId", "targetRoot"],
+      "properties": {
+        "targetId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "targetRoot": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "chain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root"],
+      "properties": {
+        "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

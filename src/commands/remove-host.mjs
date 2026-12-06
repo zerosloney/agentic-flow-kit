@@ -25,10 +25,12 @@ import { planInputsFromManifest, varsInputsFromManifest } from './replay.mjs';
 import { cleanEmptyDirs } from './prune.mjs';
 import { resolveInside } from '../install/path-guard.mjs';
 import { EXIT } from '../cli/exit.mjs';
+import { CI_BLOCK_BEGIN, CI_BLOCK_END } from '../install/ci-adopt.mjs';
 
-const MERGE_KINDS = new Set(['merge-gitattributes', 'merge-gitignore']);
+const MERGE_KINDS = new Set(['merge-gitattributes', 'merge-gitignore', 'merge-ci']);
 
 function mergeTargets(entry) {
+  if (entry.kind === 'merge-ci') return { begin: CI_BLOCK_BEGIN, end: CI_BLOCK_END };
   return entry.kind === 'merge-gitattributes'
     ? { begin: GITATTR_BEGIN, end: GITATTR_END }
     : { begin: GITIGNORE_BEGIN, end: GITIGNORE_END };
@@ -353,6 +355,7 @@ function removeHostUnlocked({ args, t }) {
     const abs = path.join(target, rel);
     if (!fs.existsSync(abs)) continue;
     const existing = fs.readFileSync(abs, 'utf8');
+    if (entry.kind === 'merge-ci') continue;
     if (MERGE_KINDS.has(entry.kind)) {
       const { begin, end, block } = renderMergeBlock(entry, vars);
       const next = replaceMergeBlock(existing, block, begin, end);

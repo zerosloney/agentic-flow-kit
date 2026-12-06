@@ -60,6 +60,13 @@ ai-native-gates:
       [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
       [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
       npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform gitlab --ref "$CI_COMMIT_REF_NAME" --commit "$CI_COMMIT_SHA" --run-id "$CI_PIPELINE_ID" --event "$CI_PIPELINE_SOURCE" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS || true
+    - node -e "const fs=require('node:fs');fs.mkdirSync('evidence',{recursive:true});fs.writeFileSync('evidence/ci-artifact.json',JSON.stringify({platform:'gitlab',ref:process.env.CI_COMMIT_REF_NAME,commit:process.env.CI_COMMIT_SHA,runId:process.env.CI_PIPELINE_ID,event:process.env.CI_PIPELINE_SOURCE},null,2)+'\n')"
+    - npx --yes agentic-flow-kit@{{kitVersion}} delivery attest --evidence evidence --out evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --platform gitlab --ref "$CI_COMMIT_REF_NAME" --commit "$CI_COMMIT_SHA" --run-id "$CI_PIPELINE_ID" --event "$CI_PIPELINE_SOURCE" --install-attest evidence-src/attest.json || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} delivery verify --proof evidence/delivery-attestation.json --evidence evidence --artifact evidence/ci-artifact.json --install-attest evidence-src/attest.json || true
+  after_script:
+    - STATUS=failed
+    - if [ "$CI_JOB_STATUS" = "success" ]; then STATUS=succeeded; fi
+    - npx --yes agentic-flow-kit@{{kitVersion}} delivery record --proof evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --env test --status "$STATUS" --deployment-id "$CI_PIPELINE_ID" --actor ci --out evidence/deployment-record.json || true
   artifacts:
     name: "flow-kit-evidence-$CI_PIPELINE_ID"
     paths:

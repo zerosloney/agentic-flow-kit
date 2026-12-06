@@ -364,7 +364,7 @@ export function ciTemplateRels(mode) {
 export function buildPlan({
   target, hosts, lang, stack, stacks = null, projectName, categories, models = null, tier = 'standard', hardened = false, mcp = true,
   surfaces = [], managedPermissions = {}, devcontainer = true, ci = null, scaffold = 'full',
-  templatesRoot = TEMPLATES, localesRoot = LOCALES,
+  ciAdopted = {}, templatesRoot = TEMPLATES, localesRoot = LOCALES,
 }) {
   const t = makeT(lang);
   const plan = [];
@@ -519,13 +519,20 @@ export function buildPlan({
   // 5) git 门禁与合并策略
   const ciMode = ciModeFor({ tier, ci });
   for (const rel of listFiles(path.join(templatesRoot, 'git'))) {
-    // CI 交付面按选择裁剪：lean 档缺省不生成（小项目先跑本地钩子）；显式 --ci 优先于 tier 派生。
-    if (rel === 'azure-pipelines.yml' && (ciMode === 'github' || ciMode === 'gitlab' || ciMode === 'none')) continue;
-    if (rel.startsWith('.github/') && (ciMode === 'azure' || ciMode === 'gitlab' || ciMode === 'none')) continue;
-    if (rel === '.gitlab-ci.yml' && (ciMode === 'azure' || ciMode === 'github' || ciMode === 'none')) continue;
+    const adopted = Boolean(ciAdopted[rel]);
+    const isCi = rel === 'azure-pipelines.yml' || rel === '.gitlab-ci.yml' || rel.startsWith('.github/');
+    // CI 交付面按选择裁剪；已接管 CI 必须保留在计划中，否则 upgrade/diff/uninstall 会脱离生命周期。
+    if (!adopted && isCi) {
+      if (rel === 'azure-pipelines.yml' && (ciMode === 'github' || ciMode === 'gitlab' || ciMode === 'none')) continue;
+      if (rel.startsWith('.github/') && (ciMode === 'azure' || ciMode === 'gitlab' || ciMode === 'none')) continue;
+      if (rel === '.gitlab-ci.yml' && (ciMode === 'azure' || ciMode === 'github' || ciMode === 'none')) continue;
+    }
     if (rel === '.gitattributes') push(path.join(templatesRoot, 'git', rel), '.gitattributes', 'git', 40, 'merge-gitattributes');
     else if (rel === '.gitignore.engine') push(path.join(templatesRoot, 'git', rel), '.gitignore', 'git', 40, 'merge-gitignore');
-    else push(path.join(templatesRoot, 'git', rel), rel, 'git', 40);
+    else if (adopted) {
+      const platform = rel === '.github/workflows/ci.yml' ? 'github' : (rel === 'azure-pipelines.yml' ? 'azure' : 'gitlab');
+      push(path.join(templatesRoot, 'git', rel), rel, 'git', 40, 'merge-ci', { ciPlatform: platform });
+    } else push(path.join(templatesRoot, 'git', rel), rel, 'git', 40);
   }
 
   // 6) 开发容器（R3-8 沙箱面）：devcontainer.json + Dockerfile，按栈选官方基础镜像。

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/delivery-attestation.schema.json",
+  "title": "agentic-flow-kit delivery attestation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "algorithm", "ok", "problems", "subject", "evidence", "artifacts", "installation", "chain"],
+  "properties": {
+    "schema": { "const": "flow-kit-delivery-attest/v1" },
+    "algorithm": { "const": "sha256-chain/v1" },
+    "ok": { "type": "boolean" },
+    "problems": { "type": "array", "items": { "type": "string" } },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "ref", "commit", "runId", "event"],
+      "properties": {
+        "platform": { "enum": ["local", "github", "azure", "gitlab"] },
+        "ref": { "type": ["string", "null"] },
+        "commit": { "type": ["string", "null"] },
+        "runId": { "type": ["string", "null"] },
+        "event": { "type": ["string", "null"] }
+      }
+    },
+    "evidence": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["version", "digest", "manifestDigest", "artifacts"],
+      "properties": {
+        "version": { "const": "flow-kit-evidence/v1" },
+        "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "manifestDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "artifacts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "bytes"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1, "pattern": "^[^\\\\]+$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "installation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["schema", "root", "digest", "ok"],
+      "properties": {
+        "schema": { "const": "flow-kit-attest/v1" },
+        "root": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "ok": { "type": "boolean" }
+      }
+    },
+    "chain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "evidence", "artifacts", "installation", "root"],
+      "properties": {
+        "subject": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "evidence": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "artifacts": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "installation": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

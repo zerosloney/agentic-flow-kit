@@ -12,6 +12,16 @@ export const ATTEST_SCHEMA = 'flow-kit-attest/v1';
 const POLICY_REL = '.agents/config/policy.json';
 const EVAL_RESULTS = '.agents/evals/results.jsonl';
 const EVAL_LOG = '.agents/evals/eval-log.json';
+// 安装证明只覆盖引擎安装面；workflow/wiki 是项目数据资产，CI 与注入记忆由交付/运行阶段接管。
+const INSTALL_ATTEST_EXCLUDED_PREFIXES = ['workflow/', 'wiki/'];
+const INSTALL_ATTEST_EXCLUDED_RELS = new Set([
+  '.agents/notes/injected-memory.md',
+]);
+const INSTALL_ATTEST_CI_RELS = new Set([
+  '.github/workflows/ci.yml',
+  'azure-pipelines.yml',
+  '.gitlab-ci.yml',
+]);
 
 function readBuffer(abs) {
   try {
@@ -85,8 +95,10 @@ export function buildAttestation(target) {
     return {
       schema: ATTEST_SCHEMA,
       algorithm: 'sha256-chain/v1',
+      scope: 'installation',
       ok: false,
       problems: ['缺少 .agents/install-manifest.json'],
+      excluded: [],
       policy: null,
       manifest: null,
       evals: null,
@@ -96,7 +108,16 @@ export function buildAttestation(target) {
   }
   const problems = [];
   const files = manifest.files || {};
+  const derived = new Set(manifest.derived || []);
+  const excluded = Object.keys(files).filter((rel) =>
+    derived.has(rel)
+    || INSTALL_ATTEST_EXCLUDED_PREFIXES.some((prefix) => rel.startsWith(prefix))
+    || INSTALL_ATTEST_EXCLUDED_RELS.has(rel)
+    || (INSTALL_ATTEST_CI_RELS.has(rel) && Boolean(manifest.ciAdopted?.[rel])),
+  ).sort();
+  const excludedSet = new Set(excluded);
   for (const rel of Object.keys(files).sort()) {
+    if (excludedSet.has(rel)) continue;
     const buffer = readBuffer(path.join(target, rel));
     if (!buffer) {
       problems.push(`缺失托管文件: ${rel}`);
@@ -154,8 +175,10 @@ export function buildAttestation(target) {
   return {
     schema: ATTEST_SCHEMA,
     algorithm: 'sha256-chain/v1',
+    scope: 'installation',
     ok: problems.length === 0,
     problems,
+    excluded,
     kitVersion: core.kitVersion,
     language: core.language,
     hosts: core.hosts,

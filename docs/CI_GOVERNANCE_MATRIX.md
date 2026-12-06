@@ -43,6 +43,8 @@
 | `action-pin` 第三方 action 按完整 commit SHA 固定 | 供应链 | 具备 | 不适用 | 不适用 | Azure 用内置任务；GitLab 镜像由 `FLOW_KIT_IMAGE` 覆盖，摘要固定由项目侧决定 |
 | `least-privilege` 最小令牌权限 | 供应链 | 具备 | 平台侧 | 平台侧 | GitHub 声明 `permissions: contents: read` |
 | `evidence-archive` 统一证据包归档（测试报告 / 评测 / SBOM / attestation） | 供应链 | 具备 | 具备 | 具备 | best-effort 归档；清单 `flow-kit-evidence/v1` 逐件带 sha256 |
+| `delivery-attestation` 交付证明（commit / runId / 证据包 / 制品摘要） | 供应链 | 具备 | 具备 | 具备 | best-effort 生成并校验 `flow-kit-delivery-attest/v1`，与安装证明分离 |
+| `deployment-record` 部署记录（test 环境结果） | 供应链 | 具备 | 具备 | 具备 | best-effort 生成 `flow-kit-delivery-record/v1`，不操作远端环境 |
 
 ## 能力矩阵（enterprise）
 
@@ -63,6 +65,8 @@
 | `action-pin` 第三方 action 按完整 commit SHA 固定 | 供应链 | 具备 | 不适用 | 不适用 | Azure 用内置任务；GitLab 镜像由 `FLOW_KIT_IMAGE` 覆盖，摘要固定由项目侧决定 |
 | `least-privilege` 最小令牌权限 | 供应链 | 具备 | 平台侧 | 平台侧 | GitHub 声明 `permissions: contents: read` |
 | `evidence-archive` 统一证据包归档（测试报告 / 评测 / SBOM / attestation） | 供应链 | 具备 | 具备 | 具备 | best-effort 归档；清单 `flow-kit-evidence/v1` 逐件带 sha256 |
+| `delivery-attestation` 交付证明（commit / runId / 证据包 / 制品摘要） | 供应链 | 具备 | 具备 | 具备 | best-effort 生成并校验 `flow-kit-delivery-attest/v1`，与安装证明分离 |
+| `deployment-record` 部署记录（test 环境结果） | 供应链 | 具备 | 具备 | 具备 | best-effort 生成 `flow-kit-delivery-record/v1`，不操作远端环境 |
 
 ## 平台侧清单
 

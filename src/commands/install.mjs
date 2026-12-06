@@ -438,6 +438,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     devcontainer: devcontainerEnabled,
     ci: ciChoice,
     scaffold: scaffoldMode,
+    ciAdopted: previous?.ciAdopted || {},
     templatesRoot,
     localesRoot,
   });
@@ -476,6 +477,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       devcontainer: devcontainerEnabled,
       ci: ciChoice,
       scaffold: scaffoldMode,
+      ciAdopted: previous?.ciAdopted || {},
       templatesRoot,
       localesRoot,
     });
@@ -632,6 +634,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       devcontainer: devcontainerEnabled,
       managedPermissions: result.managedPermissions || {},
       mergeOrigins: result.mergeOrigins || {},
+      ciAdopted: result.ciAdopted || {},
       baseline: baselineEnabled,
       baselineVersion: baselineEnabled ? KIT_VERSION : null,
       files: result.files,

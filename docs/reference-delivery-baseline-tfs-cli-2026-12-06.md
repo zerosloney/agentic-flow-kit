@@ -1,0 +1,104 @@
+# tfs-cli 参考交付复演：证明链拆分与 CI 接管（2026-12-06）
+
+## 1. 范围
+
+- 被演练项目：`E:/Demo/cli-tools/tfs-cli`
+- 演练副本：`E:/Demo/cli-tools/.flow-kit-rehearsal/tfs-cli-20261206-proof-ci`
+- 引擎：当前 `agentic-flow-kit` 工作区代码（package version 2.15.1）
+- 组合：Node.js 26 / Claude Code / GitHub Actions / standard
+- 未执行：远端 Push、PR、合并、生产部署、真实 TFS 调用
+- 原 `tfs-cli` 工作区保持干净
+
+## 2. 已实现能力
+
+### 2.1 安装证明与交付证明拆分
+
+- `doctor --attest` 保留为安装证明入口，输出 `scope: installation`。
+- 安装证明排除 `workflow/`、`wiki/`、注入记忆、derived 工件与已接管 CI，避免正常交付运行后误报。
+- 新增 `flow-kit delivery attest|verify`，生成 `flow-kit-delivery-attest/v1`：
+  - 绑定 platform / ref / commit / runId / event
+  - 绑定 `flow-kit-evidence/v1` 证据包
+  - 绑定可选制品摘要
+  - 绑定可选安装证明
+- 新增 `sign delivery` / `verify-sig delivery`，交付证明可签名验签。
+- GitHub Actions、Azure Pipelines、GitLab CI 模板在证据包后生成并校验交付证明。
+
+### 2.2 已有 CI 合并/接管
+
+- 新增 `flow-kit adopt-ci`，支持 GitHub Actions、Azure Pipelines、GitLab CI。
+- 以 `# >>> agentic-flow-kit CI` / `# <<< agentic-flow-kit CI` 托管块合并引擎门禁。
+- 保留用户原有 job、step、stage 和配置。
+- 支持 `--dry-run`、幂等重跑、冲突零写入。
+- `upgrade` 只更新托管块；`diff` 按块比较；`uninstall` 只剥离托管块。
+
+## 3. tfs-cli 复演结果
+
+| 环节 | 结果 | 证据 |
+|---|---|---|
+| 原项目基线测试 | 143/143 通过 | 演练前 `npm test` |
+| 引擎安装 | 210 创建 / 4 合并 / 1 跳过 | 安装输出；已有 CI 被安全跳过 |
+| CI 接管 | `merged`，0 冲突 | `adopt-ci --json` |
+| 用户 CI 保留 | 原 `ci` job 与 `npm test` 保留 | `.github/workflows/ci.yml` |
+| 安装证明 | `ok: true`，43 项 doctor 0 失败 | `workflow/evidence/doctor-attest.json` |
+| workflow 运行后安装证明 | root 保持不变，`ok: true` | `workflow/evidence/install-attestation.json` |
+| 测试报告 | 143/143 通过 | `workflow/evidence/npm-test.txt` |
+| 全量验证 | 17/17 通过 | `workflow/evidence/verify-full.txt` |
+| SBOM / 许可证 | 通过 | `.agents/sbom/spdx.json` |
+| 统一证据包 | 6 件证据校验通过 | `workflow/evidence/evidence-verify.json` |
+| 交付证明 | `ok: true`，绑定 6 件证据与 npm 包制品 | `workflow/evidence/delivery-attestation.json` |
+| 交付证明验签 | Ed25519 验签通过 | `workflow/evidence/delivery-sign-verify.json` |
+
+安装证明 root：`f5663604bdf112f0f2736d9f23f0d92793e1f6b75e5372b6bf6fef17ce885624`
+
+交付证明 root：`f79e6016378076368e169bcad99f6c207da5885112407845ced6c2dfddbe6b69`
+
+## 4. 复演中处理的已知误报
+
+`test/executor.test.js` 的测试密码样例被 secrets-lite 识别为疑似凭据。仅在隔离副本中添加了行内 `secrets-lite:allow`，原项目未修改。添加后 doctor 43 项全过。
+
+## 5. 回归验证
+
+- `npm test`：3083 通过、0 失败、9 跳过
+- `npm run lint:templates`：通过
+- `npm run check:i18n`：通过
+- `git diff --check`：通过
+
+## 6. 结论
+
+两项能力已在 `tfs-cli` 隔离副本完成端到端复演：
+
+1. 正常 workflow 运行不再破坏安装证明；交付证明独立绑定证据包与制品，并可签名验签。
+2. 已有 CI 可安全接管，用户内容在升级和卸载过程中均被保留。
+
+## 7. 制品晋升与部署记录复演（2026-12-06 续）
+
+在新隔离副本 `E:/Demo/cli-tools/.flow-kit-rehearsal/tfs-cli-20261206-promotion` 中完成：
+
+| 环节 | 结果 | 证据 |
+|---|---|---|
+| 原项目基线测试 | 143/143 通过 | `workflow/evidence/npm-test.txt` |
+| 引擎安装与 CI 接管 | 安装成功；`adopt-ci` merged，0 冲突 | `.github/workflows/ci.yml` |
+| 安装证明 | doctor 42 项 0 失败，root `cb8282f14a4968512f8bc215978ddff3230967cc9d9cf2fbcb0eac990ea3925d` | `workflow/evidence/doctor-attest.json` |
+| 全量验证 | 17/17 通过 | `workflow/evidence/verify-full.txt` |
+| 统一证据包 | 5/5 校验通过 | `workflow/evidence/evidence-verify.json` |
+| 交付证明 | root `ca03153b922db89333468ef4904030c0589e3ce3ee6c008b6733d4e7e0ed6c27`，校验通过 | `workflow/evidence/delivery-verify.json` |
+| Test 记录 | succeeded | `.agents/delivery/deployments.jsonl` |
+| Staging 晋升 | succeeded，previous=test | `.agents/delivery/deployments.jsonl` |
+| Production 无审批 | 拒绝：必须提供审批人 | `workflow/evidence/deployment-production-no-approval.json` |
+| Production 晋升 1 | succeeded，approval=owner | `.agents/delivery/deployments.jsonl` |
+| Production 晋升 2 | succeeded，approval=owner | `.agents/delivery/deployments.jsonl` |
+| Production 回滚 | rolled-back，target=Production 晋升 1，approval=owner | `.agents/delivery/deployments.jsonl` |
+
+部署台账共 5 条记录，全部绑定同一交付证明 root 与制品摘要 `dfa26d398aa0242cfec08640b6d0ed09d37c567f5cce9f79c1f58f47d1f505cd`。
+
+本轮新增能力：
+
+- `flow-kit delivery record|promote|rollback`
+- `flow-kit-delivery-record/v1` schema
+- `.agents/delivery/deployments.jsonl` 追加式台账
+- Production 审批门禁
+- 同一制品摘要晋升约束
+- 回滚目标绑定与留痕
+- 三平台 CI 模板生成 test 环境部署记录
+
+全量回归：`npm test` 3092 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。原 `tfs-cli` 工作区保持干净。

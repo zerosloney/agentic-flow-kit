@@ -6,6 +6,7 @@ import { sha256Text } from './manifest.mjs';
 import { isBinaryPath, mergeThreeWay, readBaseline, writeBaseline } from './baseline.mjs';
 import { ensureModeSync, writeAtomicSync } from './atomic.mjs';
 import { countDiscardableLines, derivedModeOf, detectAnchorTextOverwritten, inspectWholeDerived } from './derived.mjs';
+import { mergeCiFile } from './ci-adopt.mjs';
 
 export const GITATTR_BEGIN = '# >>> agentic-flow-kit gitattributes';
 export const GITATTR_END = '# <<< agentic-flow-kit gitattributes';
@@ -154,6 +155,7 @@ export function applyPlan({ plan, vars, manifest, dryRun, force, log, baseline =
   const nextMcp = { ...(manifest.mcp || {}) };
   const nextManagedPermissions = { ...(manifest.managedPermissions || {}) };
   const nextMergeOrigins = { ...(manifest.mergeOrigins || {}) };
+  const nextCiAdopted = { ...(manifest.ciAdopted || {}) };
   const writes = [];
   const conflicts = [];
   const claimedDerived = [];
@@ -177,6 +179,30 @@ export function applyPlan({ plan, vars, manifest, dryRun, force, log, baseline =
       writes.push({ abs, text: merged, targetRel: entry.targetRel, kind: entry.kind });
       stats.merge += 1;
       log(exists ? 'update' : 'create', `${entry.targetRel}（合并块）`);
+      continue;
+    }
+
+    if (entry.kind === 'merge-ci') {
+      const templateText = readPlanEntry(entry, vars);
+      const existing = exists ? readText(abs) : '';
+      const merged = mergeCiFile({ platform: entry.ciPlatform, existing, templateText });
+      if (merged.status === 'conflict') {
+        stats.conflict += 1;
+        stats.conflictKeep += 1;
+        conflicts.push(entry.targetRel);
+        log('conflict', `${entry.targetRel}（CI 托管块冲突：${merged.reason}，保留现状）`);
+        continue;
+      }
+      if (merged.status === 'unchanged') {
+        stats.skip += 1;
+        log('skip', `${entry.targetRel}（CI 托管块已是最新）`);
+        continue;
+      }
+      writes.push({ abs, text: merged.text, targetRel: entry.targetRel, kind: entry.kind });
+      nextCiAdopted[entry.targetRel] = { platform: entry.ciPlatform, blockHash: merged.blockHash };
+      delete nextFiles[entry.targetRel];
+      stats.merge += 1;
+      log('update', `${entry.targetRel}（CI 托管块合并，保留用户内容）`);
       continue;
     }
 
@@ -386,7 +412,7 @@ export function applyPlan({ plan, vars, manifest, dryRun, force, log, baseline =
       const hookMode = HOOK_REL.test(w.targetRel) ? HOOK_MODE : null;
       if (current !== w.text) writeAtomicSync(w.abs, w.text, hookMode);
       else if (hookMode != null) ensureModeSync(w.abs, hookMode);
-      if (!w.conflict) nextFiles[w.targetRel] = sha256Text(w.templateText ?? w.text);
+      if (!w.conflict && w.kind !== 'merge-ci') nextFiles[w.targetRel] = sha256Text(w.templateText ?? w.text);
     }
     // 基线只保存文本直写结果：合并块 / MCP / hooks 配置有各自的合并语义，
     // 冲突文件保留旧基线（下次升级继续视为未解决）。
@@ -405,6 +431,7 @@ export function applyPlan({ plan, vars, manifest, dryRun, force, log, baseline =
     mcp: nextMcp,
     managedPermissions: nextManagedPermissions,
     mergeOrigins: nextMergeOrigins,
+    ciAdopted: nextCiAdopted,
     written: writes.map((w) => w.targetRel),
     conflictPaths: writes.filter((w) => w.conflict).map((w) => w.targetRel),
     // 合并/冲突文件的磁盘文本不等于 manifest 记录的模板哈希，安装器派生扫描不得重算。

@@ -103,16 +103,18 @@ export function signCommand({ args, t }) {
       payload = buildAttestation(target);
     }
     defaultSigPath = path.join(target, '.agents', 'attestation.sig');
-  } else if (targetType === 'sbom') {
-    payloadPath = args.file ? path.resolve(args.file) : path.join(target, '.agents', 'sbom.json');
+  } else if (targetType === 'sbom' || targetType === 'delivery') {
+    const defaultName = targetType === 'sbom' ? 'sbom.json' : 'delivery-attestation.json';
+    payloadPath = args.file ? path.resolve(args.file) : path.join(target, '.agents', defaultName);
     if (!fs.existsSync(payloadPath)) {
-      fail('FILE_NOT_FOUND', t('error.sbomNotFound', { path: payloadPath }));
+      fail('FILE_NOT_FOUND', t('error.fileNotFound', { path: payloadPath }));
     }
     payload = readJsonFile(payloadPath);
     if (!payload) {
-      fail('INVALID_JSON', t('error.sbomInvalid', { detail: 'Cannot parse JSON file' }));
+      fail('INVALID_JSON', t('error.payloadInvalid', { file: payloadPath }));
     }
-    defaultSigPath = args.file ? `${payloadPath}.sig` : path.join(target, '.agents', 'sbom.sig');
+    const defaultSigName = targetType === 'sbom' ? 'sbom.sig' : 'delivery-attestation.sig';
+    defaultSigPath = args.file ? `${payloadPath}.sig` : path.join(target, '.agents', defaultSigName);
   } else {
     fail('BAD_COMMAND', t('error.notaryUsage'));
   }
@@ -175,13 +177,18 @@ export function verifySigCommand({ args, t }) {
       payload = buildAttestation(target);
     }
     sigPath = args.sig ? path.resolve(args.sig) : path.join(target, '.agents', 'attestation.sig');
-  } else if (targetType === 'sbom') {
-    payloadPath = args.file ? path.resolve(args.file) : path.join(target, '.agents', 'sbom.json');
+  } else if (targetType === 'sbom' || targetType === 'delivery') {
+    const defaultName = targetType === 'sbom' ? 'sbom.json' : 'delivery-attestation.json';
+    payloadPath = args.file ? path.resolve(args.file) : path.join(target, '.agents', defaultName);
     if (!fs.existsSync(payloadPath)) {
-      fail('FILE_NOT_FOUND', t('error.sbomNotFound', { path: payloadPath }));
+      fail('FILE_NOT_FOUND', t('error.fileNotFound', { path: payloadPath }));
     }
     payload = readJsonFile(payloadPath);
-    sigPath = args.sig ? path.resolve(args.sig) : (args.file ? `${payloadPath}.sig` : path.join(target, '.agents', 'sbom.sig'));
+    if (!payload) {
+      fail('INVALID_JSON', t('error.payloadInvalid', { file: payloadPath }));
+    }
+    const defaultSigName = targetType === 'sbom' ? 'sbom.sig' : 'delivery-attestation.sig';
+    sigPath = args.sig ? path.resolve(args.sig) : (args.file ? `${payloadPath}.sig` : path.join(target, '.agents', defaultSigName));
   } else {
     fail('BAD_COMMAND', t('error.notaryUsage'));
   }

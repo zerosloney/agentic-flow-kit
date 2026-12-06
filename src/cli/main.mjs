@@ -13,7 +13,7 @@ const SUPPORTED_LANGS = new Set(LANGUAGES);
 // 顶层命令全集（run/hook 在 parseArgs 前分派，help 在短路块处理），unknown command 时提示候选。
 const COMMANDS = [
   'install', 'add-host', 'upgrade', 'adopt', 'prune', 'remove-host', 'uninstall',
-  'doctor', 'diff', 'status', 'workspace', 'platform', 'devcontainer', 'add-skill', 'remove-skill',
+  'doctor', 'delivery', 'adopt-ci', 'diff', 'status', 'workspace', 'platform', 'devcontainer', 'add-skill', 'remove-skill',
   'skills', 'new-host', 'explain', 'list-hosts', 'policy', 'bundle', 'sbom',
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
   'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
@@ -32,6 +32,8 @@ const COMMAND_TABLE = {
   'remove-host': ['remove-host', 'removeHostCommand', false],
   uninstall: ['remove-host', 'uninstallCommand', false],
   doctor: ['doctor', 'doctorCommand', true],
+  delivery: ['delivery', 'deliveryCommand', true],
+  'adopt-ci': ['adopt-ci', 'adoptCiCommand', true],
   diff: ['diff', 'diffCommand', false],
   status: ['diff', 'statusCommand', false],
   workspace: ['workspace', 'workspaceCommand', false],
@@ -79,6 +81,8 @@ const MODULE_LOADERS = {
   'prune': () => import('../commands/prune.mjs'),
   'remove-host': () => import('../commands/remove-host.mjs'),
   'doctor': () => import('../commands/doctor.mjs'),
+  'delivery': () => import('../commands/delivery.mjs'),
+  'adopt-ci': () => import('../commands/adopt-ci.mjs'),
   'diff': () => import('../commands/diff.mjs'),
   'workspace': () => import('../commands/workspace.mjs'),
   'platform': () => import('../commands/platform.mjs'),
@@ -176,7 +180,7 @@ async function main(argv) {
     else console.log(readVersion());
     return 0;
   }
-  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern']);
+  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern', 'delivery']);
   if (command === 'help' && args._[1] && SELF_HELP_COMMANDS.has(args._[1])) {
     command = args._[1];
     args._ = [command, 'help', ...args._.slice(2)];

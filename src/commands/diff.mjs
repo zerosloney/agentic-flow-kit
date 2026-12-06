@@ -12,6 +12,7 @@ import { resolveTarget } from '../install/target.mjs';
 import { readKitVersion, kitVersionDrift } from '../install/version.mjs';
 import { planInputsFromManifest, varsInputsFromManifest } from './replay.mjs';
 import { resolveInside } from '../install/path-guard.mjs';
+import { renderCiBlock } from '../install/ci-adopt.mjs';
 
 function normalizeEol(text) {
   return String(text).replace(/\r\n/g, '\n');
@@ -25,7 +26,7 @@ export const KIND_META = {
   orphan: { mark: '-', key: 'diff.kind.orphan' },
   unchanged: { mark: '=', key: 'diff.kind.unchanged' },
 };
-const MERGE_KINDS = new Set(['merge-gitattributes', 'merge-gitignore']);
+const MERGE_KINDS = new Set(['merge-gitattributes', 'merge-gitignore', 'merge-ci']);
 
 // --strict：任何漂移（用户修改 / 模板更新 / 孤儿 / 缺失）都视为失败。
 export function hasDrift(summary) {
@@ -36,7 +37,16 @@ function strictExit(args, result) {
   return flag(args, 'strict') && hasDrift(result.summary) ? 1 : 0;
 }
 
-function expectedEntry(entry, vars) {
+function expectedEntry(entry, vars, target) {
+  if (entry.kind === 'merge-ci') {
+    const templateText = readPlanEntrySafe(entry, vars);
+    if (templateText == null) return null;
+    const abs = path.join(target, entry.targetRel);
+    const existing = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
+    const rendered = renderCiBlock(entry.ciPlatform, templateText, existing);
+    if (!rendered) return null;
+    return { expectedHash: sha256Text(rendered.block), ...rendered };
+  }
   if (MERGE_KINDS.has(entry.kind)) {
     const { begin, end, block } = renderMergeBlock(entry, vars);
     return { expectedHash: sha256Text(block), block, begin, end };
@@ -91,7 +101,7 @@ export function classifyEntry({ target, entry, vars, managedHash, derived = fals
       ...(overwritten ? { overwritten } : {}),
     };
   }
-  const expected = expectedEntry(entry, vars);
+  const expected = expectedEntry(entry, vars, target);
   const isConfigMerge = entry.kind === 'merge-mcp' || entry.kind === 'merge-host';
   if (!expected) {
     // Hook / MCP 配置损坏无法合并：明确归类为用户修改，doctor / diff 都能看到。
@@ -111,8 +121,8 @@ export function classifyEntry({ target, entry, vars, managedHash, derived = fals
     const actualBlock = text != null
       ? extractMergeBlock(text, expected.begin, expected.end)
       : null;
-    // 期望块先按磁盘块外内容去重（issue #68）：块外已有的行不写进块，比对口径一致。
-    const expectedBlock = text != null
+    // git 合并块按块外内容去重；CI 托管块必须逐字比较，避免用户已有雷同命令造成假漂移。
+    const expectedBlock = text != null && entry.kind !== 'merge-ci'
       ? dedupeMergeBlock(expected.block, text, expected.begin, expected.end)
       : expected.block;
     kitChanged = !actualBlock

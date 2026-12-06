@@ -74,6 +74,22 @@ test('attestation output is deterministic and binds eval digests when present', 
   assert.match(out.evals.results.digest, /^[0-9a-f]{64}$/);
 });
 
+test('installation attestation ignores workflow runtime data and injected memory', () => {
+  const dir = installTarget();
+  for (const rel of ['workflow/verify-evidence.md', 'wiki/INDEX.md', '.agents/notes/injected-memory.md']) {
+    fs.appendFileSync(path.join(dir, rel), '\nruntime-change\n', 'utf8');
+  }
+  const proof = path.join(dir, 'runtime-proof.json');
+  const r = doctor(dir, ['--attest', '--out', proof, '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  const attestation = JSON.parse(fs.readFileSync(proof, 'utf8'));
+  assert.equal(attestation.scope, 'installation');
+  assert.equal(attestation.ok, true);
+  assert.ok(attestation.excluded.includes('workflow/verify-evidence.md'));
+  assert.ok(attestation.excluded.includes('wiki/INDEX.md'));
+  assert.ok(attestation.excluded.includes('.agents/notes/injected-memory.md'));
+});
+
 test('attestation detects a tampered managed file and still archives the proof', () => {
   const dir = installTarget();
   fs.appendFileSync(path.join(dir, 'AGENTS.md'), '\ntampered\n', 'utf8');

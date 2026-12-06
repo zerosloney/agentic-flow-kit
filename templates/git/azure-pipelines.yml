@@ -85,6 +85,27 @@ steps:
     condition: succeededOrFailed()
     continueOnError: true
 
+  - script: |
+      node -e "const fs=require('node:fs');fs.mkdirSync('evidence',{recursive:true});fs.writeFileSync('evidence/ci-artifact.json',JSON.stringify({platform:'azure',ref:process.env.BUILD_SOURCEBRANCH,commit:process.env.BUILD_SOURCEVERSION,runId:process.env.BUILD_BUILDID,event:process.env.BUILD_REASON},null,2)+'\n')"
+    displayName: 'CI run artifact (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: |
+      npx --yes agentic-flow-kit@{{kitVersion}} delivery attest --evidence evidence --out evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --platform azure --ref "$(Build.SourceBranch)" --commit "$(Build.SourceVersion)" --run-id "$(Build.BuildId)" --event "$(Build.Reason)" --install-attest evidence-src/attest.json
+      npx --yes agentic-flow-kit@{{kitVersion}} delivery verify --proof evidence/delivery-attestation.json --evidence evidence --artifact evidence/ci-artifact.json --install-attest evidence-src/attest.json
+    displayName: 'Delivery attestation (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: |
+      STATUS=failed
+      if [ "$(Agent.JobStatus)" = "Succeeded" ]; then STATUS=succeeded; fi
+      npx --yes agentic-flow-kit@{{kitVersion}} delivery record --proof evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --env test --status "$STATUS" --deployment-id "$(Build.BuildId)" --actor ci --out evidence/deployment-record.json
+    displayName: 'Deployment record (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
   - task: PublishPipelineArtifact@1
     displayName: 'Upload evidence (flow-kit-evidence/v1)'
     condition: succeededOrFailed()

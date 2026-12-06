@@ -122,7 +122,9 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 | `policy <link\|check\|sync>` | `src/commands/policy.mjs` | 策略即代码：校验 / 关联 / 同步策略面（机制登记、预算上限、枚举引用） |
 | `bundle <pack\|inspect\|verify\|unpack>` | `src/commands/bundle.mjs` | 把模板、语言包与外部宿主清单打成可校验的分发包，并支持检视、校验、解包 |
 | `sbom <export\|verify>` | `src/commands/sbom.mjs` | SBOM 导出与校验（支持签名 / 验签） |
-| `keygen` / `sign` / `verify-sig` | `src/commands/notary.mjs`、`src/install/notary.mjs` | 公证与数字签名：生成密钥、对工件签名、验签 |
+| `delivery <attest\|verify\|record\|promote\|rollback>` | `src/commands/delivery.mjs`、`src/install/delivery-attest.mjs`、`src/install/delivery-record.mjs` | 交付证明与制品晋升/部署记录：绑定 subject、证据包、制品与可选安装证明；record/promote/rollback 使用追加台账，Production 必须审批；支持 `sign delivery` / `verify-sig delivery` |
+| `adopt-ci` | `src/commands/adopt-ci.mjs`、`src/install/ci-adopt.mjs` | 接管已有 CI：按平台提取引擎门禁托管块，保留用户内容；upgrade 更新块，uninstall 只剥离块 |
+| `keygen` / `sign` / `verify-sig` | `src/commands/notary.mjs`、`src/install/notary.mjs` | 公证与数字签名：生成密钥、对 attestation / sbom / delivery 工件签名、验签 |
 | `handoff <create\|verify\|list>` | `src/commands/handoff.mjs`、`src/install/handoff.mjs` | 多智能体接力：生成 / 验签 / 列出接力信封；验签时做上下文防污染扫描与工件路径核验 |
 | `mcp <audit\|check-call\|stats>` | `src/commands/mcp.mjs`、`src/install/mcp-gateway.mjs` | MCP 网关的角色权限：审计调用、按角色判定单次调用、统计 |
 | `metrics <report\|export\|check>` | `src/commands/metrics.mjs`、`src/install/metrics.mjs` | AI-DORA 指标：报告 / OpenTelemetry 导出 / 阈值检查 |
@@ -241,7 +243,9 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 - 成本与延迟：`usage-log.mjs` 追加角色/模型调用凭据（`.agents/usage.jsonl`，gitignore）；`observability.mjs` 聚合 pipeline run 事件、verify 凭证、eval-log、usage 与复核产物，支持 `--format prom|otel` 与 `--baseline` 对比（handbook §7.7）；`metrics-core.mjs` 是聚合纯函数；口径 `.agents/config/observability.json`；缺 token/价格的调用记 `unpricedCalls`，不按 0 计费。
 - 模型升级治理：`.agents/skills/model-upgrade/SKILL.md`；严格度分层：`.agents/config/steering.json` + `steering.mjs`。
 - 策略即代码：`.agents/config/policy.json`（`schemas/policy.schema.json`）声明策略面路径、机制闭集、预算上限、枚举键与角色映射；`policy check|explain` 双向核对 `mechanisms.required` 与 `mechanism-registry.md`、复用 `rule-budget.mjs --all` 执法预算、校验 `workflow-enums.txt` / `pipeline.json` / `model-roles.json` / `pr-review.json` 引用；`gen-effective-policy` 生成 `workflow/effective-policy.md`；CI 跑 `npm run policy:check`（见 handbook §8.3）。
-- 安装证明链：`src/install/attest.mjs` 生成 `flow-kit-attest/v1`（manifest/files/policy/evals/git 五段 sha256 链）；`doctor --attest [--out <file>]` 输出可归档证明，缺失/哈希不符时 `ok:false` 退出 1；证明不含时间戳/绝对路径/网络访问（schema `schemas/attestation.schema.json`；handbook §7.6）。
+- 安装证明链：`src/install/attest.mjs` 生成 `flow-kit-attest/v1`（manifest/files/policy/evals/git 五段 sha256 链）；`doctor --attest [--out <file>]` 输出可归档证明，缺失/哈希不符时 `ok:false` 退出 1；证明不含时间戳/绝对路径/网络访问（schema `schemas/attestation.schema.json`；handbook §7.6）。安装证明只覆盖引擎安装面，排除 `workflow/`、`wiki/`、注入记忆、derived 工件与已接管 CI，避免正常交付运行后误报。
+- 交付证明链：`src/install/delivery-attest.mjs` 生成 `flow-kit-delivery-attest/v1`，绑定 platform/ref/commit/runId/event、`flow-kit-evidence/v1` 证据包、可选制品摘要与可选安装证明；`flow-kit delivery attest|verify` 生成/校验，`sign delivery` / `verify-sig delivery` 可签名（schema `schemas/delivery-attestation.schema.json`）。三平台 CI 模板在证据包后生成并校验交付证明。
+- 部署记录链：`src/install/delivery-record.mjs` 生成 `flow-kit-delivery-record/v1`，追加到 `.agents/delivery/deployments.jsonl`；`flow-kit delivery record|promote|rollback` 绑定交付证明 root 与制品 sha256。promote 只允许 test→staging→production，Production 记录/晋升/回滚必须提供审批人，rollback 必须指向同证明、同制品的成功记录（schema `schemas/delivery-record.schema.json`）。CI 模板只记录 test 环境结果，不操作远端环境。
 - **新增硬门禁必须登记** `.agents/config/mechanism-registry.md`，并同步 `policy.json` 的 `mechanisms.required`（双向核对会拒绝漏登）；该文件受 `rule-budgets.txt` 字节/单行预算约束，新增行前先量预算。
 - 未完成/已完成的缺口与验收口径见根目录 `BACKLOG.md`。
 

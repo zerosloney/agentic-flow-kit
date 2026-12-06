@@ -37,6 +37,7 @@ export function planInputsFromManifest({ target, manifest, hosts, lang, models =
     devcontainer: manifest.devcontainer !== false,
     ci: manifest.ci || null,
     scaffold: manifest.scaffold || 'full',
+    ...(manifest.ciAdopted && Object.keys(manifest.ciAdopted).length ? { ciAdopted: manifest.ciAdopted } : {}),
   };
 }
 
