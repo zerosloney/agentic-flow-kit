@@ -126,3 +126,22 @@
 - AI-DORA 在生产部署台账存在时改用真实 CFR/MTTR/部署频次，无数据时保留代理口径
 
 最终回归：`npm test` 3108 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。
+
+## 9. `delivery check` 健康门禁复演（2026-12-06 续）
+
+在同一隔离副本中，对 Production 晋升 1 记录依次复演：
+
+| 场景 | 观察/策略 | decision | exit | 证据 |
+|---|---|---|---|---|
+| 无观察 | production 默认 | fail | 1 | `workflow/evidence/delivery-check-insufficient.json` |
+| healthy | errorRate 0.2%、availability 99.99%、P95 100ms | pass | 0 | `workflow/evidence/delivery-check-healthy.json` |
+| degraded | errorRate 2%、availability 99.9%、P95 120ms | warn | 0 | `workflow/evidence/delivery-check-degraded.json` |
+| failed | errorRate 6%、availability 98.7%、P95 1800ms | fail | 1 | `workflow/evidence/delivery-check-failed.json` |
+| stale | healthy 观察 + `--max-age-seconds 60` | fail | 1 | `workflow/evidence/delivery-check-stale.json` |
+
+`delivery check` 复演确认：
+
+- production 无观察默认阻断；healthy 放行；degraded 默认告警；failed 永远阻断；stale 始终阻断。
+- JSON 输出符合 `flow-kit-delivery-check/v1`，包含稳定 `decision`、`health`、`policy` 与 `reasons`。
+- 命令只读，不写部署/观察台账，不执行回滚。
+- 原 `tfs-cli` 工作区保持干净。

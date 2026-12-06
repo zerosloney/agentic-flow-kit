@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/delivery-check.schema.json",
+  "title": "agentic-flow-kit delivery check",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "ok", "decision", "health", "record", "observation", "policy", "rollbackRecommendation", "reasons", "problems"],
+  "properties": {
+    "schema": { "const": "flow-kit-delivery-check/v1" },
+    "ok": { "type": "boolean" },
+    "decision": { "enum": ["pass", "warn", "fail"] },
+    "health": { "enum": ["healthy", "degraded", "failed", "insufficient-data", null] },
+    "record": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "deploymentId", "environment", "deliveryRoot", "artifactSha256"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "deploymentId": { "type": "string", "minLength": 1 },
+        "environment": { "enum": ["test", "staging", "production"] },
+        "deliveryRoot": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "artifactSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "observation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["count", "latestId", "observedAt", "incidents"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "latestId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "observedAt": { "type": "string", "format": "date-time" },
+        "incidents": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["onDegraded", "onInsufficientData", "maxAgeSeconds"],
+      "properties": {
+        "onDegraded": { "enum": ["warn", "fail"] },
+        "onInsufficientData": { "enum": ["warn", "fail", null] },
+        "maxAgeSeconds": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "rollbackRecommendation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["advisory", "targetId", "reason", "command"],
+      "properties": {
+        "advisory": { "const": true },
+        "targetId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "reason": { "type": "string", "minLength": 1 },
+        "command": { "type": "string", "minLength": 1 }
+      }
+    },
+    "reasons": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "problems": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+  }
+}

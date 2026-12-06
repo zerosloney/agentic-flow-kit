@@ -4,6 +4,7 @@ import { resolveTarget } from '../install/target.mjs';
 import { buildDeliveryAttestation, verifyDeliveryAttestation, writeDeliveryAttestation } from '../install/delivery-attest.mjs';
 import { recordDelivery, promoteDelivery, rollbackDelivery } from '../install/delivery-record.mjs';
 import { recordDeliveryObservation, getDeliveryStatus } from '../install/delivery-observe.mjs';
+import { checkDelivery, buildDeliveryCheckError } from '../install/delivery-check.mjs';
 
 function splitList(value) {
   return String(value || '').split(',').map((item) => item.trim()).filter(Boolean);
@@ -11,6 +12,12 @@ function splitList(value) {
 
 function resolveInput(target, value) {
   return value ? path.resolve(target, value) : null;
+}
+
+function usageError(message) {
+  const error = new Error(message);
+  error.code = 'BAD_ARGS';
+  throw error;
 }
 
 export function deliveryCommand({ args, t }) {
@@ -139,6 +146,62 @@ export function deliveryCommand({ args, t }) {
     }));
     else console.error(t('delivery.observeFailed', { problems: result.problems.join('; ') }));
     return result.ok ? 0 : 1;
+  }
+
+  if (subcommand === 'check') {
+    if (!args.record) {
+      const err = new Error(t('delivery.checkRequired'));
+      err.code = 'MISSING_ARG';
+      throw err;
+    }
+    const onDegraded = args['on-degraded'] ?? 'warn';
+    const onInsufficientData = args['on-insufficient-data'] ?? null;
+    const maxAgeSeconds = args['max-age-seconds'] == null ? null : Number(args['max-age-seconds']);
+    if (!['warn', 'fail'].includes(onDegraded)) usageError(t('delivery.checkBadPolicy', { flag: '--on-degraded' }));
+    if (onInsufficientData !== null && !['warn', 'fail'].includes(onInsufficientData)) {
+      usageError(t('delivery.checkBadPolicy', { flag: '--on-insufficient-data' }));
+    }
+    if (maxAgeSeconds !== null && (!Number.isInteger(maxAgeSeconds) || maxAgeSeconds <= 0)) {
+      usageError(t('delivery.checkBadMaxAge'));
+    }
+    const options = { target, recordId: args.record, onDegraded, onInsufficientData, maxAgeSeconds };
+    let result;
+    let exitCode = 0;
+    try {
+      result = checkDelivery(options);
+    } catch (error) {
+      if (error.code === 'DELIVERY_RECORD_NOT_FOUND') {
+        result = buildDeliveryCheckError(new Error(t(
+          error.reason === 'ambiguous' ? 'delivery.checkRecordAmbiguous' : 'delivery.checkRecordNotFound',
+        )), options);
+        exitCode = 3;
+      } else if (error.code === 'DELIVERY_LEDGER_CORRUPT' || error.code === 'DELIVERY_OBSERVATION_CORRUPT') {
+        result = buildDeliveryCheckError(new Error(t('delivery.checkDataCorrupt')), options);
+        exitCode = 1;
+      } else {
+        throw error;
+      }
+    }
+    if (result.decision === 'fail' && exitCode === 0) exitCode = 1;
+    if (asJson) console.log(JSON.stringify(result, null, 2));
+    else if (result.decision === 'warn') {
+      console.log(t('delivery.checkWarn', {
+        id: result.record?.id || args.record,
+        health: result.health,
+        reasons: result.reasons.join(', '),
+      }));
+    } else if (result.ok) {
+      console.log(t('delivery.checkPass', {
+        id: result.record?.id || args.record,
+        health: result.health,
+      }));
+    } else {
+      console.error(t('delivery.checkFail', {
+        id: result.record?.id || args.record,
+        problems: result.problems.length ? result.problems.join('; ') : result.reasons.join(', '),
+      }));
+    }
+    return exitCode;
   }
 
   if (subcommand === 'status') {

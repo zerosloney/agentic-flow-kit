@@ -119,7 +119,7 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `upgrade` | 按 manifest 重放模板升级；冲突默认跳过，`--force` 覆盖 |
 | `adopt` | 接管已有或半安装目录并播种 manifest（`--dry-run` 零写入） |
 | `adopt-ci` | 接管已有 GitHub Actions / Azure Pipelines / GitLab CI：以托管块合并引擎门禁，保留用户 job 与配置；支持 `--dry-run`、幂等升级与卸载剥离 |
-| `delivery` | `attest` / `verify` 交付证明；`record` / `promote` / `rollback` 制品晋升与部署记录；`observe` / `status` 绑定部署记录与制品写入运行观察、聚合健康状态并输出 advisory 回滚建议；Production 必须审批 |
+| `delivery` | `attest` / `verify` 交付证明；`record` / `promote` / `rollback` 制品晋升与部署记录；`observe` / `status` 绑定部署记录与制品写入运行观察、聚合健康状态并输出 advisory 回滚建议；`check` 提供只读健康门禁，支持 degraded/insufficient-data 策略与观察新鲜度检查；Production 必须审批 |
 | `prune` | 删除 manifest 登记、当前模板已无的孤儿文件 |
 | `uninstall` | 删除全部托管文件（用户改过的默认保留，`--force` 覆盖） |
 | `diff` / `status` | 只读对比 manifest / 磁盘 / 模板；或摘要输出安装状态 |
