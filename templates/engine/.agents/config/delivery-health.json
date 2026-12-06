@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "thresholds": {
+    "errorRate": { "degraded": 1, "failed": 5 },
+    "availability": { "degraded": 99, "failed": 95 },
+    "p95LatencyMs": { "degraded": 1000, "failed": 3000 }
+  }
+}

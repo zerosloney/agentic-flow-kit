@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/delivery-observation.schema.json",
+  "title": "agentic-flow-kit delivery observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "algorithm", "ok", "problems", "id", "recordId", "deploymentId", "environment", "artifact", "observedAt", "windowStart", "windowEnd", "metrics", "incidents", "health", "thresholds", "chain"],
+  "properties": {
+    "schema": { "const": "flow-kit-delivery-observation/v1" },
+    "algorithm": { "const": "sha256-chain/v1" },
+    "ok": { "type": "boolean" },
+    "problems": { "type": "array", "items": { "type": "string" } },
+    "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "recordId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "deploymentId": { "type": "string", "minLength": 1 },
+    "environment": { "enum": ["test", "staging", "production"] },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "pattern": "^[^\\\\]+$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "observedAt": { "type": "string", "format": "date-time" },
+    "windowStart": { "type": ["string", "null"], "format": "date-time" },
+    "windowEnd": { "type": ["string", "null"], "format": "date-time" },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["errorRate", "p95LatencyMs", "availability"],
+      "properties": {
+        "errorRate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "p95LatencyMs": { "type": ["number", "null"], "minimum": 0 },
+        "availability": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+      }
+    },
+    "incidents": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "health": { "enum": ["healthy", "degraded", "failed", "insufficient-data"] },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["errorRate", "availability", "p95LatencyMs"],
+      "properties": {
+        "errorRate": { "$ref": "#/$defs/threshold" },
+        "availability": { "$ref": "#/$defs/threshold" },
+        "p95LatencyMs": { "$ref": "#/$defs/threshold" }
+      }
+    },
+    "chain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root"],
+      "properties": {
+        "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  },
+  "$defs": {
+    "threshold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["degraded", "failed"],
+      "properties": {
+        "degraded": { "type": "number", "minimum": 0 },
+        "failed": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { queryMcpAudit } from './mcp-gateway.mjs';
 import { readKitVersion } from './version.mjs';
+import { computeDeliveryMetrics } from './delivery-observe.mjs';
 
 // 服务版本跟随包版本，避免发版后 OTel service.version 停留在旧值。
 // 审查遗留批 2026-11-23：改用 src/install/version.mjs 单源，替换本地 IIFE 双读。
@@ -157,7 +158,7 @@ export function computeAiDoraMetrics(root, options = {}) {
       }
     }
   }
-  const mttrSeconds = recoveryTimes.length
+  const proxyMttrSeconds = recoveryTimes.length
     ? Math.round(recoveryTimes.reduce((a, b) => a + b, 0) / recoveryTimes.length)
     : null;
 
@@ -171,8 +172,7 @@ export function computeAiDoraMetrics(root, options = {}) {
   // 安全修复批 2026-11-23（fail-closed）：窗口内无可判数据时分母为 0，CFR 返回 null
   // 而不是冒充 0（0% 曾把空台账直接抬进 Elite 评级）
   const denominator = totalVerifications + openIncidents;
-  const hasJudgableData = denominator > 0;
-  const cfr = hasJudgableData
+  const proxyCfr = denominator > 0
     ? Math.round(((failedVerifications + openIncidents) / denominator) * 1000) / 10
     : null;
 
@@ -180,8 +180,15 @@ export function computeAiDoraMetrics(root, options = {}) {
   const subjects = gitSubjects(root, since);
   if (!subjects) missing.push('git log');
   const commits = subjects ? subjects.length : null;
-  const deploymentsPerDay = subjects ? Math.round((commits / Math.max(1, days)) * 10) / 10 : null;
+  const proxyDeploymentsPerDay = subjects ? Math.round((commits / Math.max(1, days)) * 10) / 10 : null;
   const rework = subjects ? reworkStats(subjects) : null;
+
+  // 有真实生产部署台账时，DORA 三项改用部署口径；否则保持既有代理口径。
+  const delivery = computeDeliveryMetrics(root, { days, now });
+  const hasJudgableData = denominator > 0 || delivery.hasProductionData;
+  const cfr = delivery.hasProductionData ? delivery.changeFailureRate : proxyCfr;
+  const mttrSeconds = delivery.mttrSeconds ?? proxyMttrSeconds;
+  const deploymentsPerDay = delivery.hasProductionData ? delivery.deploymentsPerDay : proxyDeploymentsPerDay;
 
   // 5. 复核意见采纳率 (AI Acceptance Rate)
   const reviewDir = path.join(root, 'workflow', 'reviews.d');
@@ -231,6 +238,7 @@ export function computeAiDoraMetrics(root, options = {}) {
       deploymentsPerDay,
       leadTimeHours: null,
     },
+    delivery,
     aiEngineering: {
       totalVerifications,
       passedVerifications,
@@ -275,6 +283,12 @@ export function exportOpenTelemetryMetrics(metrics, serviceVersion = KIT_VERSION
   addGauge('ai_dora.change_failure_rate', 'Change failure rate percentage', '%', m.dora.changeFailureRate);
   addGauge('ai_dora.mttr_seconds', 'Mean time to recover in seconds', 's', m.dora.mttrSeconds);
   addGauge('ai_dora.deployments_per_day', 'Deployments and commits per day', '1/d', m.dora.deploymentsPerDay);
+  if (m.delivery) {
+    addGauge('ai_dora.production_deployments_total', 'Production deployment attempts in window', '1', m.delivery.totalProductionDeployments);
+    addGauge('ai_dora.production_deployments_succeeded', 'Successful production deployments in window', '1', m.delivery.successfulProductionDeployments);
+    addGauge('ai_dora.production_deployments_failed', 'Failed production deployments in window', '1', m.delivery.failedProductionDeployments);
+    addGauge('ai_dora.delivery_observations_total', 'Delivery observations in window', '1', m.delivery.observationCount);
+  }
   addGauge('ai_dora.verification_pass_rate', 'Verification pass rate percentage', '%', m.aiEngineering.passRate);
   addGauge('ai_dora.ai_acceptance_rate', 'AI review and human touch acceptance rate', '%', m.aiEngineering.aiAcceptanceRate);
   addGauge('ai_dora.tool_compliance_rate', 'MCP tool security compliance rate', '%', m.aiEngineering.toolComplianceRate);
@@ -317,6 +331,10 @@ export function exportOpenTelemetryMetrics(metrics, serviceVersion = KIT_VERSION
 export function renderMetricsMarkdown(m) {
   const fmtPct = (v) => (v == null ? 'Insufficient' : `${v}%`);
   const fmtSec = (v) => (v == null ? 'Insufficient' : `${v}s`);
+  const deploymentSource = m.delivery?.source === 'deployment-ledger';
+  const cfrDefinition = deploymentSource ? '生产部署失败记录与失败观察占比' : '验证中断与未关闭缺陷占比';
+  const mttrDefinition = deploymentSource ? '部署失败观察到恢复健康或回滚耗时' : '失败红灯到重新验证绿灯耗时';
+  const dfDefinition = deploymentSource ? '生产部署台账日均部署次数' : '日均成功交付与合流提交';
 
   const lines = [
     `# AI-DORA 研发效能度量大盘（过去 ${m.windowDays} 天）`,
@@ -327,9 +345,9 @@ export function renderMetricsMarkdown(m) {
     '',
     '| DORA 维度 | 指标定义 | 当前值 | 评级基准 |',
     '|---|---|---|---|',
-    `| 变更失败率 (CFR) | 验证中断与未关闭缺陷占比 | **${fmtPct(m.dora.changeFailureRate)}** | Elite ≤ 15% / High ≤ 30% |`,
-    `| 自愈平均耗时 (MTTR) | 失败红灯到重新验证绿灯耗时 | **${fmtSec(m.dora.mttrSeconds)}** | Elite ≤ 3600s / High ≤ 14400s |`,
-    `| 交付/合流频次 (DF) | 日均成功交付与合流提交 | **${m.dora.deploymentsPerDay == null ? 'Insufficient' : `${m.dora.deploymentsPerDay} 次/日`}** | 按日持续交付 |`,
+    `| 变更失败率 (CFR) | ${cfrDefinition} | **${fmtPct(m.dora.changeFailureRate)}** | Elite ≤ 15% / High ≤ 30% |`,
+    `| 自愈平均耗时 (MTTR) | ${mttrDefinition} | **${fmtSec(m.dora.mttrSeconds)}** | Elite ≤ 3600s / High ≤ 14400s |`,
+    `| 交付/合流频次 (DF) | ${dfDefinition} | **${m.dora.deploymentsPerDay == null ? 'Insufficient' : `${m.dora.deploymentsPerDay} 次/日`}** | 按日持续交付 |`,
     '| 前置准备时间 (Lead Time) | 意图提出到验收归档平均周期 | Insufficient | 视任务复杂度 |',
     '',
     '## 2. AI 原生人机协同与质量深度指标',

@@ -30,6 +30,8 @@ test('computeAiDoraMetrics handles empty directory gracefully', () => {
   assert.equal(res.dora.changeFailureRate, null);
   assert.equal(res.doraTier, 'Insufficient');
   assert.equal(res.dora.mttrSeconds, null);
+  assert.equal(res.delivery.source, 'proxy');
+  assert.equal(res.delivery.hasProductionData, false);
   assert.equal(res.aiEngineering.totalVerifications, 0);
   assert.equal(res.aiEngineering.passRate, null);
   assert.equal(res.aiEngineering.openIncidents, 0);

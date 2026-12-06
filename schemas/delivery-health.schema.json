@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/delivery-health.schema.json",
+  "title": "agentic-flow-kit delivery health thresholds",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "thresholds"],
+  "properties": {
+    "version": { "const": 1 },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["errorRate", "availability", "p95LatencyMs"],
+      "properties": {
+        "errorRate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["degraded", "failed"],
+          "properties": {
+            "degraded": { "type": "number", "minimum": 0, "maximum": 100 },
+            "failed": { "type": "number", "minimum": 0, "maximum": 100 }
+          }
+        },
+        "availability": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["degraded", "failed"],
+          "properties": {
+            "degraded": { "type": "number", "minimum": 0, "maximum": 100 },
+            "failed": { "type": "number", "minimum": 0, "maximum": 100 }
+          }
+        },
+        "p95LatencyMs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["degraded", "failed"],
+          "properties": {
+            "degraded": { "type": "number", "minimum": 0 },
+            "failed": { "type": "number", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

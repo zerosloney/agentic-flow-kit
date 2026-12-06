@@ -53,6 +53,7 @@ function isBooleanFlag(key, args) {
     const top = args._[0];
     return top === 'workflow' || top === 'pipeline';
   }
+  if (key === 'record') return args._[0] !== 'delivery';
   if (BOOLEAN_FLAGS.has(key)) return true;
   return false;
 }
@@ -78,6 +79,7 @@ export const VALUE_FLAGS = new Set([
   'badge-out', 'badge-format', 'max-cfr', 'max-mttr', 'max-rework', 'min-pass-rate',
   'port', 'evidence', 'artifact', 'install-attest', 'proof', 'platform', 'event', 'commit', 'run-id',
   'env', 'deployment-id', 'actor', 'approval', 'reason', 'recorded-at', 'rollback-target',
+  'record', 'error-rate', 'p95-latency-ms', 'availability', 'incident', 'window-start', 'window-end', 'observed-at',
 ]);
 // 解析结果不得覆盖解析器自身字段：--flags=x 会让 flag() 在字符串上调用 .has 抛 TypeError。
 // agents / repos 是文档化旗标（解析时另行处理），其余内部数组字段不接受同名旗标。

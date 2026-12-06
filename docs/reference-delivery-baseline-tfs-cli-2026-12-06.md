@@ -102,3 +102,27 @@
 - 三平台 CI 模板生成 test 环境部署记录
 
 全量回归：`npm test` 3092 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。原 `tfs-cli` 工作区保持干净。
+
+## 8. 运行反馈闭环复演（2026-12-06 续）
+
+在同一隔离副本 `E:/Demo/cli-tools/.flow-kit-rehearsal/tfs-cli-20261206-promotion` 中继续复演，未触碰原 `tfs-cli`：
+
+| 环节 | 结果 | 证据 |
+|---|---|---|
+| 事故关联 | 新建 `INC-TFS-20261206`，状态 open | `workflow/incidents/2026-12-06-tfs-production-regression.md` |
+| 失败观察 | errorRate 6.2%、availability 98.7%、P95 1800ms，健康状态 `failed` | `workflow/evidence/delivery-observe-failed.json` |
+| 状态聚合 | 1 条观察，事故 ID 关联，健康状态 `failed` | `workflow/evidence/delivery-status-failed.json` |
+| 回滚建议 | advisory，目标为同证明、同制品的 Production 晋升 1 | `workflow/evidence/delivery-status-failed.json` |
+| 真实部署指标 | source=`deployment-ledger`，CFR 50%，MTTR 30s，部署频次 0.1/日 | `workflow/evidence/delivery-metrics.json` |
+| 原项目状态 | `## master...origin/master`，无改动 | 复演后 `git status --short --branch` |
+
+本轮新增能力：
+
+- `flow-kit delivery observe|status`
+- `flow-kit-delivery-observation/v1` schema 与 `.agents/delivery/observations.jsonl` 追加式台账
+- `.agents/config/delivery-health.json` 健康阈值配置
+- `healthy` / `degraded` / `failed` / `insufficient-data` 状态聚合
+- 同证明、同制品上一成功记录的 advisory 回滚建议
+- AI-DORA 在生产部署台账存在时改用真实 CFR/MTTR/部署频次，无数据时保留代理口径
+
+最终回归：`npm test` 3108 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。
