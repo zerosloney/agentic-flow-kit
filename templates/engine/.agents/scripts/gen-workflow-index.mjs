@@ -206,10 +206,12 @@ export function projectTasks(root) {
   return tasks;
 }
 
-function scan() {
+// base：扫描/写盘根（直跑 = process.cwd()；进程内 runCli = 目标根）。WORKFLOW/INDEX_P 是
+// 相对路径常量，锚点文本与生成内容不得因调用方式变化，故不改为绝对路径，统一在入口 join。
+function scan(base) {
   const docs = [];
   for (const type of DOC_TYPES) {
-    const dir = path.join(WORKFLOW, type);
+    const dir = path.join(base, WORKFLOW, type);
     if (!fs.existsSync(dir)) continue; // 残缺 workflow/ 树（子目录缺失）不崩，按无文档处理（对照 listEntryDocs 口径）
     for (const f of fs.readdirSync(dir)) {
       if (!f.endsWith('.md') || f === '_TEMPLATE.md') continue;
@@ -281,7 +283,7 @@ function render(docs, tasks) {
 }
 
 // 差异预览：首尾对齐后取中段变更块（逐行），各方向最多 10 行
-function previewDiff(before, after) {
+function previewDiff(before, after, log = (s) => console.log(s)) {
   if (before === after) return;
   const b = before.split(/\r?\n/);
   const a = after.split(/\r?\n/);
@@ -291,11 +293,11 @@ function previewDiff(before, after) {
   while (tailN < b.length - head && tailN < a.length - head && b[b.length - 1 - tailN] === a[a.length - 1 - tailN]) tailN++;
   const removed = b.slice(head, b.length - tailN);
   const added = a.slice(head, a.length - tailN);
-  console.log(`  第 ${head + 1} 行起变更：删 ${removed.length} 行 / 增 ${added.length} 行`);
-  for (const l of removed.slice(0, 10)) console.log(`    - ${l.slice(0, 140)}`);
-  if (removed.length > 10) console.log(`    - …（其余 ${removed.length - 10} 行略）`);
-  for (const l of added.slice(0, 10)) console.log(`    + ${l.slice(0, 140)}`);
-  if (added.length > 10) console.log(`    + …（其余 ${added.length - 10} 行略）`);
+  log(`  第 ${head + 1} 行起变更：删 ${removed.length} 行 / 增 ${added.length} 行`);
+  for (const l of removed.slice(0, 10)) log(`    - ${l.slice(0, 140)}`);
+  if (removed.length > 10) log(`    - …（其余 ${removed.length - 10} 行略）`);
+  for (const l of added.slice(0, 10)) log(`    + ${l.slice(0, 140)}`);
+  if (added.length > 10) log(`    + …（其余 ${added.length - 10} 行略）`);
 }
 
 // 行尾归一比较（2026-09-30：fresh clone 检出 CRLF、生成段恒 LF——直接字符串相等会在克隆环境假阳性
@@ -304,26 +306,26 @@ const normEol = (s) => String(s).replace(/\r\n/g, '\n');
 
 // isMain 守卫（2026-11-16 P3）：projectTasks 被看板 import 复用，import 不得触发生成/写盘
 const isMain = process.argv[1] && process.argv[1].endsWith('gen-workflow-index.mjs');
-function main() {
-  const args = process.argv.slice(2);
-  if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); process.exit(0); }
+function main(args, base, log, logErr) {
+  if (args.includes('--help') || args.includes('-h')) { log(USAGE); return 0; }
   const unknown = args.filter((a) => !['--dry-run', '--check'].includes(a));
-  if (unknown.length) { console.error(`❌ 未知参数：${unknown.join(' ')}\n\n${USAGE}`); process.exit(1); }
+  if (unknown.length) { logErr(`❌ 未知参数：${unknown.join(' ')}\n\n${USAGE}`); return 1; }
   const DRY = args.includes('--dry-run');
   const CHECK = args.includes('--check');
+  const indexP = path.join(base, INDEX_P);
 
   // ---- 组装：锚点内整段重写，锚点外（含首次创建时的 HEADER）原样保留 ----
-  const docs = scan();
-  const tasks = projectTasks(process.cwd());
-  const existing = fs.existsSync(INDEX_P) ? fs.readFileSync(INDEX_P, 'utf8') : '';
+  const docs = scan(base);
+  const tasks = projectTasks(base);
+  const existing = fs.existsSync(indexP) ? fs.readFileSync(indexP, 'utf8') : '';
   const inner = `${BEGIN}\n\n${render(docs, tasks)}\n\n${END}`;
   let out;
   if (existing.includes(BEGIN) && existing.includes(END) && existing.indexOf(BEGIN) < existing.indexOf(END)) {
     out = existing.slice(0, existing.indexOf(BEGIN)) + inner + existing.slice(existing.indexOf(END) + END.length);
   } else if (existing.includes(BEGIN) || existing.includes(END)) {
     // 锚点残缺（END 被手工截断 / 顺序颠倒）：fail-loud 不写盘——曾走 append 分支产生双 GENERATED 区，旧区永不清理（2026-09-24）
-    console.error('❌ workflow/INDEX.md 生成锚点不完整（GENERATED:BEGIN/END 须成对且 BEGIN 在前）——手工修复锚点后重跑，未写盘');
-    process.exit(1);
+    logErr('❌ workflow/INDEX.md 生成锚点不完整（GENERATED:BEGIN/END 须成对且 BEGIN 在前）——手工修复锚点后重跑，未写盘');
+    return 1;
   } else {
     out = (existing ? existing.replace(/\s*$/, '') + '\n\n' : HEADER) + inner + '\n';
   }
@@ -334,22 +336,38 @@ function main() {
 
   if (CHECK) {
     if (normEol(out) === normEol(existing)) {
-      console.log(`✅ workflow/INDEX.md 与磁盘一致（${summary}）`);
-      process.exit(0);
+      log(`✅ workflow/INDEX.md 与磁盘一致（${summary}）`);
+      return 0;
     }
-    console.error(`❌ workflow/INDEX.md 与磁盘不一致（${summary}）——跑 flow-kit run gen-workflow-index.mjs 重新生成`);
-    previewDiff(existing, out);
-    process.exit(1);
+    logErr(`❌ workflow/INDEX.md 与磁盘不一致（${summary}）——跑 flow-kit run gen-workflow-index.mjs 重新生成`);
+    previewDiff(existing, out, log);
+    return 1;
   }
 
   if (DRY) {
-    console.log(`🔎 --dry-run：未写盘（${summary}）`);
-    if (normEol(out) === normEol(existing)) console.log('• workflow/INDEX.md：无变化');
-    else previewDiff(existing, out);
+    log(`🔎 --dry-run：未写盘（${summary}）`);
+    if (normEol(out) === normEol(existing)) log('• workflow/INDEX.md：无变化');
+    else previewDiff(existing, out, log);
   } else {
-    fs.writeFileSync(INDEX_P, out, 'utf8');
-    console.log(`✅ 已生成 workflow/INDEX.md：${summary}`);
+    fs.writeFileSync(indexP, out, 'utf8');
+    log(`✅ 已生成 workflow/INDEX.md：${summary}`);
   }
+  return 0;
 }
 
-if (isMain) main();
+// runCli（2026-12-06 WP-A）：供安装器（src/commands/workflow/docs.mjs）进程内调起，免 spawnSync 子进程开销。
+// 约束：返回值对齐 spawnSync 结果形状 {status, stdout, stderr}；输出只进缓冲不落流（调用方按需消费/回放）；
+// root 缺省回退 process.cwd()（直跑经 spawn cwd 实现的「以目标根为基准」，进程内调用方必传目标根）。
+export function runCli({ root, args = [] } = {}) {
+  const out = [];
+  const err = [];
+  const status = main(args, path.resolve(root ?? process.cwd()), (s) => out.push(`${s}\n`), (s) => err.push(`${s}\n`));
+  return { status, stdout: out.join(''), stderr: err.join('') };
+}
+
+if (isMain) {
+  const r = runCli({ args: process.argv.slice(2) });
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  process.exit(r.status);
+}

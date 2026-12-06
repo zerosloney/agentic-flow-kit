@@ -276,3 +276,23 @@ export function runScript({ scriptFile, target, args = [], isJson = false }) {
   }
   return result;
 }
+
+// runWorkflowScript（2026-12-06 WP-A）：脚本位于包内 RUNTIME_SCRIPTS 时进程内 import 调起
+// （runCli 返回 spawnSync 同形状 {status, stdout, stderr}），省去每脚本 ~66ms 的 node 子进程启动
+// （同 URL 的动态 import 由 ESM loader 天然缓存）；其余位置（外部 / 目标项目安装副本）保持
+// spawnSync 语义不变。仅限已声明 runCli 导出的三个脚本。
+const inProcessScripts = new Set(['workflows-check.mjs', 'check-pipeline-state.mjs', 'gen-workflow-index.mjs']);
+
+export async function runWorkflowScript({ scriptFile, target, args = [] }) {
+  if (scriptFile.startsWith(RUNTIME_SCRIPTS + path.sep) && inProcessScripts.has(path.basename(scriptFile))) {
+    const mod = await import(pathToFileURL(scriptFile).href);
+    const res = await mod.runCli({
+      root: target,
+      args,
+      ...(path.basename(scriptFile) === 'check-pipeline-state.mjs' ? { runtimeScripts: RUNTIME_SCRIPTS } : {}),
+    });
+    // runCli 不写流：输出进缓冲返回，与 spawnSync「子进程直写自己的 stdout/stderr、调用方读 res」形状一致
+    return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+  }
+  return runScript({ scriptFile, target, args });
+}

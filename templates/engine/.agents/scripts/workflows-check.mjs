@@ -32,8 +32,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-function fail(msg) { console.error('❌ ' + msg); process.exit(1); }
-
 // 空值规范：em/en dash、裸连字符、空白均视为「未填」（stages 表通用约定）
 const EMPTY_CELLS = new Set(['—', '–', '-', '']);
 const normCell = (v) => { const s = String(v ?? '').trim(); return EMPTY_CELLS.has(s) ? '' : s; };
@@ -216,45 +214,64 @@ export function lintWorkflows({ root }) {
   };
 }
 
-function printResult(result) {
-  console.log('▶ workflows-check（.agents/pipelines/ 编排脚本 lint）');
-  console.log(`  编排脚本 ${result.files.length} 份 ｜ roles 词表 ${result.roles.length} ｜ steps 词表 ${result.steps.length}`);
+// 输出行统一走注入的 writer（直跑 console.log / 进程内字符串缓冲），保证两条路径字节一致
+function printResult(result, log) {
+  log('▶ workflows-check（.agents/pipelines/ 编排脚本 lint）');
+  log(`  编排脚本 ${result.files.length} 份 ｜ roles 词表 ${result.roles.length} ｜ steps 词表 ${result.steps.length}`);
   for (const f of result.files) {
     if (!f.errors.length && !f.warnings.length) {
-      console.log(`  ✅ ${f.file}`);
+      log(`  ✅ ${f.file}`);
     } else {
-      console.log(`  ${f.errors.length ? '❌' : '⚠️ '} ${f.file}（${f.errors.length} error / ${f.warnings.length} warning）`);
-      for (const e of f.errors) console.log(`    - ${e}`);
-      for (const w of f.warnings) console.log(`    - ⚠️ ${w}`);
+      log(`  ${f.errors.length ? '❌' : '⚠️ '} ${f.file}（${f.errors.length} error / ${f.warnings.length} warning）`);
+      for (const e of f.errors) log(`    - ${e}`);
+      for (const w of f.warnings) log(`    - ⚠️ ${w}`);
     }
   }
   const tail = result.errorCount
     ? `❌ ${result.errorCount} error / ${result.warningCount} warning——error 须修复后才可执行编排（解析校验先行）`
     : `${result.warningCount ? `⚠️  0 error / ${result.warningCount} warning（advisory 不阻断）` : '✅ 0 error / 0 warning'}`;
-  console.log(`  ${tail}`);
+  log(`  ${tail}`);
 }
 
 const isMain = process.argv[1] && process.argv[1].endsWith('workflows-check.mjs');
-if (isMain) {
-  let root = process.cwd();
+
+// runCli（2026-12-06 WP-A）：供安装器（src/commands/workflow/docs.mjs）进程内调起，免 spawnSync 子进程开销。
+// 约束：args 不含 --root 时用 root 参数（进程内调用方必传目标根，复刻直跑 spawn cwd 语义）；未知选项
+// fail-loud 语义同直跑 fail()（直跑直接 process.exit(1)，此处返回 status:1 + stderr，调用方按 status 判定）。
+// 返回值对齐 spawnSync 结果形状 {status, stdout, stderr}：输出只进缓冲不落流（调用方按需消费/回放）。
+export function runCli({ root, args = [] } = {}) {
+  const out = [];
+  const err = [];
+  let resolvedRoot = path.resolve(root ?? process.cwd());
   let json = false;
-  for (let i = 2; i < process.argv.length; i++) {
-    const a = process.argv[i];
-    if (a === '--root') root = path.resolve(process.argv[++i] ?? fail('--root 缺少值'));
-    else if (a === '--json') json = true;
-    else fail(`未知选项：${a}（workflows-check --root <dir> / --json）`);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--root') {
+      const v = args[++i];
+      if (v == null) { err.push('❌ --root 缺少值\n'); return { status: 1, stdout: '', stderr: err.join('') }; }
+      resolvedRoot = path.resolve(v);
+    } else if (a === '--json') json = true;
+    else { err.push(`❌ 未知选项：${a}（workflows-check --root <dir> / --json）\n`); return { status: 1, stdout: '', stderr: err.join('') }; }
   }
-  const result = lintWorkflows({ root });
+  const log = (s) => out.push(`${s}\n`);
+  const result = lintWorkflows({ root: resolvedRoot });
   if (json) {
-    process.stdout.write(JSON.stringify({
+    out.push(JSON.stringify({
       root: result.root,
       files: result.files,
       errorCount: result.errorCount,
       warningCount: result.warningCount,
     }, null, 2) + '\n');
   } else {
-    printResult(result);
+    printResult(result, log);
   }
-  process.exit(result.errorCount ? 1 : 0);
+  return { status: result.errorCount ? 1 : 0, stdout: out.join(''), stderr: err.join('') };
+}
+
+if (isMain) {
+  const r = runCli({ args: process.argv.slice(2) });
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  process.exit(r.status);
 }
 export default lintWorkflows;
