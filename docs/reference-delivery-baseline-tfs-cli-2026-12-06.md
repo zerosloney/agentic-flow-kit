@@ -145,3 +145,19 @@
 - JSON 输出符合 `flow-kit-delivery-check/v1`，包含稳定 `decision`、`health`、`policy` 与 `reasons`。
 - 命令只读，不写部署/观察台账，不执行回滚。
 - 原 `tfs-cli` 工作区保持干净。
+
+## 10. 指标输入、incident 闭环与 #36 回归（2026-12-06 续）
+
+在同一隔离副本中继续复演：
+
+| 环节 | 结果 | 证据 |
+|---|---|---|
+| 指标文件输入 | `observe --input` 导入 healthy 观察，门禁 pass/0 | `workflow/evidence/delivery-observe-input.json`、`delivery-check-after-input.json` |
+| 非法 incident 引用 | `INC-DOES-NOT-EXIST` 被拒绝，退出 1，不写观察 | `workflow/evidence/delivery-observe-invalid-incident.json` |
+| 自动生成 incident | 失败观察生成 `2026-12-06-input-regression.md`，门禁 fail/1 | `workflow/evidence/delivery-observe-create-incident.json`、`delivery-check-created-incident.json` |
+| 恢复回填 | healthy 观察通过门禁，incident 时间线追加一次恢复记录 | `workflow/evidence/delivery-observe-recovery.json`、`delivery-check-recovered.json` |
+| #36 真实安装回归 | 全新安装后修改 engine-map/effective-policy/INDEX/tmp 机器文件，首跑授权检查仍放行真实业务文件 | `tests/pipeline-executor.test.mjs` |
+
+发布 runbook 已接入 Deploy 命令中英文说明，详见 `docs/delivery-release-runbook.md`；默认 CI 行为不变。
+
+最终回归：`npm test` 3154 项，3145 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。原 `tfs-cli` 工作区保持干净。

@@ -251,4 +251,6 @@ flow-kit delivery check --record <record-id> [--on-degraded warn|fail] [--on-ins
 - 实现状态：已完成。
 - 联合专项：`node --test tests/delivery-check.test.mjs tests/delivery-observe.test.mjs tests/delivery-record.test.mjs tests/delivery-attest.test.mjs tests/metrics.test.mjs`，69/69 通过。
 - 隔离复演：production 无观察 fail/1、healthy pass/0、degraded warn/0、failed fail/1、stale fail/1；证据见 `docs/reference-delivery-baseline-tfs-cli-2026-12-06.md` §9。
-- 全量回归：`npm test` 3145 项，3136 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。
+- 全量回归：`npm test` 3154 项，3145 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。
+- 发布接入：opt-in runbook 见 `docs/delivery-release-runbook.md`；Deploy 命令中英文说明已同步，不默认改变 CI 行为。
+- 后续反馈增强：`observe --input`、incident 引用校验/自动生成/恢复回填已完成；#36 真实安装首跑回归测试已补。

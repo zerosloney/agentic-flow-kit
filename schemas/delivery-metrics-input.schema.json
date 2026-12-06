@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/delivery-metrics-input.schema.json",
+  "title": "agentic-flow-kit delivery metrics input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "metrics"],
+  "properties": {
+    "version": { "const": 1 },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["errorRate", "p95LatencyMs", "availability"],
+      "properties": {
+        "errorRate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "p95LatencyMs": { "type": ["number", "null"], "minimum": 0 },
+        "availability": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+      }
+    },
+    "incidents": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "observedAt": { "type": ["string", "null"], "format": "date-time" },
+    "windowStart": { "type": ["string", "null"], "format": "date-time" },
+    "windowEnd": { "type": ["string", "null"], "format": "date-time" }
+  }
+}

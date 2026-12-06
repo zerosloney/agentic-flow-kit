@@ -22,6 +22,36 @@ function write(file, text) {
   fs.writeFileSync(file, text, 'utf8');
 }
 
+function writeIncident(root, id) {
+  write(path.join(root, 'workflow', 'incidents', `${id}.md`), `---
+状态: open
+级别: L1
+发现: 2026-12-06
+来源: monitor
+影响环境: prod
+模块: delivery
+---
+# INCIDENT — ${id}
+
+## 时间线
+- 2026-12-06T00:00:00.000Z 发现：测试事故
+
+## 影响面
+- 测试
+
+## 根因
+待定位
+
+## 为什么之前没拦住
+待补
+
+## 复盘三件套（缺一不可）
+1. 结构性修复
+2. 防复发验证
+3. 规范条目
+`);
+}
+
 function run(args, cwd) {
   return spawnSync(process.execPath, args, { cwd, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' } });
 }
@@ -376,6 +406,8 @@ test('DC-C21/22/23 latest observedAt wins and recovery clears failure', () => {
 test('DC-C24 incident ids are deduplicated and returned', () => {
   const root = makeTmp('flow-kit-delivery-check-c24-');
   const { prod2Id } = fixture(root);
+  writeIncident(root, 'INC-1');
+  writeIncident(root, 'INC-2');
   observe(root, prod2Id, '2026-12-06T00:04:00.000Z', {}, ['INC-2', 'INC-1', 'INC-1']);
   const result = cliCheck(root, ['--record', prod2Id, '--json']);
   assert.equal(result.status, 0, result.stderr);

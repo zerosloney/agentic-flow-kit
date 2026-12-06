@@ -80,7 +80,7 @@ export const VALUE_FLAGS = new Set([
   'port', 'evidence', 'artifact', 'install-attest', 'proof', 'platform', 'event', 'commit', 'run-id',
   'env', 'deployment-id', 'actor', 'approval', 'reason', 'recorded-at', 'rollback-target',
   'record', 'error-rate', 'p95-latency-ms', 'availability', 'incident', 'window-start', 'window-end', 'observed-at',
-  'on-degraded', 'on-insufficient-data', 'max-age-seconds',
+  'on-degraded', 'on-insufficient-data', 'max-age-seconds', 'input', 'create-incident', 'incident-module',
 ]);
 // 解析结果不得覆盖解析器自身字段：--flags=x 会让 flag() 在字符串上调用 .has 抛 TypeError。
 // agents / repos 是文档化旗标（解析时另行处理），其余内部数组字段不接受同名旗标。

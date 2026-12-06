@@ -31,6 +31,7 @@ import { generatePrescriptionId } from '../templates/engine/.agents/scripts/self
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const PIPELINE = path.join(REPO, 'templates', 'engine', '.agents', 'scripts', 'pipeline-run.mjs');
+const BIN = path.join(REPO, 'bin', 'flow-kit.mjs');
 const NOW = '2026-11-13T12:00:00.000Z';
 
 const VERIFY_MJS = `import fs from 'node:fs';
@@ -379,6 +380,31 @@ test('R3-4: pristine install output is not counted as work-order changes', () =>
   const r = runPipeline(root, ['next', '--run', 'test-run', '--files', 'workflow/wiki/e2e.md'], { PIPELINE_RUN_GIT_BIN: 'git' });
   assert.doesNotMatch(r.stdout + r.stderr, /超出回填清单/, r.stdout + r.stderr);
   assert.equal(r.status, 0, r.stderr || r.stdout);
+});
+
+test('checkAuthorized: real fresh install excludes derived and runtime artifacts on first run', () => {
+  const root = makeTmp('pipeline-real-install-');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  const installed = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--ci', 'none', '--no-git-config', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+    timeout: 60000,
+  });
+  assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+
+  fs.appendFileSync(path.join(root, '.agents', 'notes', 'engine-map.md'), '\n<!-- regenerated -->\n');
+  fs.appendFileSync(path.join(root, 'workflow', 'effective-policy.md'), '\n<!-- regenerated -->\n');
+  fs.appendFileSync(path.join(root, 'workflow', 'INDEX.md'), '\n<!-- regenerated -->\n');
+  fs.mkdirSync(path.join(root, 'tmp'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tmp', 'verify-secrets-scan.log'), '机器日志\n');
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'change.js'), 'export const changed = true;\n');
+
+  const ctx = { root, gitPrefix: ['git'], runsDir: path.join(root, '.agents', 'cache', 'pipeline-runs') };
+  const run = { runId: 'real-install', stage: 'implement', events: [], docs: { plan: null } };
+  const result = checkAuthorized(ctx, run, 'src/change.js');
+  assert.equal(result.ok, true, JSON.stringify(result));
 });
 
 test('pipeline state machine stays statically closed after R3-5', () => {

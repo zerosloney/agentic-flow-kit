@@ -38,7 +38,10 @@ L1 is already closed out in `.agents/commands/new-task.md` §L1 Fast Track; this
 
 ## 5. Closeout & Fallback
 1. **Archive**: archiving of the terminal-state family is done automatically by the `confirm-doc` closeout; this stage verifies that archiving occurred
-2. **Exception fallback**: post-release exception $\rightarrow$ `workflow/incidents/` $\rightarrow$ `maintain.md` (the user decides the stop-the-bleeding plan; no cross-agent collaborative push of fixes)
+2. **Exception fallback**: post-release exception $\rightarrow$ `workflow/incidents/` $\rightarrow$ `maintain.md` (user decides rollback; no cross-agent pushes)
+
+## 6. Gate
+`docs/delivery-release-runbook.md`
 
 ## 🚫 Prohibitions
 | Operation | Consequence | Exception |

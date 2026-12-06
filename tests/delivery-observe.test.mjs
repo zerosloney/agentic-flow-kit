@@ -19,6 +19,36 @@ function write(file, text) {
   fs.writeFileSync(file, text, 'utf8');
 }
 
+function writeIncident(root, id) {
+  write(path.join(root, 'workflow', 'incidents', `${id}.md`), `---
+状态: open
+级别: L1
+发现: 2026-12-06
+来源: monitor
+影响环境: prod
+模块: delivery
+---
+# INCIDENT — ${id}
+
+## 时间线
+- 2026-12-06T00:00:00.000Z 发现：测试事故
+
+## 影响面
+- 测试
+
+## 根因
+待定位
+
+## 为什么之前没拦住
+待补
+
+## 复盘三件套（缺一不可）
+1. 结构性修复
+2. 防复发验证
+3. 规范条目
+`);
+}
+
 function run(args, cwd) {
   return spawnSync(process.execPath, args, { cwd, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' } });
 }
@@ -105,6 +135,9 @@ function observationRows(root) {
 test('observe and status track health, incidents and advisory rollback recommendations', () => {
   const root = makeTmp('flow-kit-delivery-observe-');
   const { prod1Id, prod2Id } = fixture(root);
+  writeIncident(root, 'INC-001');
+  writeIncident(root, 'INC-002');
+  writeIncident(root, 'INC-003');
 
   const empty = delivery(root, ['status', '--record', prod2Id, '--json']);
   assert.equal(empty.status, 0, empty.stderr);
@@ -140,6 +173,7 @@ test('observe and status track health, incidents and advisory rollback recommend
 test('observe fails closed for missing metrics, artifact mismatch and invalid windows', () => {
   const root = makeTmp('flow-kit-delivery-observe-validation-');
   const { prod2Id } = fixture(root);
+  writeIncident(root, 'INC-003');
 
   const insufficient = delivery(root, ['observe', '--record', prod2Id, '--incident', 'INC-003', '--observed-at', '2026-12-06T00:04:00.000Z', '--json']);
   assert.equal(insufficient.status, 0, insufficient.stderr);
@@ -227,6 +261,165 @@ test('observe rejects a corrupt ledger and fails closed when locked', () => {
   write(path.join(root, '.agents', 'delivery', 'observations.lock'), `${JSON.stringify({ pid: process.pid, ts: Date.now(), command: 'test-lock' })}\n`);
   const locked = delivery(root, ['observe', '--record', prod2Id, '--error-rate', '1', '--json']);
   assert.equal(locked.status, 6);
+});
+
+test('observe imports metrics and metadata from a closed-schema input file', () => {
+  const root = makeTmp('flow-kit-delivery-observe-input-');
+  const { prod2Id } = fixture(root);
+  writeIncident(root, 'INC-INPUT');
+  const input = {
+    version: 1,
+    metrics: { errorRate: 0.5, p95LatencyMs: 120, availability: 99.9 },
+    incidents: ['INC-INPUT'],
+    observedAt: '2026-12-06T00:04:00.000Z',
+    windowStart: '2026-12-06T00:03:30.000Z',
+    windowEnd: '2026-12-06T00:04:00.000Z',
+  };
+  write(path.join(root, 'metrics.json'), `${JSON.stringify(input, null, 2)}\n`);
+  const schema = JSON.parse(fs.readFileSync(path.join(KIT, 'schemas', 'delivery-metrics-input.schema.json'), 'utf8'));
+  assertSchema(input, schema);
+  const result = delivery(root, ['observe', '--record', prod2Id, '--input', 'metrics.json', '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  const observation = json(result).observation;
+  assert.equal(observation.health, 'degraded');
+  assert.deepEqual(observation.metrics, input.metrics);
+  assert.deepEqual(observation.incidents, ['INC-INPUT']);
+  assert.equal(observation.observedAt, input.observedAt);
+  assert.equal(observation.windowStart, input.windowStart);
+  assert.equal(observation.windowEnd, input.windowEnd);
+});
+
+test('observe CLI flags override input file fields', () => {
+  const root = makeTmp('flow-kit-delivery-observe-input-override-');
+  const { prod2Id } = fixture(root);
+  writeIncident(root, 'FILE');
+  writeIncident(root, 'CLI');
+  write(path.join(root, 'metrics.json'), `${JSON.stringify({
+    version: 1,
+    metrics: { errorRate: 6, p95LatencyMs: 1800, availability: 98.7 },
+    incidents: ['FILE'],
+    observedAt: '2026-12-06T00:04:00.000Z',
+    windowStart: '2026-12-06T00:03:00.000Z',
+    windowEnd: '2026-12-06T00:04:00.000Z',
+  })}\n`);
+  const result = delivery(root, [
+    'observe', '--record', prod2Id, '--input', 'metrics.json',
+    '--error-rate', '0.2', '--availability', '99.99', '--p95-latency-ms', '100',
+    '--incident', 'CLI', '--observed-at', '2026-12-06T00:05:00.000Z', '--json',
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  const observation = json(result).observation;
+  assert.equal(observation.health, 'degraded');
+  assert.deepEqual(observation.metrics, { errorRate: 0.2, p95LatencyMs: 100, availability: 99.99 });
+  assert.deepEqual(observation.incidents, ['CLI']);
+  assert.equal(observation.observedAt, '2026-12-06T00:05:00.000Z');
+});
+
+test('observe rejects missing, malformed and schema-invalid input files', () => {
+  const root = makeTmp('flow-kit-delivery-observe-input-invalid-');
+  const { prod2Id } = fixture(root);
+  const cases = [
+    ['missing.json', null],
+    ['bad-json.json', '{not-json}'],
+    ['extra.json', JSON.stringify({ version: 1, extra: true, metrics: { errorRate: 1, p95LatencyMs: 100, availability: 99.9 } })],
+    ['version.json', JSON.stringify({ version: 2, metrics: { errorRate: 1, p95LatencyMs: 100, availability: 99.9 } })],
+    ['metrics.json', JSON.stringify({ version: 1, metrics: { errorRate: 1, p95LatencyMs: 100 } })],
+    ['range.json', JSON.stringify({ version: 1, metrics: { errorRate: 101, p95LatencyMs: 100, availability: 99.9 } })],
+    ['time.json', JSON.stringify({ version: 1, metrics: { errorRate: 1, p95LatencyMs: 100, availability: 99.9 }, observedAt: '0' })],
+    ['incidents.json', JSON.stringify({ version: 1, metrics: { errorRate: 1, p95LatencyMs: 100, availability: 99.9 }, incidents: [''] })],
+    ['window.json', JSON.stringify({ version: 1, metrics: { errorRate: 1, p95LatencyMs: 100, availability: 99.9 }, windowStart: '2026-12-06T00:05:00.000Z', windowEnd: '2026-12-06T00:04:00.000Z' })],
+  ];
+  for (const [name, content] of cases) {
+    if (content !== null) write(path.join(root, name), `${content}\n`);
+    const result = delivery(root, ['observe', '--record', prod2Id, '--input', name, '--json']);
+    assert.equal(result.status, 1, `${name}: ${result.stdout} ${result.stderr}`);
+    assert.equal(json(result).ok, false);
+    assert.match(json(result).problems.join('; '), /指标输入文件/);
+  }
+  assert.equal(observationRows(root).length, 0);
+});
+
+test('observe input import is idempotent for the same record and observed-at', () => {
+  const root = makeTmp('flow-kit-delivery-observe-input-idem-');
+  const { prod2Id } = fixture(root);
+  write(path.join(root, 'metrics.json'), `${JSON.stringify({
+    version: 1,
+    metrics: { errorRate: 0.2, p95LatencyMs: 100, availability: 99.99 },
+    observedAt: '2026-12-06T00:04:00.000Z',
+  })}\n`);
+  const args = ['observe', '--record', prod2Id, '--input', 'metrics.json', '--json'];
+  const first = delivery(root, args);
+  const second = delivery(root, args);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(json(second).idempotent, true);
+  assert.equal(observationRows(root).length, 1);
+});
+
+test('observe rejects unknown incident references without writing an observation', () => {
+  const root = makeTmp('flow-kit-delivery-observe-incident-missing-');
+  const { prod2Id } = fixture(root);
+  const result = delivery(root, ['observe', '--record', prod2Id, '--error-rate', '6', '--availability', '98.7', '--p95-latency-ms', '1800', '--incident', 'INC-MISSING', '--observed-at', '2026-12-06T00:04:00.000Z', '--json']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(json(result).problems.join('; '), /incident 不存在/);
+  assert.equal(observationRows(root).length, 0);
+});
+
+test('observe can generate an incident for failed health and reuse it idempotently', () => {
+  const root = makeTmp('flow-kit-delivery-observe-incident-create-');
+  const { prod2Id } = fixture(root);
+  const args = ['observe', '--record', prod2Id, '--error-rate', '6', '--availability', '98.7', '--p95-latency-ms', '1800', '--create-incident', 'regression', '--incident-module', 'delivery', '--observed-at', '2026-12-06T00:04:00.000Z', '--json'];
+  const result = delivery(root, args);
+  assert.equal(result.status, 0, result.stderr);
+  const observation = json(result).observation;
+  assert.equal(observation.health, 'failed');
+  assert.deepEqual(observation.incidents, ['2026-12-06-regression']);
+  const file = path.join(root, 'workflow', 'incidents', '2026-12-06-regression.md');
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /状态: open/);
+  assert.match(text, /来源: monitor/);
+  assert.match(text, /影响环境: prod/);
+  assert.match(text, /模块: delivery/);
+  assert.ok(text.includes(`delivery-observation: ${observation.id}`));
+
+  const retry = delivery(root, args);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(json(retry).idempotent, true);
+  assert.equal(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.md')).length, 1);
+});
+
+test('observe create-incident rejects non-failed health and conflicting incident references', () => {
+  const root = makeTmp('flow-kit-delivery-observe-incident-create-invalid-');
+  const { prod2Id } = fixture(root);
+  const healthy = delivery(root, ['observe', '--record', prod2Id, '--error-rate', '0.2', '--availability', '99.99', '--p95-latency-ms', '100', '--create-incident', 'regression', '--observed-at', '2026-12-06T00:04:00.000Z', '--json']);
+  assert.equal(healthy.status, 1, healthy.stderr);
+  assert.match(json(healthy).problems.join('; '), /仅在失败观察/);
+
+  writeIncident(root, 'INC-EXISTING');
+  const conflict = delivery(root, ['observe', '--record', prod2Id, '--error-rate', '6', '--availability', '98.7', '--p95-latency-ms', '1800', '--incident', 'INC-EXISTING', '--create-incident', 'regression', '--observed-at', '2026-12-06T00:05:00.000Z', '--json']);
+  assert.equal(conflict.status, 1, conflict.stderr);
+  assert.match(json(conflict).problems.join('; '), /不能与/);
+  assert.equal(observationRows(root).length, 0);
+});
+
+test('observe healthy recovery appends incident timeline exactly once', () => {
+  const root = makeTmp('flow-kit-delivery-observe-incident-recovery-');
+  const { prod2Id } = fixture(root);
+  writeIncident(root, 'INC-RECOVERY');
+  const failed = delivery(root, ['observe', '--record', prod2Id, '--error-rate', '6', '--availability', '98.7', '--p95-latency-ms', '1800', '--incident', 'INC-RECOVERY', '--observed-at', '2026-12-06T00:04:00.000Z', '--json']);
+  assert.equal(failed.status, 0, failed.stderr);
+  const args = ['observe', '--record', prod2Id, '--error-rate', '0.2', '--availability', '99.99', '--p95-latency-ms', '100', '--observed-at', '2026-12-06T00:05:00.000Z', '--json'];
+  const recovered = delivery(root, args);
+  assert.equal(recovered.status, 0, recovered.stderr);
+  const file = path.join(root, 'workflow', 'incidents', 'INC-RECOVERY.md');
+  const text = fs.readFileSync(file, 'utf8');
+  assert.equal((text.match(/恢复：部署/g) || []).length, 1);
+  assert.ok(text.includes(json(recovered).observation.id));
+
+  const retry = delivery(root, args);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(json(retry).idempotent, true);
+  assert.equal((fs.readFileSync(file, 'utf8').match(/恢复：部署/g) || []).length, 1);
 });
 
 test('observation ledger rejects tampered metadata and schema-invalid rows', () => {

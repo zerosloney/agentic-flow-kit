@@ -40,6 +40,18 @@ L1 已在 `.agents/commands/new-task.md` §L1 快速道关单，不打开本文�
 1. **归档**: 终态家族归档由 `confirm-doc` 关单自动完成，本阶段核对归档发生
 2. **异常回落**: 上线后异常 $\rightarrow$ `workflow/incidents/` $\rightarrow$ `maintain.md` (止血方案用户拍板；禁跨智能体协作推送修复)
 
+## 6. 运行健康门禁（opt-in）
+
+默认不启用，不改变既有合入与发布流程。仅当项目已使用 `delivery` 部署台账与运行观察时接入：
+
+1. 部署完成后，由监控、APM 或巡检任务写入观察：`flow-kit delivery observe --record <record-id> --input <metrics.json>`
+2. 发布流水线或人工上线后执行只读门禁：`flow-kit delivery check --record <record-id> --max-age-seconds 300 --json`
+3. production 建议显式使用 `--on-degraded warn --on-insufficient-data fail`；`failed` 与 stale 始终阻断。
+4. 退出码：0 通过或告警，1 门禁失败，2 用法错误，3 部署记录不存在或歧义。
+5. `failed` 只输出 advisory 回滚建议，是否回滚仍由主 Agent 与用户决定。
+
+详细步骤、指标文件格式与平台接入示例见 `docs/delivery-release-runbook.md`（kit 仓库文档；装户项目按需复制）。
+
 ## 🚫 禁止项
 | 操作 | 后果 | 例外 |
 |---|---|---|

@@ -22,6 +22,7 @@ const METRIC_KEYS = Object.freeze(['errorRate', 'availability', 'p95LatencyMs'])
 const THRESHOLD_KEYS = Object.freeze(['errorRate', 'availability', 'p95LatencyMs']);
 const HEALTH_STATES = Object.freeze(['healthy', 'degraded', 'failed', 'insufficient-data']);
 const ENVIRONMENTS = Object.freeze(['test', 'staging', 'production']);
+const METRICS_INPUT_KEYS = Object.freeze(['version', 'metrics', 'incidents', 'observedAt', 'windowStart', 'windowEnd']);
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const ISO_DATE_TIME_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 
@@ -106,6 +107,53 @@ function readJson(file) {
   }
 }
 
+function readMetricsInput(target, inputFile) {
+  const empty = {
+    metrics: { errorRate: null, p95LatencyMs: null, availability: null },
+    incidents: [],
+    observedAt: null,
+    windowStart: null,
+    windowEnd: null,
+  };
+  if (!inputFile) return { values: empty, problems: [] };
+  const file = path.resolve(target, inputFile);
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return { values: empty, problems: [`指标输入文件缺失或 JSON 无效: ${inputFile}`] };
+  }
+  if (!isPlainObject(raw)
+    || Object.keys(raw).some((key) => !METRICS_INPUT_KEYS.includes(key))
+    || raw.version !== 1
+    || !hasExactKeys(raw.metrics, METRIC_KEYS)
+    || !validMetrics(raw.metrics)) {
+    return { values: empty, problems: [`指标输入文件 schema 无效: ${inputFile}`] };
+  }
+  const incidents = raw.incidents ?? [];
+  if (!Array.isArray(incidents)
+    || incidents.some((item) => typeof item !== 'string' || !item)
+    || new Set(incidents).size !== incidents.length) {
+    return { values: empty, problems: [`指标输入文件 incidents 无效: ${inputFile}`] };
+  }
+  const observedAt = raw.observedAt ?? null;
+  const windowStart = raw.windowStart ?? null;
+  const windowEnd = raw.windowEnd ?? null;
+  if (observedAt !== null && !isIsoDateTime(observedAt)) {
+    return { values: empty, problems: [`指标输入文件 observedAt 无效: ${inputFile}`] };
+  }
+  if (windowStart !== null && !isIsoDateTime(windowStart)) {
+    return { values: empty, problems: [`指标输入文件 windowStart 无效: ${inputFile}`] };
+  }
+  if (windowEnd !== null && !isIsoDateTime(windowEnd)) {
+    return { values: empty, problems: [`指标输入文件 windowEnd 无效: ${inputFile}`] };
+  }
+  if (windowStart !== null && windowEnd !== null && Date.parse(windowEnd) < Date.parse(windowStart)) {
+    return { values: empty, problems: [`指标输入文件 windowEnd 早于 windowStart: ${inputFile}`] };
+  }
+  return { values: { metrics: raw.metrics, incidents, observedAt, windowStart, windowEnd }, problems: [] };
+}
+
 function ledgerFile(target) {
   return path.join(target, DELIVERY_OBSERVATION_LEDGER_REL);
 }
@@ -168,6 +216,123 @@ export function loadDeliveryHealthConfig(target) {
 function findRecord(records, id) {
   const matches = records.filter((item) => item.id === id || item.id.startsWith(id));
   return matches.length === 1 ? matches[0] : null;
+}
+
+function incidentDir(target) {
+  return path.join(target, 'workflow', 'incidents');
+}
+
+function frontmatterValue(text, key) {
+  const lines = String(text).split(/\r?\n/);
+  if (lines[0] !== '---') return '';
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i] === '---') break;
+    const match = lines[i].match(new RegExp(`^${key}:\\s*(.*)$`));
+    if (match) return match[1].trim();
+  }
+  return '';
+}
+
+function incidentIndex(target) {
+  const index = new Map();
+  const dir = incidentDir(target);
+  if (!fs.existsSync(dir)) return index;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.md') || entry.name === '_TEMPLATE.md') continue;
+    const file = path.join(dir, entry.name);
+    const stem = entry.name.slice(0, -3);
+    const text = fs.readFileSync(file, 'utf8');
+    index.set(stem, file);
+    const id = frontmatterValue(text, 'ID') || frontmatterValue(text, 'id');
+    if (id) index.set(id, file);
+  }
+  return index;
+}
+
+function validateIncidentReferences(target, incidents, problems) {
+  const index = incidentIndex(target);
+  for (const incident of incidents) {
+    if (!index.has(incident)) problems.push(`incident 不存在: ${incident}`);
+  }
+  return index;
+}
+
+function resolveIncidentModule(target, explicit, problems) {
+  const file = path.join(target, '.agents', 'config', 'workflow-modules.txt');
+  let modules = [];
+  try {
+    modules = fs.readFileSync(file, 'utf8').split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#'));
+  } catch { /* 空词表 = 不校验模块枚举 */ }
+  if (explicit) {
+    if (modules.length && !modules.includes(explicit)) problems.push(`incident 模块不在词表: ${explicit}`);
+    return explicit;
+  }
+  if (!modules.length || modules.includes('delivery')) return 'delivery';
+  if (modules.length === 1) return modules[0];
+  problems.push('自动生成 incident 需要 --incident-module 指定模块');
+  return null;
+}
+
+function renderGeneratedIncident({ date, slug, module, record, observation }) {
+  const environment = record.environment === 'production' ? 'prod' : record.environment === 'staging' ? 'staging' : 'dev';
+  const metrics = observation.metrics;
+  return `---
+状态: open
+级别: L1
+发现: ${date}
+来源: monitor
+影响环境: ${environment}
+模块: ${module}
+---
+# INCIDENT — ${date} ${record.deploymentId}
+
+<!-- 由 flow-kit delivery observe 自动生成；请补全根因与复盘三件套。 -->
+<!-- delivery-observation: ${observation.id} -->
+
+## 时间线
+- ${observation.observedAt} 发现：部署 ${record.deploymentId} 运行观察失败（errorRate=${metrics.errorRate}, availability=${metrics.availability}, p95LatencyMs=${metrics.p95LatencyMs}；record ${record.id}；observation ${observation.id}）
+
+## 影响面
+- 部署记录：${record.deploymentId} (${record.environment})
+- 制品：${record.artifact.path} sha256:${record.artifact.sha256}
+
+## 根因
+待定位。
+
+## 为什么之前没拦住
+待补。
+
+## 复盘三件套（缺一不可）
+
+1. 结构性修复
+   - 修复 commit：待补
+   - 影响环境：${environment}
+   - 是否需要新 intent：待定
+
+2. 防复发验证
+   - 自动化用例：待补
+
+3. 规范条目
+   - 落点：待补
+`;
+}
+
+function appendIncidentRecovery(target, incidentId, line) {
+  const file = incidentIndex(target).get(incidentId);
+  if (!file) return false;
+  const text = fs.readFileSync(file, 'utf8');
+  if (text.includes(line)) return false;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((item) => /^##\s+时间线\s*$/.test(item));
+  if (start < 0) return false;
+  let end = lines.findIndex((item, index) => index > start && /^##\s+/.test(item));
+  if (end < 0) end = lines.length;
+  lines.splice(end, 0, line);
+  writeAtomicSync(file, lines.join(eol));
+  return true;
 }
 
 function metricValue(value, name, min, max, problems) {
@@ -244,8 +409,8 @@ function observationCore(row) {
 
 export function recordDeliveryObservation(options) {
   const {
-    target, recordId, artifactFile, errorRate, p95LatencyMs, availability,
-    incidents = [], observedAt = null, windowStart = null, windowEnd = null, out = null,
+    target, recordId, artifactFile, inputFile, errorRate, p95LatencyMs, availability,
+    incidents, observedAt, windowStart, windowEnd, createIncident = null, incidentModule = null, out = null,
   } = options;
   const problems = [];
   if (!recordId) problems.push('缺少部署记录 ID');
@@ -275,27 +440,50 @@ export function recordDeliveryObservation(options) {
   }
   const config = loadDeliveryHealthConfig(target);
   problems.push(...config.problems);
+  const input = readMetricsInput(target, inputFile);
+  problems.push(...input.problems);
   const metrics = {
-    errorRate: metricValue(errorRate, 'error-rate', 0, 100, problems),
-    p95LatencyMs: metricValue(p95LatencyMs, 'p95-latency-ms', 0, Number.MAX_SAFE_INTEGER, problems),
-    availability: metricValue(availability, 'availability', 0, 100, problems),
+    errorRate: metricValue(errorRate !== undefined ? errorRate : input.values.metrics.errorRate, 'error-rate', 0, 100, problems),
+    p95LatencyMs: metricValue(p95LatencyMs !== undefined ? p95LatencyMs : input.values.metrics.p95LatencyMs, 'p95-latency-ms', 0, Number.MAX_SAFE_INTEGER, problems),
+    availability: metricValue(availability !== undefined ? availability : input.values.metrics.availability, 'availability', 0, 100, problems),
   };
-  const timestamp = observedAt || new Date().toISOString();
+  const incidentList = incidents == null ? input.values.incidents : incidents;
+  const timestamp = observedAt || input.values.observedAt || new Date().toISOString();
+  const resolvedWindowStart = windowStart || input.values.windowStart || null;
+  const resolvedWindowEnd = windowEnd || input.values.windowEnd || null;
   if (!isIsoDateTime(timestamp)) problems.push(`observed-at 不是有效 ISO 时间: ${observedAt}`);
-  if (windowStart && !isIsoDateTime(windowStart)) problems.push('window-start 不是有效 ISO 时间');
-  if (windowEnd && !isIsoDateTime(windowEnd)) problems.push('window-end 不是有效 ISO 时间');
-  if (windowStart && windowEnd && isIsoDateTime(windowStart) && isIsoDateTime(windowEnd)
-    && Date.parse(windowEnd) < Date.parse(windowStart)) problems.push('window-end 早于 window-start');
+  if (resolvedWindowStart && !isIsoDateTime(resolvedWindowStart)) problems.push('window-start 不是有效 ISO 时间');
+  if (resolvedWindowEnd && !isIsoDateTime(resolvedWindowEnd)) problems.push('window-end 不是有效 ISO 时间');
+  if (resolvedWindowStart && resolvedWindowEnd && isIsoDateTime(resolvedWindowStart) && isIsoDateTime(resolvedWindowEnd)
+    && Date.parse(resolvedWindowEnd) < Date.parse(resolvedWindowStart)) problems.push('window-end 早于 window-start');
+  const normalizedIncidents = [...new Set(incidentList.filter(Boolean))].sort();
+  validateIncidentReferences(target, normalizedIncidents, problems);
+  let generatedIncident = null;
+  if (createIncident) {
+    if (normalizedIncidents.length) problems.push('--create-incident 不能与 --incident 或输入文件 incidents 同时使用');
+    if (!/^[a-z0-9][a-z0-9-]{0,80}$/.test(createIncident)) problems.push('--create-incident 必须是 slug');
+    if (evaluateHealth(metrics, normalizedIncidents, config.thresholds) !== 'failed') {
+      problems.push('--create-incident 仅在失败观察时可用');
+    }
+    const module = resolveIncidentModule(target, incidentModule, problems);
+    if (!problems.length) {
+      const date = timestamp.slice(0, 10);
+      const id = `${date}-${createIncident}`;
+      generatedIncident = { id, file: path.join(incidentDir(target), `${id}.md`), date, slug: createIncident, module };
+      normalizedIncidents.push(id);
+      normalizedIncidents.sort();
+    }
+  }
   if (problems.length || !record) return { ok: false, problems, observation: null };
 
   const observation = buildObservation({
     record,
     artifact,
     metrics,
-    incidents: [...new Set(incidents.filter(Boolean))].sort(),
+    incidents: normalizedIncidents,
     observedAt: timestamp,
-    windowStart: windowStart || null,
-    windowEnd: windowEnd || null,
+    windowStart: resolvedWindowStart,
+    windowEnd: resolvedWindowEnd,
     thresholds: config.thresholds,
   });
   const release = acquireLock(path.join(target, '.agents', 'delivery', 'observations.lock'), {
@@ -304,16 +492,47 @@ export function recordDeliveryObservation(options) {
   });
   try {
     const rows = readDeliveryObservations(target);
+    const ensureGeneratedIncident = () => {
+      if (!generatedIncident) return true;
+      if (fs.existsSync(generatedIncident.file)) {
+        const existing = fs.readFileSync(generatedIncident.file, 'utf8');
+        if (existing.includes(`delivery-observation: ${observation.id}`)) return true;
+        problems.push(`自动生成的 incident 文件已存在且不匹配: ${generatedIncident.id}`);
+        return false;
+      }
+      writeAtomicSync(generatedIncident.file, renderGeneratedIncident({
+        date: generatedIncident.date,
+        slug: generatedIncident.slug,
+        module: generatedIncident.module,
+        record,
+        observation,
+      }));
+      return true;
+    };
+    const applyRecovery = (targetObservation) => {
+      if (targetObservation.health !== 'healthy') return;
+      const incidentIds = [...new Set(rows
+        .filter((row) => row.recordId === record.id && row.health === 'failed' && row.id !== targetObservation.id)
+        .flatMap((row) => row.incidents || []))].sort();
+      const line = `- ${targetObservation.observedAt} 恢复：部署 ${record.deploymentId} 健康观察恢复（observation ${targetObservation.id}）`;
+      for (const incidentId of incidentIds) appendIncidentRecovery(target, incidentId, line);
+    };
     const sameWindow = rows.find((row) => row.recordId === record.id && row.observedAt === observation.observedAt);
     if (sameWindow) {
       const same = sha256(canonical(observationCore(sameWindow))) === sha256(canonical(observationCore(observation)));
-      if (same) return { ok: true, observation: sameWindow, idempotent: true, output: null };
+      if (same) {
+        if (!ensureGeneratedIncident()) return { ok: false, problems, observation: sameWindow };
+        applyRecovery(sameWindow);
+        return { ok: true, observation: sameWindow, idempotent: true, output: null };
+      }
       return { ok: false, problems: ['同一部署记录的同一 observed-at 已用于不同观察'], observation: sameWindow };
     }
+    if (!ensureGeneratedIncident()) return { ok: false, problems, observation: null };
     fs.mkdirSync(path.dirname(ledgerFile(target)), { recursive: true });
     fs.appendFileSync(ledgerFile(target), `${JSON.stringify(observation)}\n`, 'utf8');
     const output = out ? path.resolve(target, out) : path.join(target, '.agents', 'delivery', `${observation.id}.json`);
     writeAtomicSync(output, `${JSON.stringify(observation, null, 2)}\n`);
+    applyRecovery(observation);
     return { ok: true, observation, idempotent: false, output };
   } finally {
     release();
