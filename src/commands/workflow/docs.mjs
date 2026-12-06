@@ -5,6 +5,7 @@ import { flag } from '../../cli/args.mjs';
 import { RUNTIME_SCRIPTS } from '../../install/runtime-paths.mjs';
 import {
   runScript,
+  runWorkflowScript,
   renderIncident,
   scanWorkflowDocs,
   scanPipelineRuns,
@@ -34,7 +35,7 @@ export async function checkCommand(ctx) {
   if (hasPipelines) {
     const script = path.join(RUNTIME_SCRIPTS, 'workflows-check.mjs');
     if (fs.existsSync(script)) {
-      const res = runScript({ scriptFile: script, target, args: ['--root', target, ...(isJson ? ['--json'] : [])], isJson });
+      const res = await runWorkflowScript({ scriptFile: script, target, args: ['--root', target, ...(isJson ? ['--json'] : [])] });
       if (isJson) {
         try {
           pipelinesResult = JSON.parse(res.stdout);
@@ -60,7 +61,7 @@ export async function checkCommand(ctx) {
   if (fs.existsSync(pipelineCfg)) {
     const script = path.join(RUNTIME_SCRIPTS, 'check-pipeline-state.mjs');
     if (fs.existsSync(script)) {
-      const res = runScript({ scriptFile: script, target, args: ['--root', target, ...(isJson ? ['--json'] : [])], isJson });
+      const res = await runWorkflowScript({ scriptFile: script, target, args: ['--root', target, ...(isJson ? ['--json'] : [])] });
       if (isJson) {
         try {
           stateResult = JSON.parse(res.stdout);
@@ -84,7 +85,7 @@ export async function checkCommand(ctx) {
   if (hasWf) {
     const script = path.join(RUNTIME_SCRIPTS, 'gen-workflow-index.mjs');
     if (fs.existsSync(script)) {
-      const res = runScript({ scriptFile: script, target, args: ['--check'], isJson });
+      const res = await runWorkflowScript({ scriptFile: script, target, args: ['--check'] });
       if (isJson) {
         indexResult = {
           ok: res.status === 0,
@@ -140,7 +141,7 @@ export async function buildCommand(ctx) {
   }
   const dryRun = flag(args, 'dry-run');
   const passArgs = dryRun ? ['--dry-run'] : [];
-  const res = runScript({ scriptFile: script, target, args: passArgs, isJson });
+  const res = await runWorkflowScript({ scriptFile: script, target, args: passArgs });
 
   if (isJson) {
     console.log(JSON.stringify({

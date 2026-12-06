@@ -74,39 +74,55 @@ function argOf(argv, name, fallback = null) {
   return v == null || v.startsWith('--') ? true : v;
 }
 
-function main() {
-  const argv = process.argv.slice(2);
-  const root = path.resolve(argOf(argv, 'root', process.env.FLOW_KIT_PROJECT_ROOT || process.cwd()));
-  const file = path.resolve(root, argOf(argv, 'file', DEFAULT_FILE));
+function main(argv, rootFallback, runtimeScripts, log, logErr) {
+  const root = path.resolve(argOf(argv, 'root', rootFallback));
+  // 直跑时 FLOW_KIT_RUNTIME_SCRIPTS 由 env 注入；进程内调用没有该 env，靠参数显式复刻同一解析
+  const defaultFile = runtimeScripts ? path.join(runtimeScripts, 'pipeline-run.mjs') : DEFAULT_FILE;
+  const file = path.resolve(root, argOf(argv, 'file', defaultFile));
   const cfgFile = path.resolve(root, argOf(argv, 'config', DEFAULT_CFG));
   if (!fs.existsSync(file)) {
-    console.error(`✗ 找不到 ${path.relative(root, file)}`);
+    logErr(`✗ 找不到 ${path.relative(root, file)}`);
     return 2;
   }
   if (!fs.existsSync(cfgFile)) {
-    console.error(`✗ 找不到 ${path.relative(root, cfgFile)}`);
+    logErr(`✗ 找不到 ${path.relative(root, cfgFile)}`);
     return 2;
   }
   let config;
   try {
     config = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
   } catch (e) {
-    console.error(`✗ pipeline.json 解析失败：${e.message}`);
+    logErr(`✗ pipeline.json 解析失败：${e.message}`);
     return 2;
   }
   const res = analyze(fs.readFileSync(file, 'utf8'), config);
   if (argv.includes('--json')) {
-    console.log(JSON.stringify(res, null, 2));
+    log(JSON.stringify(res, null, 2));
     return res.ok ? 0 : 1;
   }
   if (!res.ok) {
-    console.error('✗ pipeline 状态机闭包检查失败：');
-    for (const p of res.problems) console.error(`  - ${p}`);
+    logErr('✗ pipeline 状态机闭包检查失败：');
+    for (const p of res.problems) logErr(`  - ${p}`);
     return 1;
   }
-  console.log(`✅ pipeline 状态机闭包（stages=${res.counts.stages} handled=${res.counts.handled} stopTypes=${res.counts.stopTypes}）`);
+  log(`✅ pipeline 状态机闭包（stages=${res.counts.stages} handled=${res.counts.handled} stopTypes=${res.counts.stopTypes}）`);
   return 0;
 }
 
 const isMain = process.argv[1] && process.argv[1].endsWith('check-pipeline-state.mjs');
-if (isMain) process.exit(main());
+if (isMain) {
+  const r = runCli({ args: process.argv.slice(2), runtimeScripts: process.env.FLOW_KIT_RUNTIME_SCRIPTS });
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  process.exit(r.status);
+}
+
+// runCli（2026-12-06 WP-A）：供安装器（src/commands/workflow/docs.mjs）进程内调起，免 spawnSync 子进程开销。
+// 约束：返回值对齐 spawnSync 结果形状 {status, stdout, stderr}；root 缺省回退 process.cwd()
+// （复刻直跑无 --root 时 FLOW_KIT_PROJECT_ROOT / cwd 的解析序，进程内调用方必传目标根）。
+export function runCli({ root, args = [], runtimeScripts = null } = {}) {
+  const out = [];
+  const err = [];
+  const status = main(args, root || process.env.FLOW_KIT_PROJECT_ROOT || process.cwd(), runtimeScripts, (s) => out.push(`${s}\n`), (s) => err.push(`${s}\n`));
+  return { status, stdout: out.join(''), stderr: err.join('') };
+}

@@ -7,6 +7,7 @@
 //   脚本据此定位项目配置；脚本自身仍可被直接 node 执行（回退到包内相对路径）。
 import { makeT, LANGUAGES } from '../i18n.mjs';
 import { hookCommand } from './hook.mjs';
+import { readKitVersion } from '../install/version.mjs';
 import { RUNTIME_SCRIPTS, RUNTIME_HOOKS } from '../install/runtime-paths.mjs';
 import {
   resolveRuntimeRoot,
@@ -85,5 +86,11 @@ export function runtimeCommand(kind, argv) {
   const file = kind === 'run'
     ? resolveRuntimeScript(opts.name)
     : resolveRuntimeHook(opts.name);
+  // 仅 run 路径注入：子脚本（如 check-local-gates）可直接采信本包版本，
+  // 省去一次 flow-kit/node 子进程探测；hook 子进程不注入，行为保持不变。
+  if (kind === 'run') {
+    process.env.FLOW_KIT_CLI_VERSION = readKitVersion();
+    process.env.FLOW_KIT_NODE_VERSION = process.version;
+  }
   return runChild({ file, target, args: opts.rest });
 }

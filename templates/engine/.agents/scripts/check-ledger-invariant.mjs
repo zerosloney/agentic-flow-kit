@@ -148,7 +148,37 @@ const argOf = (k) => {
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : '';
 };
 const staged = argv.includes('--staged');
-const ROOT = argOf('--root') || (staged ? process.cwd() : execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim());
+// git 入口形态探测（性能 2026-12 ledger-perf）：ROOT/.git 为目录且含 HEAD 文件 → 普通仓库，
+// toplevel 即 ROOT，MERGE_HEAD 在场性可由 fs 直接判定（免 spawn）；.git 为文件（worktree/submodule）
+// 或不存在 → 返回 null，保留原 git 命令语义，不在形态不明处近似。
+const plainGitDir = (root) => {
+  try {
+    const g = path.join(root, '.git');
+    if (!fs.statSync(g).isDirectory()) return null;
+    if (!fs.statSync(path.join(g, 'HEAD')).isFile()) return null;
+    return g;
+  } catch { return null; }
+};
+const samePath = (a, b) => {
+  const n = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  return n(a) === n(b);
+};
+// FLOW_KIT_PROJECT_ROOT 等于「git rev-parse --show-toplevel 会返回的根」时免 spawn：
+// 判据 = env 自身是普通仓库根，且 cwd 向上到 env 之间无更近的嵌套仓库（否则 git 报的是更近根，
+// env≠toplevel，须回退 spawn）。Windows 大小写差异经 path.resolve+toLowerCase 归一比较。
+const rootFromEnv = () => {
+  const env = process.env.FLOW_KIT_PROJECT_ROOT;
+  if (!env || !plainGitDir(env)) return null;
+  const root = path.resolve(env);
+  for (let d = path.resolve(process.cwd());;) {
+    if (samePath(d, root)) return root;
+    if (fs.existsSync(path.join(d, '.git'))) return null; // cwd 与 env 之间嵌套了别的仓库 → 回退 spawn
+    const up = path.dirname(d);
+    if (up === d) return null;
+    d = up;
+  }
+};
+const ROOT = argOf('--root') || (staged ? process.cwd() : (rootFromEnv() || execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()));
 const REL = '.agents/confirmations.jsonl';
 const MANIFEST_REL = '.agents/config/ledger-prune-manifest.json';
 const REBUILD_MANIFEST_REL = '.agents/config/ledger-rebuild-manifest.json';
@@ -245,7 +275,17 @@ const LI_CACHE = path.join(ROOT, '.agents', 'cache', 'ledger-invariant.json');
 // 缓存目录本应在 .gitignore 内；缓存文件一旦被 git 跟踪（PR 里 force-add 进来），其内容即随 PR
 // 可伪造的输入，不能当作「本机加速事实」。读取前用 git ls-files 判定：跟踪即忽略（按 git 事实重建），
 // 也不回写（不改动受控文件）。
+// 性能（2026-12 ledger-perf）：两份缓存文件的跟踪探测合并为单次 `git ls-files -z` spawn，
+// 进程内按精确路径分流（-z 免引号歧义）；探测面只有这两个固定 rel，其他 rel 回退原单路径语义。
+const _lsTracked = (() => {
+  const rels = ['.agents/cache/ledger-invariant.json', '.agents/cache/ledger-history-index.json'];
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', ...rels], { cwd: ROOT, encoding: 'utf8' });
+    return new Set(out.split('\0').filter(Boolean));
+  } catch { return null; } // 非 git 仓等：回退逐路径原语义（同样吞错判 false）
+})();
 const cacheTracked = (rel) => {
+  if (_lsTracked) return _lsTracked.has(rel);
   try {
     return execFileSync('git', ['ls-files', '--', rel], { cwd: ROOT, encoding: 'utf8' }).trim() !== '';
   } catch { return false; }
@@ -287,6 +327,16 @@ const VALID_STAGES = new Set(['approved', 'done', 'fixed', 'closed', 'superseded
 
 const git = (args, opts = {}) => execFileSync('git', args, { cwd: ROOT, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, ...opts });
 const gitText = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+// 性能（2026-12 ledger-perf）：`rev-parse --short HEAD` 全程只需一次——HEAD 单次运行内不变，
+// 三处调用点（历史索引缓存键、增量窗口、绿跑回写缓存）共用同一 memo；失败口径与原各处
+// try/catch → '' 一致，非零退出不在 memo 后重复重试（仓库形态不会中途翻转）。
+let _headShort;
+const headShort = () => {
+  if (_headShort === undefined) {
+    try { _headShort = (gitText(['rev-parse', '--short', 'HEAD']) || '').trim(); } catch { _headShort = ''; }
+  }
+  return _headShort;
+};
 
 // ---- blob 批量读取（2026-10-27 ledger-history-index）----
 // 历史扫描对每个「路径 × 提交」「父 × 路径」都要读一次 blob——实测 2397 次 `git show` 共 122.7s，
@@ -449,7 +499,7 @@ const historyIndex = () => {
   const idxTrusted = !cacheTracked('.agents/cache/ledger-history-index.json');
   if (!idxTrusted) console.error('[warn] .agents/cache/ledger-history-index.json 已被 git 跟踪（内容随 PR 可伪造）——忽略该历史索引缓存，按 git 事实重建');
   try {
-    const head = (gitText(['rev-parse', '--short', 'HEAD']) || '').trim();
+    const head = headShort();
     let cached = null;
     if (idxTrusted && head) {
       try {
@@ -742,9 +792,24 @@ function ledgerPaths() {
 //   集合对账**——与历史全扫同一函数 mergePruneProblem、同一口径，不新开口子：manifest 哈希须在并集中
 //   恰命中、并集 − 被删行须与暂存逐行相等（既禁丢行也禁凭空行）。非合并态不启用，单父写入红线不变。
 const mergeParents = (() => {
-  const r = spawnSync('git', ['rev-parse', 'MERGE_HEAD'], { cwd: ROOT, encoding: 'utf8' }); // octopus 可多行
-  if (r.status !== 0) return null; // 非合并态；spawnSync 吞 stderr，不外泄 fatal 噪声
-  const shas = String(r.stdout || '').split(/\s+/).filter(Boolean);
+  // 性能（2026-12 ledger-perf）：普通目录形态 .git 下，MERGE_HEAD 不在场 → 直接判非合并态（零 spawn）；
+  // 在场则文件内容即父 sha 列表（含 octopus 多行），逐行校验 hex 后沿用；.git 为文件（worktree/submodule）
+  // 或内容非法时保留原 spawn，不在形态不明处近似。
+  let shas = null;
+  const g = plainGitDir(ROOT);
+  if (g) {
+    const mh = path.join(g, 'MERGE_HEAD');
+    if (!fs.existsSync(mh)) return null; // 非合并态；spawnSync 吞 stderr，不外泄 fatal 噪声（原口径）
+    try {
+      const raw = fs.readFileSync(mh, 'utf8').split(/\s+/).filter(Boolean);
+      if (raw.length && raw.every((s) => /^[0-9a-f]{7,40}$/.test(s))) shas = raw;
+    } catch { shas = null; }
+  }
+  if (shas === null) {
+    const r = spawnSync('git', ['rev-parse', 'MERGE_HEAD'], { cwd: ROOT, encoding: 'utf8' }); // octopus 可多行
+    if (r.status !== 0) return null; // 非合并态；spawnSync 吞 stderr，不外泄 fatal 噪声
+    shas = String(r.stdout || '').split(/\s+/).filter(Boolean);
+  }
   if (!shas.length) return null;
   const h = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
   return [String(h.stdout || '').trim(), ...shas];
@@ -868,8 +933,7 @@ let rangeSet = null; // 增量窗口（2026-11-06 P1）：null = 全量（基线
   const post = postBaselineSet();
   const rels = ledgerPaths();
   // 新仓/装户首提交前 HEAD 不存在：rev-parse 会非零退出；按「零史路径整体跳过」契约继续。
-  let __head = '';
-  try { __head = (gitText(['rev-parse', '--short', 'HEAD']) || '').trim(); } catch { __head = ''; }
+  let __head = headShort(); // 失败口径不变：非 git / 无 HEAD → ''，按零史路径整体跳过
   const __last = liCacheHead();
   if (__last && __head) {
     if (__last === __head) rangeSet = new Set();
@@ -942,7 +1006,7 @@ if (problems.length) {
 }
 // 增量窗口缓存（2026-11-06 P1）：绿跑才写——记「历史已验证到 HEAD」；红跑不写，下轮重扫
 try {
-  const __h = (gitText(['rev-parse', '--short', 'HEAD']) || '').trim();
+  const __h = headShort();
   if (__h) liCacheWrite(__h);
 } catch { /* 非 git：不写 */ }
 process.exit(0);
