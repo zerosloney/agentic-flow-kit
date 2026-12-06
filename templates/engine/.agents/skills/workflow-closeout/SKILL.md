@@ -20,6 +20,11 @@ description: 关单序列：verify --scope、验收勾验、closeout.mjs 落终�
 
 ## 执行序列
 
+### 0.1 关单前检查
+1. 先跑 `flow-kit workflow check`，确认同族文档、编排规范和 INDEX 无断档；非 0 即停，修复后再关单。
+2. 再跑 `flow-kit workflow scope <同名 plan 路径> --strict`，确认实际代码改动仍在 Plan 白名单与符号沙箱内；Plan 可在活跃目录或归档目录，显式传路径，不依赖自动定位。非 0 即停，先回 Build 修复或重新确认计划。
+3. 两项都通过后，才进入下面的自核、验证与代录。只改 workflow 文档 / 确认分片 / 凭证的关单提交仍应通过 scope（这些路径属 scope 白名单）。
+
 ### 0. 关单自核（原 check-loop §1/§3x hard 职责下沉，2026-10-21 门禁极小化第 2 批）
 对要关的文档族核对四项，缺任一 → 先补齐再关单，禁带着缺口写 done。其中 1（L2/L3）、2、3（L2/L3 intent）已前移到 `confirm-doc.mjs` 关单动作时刻机器执法（2026-11-08 closeout-skill-hardening）——人只补存量与特长外情形，脚本拒绝时按报错补齐：
 

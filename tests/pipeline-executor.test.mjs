@@ -292,6 +292,43 @@ test('R3-5: archived terminal doc still counts as closed (done-confirm does not 
   assert.match(r.stdout, /api\.md（未产物）/);
 });
 
+test('fix pipeline commits fixed state between incident confirmation hops', () => {
+  const root = fixture();
+  for (const args of [['init', '-q'], ['config', 'user.email', 't@t'], ['config', 'user.name', 't']]) {
+    assert.equal(spawnSync('git', args, { cwd: root }).status, 0);
+  }
+  const taskDir = 'workflow/tasks/2026-11-13-test';
+  const incRel = `${taskDir}/incident.md`;
+  const planRel = `${taskDir}/plan.md`;
+  fs.mkdirSync(path.join(root, taskDir), { recursive: true });
+  fs.writeFileSync(path.join(root, incRel), '---\n状态: open\n级别: L1\n日期: 2026-11-13\n---\n# INCIDENT — test\n\n## 时间线\n- 用户确认：已过目\n');
+  fs.writeFileSync(path.join(root, planRel), '---\n状态: approved\n级别: L1\n日期: 2026-11-13\n---\n# PLAN — test\n\n## 改动方案\n- src/a.mjs\n');
+  assert.equal(spawnSync('git', ['add', '-A'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['commit', '-q', '-m', 'baseline'], { cwd: root }).status, 0);
+  writeRun(root, {
+    stage: 'incident-fixed-confirm',
+    stopType: 'await-confirm',
+    awaitConfirm: { doc: incRel, points: '修复落地确认', ledger: true },
+    triage: { kind: 'fix', level: 'L1', module: 'wiki', topic: 'test' },
+    docs: { entry: incRel, spec: null, plan: planRel },
+  });
+
+  const env = {
+    PIPELINE_RUN_BIN: path.join(REPO, 'templates', 'engine', '.agents', 'scripts'),
+    PIPELINE_RUN_GIT_BIN: 'git',
+  };
+  const first = runPipeline(root, ['next', '--run', 'test-run', '--delegated', '原话：修复已完成，可以确认'], env);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: fixed$/m);
+  const fixedSubject = spawnSync('git', ['log', '-1', '--format=%s'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  assert.match(fixedSubject, /incident fixed/);
+  assert.equal(readRun(root).stopType, 'await-confirm');
+
+  const second = runPipeline(root, ['next', '--run', 'test-run', '--delegated', '原话：修复已验证，可以关单'], env);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: closed$/m);
+});
+
 test('R3-4: empty module vocabulary disables triage module validation', () => {
   const root = fixture();
   fs.writeFileSync(path.join(root, '.agents/config/workflow-modules.txt'), '# 仅注释：新装户尚未登记模块\n');

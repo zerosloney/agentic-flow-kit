@@ -7,16 +7,18 @@
 
 ## 1. 结论摘要
 
-当前工作流主干基本闭合并经过大量回归测试。P0 两项已处理：
+当前工作流主干基本闭合并经过大量回归测试。P0 与 P1 均已处理：
 
 1. **fixed 状态语义已统一**：`fixed` 明确为 incident 的活跃中间态，只有 `closed` 才是终态；状态视图、归档技能和测试已对齐。
 2. **活跃 Plan 定位已改为枚举驱动**：`scope` / `test-impact` / `handoff` 只接受 `doc.status.active` 中的状态，不再使用枚举外状态，也不再回退到终态 Plan。
+3. **incident fixed 历史门已落地**：`fixed → closed` 前必须留下 fixed 提交；pipeline 在两跳之间自动补留痕提交。
+4. **关单前检查已进入关单序列**：`workflow-closeout` 明确先执行 `workflow check` 与显式 Plan 的 `scope --strict`。
+5. **L1 批量确认文案已统一**：首屏改为“逐跳迁移确认”，L1 多份首次确认使用 `--batch`。
 
-剩余 P1/P2 问题：
+剩余 P2 问题：
 
-1. 关单技能要求 incident 的 `fixed` 先进入 git 历史，但 `confirm-doc` 的 approved 历史门明确不覆盖 incident。
-2. 若干关单前检查只写在技能文档，未接入 `closeout.mjs`。
-3. L1 首屏“逐份确认”与 `--batch`、pipeline“六阶段”、README 提交形态等表述仍需统一。
+1. pipeline“六阶段”与实际 stage 数不一致。
+2. workflow README 的提交形态概括未体现 L1 两笔提交例外。
 
 ## 2. 图例
 
@@ -35,10 +37,10 @@
 | C03 | L2/L3 入口 | `stages.md`：intent → spec → plan | `stage-gates.mjs` `entryConfirmed` / `specConfirmed` | `confirm-doc` L2/L3 intent/spec/plan 测试 | 一致 |
 | C04 | incident 生命周期 | `maintain.md`、`workflow-closeout`：open → fixed → closed | `confirm-doc.mjs` `nextStage` 两跳 | `confirm-doc-tasks-path.test.mjs` 多组两跳测试 | 一致 |
 | C05 | 状态唯一写入口 | 命令 / 技能：只能 `confirm-doc` 改状态 | `applyTransition` 写 frontmatter | `ledgerStateGate` 防手改回退 | 一致 |
-| C06 | L1 批量确认 | `new-task.md` 首屏“逐份确认”，正文又允许 L1 `--batch` | `confirm-doc.mjs` 仅 low 泳道可 `--batch` | `confirm-doc-tasks-path.test.mjs` 批量正反例 | 歧义 |
+| C06 | L1 批量确认 | `new-task.md` 首屏“逐跳迁移确认”，L1 多份首次确认用 `--batch` | `confirm-doc.mjs` 仅 low 泳道可 `--batch` | `confirm-doc-tasks-path.test.mjs` 批量正反例、`skills.test.mjs` 文案契约 | 已处理（F4） |
 | C07 | L1 关单提交 | `new-task.md` 第 6 步：approved plan + 代码第一笔，done + 凭证第二笔 | `doneGateFor` 要求 approved 历史；`closeout.mjs` 只收文档候选 | `closeout.test.mjs`、提交门测试 | 一致；README 概括有歧义 |
 | C08 | docs → done 历史门 | `workflow-closeout`：approved 须先在 git 历史 | `doneGateFor` 检查 `状态: approved` 历史 | `confirm-doc` done 门测试 | 一致 |
-| C09 | incident → closed 历史门 | `workflow-closeout`：fixed 须先在 git 历史 | `doneGateFor` 明确不覆盖 incident；无 fixed 历史检查 | 无对应测试 | 缺口 |
+| C09 | incident → closed 历史门 | `workflow-closeout`：fixed 须先在 git 历史 | `fixedGateFor` 检查 fixed 历史；pipeline 两跳间自动提交 | 新增 fixed 缺失/存在/legacy/tasks incident 与 pipeline 集成用例 | 已处理（F3） |
 | C10 | 验收证据 | `workflow-closeout` §2：验收逐条勾选且带证据 | `acceptanceEvidenceGate` | `confirm-doc` 验收门测试 | 一致 |
 | C11 | L2/L3 独立复核 | `stages.md` Design/Test 强制 independent reviewer | `reviewLineFor` + pipeline `code-review` 阶段 | 复核行、代码复核范围绑定测试 | 一致 |
 | C12 | verify 失败路由 | `pipeline-run.md`：默认 verify → fix，预算 3 | `pipeline.json onFail` + `failRoute` | `pipeline-executor.test.mjs` 路由 / 耗尽测试 | 一致 |
@@ -46,8 +48,8 @@
 | C14 | 活跃 incident | `workflow-enums.txt`：incident.active = open fixed | `status` / INDEX 按枚举，fixed 保持活跃 | `cli-workflow.test.mjs` 断言 open 与 fixed 均 active | 已处理（F1） |
 | C15 | 活跃 Plan 定位 | `workflow` 技能：仅 draft / approved，状态取自 workflow-enums | `findActivePlan` 读取目标项目枚举，缺失时回退 kit 单源；无活跃 Plan 返回 null | 新增终态/非法 Plan 拒绝与 draft Plan 定位用例 | 已处理（F2） |
 | C16 | pipeline 阶段数量 | `pipeline-run.md` / 脚本头注：“六阶段闭环” | `pipeline.json` 登记 31 个 stage；`stageBar` 显示 4 个逻辑阶段 | 静态闭包测试只校验可达性 | 歧义 |
-| C17 | 关单前 workflow check | `workflow` 技能：关单前先跑 `workflow check` | `closeout.mjs` 不调用 `workflow check` | 无组合测试 | 缺口 |
-| C18 | 关单前 scope 检查 | `workflow` 技能：关单前 `workflow scope --strict` | `closeout.mjs` 不调用；L2/L3 仅在 Build 阶段要求 `check-scope --strict` | 无 closeout 组合测试 | 缺口 |
+| C17 | 关单前 workflow check | `workflow-closeout` §0.1：关单前先跑 `workflow check` | 明确写入关单执行序列；`closeout.mjs` 保持薄串接，不重复实现 CLI | `closeout.test.mjs` 中英文文案契约 | 已处理（F5） |
+| C18 | 关单前 scope 检查 | `workflow-closeout` §0.1：显式 Plan 路径运行 `scope --strict` | 明确写入关单执行序列；避免自动定位到已归档 Plan | `closeout.test.mjs` 中英文文案契约 | 已处理（F5） |
 
 ## 4. 问题清单
 
@@ -98,9 +100,9 @@
 
 已按此方案处理，并增加终态 / 非法状态 Plan 不被自动定位的回归测试。
 
-### F3 · 中高：关单技能承诺 fixed 历史门，但实现没有
+### F3 · 中高（已处理）：关单技能承诺 fixed 历史门，但实现没有
 
-**证据**
+**处理前证据**
 
 - `templates/engine/.agents/skills/workflow-closeout/SKILL.md:15`：incident 的 `fixed` 必须先进入当前分支 git 历史。
 - 英文覆盖同文同义。
@@ -119,11 +121,11 @@
 1. 若契约要求 fixed 先留痕：新增 `fixedGateFor` / `fixedTraceHit`，在 `fixed → closed` 前执法。
 2. 若允许 fixed 与 closed 同批：修改关单技能，不再承诺 fixed 历史门。
 
-推荐方案 1，与 docs 的 approved 历史门保持同构。
+已按方案 1 实现：`statusTraceHit` 统一 approved / fixed 判据，`fixedGateFor` 复用同款豁免；pipeline 在 open→fixed 与 fixed→closed 之间补 fixed 留痕提交。
 
-### F4 · 中：L1 首屏“逐份确认”与 `--batch` 冲突
+### F4 · 中（已处理）：L1 首屏“逐份确认”与 `--batch` 冲突
 
-**证据**
+**处理前证据**
 
 - `templates/engine/.agents/commands/new-task.md:3`：首屏写“逐份确认”。
 - 同文件 `:67`：明确 L1 多份文档应首次确认就用 `--batch`。
@@ -136,11 +138,11 @@ Agent 可能按首屏逐份确认，随后第二份被跨文档引文复用门�
 
 **建议**
 
-首屏改为“逐跳迁移；L1 多份首次确认用 `--batch`”，详细规则继续指向唯一正文，不再在首屏复制完整流程。
+已将首屏改为“逐跳迁移确认（L1 多份首次确认用 `--batch`）”，中英文同步，并新增文案契约测试。
 
-### F5 · 中：关单前检查只写在技能协同节，未接入关单入口
+### F5 · 中（已处理）：关单前检查只写在技能协同节，未接入关单入口
 
-**证据**
+**处理前证据**
 
 - `templates/engine/.agents/skills/workflow/SKILL.md:184-192`：关单前要求 `workflow check`，关单前要求 `workflow scope --strict`。
 - `templates/engine/.agents/skills/workflow-closeout/SKILL.md:21-84`：执行序列从自核、verify、勾验收、代录、索引到提交，不含前两项。
@@ -152,7 +154,7 @@ Agent 从 `workflow-closeout` 入口出发时，可能完全看不到协同节�
 
 **建议**
 
-把这两项作为 `workflow-closeout` 的显式“前置检查”写入执行序列；若要机器保证，再在 `closeout.mjs` 中调用对应脚本。不要只依赖跨技能阅读。
+已在 `workflow-closeout` §0.1 显式写入两项前置检查，并要求显式传入同名 Plan 路径；暂不扩大 `closeout.mjs` 职责，避免重复实现 CLI 与归档 Plan 自动定位冲突。
 
 ### F6 · 中低：pipeline “六阶段”与实际 stage 数不一致
 
@@ -197,7 +199,7 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 1. **F1 fixed 语义统一**：避免 incident 从活跃视图消失却未归档。
 2. **F2 活跃 Plan 定位**：避免 scope / handoff / test-impact 使用错误 Plan。
 
-### P1：补齐文档与门禁契约
+### P1（已处理）：补齐文档与门禁契约
 
 3. **F3 fixed 历史门**：明确承诺并落机器检查，或删除承诺。
 4. **F5 关单前检查入序列**：让 closeout 入口自包含。
@@ -210,10 +212,13 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 
 ## 6. 验证记录
 
-- 针对性测试：`node --test tests/cli-workflow.test.mjs tests/confirm-doc-tasks-path.test.mjs tests/archive-sweep.test.mjs tests/pipeline-executor.test.mjs tests/closeout.test.mjs`
-- 结果：**227 项通过，0 失败，0 跳过**。
+- P0 针对性测试：`node --test tests/cli-workflow.test.mjs tests/confirm-doc-tasks-path.test.mjs tests/archive-sweep.test.mjs tests/pipeline-executor.test.mjs tests/closeout.test.mjs`
+- P0 结果：**227 项通过，0 失败，0 跳过**。
+- P1 针对性测试：`node --test tests/confirm-doc-tasks-path.test.mjs tests/closeout.test.mjs tests/pipeline-executor.test.mjs tests/skills.test.mjs tests/cli-workflow.test.mjs`
+- P1 结果：**256 项通过，0 失败，0 跳过**。
 - `npm run lint:templates`：5 个检查面全部通过。
 - `npm run check:i18n`：148 个英文覆盖文件均为最新。
+- `npm run policy:check`：策略面一致，51 行机制登记。
 - `git diff --check`：通过。
 - P0 处理后探针确认：
   - `incident.status.active = ["open", "fixed"]`
@@ -221,6 +226,13 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
   - `archive-sweep.ACTIVE` 含 `fixed`
   - 只有 `done` / `superseded` / `cancelled` / 非法状态 Plan 时，`findActivePlan` 返回 `null`
   - `draft` 与 `approved` Plan 可被自动定位
+- P1 新增验证：
+  - fixed 未提交历史时 `fixed → closed` 被拒，提交后放行
+  - legacy fixed incident 保持豁免
+  - pipeline tasks incident 同样受 fixed 历史门约束
+  - pipeline 在两跳之间自动提交 fixed 留痕
+  - 关单技能中英文均包含 `workflow check` 与 `scope --strict`
+  - new-task 首屏中英文均不再使用“逐份确认 / confirm each item”
 - 未运行完整 `npm test`。
 
 ## 7. 后续维护建议
@@ -246,3 +258,25 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 - `scope` / `test-impact` / `handoff` 调用点同步 `await`。
 - 中英文技能文档删除 `implementing / in_progress / review` 旧优先级。
 - 测试夹具改用真实 `状态:` frontmatter，并覆盖终态/非法 Plan 与 draft-only 场景。
+
+## 9. P1 处理记录（2026-12-06）
+
+### F3：incident fixed 历史门
+
+- `stage-gates.mjs`：新增 `statusTraceHit` / `fixedTraceHit` / `fixedGateFor`，与 approved 历史门共用判据和豁免。
+- `confirm-doc.mjs`：`fixed → closed` 前调用 `fixedGateFor`，手动 incident 与 pipeline tasks incident 同口径。
+- `pipeline-run.mjs`：open→fixed 后自动提交 fixed 留痕，再等待 closed 确认。
+- 测试覆盖 fixed 历史缺失、存在、legacy 豁免、tasks incident 与 pipeline 集成路径。
+
+### F4：L1 批量确认文案
+
+- `new-task.md` 首屏改为“逐跳迁移确认（L1 多份首次确认用 `--batch`）”。
+- 英文覆盖同步改为“confirm each transition”，不再使用“confirm each item”。
+- `skills.test.mjs` 新增中英文文案契约测试。
+
+### F5：关单前检查入序列
+
+- `workflow-closeout` §0.1 新增显式前置检查：`workflow check` 与 `workflow scope <同名 plan 路径> --strict`。
+- 要求显式传入活跃或归档 Plan 路径，不依赖自动定位。
+- `closeout.mjs` 保持薄串接；避免把 CLI 编排与归档 Plan 定位重复实现进运行时脚本。
+- `closeout.test.mjs` 新增中英文前置检查文案契约测试。

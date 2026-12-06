@@ -1,6 +1,6 @@
 # New Task · Closed-Loop Entry Point
 
-> **⛔ Order**: grade first → file the trio first → confirm each item → only then write code. "Change first, document later" is prohibited (= bypassing the confirmation gate; violators record both incident+papercuts). Details and strength rationale: `.agents/notes/process-order-rule.md`.
+> **⛔ Order**: grade first → file the trio first → confirm each transition (use `--batch` at the first confirmation for multiple L1 documents) → only then write code. "Change first, document later" is prohibited (= bypassing the confirmation gate; violators record both incident+papercuts). Details and strength rationale: `.agents/notes/process-order-rule.md`.
 
 ## 1. Risk Grading (Step 0: Grade Before Routing)
 

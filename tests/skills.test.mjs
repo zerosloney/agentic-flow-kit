@@ -446,6 +446,15 @@ test('stage loading table keeps Build and Maintain diagnostics aligned', () => {
   assert.match(en, /\| Maintain \|[^\n]*`diagnosing-bugs`/);
 });
 
+test('new-task headline distinguishes per-hop confirmation from L1 batch confirmation', () => {
+  const zh = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/commands/new-task.md'), 'utf8');
+  const en = fs.readFileSync(path.join(KIT, 'locales/en/overrides/.agents/commands/new-task.md'), 'utf8');
+  assert.match(zh, /逐跳迁移确认.*L1 多份首次确认用 `--batch`/);
+  assert.match(en, /confirm each transition.*use `--batch` at the first confirmation for multiple L1 documents/i);
+  assert.doesNotMatch(zh, /逐份确认/);
+  assert.doesNotMatch(en, /confirm each item/i);
+});
+
 test('pause-safely reuses the session-resume handoff template', () => {
   const resume = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/skills/session-resume/SKILL.md'), 'utf8');
   const pause = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/skills/pause-safely/SKILL.md'), 'utf8');

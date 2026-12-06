@@ -647,9 +647,8 @@ export function confirmGateFor(root, docRel) {
 // 校验收口到 confirm-doc 的「→done」跳转——「approved 态还在工作区」的最后一刻，即唯一可拦截窗口。
 import { gitOut as coreGitOut, spawnGit as coreSpawnGit } from './git-core.mjs';
 
-// 命中判据单源：approvedTraceHit（逐文档，本模块 doneGateFor 与 confirm-doc 用）经
-// APPROVED_TRACE_ARGS 常量承担（2026-09-30 复核 N3 教训：双份字面量靠注释同步必漂移；
-// 批量版 approvedTraceIndex 已随检查 14 退役于 2026-10-28 删除，常量仅剩逐文档消费方）。
+// 命中判据单源：statusTraceHit（逐文档，doneGateFor / fixedGateFor 与 confirm-doc 用）统一承担
+// 状态名到 git pickaxe 参数的转换，避免 approved / fixed 两套字面量靠注释同步。
 // 注（2026-09-30 复核 P2-2 登记）：gitRun 的 GIT 解析 / maxBuffer / 失败语义与 check-loop.mjs 的
 // gitOut、gitReady 与检查 14 段级两条 rev-parse 为**同口径的两份实现**（未合并——检查 14 段结构不动
 // 属本单非目标）——任一侧调整（如加 --no-pager）须同步另一侧，防段级门与文档级判据分叉。
@@ -682,10 +681,15 @@ export function gitReady(root) {
 // 分支第一父链可达 → --diff-merges=first-parent 的 diff 不含分支侧痕 → s14 误报"确认态缺失"）。
 // 加 --all：让所有分支可达，分支提交（非合并提交）的 approved 痕也能被 -G 命中。性能影响可接受
 //（approvedTraceHit 逐文档 -1 取最近命中，限 workflow 路径）。
-const APPROVED_TRACE_ARGS = ['--all', '--diff-merges=first-parent', '-G', '^状态:[[:space:]]*approved'];
-export function approvedTraceHit(root, rel) {
-  const r = gitRun(root, ['log', '-1', '--format=%H', ...APPROVED_TRACE_ARGS, '--', rel]);
+function statusTraceHit(root, rel, status) {
+  const r = gitRun(root, ['log', '-1', '--format=%H', '--all', '--diff-merges=first-parent', '-G', `^状态:[[:space:]]*${status}`, '--', rel]);
   return r === null ? null : r.trim();
+}
+export function approvedTraceHit(root, rel) {
+  return statusTraceHit(root, rel, 'approved');
+}
+export function fixedTraceHit(root, rel) {
+  return statusTraceHit(root, rel, 'fixed');
 }
 
 // 批量版 approvedTraceIndex 已随检查 14 退役于 2026-10-28 删除（唯一消费方消失——零调用点实证，
@@ -695,21 +699,30 @@ export function approvedTraceHit(root, rel) {
 // 豁免与顺序：① 行首 `流程: legacy` ② 行含「存量确认态豁免（」声明（与检查 14 同标记，显式逃生口）
 // ③ 非 git 环境 ④ git 调用失败 → 均跳过（不误拦）。未豁免且未命中 → 拒绝（调用方负责非零退出 +
 // 零落账 + 零写盘 + 回退指引）。
-export function doneGateFor(root, abs, rel) {
+function historyGateFor(root, abs, rel, status, traceHit) {
   const body = readBody(abs);
   if (body.split(/\r?\n/).some((l) => /^流程: legacy/.test(l))) return { ok: true, skipped: 'legacy' };
   if (body.split(/\r?\n/).some((l) => l.includes('存量确认态豁免（'))) return { ok: true, skipped: 'declared' };
   if (!gitReady(root)) return { ok: true, skipped: 'no-git' };
-  const hit = approvedTraceHit(root, rel);
+  const hit = traceHit(root, rel);
   if (hit === null) return { ok: true, skipped: 'git-error' };
   if (hit === '') {
     return {
       ok: false,
-      reason: 'git 历史中从未出现行首「状态: approved」——确认态未留痕（先 done 后提交 / 两跳同批提交）',
-      hint: '先把该文档的 approved 态提交（git add 该文件并 commit）后再重试关单',
+      reason: `git 历史中从未出现行首「状态: ${status}」——${status === 'approved' ? '确认态' : '修复态'}未留痕（先 ${status === 'approved' ? 'done' : 'closed'} 后提交 / 两跳同批提交）`,
+      hint: `先把该文档的 ${status} 态提交（git add 该文件并 commit）后再重试关单`,
     };
   }
   return { ok: true, hit };
+}
+
+export function doneGateFor(root, abs, rel) {
+  return historyGateFor(root, abs, rel, 'approved', approvedTraceHit);
+}
+
+// fixedGateFor：incident「fixed→closed」前置门；与 approved 历史门同源同豁免。
+export function fixedGateFor(root, abs, rel) {
+  return historyGateFor(root, abs, rel, 'fixed', fixedTraceHit);
 }
 
 // 验收节名（单源，BACKLOG #62）：手写 L0/L1 plan 与 intent 用「验收标准」；fill-plan --lite /
@@ -1030,4 +1043,4 @@ export function resolveWorkspace(outputPath, rootOverride) {
   return root ? { root, base } : null;
 }
 
-export default { entryConfirmed, specConfirmed, draftGateFor, confirmGateFor, doneGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, gitReady, approvedTraceHit, resolveWorkspace, writeDraftDoc, readFm, readLedger };
+export default { entryConfirmed, specConfirmed, draftGateFor, confirmGateFor, doneGateFor, fixedGateFor, acceptanceEvidenceGate, incidentTrioGate, incidentFixGate, gitReady, approvedTraceHit, fixedTraceHit, resolveWorkspace, writeDraftDoc, readFm, readLedger };

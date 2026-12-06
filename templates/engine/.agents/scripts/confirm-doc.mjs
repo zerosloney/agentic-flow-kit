@@ -60,7 +60,7 @@ import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { BATCH_HINT, confirmGateFor, doneGateFor, acceptanceEvidenceGate, ACCEPTANCE_SECTION_RE, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
+import { BATCH_HINT, confirmGateFor, doneGateFor, fixedGateFor, acceptanceEvidenceGate, ACCEPTANCE_SECTION_RE, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
 import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
@@ -486,6 +486,7 @@ if (isMain) {
     const isSpec = doc.startsWith('workflow/specs/') || task?.kind === 'spec';
     const isPlan = doc.startsWith('workflow/plans/') || task?.kind === 'plan';
     const isIntent = doc.startsWith('workflow/intents/') || task?.kind === 'intent';
+    const isIncident = doc.startsWith('workflow/incidents/') || task?.kind === 'incident';
     if (target === 'approved' && (isSpec || isPlan)) {
       const gate = confirmGateFor(root, doc);
       if (!gate.ok) {
@@ -627,6 +628,17 @@ if (isMain) {
             continue;
           }
         }
+      }
+    }
+    // incident fixed 历史门：fixed→closed 前 fixed 态须已进入 git 历史（关单技能前置承诺的机器化）。
+    // 手动 incident 与 pipeline tasks incident 同口径；存量 / 非 git 豁免与 done 历史门一致。
+    if (isIncident && target === 'closed') {
+      const gate = fixedGateFor(root, abs, doc);
+      if (!gate.ok) {
+        console.error(`❌ ${doc} 未过 incident 关单前置门（fixed 历史）：${gate.reason}`);
+        console.error(`   ${gate.hint}（本份未落账、未写盘）`);
+        refused++;
+        continue;
       }
     }
     // incident 复盘三件套门（closeout-skill-hardening 2026-11-08）：incidents →fixed/→closed 前

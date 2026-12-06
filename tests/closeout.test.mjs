@@ -8,6 +8,8 @@ import { makeTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLOSEOUT = path.join(HERE, '..', 'templates', 'engine', '.agents', 'scripts', 'closeout.mjs');
+const SKILL = path.join(HERE, '..', 'templates', 'engine', '.agents', 'skills', 'workflow-closeout', 'SKILL.md');
+const SKILL_EN = path.join(HERE, '..', 'locales', 'en', 'overrides', '.agents', 'skills', 'workflow-closeout', 'SKILL.md');
 
 function git(cwd, args) {
   return spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -42,6 +44,15 @@ function runCloseout(root) {
     timeout: 60000,
   });
 }
+
+test('workflow-closeout skill makes pre-close-out checks explicit in zh and en', () => {
+  const zh = fs.readFileSync(SKILL, 'utf8');
+  const en = fs.readFileSync(SKILL_EN, 'utf8');
+  assert.match(zh, /flow-kit workflow check/);
+  assert.match(zh, /flow-kit workflow scope .*--strict/);
+  assert.match(en, /flow-kit workflow check/);
+  assert.match(en, /flow-kit workflow scope .*--strict/);
+});
 
 test('confirm-doc 暂存的归档移动是 closeout 的合法候选，关单可完成', () => {
   const root = fixture();

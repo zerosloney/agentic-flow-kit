@@ -1,6 +1,6 @@
 # New Task · 闭环总入口
 
-> **⛔ 顺序**：先定级 → 先落三件套 → 逐份确认 → 才写代码。禁「先改后补档」（= 绕过确认门；违者双落 incident+papercuts）。细则与强度说明：`.agents/notes/process-order-rule.md`。
+> **⛔ 顺序**：先定级 → 先落三件套 → 逐跳迁移确认（L1 多份首次确认用 `--batch`）→ 才写代码。禁「先改后补档」（= 绕过确认门；违者双落 incident+papercuts）。细则与强度说明：`.agents/notes/process-order-rule.md`。
 
 ## 1. 风险定级 (Step 0: 先定级再路由)
 

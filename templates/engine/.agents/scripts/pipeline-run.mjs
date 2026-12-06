@@ -3297,6 +3297,11 @@ async function advance(ctx, run, opt) {
       if (!opt.delegated) stopConfirm(ctx, run, pend0[0], `${label}——逐份原话，一次一份（余 ${pend0.length} 份）`, true);
       const r = confirmGate(ctx, run, pend0[0], opt.delegated);
       if (!r.ok) stopGateFail(ctx, run, s, [r.msg]);
+      // incident 两跳之间必须留下 fixed 历史，fixed→closed 门才放行；与手动关单技能同口径。
+      if (K() === 'fix' && pend0[0] === entry() && docState(ctx, entry()) === 'fixed') {
+        const fixedCommit = docsCommit(ctx, run, [resolveDocRel(ctx, entry())], `docs(workflow): ${topic()} incident fixed——修复落地留痕（pipeline-run ${run.runId}）`);
+        if (!fixedCommit.ok) stopGateFail(ctx, run, s, [fixedCommit.msg]);
+      }
       const rest = pendOf(); // 一次一份：确认成功即停机，下一份须新原话（confirm-gate-one-per-call 教训）
       if (!rest.length) finalize();
       stopConfirm(ctx, run, rest[0], `${label}——逐份原话，一次一份（余 ${rest.length} 份）`, true);

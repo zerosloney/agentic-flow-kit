@@ -650,6 +650,65 @@ test('BACKLOG #59 (e): delegated fixed→closed is subject to the same fact gate
   assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
 });
 
+test('incident fixed→closed requires fixed state in git history', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-fixed-history-missing';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writePlan(root, planRel, 'draft');
+  commitAll(root, 'c0: draft plan');
+  const p = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：计划可以批准', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(p.status, 0, `${p.stdout}\n${p.stderr}`);
+  commitOnly(root, [planRel], 'c1: approved plan');
+  writeIncident(root, incRel, 'fixed');
+
+  const r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已验证，可以关单', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}${r.stderr}`, /fixed 历史/);
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: fixed$/m);
+  assert.ok(!ledgerRowsAll(root).some((e) => e.doc === incRel && e.stage === 'closed'));
+});
+
+test('incident fixed→closed passes after fixed state is committed', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-fixed-history-present';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writePlan(root, planRel, 'draft');
+  commitAll(root, 'c0: draft plan');
+  const p = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：计划可以批准', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(p.status, 0, `${p.stdout}\n${p.stderr}`);
+  commitOnly(root, [planRel], 'c1: approved plan');
+  writeIncident(root, incRel, 'fixed');
+  commitOnly(root, [incRel], 'c2: fixed incident');
+
+  const r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已验证，可以关单', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: closed$/m);
+  assert.ok(ledgerRowsAll(root).some((e) => e.doc === incRel && e.stage === 'closed'));
+});
+
+test('legacy fixed incident stays exempt from fixed history gate', () => {
+  const root = tmpRoot();
+  seedHead(root);
+  const rel = 'workflow/incidents/2026-12-05-legacy-fixed.md';
+  writeIncident(root, rel, 'fixed', { legacy: true });
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：存量事故可以关单', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: closed$/m);
+});
+
+test('pipeline tasks incident is also subject to fixed history gate', () => {
+  const root = tmpRoot();
+  seedHead(root);
+  const rel = 'workflow/tasks/2026-12-05-task/incident.md';
+  writeIncident(root, rel, 'fixed');
+  const r = run(['run', 'confirm-doc.mjs', '--', rel, '--delegated', '原话：修复已验证，可以关单', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
+  assert.match(`${r.stdout}${r.stderr}`, /fixed 历史/);
+  assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: fixed$/m);
+});
+
 test('BACKLOG #59 (f): fix gate is reported before the trio gate when both fail', () => {
   const root = tmpRoot();
   const rel = 'workflow/incidents/2026-12-05-both-missing.md';
@@ -1006,9 +1065,10 @@ test('BACKLOG #63 (b): 混合跟踪（plan 已跟踪 / incident 未跟踪）归�
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.ok(fs.existsSync(path.join(root, planRel)), 'incident 未终态前家族不应归档');
 
-  // ③ incident open→fixed→closed（closed 后全终态触发归档；incident 全程未跟踪）
+  // ③ incident open→fixed→closed（fixed 态先留痕，closed 后全终态触发归档）
   r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已完成，可以确认', '--root', root], root, env);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  commitOnly(root, [incRel], 'c2: fixed incident');
   r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', '原话：修复已验证，可以关单', '--root', root], root, env);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
 

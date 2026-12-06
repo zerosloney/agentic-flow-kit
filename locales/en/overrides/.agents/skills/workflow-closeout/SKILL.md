@@ -20,6 +20,11 @@ The status line is changed only by `confirm-doc.mjs`. Proxy recording uses the u
 
 ## Execution sequence
 
+### 0.1 Pre-close-out checks
+1. Run `flow-kit workflow check` first to verify family documents, orchestration contracts, and INDEX consistency; stop on any non-zero exit and fix the issue before close-out.
+2. Then run `flow-kit workflow scope <same-name plan path> --strict` to verify code changes remain within the Plan whitelist and symbol sandbox; the Plan may be in an active or archived directory, so pass its path explicitly instead of relying on auto-detection. Stop on any non-zero exit and return to Build or re-confirm the Plan.
+3. Only after both pass may you proceed to self-check, verification, and proxy recording. A close-out commit that only changes workflow documents, confirmation shards, or evidence must still pass scope (those paths are scope-whitelisted).
+
 ### 0. Close-out self-check (former check-loop §1/§3x hard responsibilities pushed down, 2026-10-21 gate minimization batch 2)
 Check four items against the document family to close; if any is missing → fill it first before closing, never write done with gaps. Items 1 (L2/L3), 2, 3 (L2/L3 intent) have been moved earlier to machine enforcement at the `confirm-doc.mjs` close-out action (2026-11-08 closeout-skill-hardening) — humans only fill legacy stock and out-of-specialty cases; when the script rejects, fill per the error:
 
