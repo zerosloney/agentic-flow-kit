@@ -204,6 +204,10 @@ function removeSkillLocked({ args, t, target }) {
   const manifest = requireManifest(target, t);
   const name = args._.slice(1)[0];
   if (!name) throw usageError('remove-skill 缺少技能名', 'MISSING_ARG');
+  // 任何 fs 操作前先校验技能名：受限字符集，拒绝 '.'、'..' 与路径分隔符（防目录穿越删除）
+  if (name === '.' || name === '..' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    throw usageError(`技能名非法：${name}`, 'SKILL_NAME');
+  }
   const lock = readLock(target);
   const entry = lock.skills?.[name] || manifest.skills?.[name];
   // 条目已丢（lock/manifest 被清）但磁盘仍有技能文件或宿主指针残留时按磁盘发现继续清理，
@@ -246,6 +250,16 @@ function removeSkillLocked({ args, t, target }) {
     emitResult(args, { command: 'remove-skill', dryRun: true, name, files: rels },
       `[dry-run] 将移除技能 ${name}（${rels.length} 个文件，其中用户改动 ${modified.length}）`);
     return null;
+  }
+
+  // 条目已丢且磁盘文件不在 manifest.files 中（未托管的用户内容）：无哈希闸可依，
+  // 默认拒绝删除并列出文件，--force 才放行；manifest.files 仍追踪的半清理文件按哈希闸走。
+  const unmanagedRels = diskRels.filter((rel) => !manifest.files?.[rel]);
+  if (unmanagedRels.length && !flag(args, 'force')) {
+    throw usageError(
+      `技能未登记，以下磁盘文件视为用户内容，拒绝删除（--force 覆盖）：\n- ${unmanagedRels.join('\n- ')}`,
+      'SKILL_NOT_FOUND',
+    );
   }
 
   for (const rel of rels) {

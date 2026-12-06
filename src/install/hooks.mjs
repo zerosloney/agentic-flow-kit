@@ -343,6 +343,9 @@ export function findHookDrift(root, spec, cfg) {
   const expected = new Set(applicable(spec || [], cfg)
     .map((item) => `${item.event}|${cfg.matchers[item.tool]}|${item.script}`));
   const actual = new Set();
+  // 旧规格已删的托管条目：形态是 `flow-kit hook <id>` 但脚本不在本版本 spec 里。
+  // 既不算 missing/extra（无法与用户自建区分故保留），单列 stale 交由 doctor 提示残留风险。
+  const stale = new Set();
   const events = isObject(root) ? eventsOwner(root, cfg, false) : null;
   if (events) {
     for (const [event, list] of Object.entries(events)) {
@@ -352,7 +355,12 @@ export function findHookDrift(root, spec, cfg) {
         const matcher = String(group[cfg.matcherKey || 'matcher'] || '');
         for (const hook of group[cfg.hooksKey || 'hooks']) {
           const script = managedScript(hook, scripts, refs);
-          if (script) actual.add(`${event}|${matcher}|${script}`);
+          if (script) {
+            actual.add(`${event}|${matcher}|${script}`);
+            continue;
+          }
+          const ref = hookRefs(hook).trim();
+          if (/(?:^|\s)flow-kit hook [A-Za-z0-9._-]+(?:\s|$)/.test(ref)) stale.add(ref);
         }
       }
     }
@@ -360,6 +368,7 @@ export function findHookDrift(root, spec, cfg) {
   return {
     missing: [...expected].filter((key) => !actual.has(key)),
     extra: [...actual].filter((key) => !expected.has(key)),
+    stale: [...stale],
     expected: expected.size,
   };
 }

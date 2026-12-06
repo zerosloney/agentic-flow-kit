@@ -932,5 +932,6 @@
   "govern.gatewayValidateAllowed": "角色 [{{role}}] 操作 [{{path}}] 合规允许",
   "govern.gatewayValidateBlocked": "角色 [{{role}}] 操作 [{{path}}] 被网关阻断: {{reason}}",
   "govern.gatewayAuditEmpty": "多智能体网关审计日志中暂无越权或异常事件",
-  "error.payloadInvalid": "无效的载荷文件：{{file}}"
+  "error.payloadInvalid": "无效的载荷文件：{{file}}",
+  "doctor.hooksStaleManaged": "旧规格托管 hook 残留：{{list}}（运行时会报 UNKNOWN_HOOK；请手工移除）"
 }

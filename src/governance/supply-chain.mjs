@@ -59,6 +59,10 @@ export function readTrustStore(target) {
   try {
     const raw = fs.readFileSync(file, 'utf8');
     const parsed = JSON.parse(raw);
+    // 类型合法但形态非法（数组/原始值）同样是损坏配置：不得静默回退宽松默认。
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('trust store must be a JSON object');
+    }
     return {
       version: parsed.version || 1,
       enforceSignedSkills: Boolean(parsed.enforceSignedSkills),

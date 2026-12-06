@@ -131,6 +131,12 @@ export function readGatewayPolicy(target) {
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // 形态非法（数组/原始值）与显式 mode 键同列 fail-loud：角色权限配置坏了不得静默回退默认。
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      const err = new Error('mcp-gateway 配置必须是 JSON 对象');
+      err.code = 'BAD_POLICY';
+      throw err;
+    }
     // owner 拍板 2026-11-23：mode 键从未实现执法差异，已删除；显式写入即报错（fail-loud，不静默无效）。
     if (Object.prototype.hasOwnProperty.call(parsed, 'mode')) {
       const err = new Error('配置键 mode 从未实现执法差异，已移除——请从 mcp-gateway 配置中删除该键');

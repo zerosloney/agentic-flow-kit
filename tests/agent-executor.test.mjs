@@ -20,6 +20,8 @@ import {
   buildWorkflowChildEnv,
   resolveMcpToolPolicyPath,
   tokenizeCommandLine,
+  validateWindowsArgv,
+  resolveWindowsExecutable,
 } from '../src/workflow/agent-executor.mjs';
 import { extractJsonPayload, extractProviderUsage } from '../src/workflow/provider-usage.mjs';
 import { MCP_PROJECT_REL, MCP_TEMPLATE } from '../src/install/mcp.mjs';
@@ -926,4 +928,54 @@ test('H7: json-stdio executor runs tokenized argv without a shell and rejects in
   const badRes = await badEngine.run();
   assert.equal(badRes.status, RUN_STATUS.FAILED, 'injection command must fail the run');
   assert.equal(badRes.nodes.n1.status, NODE_STATUS.FAILED);
+});
+
+test('agent-executor unit: validateWindowsArgv rejects quote/metacharacter tokens and passes plain tokens', () => {
+  assert.equal(validateWindowsArgv(['node', 'script.mjs', '--flag=1']), null);
+  assert.ok(validateWindowsArgv(['echo', `he'llo`]));
+  assert.ok(validateWindowsArgv(['echo', '"quoted"']));
+  assert.ok(validateWindowsArgv(['echo', '%PATH%']));
+  assert.ok(validateWindowsArgv(['echo', 'a&b']));
+  assert.ok(validateWindowsArgv(['echo', 'a\x01b']));
+});
+
+test('agent-executor unit: resolveWindowsExecutable finds PATH shim and passes absolute paths through', { skip: process.platform !== 'win32' }, () => {
+  const dir = makeTmp('exec-resolve-');
+  fs.writeFileSync(path.join(dir, 'faketool.cmd'), '@echo off\r\n', 'utf8');
+  const prevPath = process.env.PATH;
+  try {
+    process.env.PATH = `${dir}${path.delimiter}${prevPath}`;
+    const resolved = resolveWindowsExecutable('faketool');
+    assert.ok(resolved);
+    assert.equal(path.basename(resolved).toLowerCase(), 'faketool.cmd');
+    assert.equal(resolveWindowsExecutable(path.join(dir, 'faketool.cmd')), path.join(dir, 'faketool.cmd'));
+    assert.equal(resolveWindowsExecutable('definitely-not-a-real-tool-xyz'), null);
+  } finally {
+    process.env.PATH = prevPath;
+  }
+});
+
+test('DagEngine + agentExecutor: win32 json-stdio resolves bare command via PATH', { skip: process.platform !== 'win32' }, async () => {
+  const dir = initGitRepo('exec-win32-json-');
+  const binDir = path.join(dir, 'fake-bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(binDir, 'fake-agent.cmd'),
+    '@echo off\r\necho {"ok":true,"summary":"fake json-stdio ran"}\r\n',
+    'utf8',
+  );
+  const prevPath = process.env.PATH;
+  try {
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath}`;
+    const adapter = createAgentExecutorAdapter('cmd:fake-agent', { target: dir, timeoutMs: 60000 });
+    const engine = new DagEngine({
+      target: dir,
+      dag: { name: 'win32-json-path', nodes: [{ id: 'impl', role: 'coder', action: 'work-order' }] },
+      agentExecutor: adapter,
+    });
+    const res = await engine.run();
+    assert.equal(res.status, RUN_STATUS.COMPLETED);
+  } finally {
+    process.env.PATH = prevPath;
+  }
 });

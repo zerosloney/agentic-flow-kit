@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import roleRegistry from '../kernel/role-registry.cjs';
-import { quoteCommandArg } from '../kernel/quote-command-arg.mjs';
 import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
 import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
 import { buildWorkflowChildEnv, resolveMcpToolPolicyPath } from './child-env.mjs';
@@ -572,12 +571,75 @@ export function tokenizeCommandLine(command) {
 }
 
 /**
+ * win32 shell 面防线：token 含引号 / cmd 元字符 / 环境变量展开符 / 控制字符即拒绝。
+ * 校验通过后 token 可安全用双引号包裹交给 cmd.exe /d /s /c。
+ */
+const WIN_ARG_FORBIDDEN = /["'`%^!&|<>;\x00-\x1f]/;
+
+export function validateWindowsArgv(argv) {
+  for (const token of argv) {
+    if (typeof token !== 'string') return 'argv tokens must be strings';
+    if (WIN_ARG_FORBIDDEN.test(token)) {
+      return `argv token contains a character not allowed on win32 (quotes/metacharacters/control chars): ${token}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * 校验后的 win32 token 经 cmd.exe /d /s /c 执行：整体外层引号 + 逐 token 双引号包裹。
+ * 必须配 windowsVerbatimArguments，否则 Node 的默认转义会把内层引号写成 \" 导致 cmd 识别失败。
+ */
+function spawnViaCmdExe(argv, { cwd, env, stdinText, timeoutMs }) {
+  return runProcessWithStdin({
+    command: 'cmd.exe',
+    args: ['/d', '/s', '/c', `"${argv.map((a) => `"${a}"`).join(' ')}"`],
+    windowsVerbatimArguments: true,
+    shell: false,
+    cwd,
+    env,
+    stdinText,
+    timeoutMs,
+  });
+}
+
+/**
+ * win32 PATH 解析：裸命令名按 PATHEXT 变体逐一探测，返回首个存在的文件路径。
+ * 绝对路径或含分隔符的命令原样返回（spawn 自行处理）；找不到返回 null。
+ */
+const DEFAULT_PATH_EXT = ['.COM', '.EXE', '.BAT', '.CMD'];
+
+export function resolveWindowsExecutable(command) {
+  if (path.isAbsolute(command) || command.includes('/') || command.includes('\\')) return command;
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const pathExt = String(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .filter(Boolean)
+    .map((e) => e.toUpperCase());
+  const exts = [...new Set([...DEFAULT_PATH_EXT, ...pathExt])];
+  for (const dir of pathDirs) {
+    // 先试裸名与既有扩展名（如 'node.exe'），再补 PATHEXT 变体
+    const names = [command, ...exts.map((ext) => command + ext)];
+    for (const name of [...new Set(names)]) {
+      const candidate = path.join(dir, name);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        // 不存在则继续探测下一个变体
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * 异步执行带 stdin 的子进程，支持输出上限截断与超时进程树回收。
  */
 export function runProcessWithStdin({
   command,
   args = [],
   shell = false,
+  windowsVerbatimArguments = false,
   cwd = process.cwd(),
   env = process.env,
   stdinText = '',
@@ -589,6 +651,7 @@ export function runProcessWithStdin({
       cwd,
       shell,
       windowsHide: true,
+      windowsVerbatimArguments,
       env,
       detached: process.platform !== 'win32',
     });
@@ -832,38 +895,77 @@ export function createAgentExecutorAdapter(
     let procRes;
     if (activeSpec.kind === 'json-stdio') {
       // H7：不再经 shell 执行原始命令串；切分 argv 后 shell:false 派生。
-      // win32 下解析到 .cmd/.bat shim 时降级经 cmd.exe /d /s /c 执行（token 一律双引号包裹）。
+      // win32 下先按 PATHEXT 解析命令名（裸 npx 直接 ENOENT 是回归）；解析到 .cmd/.bat shim 时
+      // 先过 validateWindowsArgv 再降级经 cmd.exe /d /s /c 执行（token 一律双引号包裹）。
       const argv = tokenizeCommandLine(activeSpec.command);
-      const resolved = argv[0];
-      const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolved);
-      procRes = await runProcessWithStdin({
-        command: isCmdShim ? 'cmd.exe' : resolved,
-        args: isCmdShim ? ['/d', '/s', '/c', argv.map((a) => `"${a}"`).join(' ')] : argv.slice(1),
-        shell: false,
-        cwd,
-        env: childEnv,
-        stdinText: `${JSON.stringify(envelope)}\n`,
-        timeoutMs,
-      });
+      if (process.platform === 'win32') {
+        const resolved = resolveWindowsExecutable(argv[0]) || argv[0];
+        const isCmdShim = /\.(cmd|bat)$/i.test(resolved);
+        if (isCmdShim) {
+          const problem = validateWindowsArgv(argv);
+          if (problem) throw createBadArgsError(problem);
+          procRes = await spawnViaCmdExe(argv, { cwd, env: childEnv, stdinText: `${JSON.stringify(envelope)}\n`, timeoutMs });
+        } else {
+          procRes = await runProcessWithStdin({
+            command: resolved,
+            args: argv.slice(1),
+            shell: false,
+            cwd,
+            env: childEnv,
+            stdinText: `${JSON.stringify(envelope)}\n`,
+            timeoutMs,
+          });
+        }
+      } else {
+        procRes = await runProcessWithStdin({
+          command: argv[0],
+          args: argv.slice(1),
+          shell: false,
+          cwd,
+          env: childEnv,
+          stdinText: `${JSON.stringify(envelope)}\n`,
+          timeoutMs,
+        });
+      }
     } else {
       const invocation = buildHostCliInvocation(activeSpec.kind, {
         prompt: formatHostPrompt(envelope),
         cwd,
         model: node.model || null,
       });
-      // win32 全局 claude/codex/gemini 是 .cmd shim，shell:false 无法解析；POSIX 保持数组 + shell:false 防注入。
-      const useWinShell = process.platform === 'win32';
-      procRes = await runProcessWithStdin({
-        command: useWinShell
-          ? [invocation.command, ...invocation.args].map(quoteCommandArg).join(' ')
-          : invocation.command,
-        args: useWinShell ? [] : invocation.args,
-        shell: useWinShell,
-        cwd,
-        env: childEnv,
-        stdinText: invocation.stdin,
-        timeoutMs,
-      });
+      // win32 全局 claude/codex/gemini 常是 .cmd shim，shell:false 无法解析裸名：先按 PATHEXT 解析，
+      // shim 走 cmd.exe /d /s /c + 校验后的双引号包裹 token；其余直接数组 + shell:false。POSIX 不变。
+      if (process.platform === 'win32') {
+        const argv = [invocation.command, ...invocation.args];
+        const resolved = resolveWindowsExecutable(invocation.command);
+        if (!resolved) throw createBadArgsError(`command not found: ${invocation.command}`);
+        const isCmdShim = /\.(cmd|bat)$/i.test(resolved);
+        if (isCmdShim) {
+          const problem = validateWindowsArgv(argv);
+          if (problem) throw createBadArgsError(problem);
+          procRes = await spawnViaCmdExe(argv, { cwd, env: childEnv, stdinText: invocation.stdin, timeoutMs });
+        } else {
+          procRes = await runProcessWithStdin({
+            command: resolved,
+            args: invocation.args,
+            shell: false,
+            cwd,
+            env: childEnv,
+            stdinText: invocation.stdin,
+            timeoutMs,
+          });
+        }
+      } else {
+        procRes = await runProcessWithStdin({
+          command: invocation.command,
+          args: invocation.args,
+          shell: false,
+          cwd,
+          env: childEnv,
+          stdinText: invocation.stdin,
+          timeoutMs,
+        });
+      }
     }
 
     const outer = extractJsonPayload(procRes.stdout);

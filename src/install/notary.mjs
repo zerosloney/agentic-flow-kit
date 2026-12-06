@@ -48,6 +48,23 @@ export function canonical(value) {
   return JSON.stringify(value);
 }
 
+// 升级兼容：旧版本 canonical 不对字符串做 CRLF 归一。verify 侧在摘要不一致时回退旧口径，
+// 保证升级前用旧口径签出的、包含 CRLF 字符串的对象载荷仍可验签。
+function canonicalLegacy(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalLegacy).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalLegacy(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function getPayloadDigestLegacy(payload) {
+  if (payload && typeof payload === 'object' && !Buffer.isBuffer(payload)) {
+    return sha256(Buffer.from(canonicalLegacy(payload), 'utf8'));
+  }
+  return getPayloadDigest(payload);
+}
+
 export function computePublicKeyFingerprint(publicKeyPem) {
   const norm = String(publicKeyPem || '').trim().replace(/\r\n/g, '\n');
   return `sha256:${sha256(Buffer.from(norm, 'utf8')).slice(0, 32)}`;
@@ -159,11 +176,15 @@ export function verifySignature({ payload, signatureObject, publicKeyPem }) {
 
   const currentDigest = getPayloadDigest(payload);
   if (currentDigest !== signatureObject.payloadDigest) {
-    return {
-      ok: false,
-      error: 'PAYLOAD_TAMPERED',
-      detail: `Payload digest mismatch: expected ${signatureObject.payloadDigest}, got ${currentDigest}`,
-    };
+    // 升级兼容：旧口径（字符串不归 CRLF）签出的摘要仍可验签；两种口径都不符才判篡改。
+    const legacyDigest = getPayloadDigestLegacy(payload);
+    if (legacyDigest !== signatureObject.payloadDigest) {
+      return {
+        ok: false,
+        error: 'PAYLOAD_TAMPERED',
+        detail: `Payload digest mismatch: expected ${signatureObject.payloadDigest}, got ${currentDigest}`,
+      };
+    }
   }
 
   const pubFingerprint = computePublicKeyFingerprint(publicKeyPem);

@@ -387,6 +387,10 @@ export function loadSandboxConfig(target) {
   try {
     const raw = fs.readFileSync(file, 'utf8');
     const parsed = JSON.parse(raw);
+    // 类型合法但形态非法（数组/原始值）按损坏配置处理：走 catch 的显式告警 + exec 的 fail-closed。
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('sandbox config must be a JSON object');
+    }
     const config = {
       ...DEFAULT_SANDBOX_CONFIG,
       ...parsed,

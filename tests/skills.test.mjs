@@ -517,6 +517,33 @@ test('remove-skill cleans skill dir and host pointers even when the lock/manifes
   assert.equal(fs.existsSync(path.join(target, '.claude', 'skills', 'orphan-skill')), false);
 });
 
+test('remove-skill rejects traversal skill names before any fs access', () => {
+  const target = installedTarget();
+  fs.mkdirSync(path.join(target, '.agents', 'skills', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(target, '.agents', 'skills', 'demo', 'keep.txt'), 'x\n');
+  for (const bad of ['..', '../sibling', 'a/b', 'a\\b', '.git']) {
+    const r = cli(target, ['remove-skill', bad, '--target', target, '--json']);
+    assert.equal(r.status, EXIT.USAGE, `name=${bad} must be rejected`);
+  }
+  assert.equal(fs.existsSync(path.join(target, '.agents', 'skills', 'demo', 'keep.txt')), true);
+});
+
+test('remove-skill refuses un-manifested disk skill without --force and removes it with --force', () => {
+  const target = installedTarget();
+  const dir = path.join(target, '.agents', 'skills', 'stray-skill');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: stray-skill\ndescription: 手放技能\n---\n');
+
+  const denied = cli(target, ['remove-skill', 'stray-skill', '--target', target, '--json']);
+  assert.equal(denied.status, EXIT.USAGE, denied.stderr || denied.stdout);
+  assert.match(denied.stderr, /拒绝删除/);
+  assert.equal(fs.existsSync(path.join(dir, 'SKILL.md')), true, 'un-managed files must survive');
+
+  const forced = cli(target, ['remove-skill', 'stray-skill', '--target', target, '--force', '--json']);
+  assert.equal(forced.status, 0, forced.stderr || forced.stdout);
+  assert.equal(fs.existsSync(dir), false);
+});
+
 test('add-skill warns on stderr when SKILL.md name mismatches the source directory', () => {
   const target = installedTarget();
   const work = makeTmp('flow-kit-skill-meta-');

@@ -321,6 +321,11 @@ export function doctorCommand({ args, t }) {
           try {
             const root = JSON.parse(fs.readFileSync(path.join(target, rel), 'utf8'));
             const drift = findHookDrift(root, spec, h.hooks.events);
+            if (drift.stale?.length) {
+              // 旧规格已删的托管条目：无法安全自动摘除（与用户自建不可区分），但运行时会报
+              // UNKNOWN_HOOK——这里给 advisory 点名残留，避免静默。
+              add(true, `hooks ${host}`, t('doctor.hooksStaleManaged', { list: drift.stale.join(', ') }), '', { warn: true });
+            }
             if (drift.missing.length) {
               add(false, `hooks ${host}`, t('doctor.hooksMissing', { path: rel, list: drift.missing.join(', ') }));
             } else if (drift.extra.length) {

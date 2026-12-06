@@ -47,14 +47,34 @@ export function scanTaint(content) {
   };
 }
 
-// 污点扫描前的安全扁平化：非字符串值用 JSON.stringify 暴露真实内容，
-// String()/join 会把对象折成 [object Object]，让其中的凭证逃过扫描。
+// 污点扫描前的安全扁平化：对象/数组内的字符串逐叶展开（换行分隔），
+// 不经过 JSON 逗号边界，也不会因循环引用退化为 [object Object]。
 function flattenForScan(value) {
   if (value == null) return '';
   if (typeof value === 'string') return value;
   try {
-    const serialized = JSON.stringify(value);
-    return serialized === undefined ? String(value) : serialized;
+    const parts = [];
+    const seen = new WeakSet();
+    const walk = (node) => {
+      if (node == null) return;
+      if (typeof node === 'string') {
+        parts.push(node);
+        return;
+      }
+      if (typeof node !== 'object') {
+        parts.push(String(node));
+        return;
+      }
+      if (seen.has(node)) {
+        parts.push('[circular]');
+        return;
+      }
+      seen.add(node);
+      if (Array.isArray(node)) node.forEach(walk);
+      else Object.values(node).forEach(walk);
+    };
+    walk(value);
+    return parts.join('\n');
   } catch {
     return String(value);
   }

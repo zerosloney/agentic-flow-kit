@@ -362,6 +362,7 @@ test('a spec entry removed from this version stays user-owned (no id takeover)',
   const drift = findHookDrift(root, without, cfg);
   assert.equal(drift.extra.length, 0);
   assert.equal(drift.missing.length, 0);
+  assert.deepEqual(drift.stale, ['flow-kit hook session-context']);
 });
 
 test('invalid hook specs are rejected and merge is a no-op on empty input', () => {
