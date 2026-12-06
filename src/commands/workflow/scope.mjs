@@ -11,7 +11,7 @@ export async function scopeCommand(ctx) {
 
   let planPath = args.plan || (positionalAfterSub.length > 0 ? positionalAfterSub[0] : null);
   if (!planPath) {
-    planPath = findActivePlan(target);
+    planPath = await findActivePlan(target);
   }
   if (!planPath) {
     if (isJson) {
@@ -296,7 +296,7 @@ export async function testImpactCommand(ctx) {
 
     // 若工作区干净无代码改动，且未显式指定文件，自动探测是否有在途 active plan 并预测测试面
     if (changed.length === 0) {
-      const activePlan = findActivePlan(target);
+      const activePlan = await findActivePlan(target);
       if (activePlan) {
         const absActive = path.isAbsolute(activePlan) ? activePlan : path.join(target, activePlan);
         if (fs.existsSync(absActive) && extractDeclaredFn) {

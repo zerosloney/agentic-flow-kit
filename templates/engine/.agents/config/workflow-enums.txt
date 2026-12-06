@@ -15,7 +15,7 @@ doc.status.active=draft approved
 doc.status.terminal=done superseded cancelled
 doc.status.abandoned=superseded cancelled
 incident.status.all=open fixed closed
-incident.status.active=open
+incident.status.active=open fixed
 # 归因枚举（2026-10-11 incident-attribution）：incident frontmatter 的「来源:」/「影响环境:」（原由检查 24 校验，检查 24 已于 2026-10-28 退役，现为人工纪律）。
 #   source = 谁发现（self=AI 自查 / user=用户报出 / test=测试或实测暴露 / monitor=监控告警）
 #   env    = 缺陷触达的环境（none=未触达任何运行环境，如仅静态检查发现）

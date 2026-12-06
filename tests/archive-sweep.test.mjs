@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { analyze, loadLedgerTs } from '../templates/engine/.agents/scripts/archive-sweep.mjs';
+import { analyze, loadLedgerTs, TERMINAL, ACTIVE } from '../templates/engine/.agents/scripts/archive-sweep.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SWEEP = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'archive-sweep.mjs');
@@ -72,6 +72,23 @@ test('合法 ts 仍按 YYYY-MM 归档（对照）', () => {
   assert.equal(res.candidates.length, 1, JSON.stringify(res));
   assert.equal(res.candidates[0].tTime, '2020-01-01');
   assert.equal(res.candidates[0].month, '2020-01');
+});
+
+test('fixed incident 保持活跃，即使有历史时间也不进入归档候选', () => {
+  const rel = 'workflow/incidents/2020-01-01-fixed.md';
+  const text = '---\n状态: fixed\n---\n\nbody\n';
+  const res = analyze({
+    docs: [{ rel, file: path.basename(rel), dir: 'incidents', text }],
+    ledgerTs: { [rel]: '2020-01-01' },
+    lastTouch: {},
+    activeTexts: [],
+    windowDays: -1,
+    today: TODAY,
+  });
+  assert.equal(TERMINAL.has('fixed'), false);
+  assert.equal(ACTIVE.has('fixed'), true);
+  assert.deepEqual(res.candidates, []);
+  assert.ok(res.active.some((x) => x.rel === rel));
 });
 
 test('analyze 直接收到非法 ledgerTs 也不得归档（月份不可出界）', () => {

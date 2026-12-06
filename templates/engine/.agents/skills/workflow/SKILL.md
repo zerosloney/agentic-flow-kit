@@ -66,7 +66,7 @@ flow-kit workflow board [--port <n>] [--no-open] [--json]
 flow-kit workflow archive [--window <days>] [--execute] [--json]
 ```
 
-- **执行动作**：扫描 `workflow/{intents,specs,plans,incidents}` 中已处于终态（done/closed/fixed/superseded/cancelled）的文档，按族（同名跨类型关联产物）迁移至 `workflow/archive/<归档月>/<类型>/`。
+- **执行动作**：扫描 `workflow/{intents,specs,plans,incidents}` 中已处于终态（done/closed/superseded/cancelled）的文档，按族（同名跨类型关联产物）迁移至 `workflow/archive/<归档月>/<类型>/`。incident 的 `fixed` 是“修复已落地、待关单验证”的活跃中间态，不在归档候选内。
 - **安全保障**：缺省仅预览待归档候选名单与族谱（dry-run）；仅在显式传入 `--execute` 时才调用 `git mv` 实施落盘归档。
 - **选项**：`--window <days>` 设置归档时间窗口（天数，缺省 21 天，防止提前移走近期仍在关单对账的产物）；`--execute` 执行物理归档；`--json` 输出待归档或已归档的候选族清单。
 
@@ -112,7 +112,7 @@ flow-kit pipeline watchdog [--strict] [--circuit-break <runId>] [--reason <原�
 ### 8. 改动范围与语义沙箱护栏 (`flow-kit workflow scope` / `diff-scope`)
 
 ```bash
-# 自动定位活跃 Plan（按 implementing > in_progress > approved > review 优先级排序）
+# 自动定位活跃 Plan（仅 draft / approved，状态取自 workflow-enums 单源）
 flow-kit workflow scope [--base <sha>] [--staged] [--strict] [--json]
 
 # 显式指定 Plan 路径

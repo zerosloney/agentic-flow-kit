@@ -66,7 +66,7 @@ flow-kit workflow board [--port <n>] [--no-open] [--json]
 flow-kit workflow archive [--window <days>] [--execute] [--json]
 ```
 
-- **Action**: Scans `workflow/{intents,specs,plans,incidents}` for terminal documents (done/closed/fixed/superseded/cancelled) and moves matching document families into `workflow/archive/<month>/<type>/`.
+- **Action**: Scans `workflow/{intents,specs,plans,incidents}` for terminal documents (done/closed/superseded/cancelled) and moves matching document families into `workflow/archive/<month>/<type>/`. An incident in `fixed` is an active intermediate state (“fix landed, awaiting close-out verification”) and is not an archive candidate.
 - **Safety guarantee**: Default mode is dry-run preview; physical migration via `git mv` requires explicit `--execute`.
 - **Options**: `--window <days>` sets retention window (default: 21 days); `--execute` applies changes to disk; `--json` outputs candidate families.
 
@@ -112,7 +112,7 @@ flow-kit pipeline watchdog [--strict] [--circuit-break <runId>] [--reason <reaso
 ### 8. Scope Guardrails & Semantic Sandbox (`flow-kit workflow scope` / `diff-scope`)
 
 ```bash
-# Auto-detect active Plan (ordered by implementing > in_progress > approved > review)
+# Auto-detect active Plan (draft / approved only, from the workflow-enums single source)
 flow-kit workflow scope [--base <sha>] [--staged] [--strict] [--json]
 
 # Explicitly specify Plan path

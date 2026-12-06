@@ -353,8 +353,7 @@ test('CLI workflow status --json derives active statuses from the enum single so
     path.join(dir, 'workflow', 'intents', '2026-01-01-demo.md'),
     '---\n状态: draft\n级别: L1\n模块: demo\n日期: 2026-01-01\n---\n# INTENT — Demo\n',
   );
-  // fixed 不在单源 incident.status.active（=open）内 → 档案；open 活跃
-  // （旧硬编码 ACTIVE_STATUSES 含 fixing/fixed，会把 fixed 误判活跃——本用例守住单源口径）
+  // fixed 是修复已落地、待关单验证的活跃中间态；open 与 fixed 都应在活跃视图。
   fs.writeFileSync(
     path.join(dir, 'workflow', 'incidents', '2026-01-02-fixed.md'),
     '---\n状态: fixed\n级别: L1\n模块: demo\n发现: 2026-01-02\n---\n# INCIDENT — Fixed Demo\n',
@@ -370,7 +369,7 @@ test('CLI workflow status --json derives active statuses from the enum single so
   assert.equal(j.ok, true);
   const names = j.workflow.activeDocs.map((d) => d.name);
   assert.ok(names.includes('2026-01-03-open'), 'open incident must be active');
-  assert.ok(!names.includes('2026-01-02-fixed'), 'fixed incident must be archived');
+  assert.ok(names.includes('2026-01-02-fixed'), 'fixed incident must remain active until closed');
 });
 
 test('CLI workflow board reports error when board assets (.agents/board) are missing', () => {
@@ -824,6 +823,34 @@ test('CLI workflow scope reports error when no active plan exists', () => {
   assert.match(j3.error, /未在 workflow\/plans\/ 找到任何活跃计划/);
 });
 
+test('CLI workflow scope ignores terminal-only and invalid plans', () => {
+  for (const status of ['done', 'superseded', 'cancelled', 'bogus']) {
+    const dir = tmpRepo();
+    const plansDir = path.join(dir, 'workflow', 'plans');
+    fs.mkdirSync(plansDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(plansDir, `2026-11-30-${status}.md`),
+      `---\n状态: ${status}\n级别: L1\n---\n# Terminal Or Invalid Plan\n`,
+    );
+    const r = run(['workflow', 'scope', '--target', dir]);
+    assert.equal(r.status, 2, `${status}: ${r.stdout}\n${r.stderr}`);
+    assert.match(r.stderr, /未在 workflow\/plans\/ 找到任何活跃计划/);
+  }
+});
+
+test('CLI workflow scope auto-detects a draft plan from the enum active set', () => {
+  const dir = tmpRepo();
+  const plansDir = path.join(dir, 'workflow', 'plans');
+  fs.mkdirSync(plansDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(plansDir, '2026-11-30-draft-only.md'),
+    '---\n状态: draft\n级别: L1\n---\n# Draft Only\n## 改动方案\n- src/app.mjs\n',
+  );
+  const r = run(['workflow', 'scope', '--target', dir]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /2026-11-30-draft-only\.md/);
+});
+
 test('CLI workflow scope reports error when specified plan does not exist', () => {
   const dir = tmpRepo();
 
@@ -843,11 +870,11 @@ test('CLI workflow scope auto-detects active plan and verifies clean in-scope ch
   const plansDir = path.join(dir, 'workflow', 'plans');
   fs.mkdirSync(plansDir, { recursive: true });
 
-  // 1. Create a draft plan and an implementing plan
+  // 1. Create a draft plan and an approved plan
   fs.writeFileSync(path.join(plansDir, '2026-11-30-draft-task.md'), [
     '---',
     'name: draft-task',
-    'status: draft',
+    '状态: draft',
     '---',
     '# Draft Task',
   ].join('\n'), 'utf8');
@@ -855,7 +882,7 @@ test('CLI workflow scope auto-detects active plan and verifies clean in-scope ch
   fs.writeFileSync(path.join(plansDir, '2026-11-30-active-task.md'), [
     '---',
     'name: active-task',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# Active Task',
     '## 改动方案',
@@ -905,7 +932,7 @@ test('CLI workflow scope detects out-of-scope modifications with blast radius an
   fs.writeFileSync(path.join(plansDir, '2026-11-30-scoped-task.md'), [
     '---',
     'name: scoped-task',
-    'status: approved',
+    '状态: approved',
     '---',
     '# Scoped Task',
     '## Scope',
@@ -955,7 +982,7 @@ test('CLI workflow scope detects semantic sandbox AST violations with CRITICAL b
   fs.writeFileSync(path.join(plansDir, '2026-11-30-sandbox.md'), [
     '---',
     'name: sandbox',
-    'status: approved',
+    '状态: approved',
     '---',
     '# Sandbox Task',
     '## 改动方案',
@@ -1145,7 +1172,7 @@ test('CLI workflow test-impact auto-detects active plan scope on clean git workt
   fs.writeFileSync(path.join(plansDir, '2026-11-30-my-feature.md'), [
     '---',
     'name: my-feature',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# My Feature',
     '## 改动方案',
@@ -1201,7 +1228,7 @@ test('CLI workflow handoff --dry-run previews card without writing to disk', () 
   fs.writeFileSync(path.join(plansDir, '2026-11-30-handoff-dry.md'), [
     '---',
     'name: handoff-dry',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# Handoff Dry Task',
     '## 任务拆解',
@@ -1236,7 +1263,7 @@ test('CLI workflow handoff generates structured markdown card with JSON metadata
   fs.writeFileSync(path.join(plansDir, '2026-11-30-active-card.md'), [
     '---',
     'name: active-card',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# Active Card Feature',
     '## 目标',
@@ -1288,7 +1315,7 @@ test('CLI workflow handoff list and show display handoff cards', () => {
   fs.writeFileSync(path.join(plansDir, '2026-11-30-list-task.md'), [
     '---',
     'name: list-task',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# List Task',
   ].join('\n'), 'utf8');
@@ -1337,7 +1364,7 @@ test('CLI workflow handoff --strict blocks on tainted content with exit code 1 (
   fs.writeFileSync(path.join(plansDir, '2026-11-30-taint-task.md'), [
     '---',
     'name: taint-task',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# Taint Task',
   ].join('\n'), 'utf8');
@@ -1366,7 +1393,7 @@ test('CLI pipeline handoff and card/sheet aliases work symmetrically', () => {
   fs.writeFileSync(path.join(plansDir, '2026-11-30-alias-task.md'), [
     '---',
     'name: alias-task',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# Alias Task',
   ].join('\n'), 'utf8');
@@ -1411,7 +1438,7 @@ test('CLI workflow scope reports CJK filenames raw instead of octal-escaped', ()
   fs.writeFileSync(path.join(plansDir, '2026-11-30-cjk-task.md'), [
     '---',
     'name: cjk-task',
-    'status: implementing',
+    '状态: approved',
     '---',
     '# CJK Task',
     '## 改动方案',

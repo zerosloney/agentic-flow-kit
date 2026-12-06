@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { RUNTIME_SCRIPTS } from '../../install/runtime-paths.mjs';
 
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
@@ -140,7 +141,7 @@ export function loadPipelineRuns(target) {
   return runs;
 }
 
-export function findActivePlan(target) {
+export async function findActivePlan(target) {
   const plansDir = path.join(target, 'workflow', 'plans');
   if (!fs.existsSync(plansDir)) return null;
 
@@ -173,14 +174,16 @@ export function findActivePlan(target) {
 
   if (plans.length === 0) return null;
 
-  const activeStatuses = ['implementing', 'in_progress', 'approved', 'review'];
-  for (const s of activeStatuses) {
-    const matched = plans.filter((p) => p.status === s).sort((a, b) => b.mtime - a.mtime);
-    if (matched.length > 0) return matched[0].file;
+  const enumModule = await import(pathToFileURL(path.join(RUNTIME_SCRIPTS, 'workflow-enums.mjs')).href);
+  let activeStatuses = enumModule.ENUMS['doc.status.active'];
+  try {
+    activeStatuses = enumModule.loadEnums(path.join(target, '.agents', 'config', 'workflow-enums.txt'))['doc.status.active'];
+  } catch {
+    // 裸仓库 / 测试夹具没有已安装枚举时，使用 kit 自带单源；已安装项目以目标项目枚举为准。
   }
-
-  plans.sort((a, b) => b.mtime - a.mtime);
-  return plans[0].file;
+  const active = new Set(activeStatuses);
+  const activePlans = plans.filter((p) => active.has(p.status)).sort((a, b) => b.mtime - a.mtime);
+  return activePlans[0]?.file || null;
 }
 
 export function renderIncident({ topic, level = 'L1', module = 'general', date }) {

@@ -148,7 +148,7 @@ export async function handoffCommand(ctx) {
 
   let planPath = explicitPlan;
   if (!planPath) {
-    planPath = findActivePlan(target);
+    planPath = await findActivePlan(target);
   }
 
   let planRel = null;
