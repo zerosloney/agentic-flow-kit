@@ -76,7 +76,8 @@ check(missing.length === 0, `.githooks/ 五钩子文件在位（${hooks.join(' /
 
 // ⑤ node 在位且主版本 ≥ 22（CI 已验证锚 22.17.0 / 本机 24.21.0，runtime-env §6.2）——pre-commit /
 // pre-push 的门禁面几乎全依赖 node，缺失即整体瘫痪（pre-push 已 fail-closed 阻断推送；本项把暴露提前到上岗自检）。版本下限 = CI 验证锚；无法自动安装，不代修。
-const nodeVer = (() => { try { return execFileSync('node', ['--version'], { encoding: 'utf8' }).trim(); } catch { return ''; } })();
+// 本脚本自身就是 node 进程：直接取 process.version（包内 runtime 会注入 FLOW_KIT_NODE_VERSION，直接执行时同值），不再 spawn `node --version`。
+const nodeVer = process.env.FLOW_KIT_NODE_VERSION || process.version;
 const nodeMajor = Number((/^v(\d+)/.exec(nodeVer) || [])[1]);
 check(nodeMajor >= 22, 'Node.js 在位且主版本 ≥ 22（CI 锚 22.17 / 本机 24.21）',
   nodeVer ? `当前: ${nodeVer}（低于 22，请升级）` : '未找到 node（六门中除 commit-msg 外全依赖 node）',
@@ -85,14 +86,14 @@ check(nodeMajor >= 22, 'Node.js 在位且主版本 ≥ 22（CI 锚 22.17 / 本�
 // 本脚本自身从包内 runtime 执行时 FLOW_KIT_RUNTIME_SCRIPTS 已注入，等价于能力在位（不要求全局安装）。
 const runtimeEnv = process.env.FLOW_KIT_RUNTIME_SCRIPTS || '';
 const winShell = process.platform === 'win32';
-const flowKitCli = runtimeEnv ? 'package runtime' : (() => {
+const flowKitCli = runtimeEnv ? 'package runtime' : (process.env.FLOW_KIT_CLI_VERSION || (() => {
   try {
     return execFileSync(winShell ? 'flow-kit --version' : 'flow-kit', winShell ? [] : ['--version'], {
       encoding: 'utf8',
       shell: winShell,
     }).trim();
   } catch { return ''; }
-})();
+})());
 check(Boolean(flowKitCli), 'flow-kit CLI 在 PATH（包内 runtime 入口）',
   flowKitCli === 'package runtime' ? '当前：包内运行时（flow-kit run）' : flowKitCli ? `当前: v${flowKitCli}` : '未找到 flow-kit；先安装/升级 agentic-flow-kit',
   'npm install -g agentic-flow-kit');
