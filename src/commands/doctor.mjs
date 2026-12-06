@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { flag } from '../cli/args.mjs';
 import { readManifest } from '../install/manifest.mjs';
-import { doctorGit } from '../git/config.mjs';
+import { doctorGit, readLocalGitFacts } from '../git/config.mjs';
 import { HOSTS, hostTargetRel, hostSource } from '../hosts/registry.mjs';
 import { ciModeFor, ciTemplateRels, listFiles, readGatesSpecs, TEMPLATES } from '../install/plan.mjs';
 import { readMcpServers, containerKey } from '../install/mcp.mjs';
@@ -149,7 +149,9 @@ export function doctorCommand({ args, t }) {
     add(true, 'flow-kit cli', t('doctor.flowKitMissing'), t('doctor.flowKitMissingHint'), { warn: true });
   }
 
-  checks.push(...doctorGit(target));
+  // 标准 git 布局下用一次 fs 读取替代 rev-parse + 逐键 config 子进程；
+  // 非标准布局（worktree / .git 文件 / 子目录 target）facts 不可用，回落原 spawn 路径。
+  checks.push(...doctorGit(target, readLocalGitFacts(target)));
 
   // 基线是升级三方合并的底稿：缺失属 advisory（旧安装仍可哈希跳过）。
   if (manifest && (manifest.baseline === true || typeof manifest.baselineVersion === 'string')) {
