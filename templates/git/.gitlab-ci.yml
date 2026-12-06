@@ -41,14 +41,16 @@ ai-native-gates:
       fi
   script:
     - npx --yes agentic-flow-kit@{{kitVersion}} run verify --full
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --advisory --block-on-drift
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} run policy check
+    - npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates{{ciLocalGatesGitlab}}
+    - npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check{{ciBehaviorEvalArgs}}
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
+    - npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs{{ciDevcontainerGitlab}}
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state{{ciPipelineStateGitlab}}
+    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit{{ciMemoryBudgetGitlab}}
+    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check{{ciMemoryLifecycleGitlab}}
     # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
     - mkdir -p evidence-src
     - npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json || true

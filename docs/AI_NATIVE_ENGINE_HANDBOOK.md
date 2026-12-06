@@ -260,9 +260,10 @@ flow-kit gate --strict
 建议顺序：
 
 1. `doctor`：确认安装、hooks、宿主接线在位；
-2. `govern fix --tier L3`：补齐架构、密钥、MCP、沙箱、运行时防御等基线；
-3. 审查生成文件后再提交；
-4. `gate --strict`：确认治理裁决通过。
+2. `govern fix --tier L3`：创建架构、密钥、MCP、沙箱、运行时防御等治理脚手架；
+3. 审查生成文件，并把门禁接入 CI / hooks；`govern fix` 只代表配置已创建，不代表规则已强制；
+4. `govern posture` 查看治理保障级别：configured（已配置）→ validated（已验证）→ enforced（已强制）→ evidenced（有持续证据）；
+5. `gate --strict`：确认治理裁决通过；L3 需要强制接线，L4 还需要持续证据。
 
 ### 3.5 克隆仓库后的本地准备
 
@@ -709,8 +710,8 @@ command / navProperties / plugin
 | `flow-kit gate --strict` | 执行零信任质量门，失败阻断 |
 | `flow-kit doctor --deep` | 安装、接线、规则、门禁完整体检 |
 | `flow-kit govern status` | 运行 11 个治理探针 |
-| `flow-kit govern posture` | 四维成熟度评分与差距分析 |
-| `flow-kit govern fix --tier L3` | 自动补齐可修复的治理基线 |
+| `flow-kit govern posture` | 四维成熟度评分、差距分析与 configured/validated/enforced/evidenced 保障级别 |
+| `flow-kit govern fix --tier L3` | 创建可修复的治理脚手架；不宣称已强制或已持续合规 |
 | `flow-kit govern report` | 导出 Markdown/HTML/JSON 合规报告 |
 
 11 个治理探针：
@@ -781,7 +782,7 @@ flow-kit sandbox exec "npm test" --offline
 - `flow-kit doctor --attest --sign`：生成并签名安装证明；
 - `flow-kit sign` / `verify-sig`：对 attestation 或 SBOM 签名验签。
 
-A-SBOM 覆盖提示词规则、技能、MCP 服务、模型与运行时配置；证明链绑定 manifest、托管文件、策略、评测凭证和 git 状态。
+A-SBOM 覆盖提示词规则、技能、MCP 服务、模型与运行时配置；证明链绑定 manifest、托管文件、策略、评测凭证和 git 状态。密钥生成、信任库登记、轮换、撤销与泄露应急步骤见 [签名与信任库运维 Runbook](signing-trust-runbook.md)。
 
 ### 7.7 可观测性
 

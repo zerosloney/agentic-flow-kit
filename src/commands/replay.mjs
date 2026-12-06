@@ -54,5 +54,7 @@ export function varsInputsFromManifest({ target, manifest, hosts, lang, kitVersi
     // 项目形态与端口参与模板渲染：不重放会把非默认安装误判成「模板更新」或回退成默认文案。
     ports: manifest.ports,
     product: manifest.product,
+    tier: manifest.tier || 'standard',
+    hardened: Boolean(manifest.hardened),
   };
 }

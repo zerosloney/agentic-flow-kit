@@ -308,7 +308,7 @@ function checkRender(root, result) {
         }
         const vars = buildVars({
           target, projectName: 'lint', stack: 'node', language: lang,
-          hosts: HOST_NAMES, kitVersion, installedAt,
+          hosts: HOST_NAMES, kitVersion, installedAt, tier,
         });
         const state = { commands: new Set(), skills: new Set(), roles: new Set() };
         for (const entry of plan.entries) {

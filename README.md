@@ -19,12 +19,12 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **全自动执行器**（`pipeline-run`）：单命令驱动状态机，`PIPELINE-STOP` 停机点分流（工单 / 人件门原话代录 / 门失败 / 完成）；`onFail` 失败路由 + 重试预算 + 断点续跑；产物落 `workflow/tasks/<task>/`，与手动路径隔离。**实战已验证（2026-11-18）**：首个端到端真实 run 通过（22 门 / 3 确认 / 3 提交，台账配对成立）；启用前建议先跑 `check-pipeline-state.mjs` 静态闭包检查。
 - **自愈与进化飞轮**：
   - **知识处方自愈**（`healing-recipes.json`）：门禁失败自动匹配历史处方并退火执行，修复成功沉淀为资产，消除人工打断。
-  - **动态测试影响图**（TIA，`dynamic-test-impact.mjs`）：基于 git diff 逆向拓扑解析受影响用例，核心基础设施变动安全兜底回退全量。
+  - **动态测试影响图**（TIA，`dynamic-test-impact.mjs`）：基于 git diff 逆向拓扑生成受影响测试建议；当前为 advisory，CI 与正式验证仍运行全量测试。
   - **异构独立复核与双模型背书**（`model-roles.json` / `independent-review.mjs`）：重大路径（L2/L3）独立复核代码 diff，强制异构模型家族交叉背书。
   - **受控无头驱动与隔离影子试跑**（`shadow-run` / `headless-driver.mjs`）：在隔离临时沙箱试跑变更，步数预算与状态指纹掐断死循环。
   - **全生命周期时序复盘**（`timeline` / `timeline-trace.mjs`）：归一化重放任务事件、commits 与台账，控制台 ASCII 表与 Mermaid 序列图一键导出。
   - **技能自优化**（`optimize-skill` / `skill-optimizer.mjs` / `eval`）：从会话经验与失败中挖掘优化点，5 维效能评分卡双臂对比与零回归防退化。
-- **任务投影与工作流命令**：通过 `workflow` / `pipeline` 命令族（`check` 编排规范体检、`build` 任务索引重建、`status` 活跃任务与执行透视、`board` 实时看板、`archive` 批量归档、`new` 任务创建脚手架、`step`/`next` 单步步进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与紧急熔断、`scope`/`diff-scope` 改动范围与语义沙箱护栏、`test-impact`/`impact-tests` 智能选测与动态测试路由）实现工作流生命周期控制，配合本地 SSE 看板（`workflow-board-server.mjs`）与 `workflow/INDEX.md` 聚合任务投影。
+- **任务投影与工作流命令**：通过 `workflow` / `pipeline` 命令族（`check` 编排规范体检、`build` 任务索引重建、`status` 活跃任务与执行透视、`board` 实时看板、`archive` 批量归档、`new` 任务创建脚手架、`step`/`next` 单步步进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与紧急熔断、`scope`/`diff-scope` 改动范围与语义沙箱护栏、`test-impact`/`impact-tests` 测试影响建议（advisory））实现工作流生命周期控制，配合本地 SSE 看板（`workflow-board-server.mjs`）与 `workflow/INDEX.md` 聚合任务投影。
 - **动态工作流 IR 与宿主编译**：`workflow compile` 把同一份 JSON IR 编译为 Claude Code JS、ZCode `.dwf.ts` 或 DeepSeek Harness `{meta, script}` 包；原生能力不足时回退便携 DAG。`workflow journal` 统一登记原生 run、产物与便携 DAG 快照。
 - **一致性与证据链**：`workflow conformance` 用确定性假运行时对比三宿主脚本 trace；`workflow compile --all-hosts --report` 输出能力矩阵与降级建议；journal 采用追加式哈希链事件日志，支持校验、重放和节点级文件/命令证据绑定。
 - **原生运行与调度增强**：`workflow bridge` 归一化导入 Claude/ZCode/DSH 原生运行快照；`workflow verify-plan` 生成风险感知验证计划；`workflow schedule` 估算成本、时延与关键路径并推荐模型档位；`workflow approvals` 提供跨运行审批工作台。
@@ -64,7 +64,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
             每阶段：人件门确认（原话代录入台账）/ 独立复核（L2/L3 强制）/ 产物落盘
 
 全自动执行器（pipeline-run，与手动路由二选一，禁混用）：
-  triage → intent → spec → plan → implement → verify ──(TIA选测)──> review → closeout → done
+  triage → intent → spec → plan → implement → verify ──(TIA建议/全量验证)──> review → closeout → done
     │         │        │       │         │        │ (失败自愈处方)      │ (双模型背书)
     └─────────┴────────┴───────┴─────────┴────────┴─────────────────────┴─────────────┘
       停机点：work-order 工单 ｜ await-confirm 人件门 ｜ gate-fail → 处方自愈 / onFail 退回
@@ -122,7 +122,7 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `uninstall` | 删除全部托管文件（用户改过的默认保留，`--force` 覆盖） |
 | `diff` / `status` | 只读对比 manifest / 磁盘 / 模板；或摘要输出安装状态 |
 | `doctor` | 体检 manifest、在位文件、git 配置、钩子、宿主接线；`--deep` 跑本地门禁，`--attest` 出安装证明链 |
-| `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope` 范围与沙箱护栏、`test-impact` 智能动态选测、`handoff` 上下文收敛与任务交接卡片、`compile` 编译原生动态工作流、`conformance` 跨宿主语义一致性、`journal` 统一运行台账与证据链、`bridge` 原生运行导入、`verify-plan` 智能验证规划、`schedule` 成本时延调度、`approvals` 审批工作台 |
+| `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope` 范围与沙箱护栏、`test-impact` 测试影响建议（advisory，CI 仍全量）、`handoff` 上下文收敛与任务交接卡片、`compile` 编译原生动态工作流、`conformance` 跨宿主语义一致性、`journal` 统一运行台账与证据链、`bridge` 原生运行导入、`verify-plan` 智能验证规划、`schedule` 成本时延调度、`approvals` 审批工作台 |
 | `wiki` | 知识库引擎：`check` 校验三方一致性、`build` 重新生成看板与索引、`search` 语义检索知识库 |
 | `mcp` | MCP 策略与门禁：`policy` 审计项目工具与模型角色策略，管控高危接口 |
 | `govern` | 治理态势与自愈：`status` 探针清单、`posture` 成熟度大盘、`report` 合规报告导出（markdown/html/json）、`fix` 差距自愈（`--gap`/`--tier` 定向修复，`--dry-run` 预览） |

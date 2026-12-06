@@ -54,6 +54,7 @@ test('evaluateGovernancePosture: clean baseline project yields valid posture and
   assert.equal(posture.tier.id, 'L2');
   assert.equal(posture.tier.name, 'Standard');
   assert.equal(posture.dimensions.length, 4);
+  assert.equal(posture.assurance.level, 'none');
   assert.ok(posture.gaps.length > 0); // 干净空项目提示缺少架构配置与沙箱配置
 });
 
@@ -93,6 +94,8 @@ test('renderMarkdownReport & renderHtmlReport: render valid compliance reports',
   assert.match(md, /## 一、 四维成熟度大盘/);
   assert.match(md, /## 二、 \d+ 核心治理探针状态清单/);
   assert.match(md, /## 三、 差距分析与改进指引/);
+  assert.match(md, /治理保障级别/);
+  assert.match(md, /配置存在不等于规则已强制/);
   assert.match(md, /`secrets`/);
   assert.match(md, /`arch`/);
 
@@ -155,6 +158,7 @@ test('CLI: flow-kit govern posture outputs maturity dashboard and respects --jso
   assert.equal(parsed.tier.id, 'L2');
   assert.ok(typeof parsed.compositeScore === 'number');
   assert.equal(parsed.dimensions.length, 4);
+  assert.equal(parsed.assurance.level, 'none');
 });
 
 test('CLI: flow-kit govern report exports markdown, html and writes to --out', () => {
@@ -220,14 +224,18 @@ test('fixGovernanceGaps: dryRun collects actions but touches zero files on disk'
   assert.equal(fs.existsSync(path.join(tmp, '.agents', 'notary', 'private.pem')), false);
 });
 
-test('fixGovernanceGaps: auto-fixes gaps and elevates composite score and tier', async () => {
+test('fixGovernanceGaps: scaffolds configuration without claiming enforced compliance', async () => {
   const tmp = makeTmp('gov-fix-apply-');
   const res = await fixGovernanceGaps(tmp, { t });
 
   assert.equal(res.dryRun, false);
-  assert.ok(res.applied.length >= 5, '至少应自愈 5 个核心缺口配置');
+  assert.equal(res.complianceClaim, false);
+  assert.ok(res.applied.length >= 5, '至少应创建 5 个核心治理配置');
+  assert.ok(res.applied.every((item) => item.assurance === 'configured'));
   assert.ok(res.transition.after.score > res.transition.before.score);
   assert.ok(res.transition.scoreDelta > 0);
+  assert.equal(res.transition.after.assurance.level, 'configured');
+  assert.equal(res.transition.after.tier.id, 'L2', 'configuration alone must not reach L3');
 
   // 验证各配置文件实际生成
   assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')));
@@ -309,6 +317,8 @@ test('CLI: flow-kit govern fix --dry-run does not render a fake transition block
   const rReal = run(['govern', 'fix', '--target', tmp]);
   assert.match(rReal.stdout, /成熟度态势跃迁|Governance Posture Transition/);
   assert.match(rReal.stdout, /➔/);
+  assert.match(rReal.stdout, /仅创建或同步配置|Configuration was created or synchronized only/);
+  assert.match(rReal.stdout, /\[SCAFFOLDED\]/);
 });
 
 test('fixGovernanceGaps: targets specific gap via gapId', async () => {
@@ -338,9 +348,12 @@ test('CLI: flow-kit govern fix runs in terminal and respects --json and --dry-ru
   const parsed = JSON.parse(rJson.stdout);
   assert.equal(parsed.command, 'govern fix');
   assert.equal(parsed.dryRun, false);
+  assert.equal(parsed.complianceClaim, false);
   assert.ok(Array.isArray(parsed.applied));
   assert.ok(parsed.applied.length >= 5);
+  assert.ok(parsed.applied.every((item) => item.assurance === 'configured'));
   assert.ok(parsed.transition.scoreDelta > 0);
+  assert.equal(parsed.transition.after.assurance.level, 'configured');
   assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')));
 
   // 3. 再次执行（无变更，提示无需要应用的自愈项）
@@ -349,11 +362,18 @@ test('CLI: flow-kit govern fix runs in terminal and respects --json and --dry-ru
   assert.match(rRerun.stdout, /无需要应用的自动修复项/);
 });
 
+test('CLI: flow-kit govern fix --strict rejects scaffolding without enforcement', () => {
+  const tmp = makeTmp('cli-gov-fix-strict-');
+  const r = run(['govern', 'fix', '--target', tmp, '--strict']);
+  assert.equal(r.status, 1);
+  assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')));
+});
+
 test('CLI: flow-kit govern fix respects --gap and --lang en', () => {
   const tmp = makeTmp('cli-gov-fix-en-');
   const rEn = run(['govern', 'fix', '--target', tmp, '--gap', 'gap-sandbox-config', '--lang', 'en']);
   assert.equal(rEn.status, 0);
-  assert.match(rEn.stdout, /Applied Fixes/);
+  assert.match(rEn.stdout, /Governance Scaffolding Created/);
   assert.match(rEn.stdout, /Governance Posture Transition/);
   assert.ok(fs.existsSync(path.join(tmp, '.agents', 'config', 'sandbox.json')));
   assert.equal(fs.existsSync(path.join(tmp, '.agents', 'config', 'architecture.json')), false);

@@ -10,7 +10,7 @@ import { resolveRuntimeHook, resolveRuntimeScript } from '../src/commands/runtim
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
-const DOCS = ['README.md', 'docs/AI_NATIVE_ENGINE_HANDBOOK.md'];
+const DOCS = ['README.md', 'docs/AI_NATIVE_ENGINE_HANDBOOK.md', 'docs/signing-trust-runbook.md'];
 const FLOW_KIT_RE = /(?<!agentic-)\bflow-kit\s+([a-z][a-z0-9-]*)/g;
 const NPX_RE = /\bnpx\s+agentic-flow-kit\s+([a-z][a-z0-9-]*)/g;
 const RUNTIME_RE = /(?<!agentic-)\bflow-kit\s+(run|hook)\s+([a-z0-9][a-z0-9._-]*)/g;
@@ -77,6 +77,16 @@ test('documented runtime script and hook references resolve', () => {
       }
     }
   }
+});
+
+test('signing runbook covers rotation, revocation and leak response with safe key handling', () => {
+  const text = read('docs/signing-trust-runbook.md');
+  for (const heading of ['## 2. 责任与记录', '## 5. 轮换', '## 6. 撤销', '## 7. 私钥泄露应急', '## 8. 验证清单']) {
+    assert.ok(text.includes(heading), `signing runbook missing ${heading}`);
+  }
+  assert.match(text, /私钥不得进入 git、日志、聊天或工件包/);
+  assert.match(text, /verify-sig --key/);
+  assert.match(text, /不查询信任库/);
 });
 
 test('handbook HTML stays in sync with its Markdown source', () => {

@@ -23,6 +23,8 @@ tmp/
 .agents/trust-mode-audit.jsonl
 # 公证签名密钥（默认含私钥，不入库；--out 可改落盘位置）
 .agents/keys/
+# legacy govern fix 公证私钥（公钥仍可入库）
+.agents/notary/private.pem
 # 升级用基线（含上次安装内容，默认不入库；--no-baseline 可关闭）
 .agents/.kit/
 

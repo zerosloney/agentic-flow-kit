@@ -129,16 +129,16 @@ flow-kit pipeline diff-scope ...
   4. **Blast Radius Evaluation**: Calculates blast radius risk level (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`) based on out-of-scope files, sandbox violations, and modification volume.
 - **Options**: `--base <sha>` specifies comparison baseline; `--staged` checks staged files only; `--strict` exits 1 if violations or out-of-scope files are detected (suitable for CI quality gates or pre-step checks); `--json` outputs structured audit results.
 
-### 9. Smart Test Impact Selection and Dynamic Test Routing (`flow-kit workflow test-impact` / `impact-tests` / `test-target`)
+### 9. Test Impact Advisory (`flow-kit workflow test-impact` / `impact-tests` / `test-target`)
 
 ```bash
-# Auto-detect test impact based on Git diff or active Plan scope
+# Generate test impact suggestions from Git diff or active Plan scope
 flow-kit workflow test-impact [--base <sha>] [--staged] [--strict] [--run] [--json]
 
 # Explicitly specify modified files
 flow-kit workflow test-impact --files "src/core/parser.js,src/index.js" [--run] [--json]
 
-# Predict impact set from declared Plan scope before implementation
+# Predict an impact suggestion from declared Plan scope before implementation
 flow-kit workflow test-impact --plan workflow/plans/YYYY-MM-DD-my-task.md [--run] [--json]
 
 # Pipeline aliases
@@ -146,12 +146,13 @@ flow-kit pipeline impact-tests ...
 flow-kit pipeline test-target ...
 ```
 
-- **Action & Analysis Mechanism**:
-  1. **Smart Input Resolution**: Supports explicit files (`--files`), Plan declared scope (`--plan`), current Git diff (working copy, `--staged`, or relative to `--base`), and automatically detects active Plans when the working tree is clean to predict test impact early.
-  2. **Multi-Language Dependency Tracing**: Recursively traverses direct and transitive impact paths across JS/TS, Python, and Go codebases via static AST and import analysis, pinpointing affected test files.
-  3. **Acceleration Evaluation & Safety Fallback**: Calculates test filtering acceleration ratio (`acceleration`); safely falls back to full test suite execution when core infrastructure (e.g. package.json, tsconfig, CI workflows) is modified, unmapped files are detected, or imports cannot be resolved.
-  4. **One-Click Selective Execution**: Supports `--run` to automatically adapt the detected test runner (e.g. `node --test`, `pytest`, `go test`, or `npm test`) to execute selected tests and propagate exit status.
-- **Options**: `--files <a,b>` explicitly specifies changed files; `--plan <path>` specifies plan; `--base <sha>` sets Git baseline; `--staged` checks staged files only; `--run` executes the selected tests; `--strict` exits 1 when safety fallback is triggered; `--json` outputs machine-readable dependency and impact topologies.
+- **Positioning**: TIA currently provides impact analysis and local trial-run suggestions only. **CI and formal verification still run the full suite.** Static topology has not reached a reliable selection threshold and must not replace the full gate.
+- **Analysis Mechanism**:
+  1. **Input Resolution**: Supports explicit files, Plan scope, Git diff, and active Plan detection when the working tree is clean.
+  2. **Dependency Tracing**: Uses static AST and import analysis across JS/TS, Python, and Go to trace direct and transitive impact and suggest affected tests.
+  3. **Safety Fallback**: Recommends a full run for core infrastructure changes, unmapped files, or unresolved imports.
+  4. **Local Trial Run**: `--run` executes the suggested tests for local feedback only; it is not a CI blocking basis.
+- **Options**: `--files <a,b>` specifies changed files; `--plan <path>` specifies a plan; `--base <sha>` sets the Git baseline; `--staged` checks staged files only; `--run` locally executes suggested tests; `--strict` exits 1 on safety fallback or unknown dependency warnings; `--json` emits structured suggestions and topology data.
 
 ### 10. Context Convergence and Task Handoff Cards (`flow-kit workflow handoff` / `card` / `sheet`)
 
@@ -190,9 +191,9 @@ flow-kit pipeline sheet ...
    - Upon entering a new session or resuming work, run `flow-kit workflow status` first to rapidly construct complete context and avoid duplicate document creation.
 4. **Coordination with scope guardrails `workflow scope`**:
    - Run `flow-kit workflow scope --strict` before pipeline step transitions or close-out to guarantee that modified files and symbols strictly stay within the Plan's declared touch-set and semantic sandbox.
-5. **Coordination with dynamic test impact selection `workflow test-impact`**:
-   - Before commits and step transitions: Run `flow-kit workflow test-impact --run` for sub-second feedback on tests impacted by current changes, dramatically reducing cycle time.
-   - CI gates & Step guardrails: Combine with `--strict` as a high-frequency fast gate, executing targeted tests for regular feature changes and safely falling back to full suites when infrastructure changes are detected.
+5. **Coordination with test impact advisory `workflow test-impact`**:
+   - Before commits and step transitions, optionally run `flow-kit workflow test-impact --run` for local impacted-test feedback.
+   - CI and formal verification still run the full suite; TIA is advisory and must not replace the full gate.
 6. **Coordination with session compression and handoff cards `workflow handoff`**:
    - Before session compaction or shift handover: Run `flow-kit workflow handoff --strict` to synthesize active Plan progress and Git touch-sets into a taint-free handoff sheet.
    - Session resumption and cross-agent collaboration: Use `flow-kit workflow handoff list` and `flow-kit workflow handoff show` to immediately inspect and inherit prior task context, executing the embedded resumption prompt for instant recovery.

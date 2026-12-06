@@ -27,8 +27,11 @@ test('verification planner combines TIA, package scripts and review policy', () 
     tia: { mode: 'incremental', command: 'node --test tests/service.test.ts', impactedTests: ['tests/service.test.ts'], reason: 'fixture' },
   });
   assert.equal(report.riskLevel, 'L1');
-  assert.ok(report.confidence >= 0.85);
+  assert.ok(report.confidence >= 0.75);
   assert.deepEqual(report.plan.map((step) => step.name), ['scripts-syntax', 'tests', 'lint', 'typecheck', 'build']);
+  assert.equal(report.plan.find((step) => step.name === 'tests').command, 'npm test');
+  assert.equal(report.advisory[0].name, 'test-impact');
+  assert.equal(report.advisory[0].command, 'node --test tests/service.test.ts');
   assert.ok(report.skipped.some((item) => item.name === 'independent-review'));
 
   const risky = planVerification(dir, {

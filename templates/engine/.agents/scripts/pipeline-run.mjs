@@ -657,6 +657,7 @@ export function assembleWorkOrderContext(ctx, run, order) {
       const impactDecision = selectDynamicTestImpact(ctx.root, targetFiles, { fallbackOnUntested: false });
       if (impactDecision && impactDecision.impactedTests?.length > 0) {
         slices.dynamicTestImpact = {
+          advisory: true,
           mode: impactDecision.mode,
           impactedTests: impactDecision.impactedTests.slice(0, 5),
           totalImpactedTests: impactDecision.impactedTests.length,

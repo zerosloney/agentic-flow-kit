@@ -4,7 +4,7 @@
 >
 > agentic-flow-kit 只生成流水线 YAML（`templates/git/.gitlab-ci.yml`），绝不自动修改 GitLab 的保护分支、审批规则、环境与 CI/CD 变量等远端配置；以下条目须在平台侧人工落实并定期核对。
 >
-> 本模板与 `docs/CI_GOVERNANCE_MATRIX.md` 的「平台侧清单」逐项对应。
+> 本模板与 `docs/CI_GOVERNANCE_MATRIX.md` 的「平台侧清单」逐项对应。只读核对结果可写入 `platform-governance.json`，再运行 `npm run check:platform-governance -- --file platform-governance.json --json` 做本地机器核验。
 >
 > 版本前提：多条审批规则、禁止作者自批、保护环境与部署审批属 GitLab Premium 及以上（以 GitLab 官方文档为准）。Free 版可用项目级「Approvals required」与受保护分支覆盖 G1、G2 的最低要求；覆盖不到的条目须在核对清单里注明落差。
 

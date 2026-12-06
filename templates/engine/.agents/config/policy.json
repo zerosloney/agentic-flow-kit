@@ -78,13 +78,17 @@
       "受控无头驱动与影子试跑引擎",
       "流水线时序轨迹与回溯对质",
       "统一证据包",
+      "退役闭环复盘",
       "复盘三件套门",
       "跨文档引文复用门"
     ]
   },
   "budgets": {
     "gateMaxMs": 600000,
-    "ruleMaxBytes": 262144
+    "ruleMaxBytes": 262144,
+    "maxCommandFiles": 16,
+    "maxSkillFiles": 64,
+    "maxMechanismRows": 64
   },
   "enums": {
     "workflowKeys": [

@@ -131,10 +131,18 @@ try {
 } catch (e) {
   const msg = String(e.message || '');
   if (msg.includes('不可读')) {
-    // 未装引擎资产 loud-skip（issue #73，2026-11-22）：外部编排宿主仅脚本方式消费引擎、无 .agents/
-    // 资产，缺枚举单源是常态而非故障——exit 0 放行。双受众口径：编排消费方=交付状态由编排方注入，
-    // 跳过即预期；kit 自装项目见此行即异常（枚举单源丢失，从 git 历史恢复）。
-    console.error(`check-loop: 未安装引擎资产（缺 ${path.join('.agents', 'config', 'workflow-enums.txt')} 枚举单源）——跳过闭环门禁扫描（外部编排消费方：交付状态由编排方注入；kit 自装项目见此行即异常：枚举单源丢失，从 git 历史恢复）`);
+    // --rev/--range 扫的是目标提交的临时 worktree；主工作区有资产不代表该提交树有资产。
+    // 先区分这两种形态，避免把「提交树未入库 .agents」误报成「主工作区未安装引擎」。
+    const mainHasEnums = (REV_ARG || RANGE_ARG) && MAIN_ROOT
+      && fs.existsSync(path.join(MAIN_ROOT, '.agents', 'config', 'workflow-enums.txt'));
+    if (mainHasEnums) {
+      console.error(`check-loop: 该提交的树不含引擎资产（.agents/ 未入库，缺 ${path.join('.agents', 'config', 'workflow-enums.txt')} 枚举单源）——跳过闭环门禁扫描（主工作区已有引擎资产，但目标提交树没有；这是提交树事实，不是主工作区安装缺失）`);
+    } else {
+      // 未装引擎资产 loud-skip（issue #73，2026-11-22）：外部编排宿主仅脚本方式消费引擎、无 .agents/
+      // 资产，缺枚举单源是常态而非故障——exit 0 放行。双受众口径：编排消费方=交付状态由编排方注入，
+      // 跳过即预期；kit 自装项目见此行即异常（枚举单源丢失，从 git 历史恢复）。
+      console.error(`check-loop: 未安装引擎资产（缺 ${path.join('.agents', 'config', 'workflow-enums.txt')} 枚举单源）——跳过闭环门禁扫描（外部编排消费方：交付状态由编排方注入；kit 自装项目见此行即异常：枚举单源丢失，从 git 历史恢复）`);
+    }
     process.exit(0);
   } else {
     console.error('check-loop: 枚举单源 ' + msg);

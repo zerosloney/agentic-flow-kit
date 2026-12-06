@@ -88,7 +88,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 
 脚本的 `ROOT` 解析优先读取 `FLOW_KIT_PROJECT_ROOT`，回退到自身 `SCRIPT_DIR/../..`，因此既可由包内入口执行，也可直接执行安装副本。未知脚本 / hook 为 `UNKNOWN_SCRIPT` / `UNKNOWN_HOOK`（退出码 2），目标缺失为 `TARGET_MISSING`（3）。R5-1b 起安装面收缩：`.agents/scripts/**`、`.agents/hooks/**`（实现文件）与 `.agents/tests/**` 不再写入目标项目，项目内只保留 agent 声明面与配置；`isRuntimeEnginePath()`（`plan.mjs`）是唯一判定源，`migrations/1-2.mjs` 把旧 manifest 中的运行时条目摘除，并按旧哈希只清理未改动的磁盘副本。
 
-`doctor` 的 `flow-kit cli` 检查用 `flowKitVersionDrift` 比对 PATH 上 `flow-kit` 与清单版本，不一致给 advisory：钩子与 MCP 执行的是 PATH 上那个，而不是装出这棵树的版本。
+`doctor` 的 `flow-kit cli` 检查用 `flowKitVersionDrift` 比对 PATH 上 `flow-kit` 与清单版本：standard/lean 给 advisory，enterprise 硬失败——钩子与 MCP 执行的是 PATH 上那个，而不是装出这棵树的版本。`cli-version` 同档位策略。
 
 ## 工件与证据
 
@@ -152,7 +152,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 - `capability-matrix.mjs`：工作流能力矩阵：按 IR 所需特性逐宿主比对注册表能力与编译器支持，输出缺失特性与 portable-dag 回退建议。
 - `conformance.mjs`：编译器一致性验收：在各宿主编译器上编译同一 IR，并在 `node:vm` 沙箱执行产物核验可运行性与行为一致。
 - `scheduling-policy.mjs`：节点调度策略：按成本 / 时延 / 均衡目标与模型档位估算 Token、费用与时长，并对受保护角色施加策略约束。
-- `verification-planner.mjs`：验证计划器：按变更文件推断 L0–L3 风险等级，选择 TIA 或全量测试命令并生成验证步骤。
+- `verification-planner.mjs`：验证计划器：按变更文件推断 L0–L3 风险等级；必跑测试使用全量命令，TIA 仅作为额外建议并生成验证步骤。
 - `workspace-dag.mjs`：跨仓工作区 DAG：解析 workspace 多仓定义、按仓调度子 Run、渲染拓扑，运行快照写 `.flow-kit/workspace-runs/`。
 - `control-plane.mjs`：跨仓控制面聚合：把 workspace、各仓 DAG Run、事件与审批投影为只读快照，供本地 API 与 TUI 使用。
 - `control-plane-server.mjs`：本地控制面 HTTP 服务：token 校验与快照 / 运行 / 事件 / 审批只读端点，默认端口 8934。
@@ -164,12 +164,12 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 `flow-kit govern`（`src/commands/govern.mjs`）是这些模块的装配点：`status` / `posture` 走探针与态势，`report` 导出合规报告，`fix` 自愈差距，`circuit` / `taint` 管理运行时防线，`sbom` / `trust` 管理供应链，`gateway` 管理多智能体网关。
 
 - `probes.mjs`：按固定顺序聚合 11 个治理探针（arch、skills、mcp、sandbox、notary、policy、metrics、secrets、runtime、sbom、gateway），支持按 `changedFiles` 跳过未触达探针，统一输出 pass / warn / fail 结果；`govern`、`gate` 与 `doctor` 共用同一实现。
-- `posture.mjs`：把探针结果换算为 L1–L4 成熟度、四维雷达与差距分析，并渲染终端 / Markdown / HTML 合规报告。
-- `fixer.mjs`：按 gap id 或目标等级生成修复动作（`--dry-run` 预览，`--force` 覆盖），覆盖架构配置、密钥、MCP、沙箱与运行时防线等缺口。
+- `posture.mjs`：把探针结果换算为 L1–L4 成熟度、四维雷达、差距分析与治理保障级别（configured / validated / enforced / evidenced），并渲染终端 / Markdown / HTML 报告；L3 要求执法接线，L4 还要求持续证据，配置存在不能直接抬级。
+- `fixer.mjs`：按 gap id 或目标等级创建或同步治理脚手架（`--dry-run` 预览，`--force` 覆盖），覆盖架构配置、密钥、MCP、沙箱与运行时防线等缺口；结果显式标记 `complianceClaim:false`，`--strict` 在未形成强制/证据链时仍失败。
 - `agent-gateway.mjs`：多智能体防漂移网关。契约固定为 `.agents/config/agent-contracts.json`，审计流写 `.agents/runtime/agent-gateway-audit.jsonl`；覆盖契约配置校验、交接验证、只读角色双门拦截、异构模型双审与工作区边界审计。
 - `runtime-defense.mjs`：运行时污染追踪与熔断防御。配置、污染台账与熔断状态分别落在 `.agents/config/runtime-defense.json`、`.agents/runtime/taint-ledger.json`、`.agents/runtime/circuit-state.json`；对注入模式、污染汇点与出站策略做阻断裁决。
 - `sbom.mjs`：A-SBOM（AI Software Bill of Materials），schema 为 `flow-kit-asbom/v1`，落盘 `.agents/sbom/a-sbom.json`，覆盖 prompt-rule、skill、mcp-service、model-role 等组件，并提供完整性校验与导出。
-- `supply-chain.mjs`：技能供应链防投毒。可信签名者库固定为 `.agents/config/trust-store.json`，内置指令覆盖、系统提示泄露、隐蔽外传、破坏性命令、凭证窃取等投毒模式检测，并结合验签与 A-SBOM 完整性做供应链审计。
+- `supply-chain.mjs`：技能供应链防投毒。可信签名者库固定为 `.agents/config/trust-store.json`，内置指令覆盖、系统提示泄露、隐蔽外传、破坏性命令、凭证窃取等投毒模式检测，并结合验签与 A-SBOM 完整性做供应链审计。签名、信任库、轮换、撤销与泄露应急见 `docs/signing-trust-runbook.md`。
 
 ## 宿主能力注册表
 
@@ -237,7 +237,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 - 修复保护：`fix-task.mjs` 落 `.agents/cache/fix-task.json`，`pre-write-check.cjs` §2.5 在窗口内拦既有测试写入。
 - 结果指标：`outcome-metrics.mjs`；闭环状态机静态检查：`check-pipeline-state.mjs` + `.agents/config/pipeline.json`。执行器 `pipeline-run.mjs` 支持 `inFlight` 落盘断点续跑（`next` / `resume`）、`--retry` verify 门重试预算、`--parallel` 并发门分支，并按 `stageArtifacts` 校验阶段产物；续跑时 `docsCommit` 以 HEAD 同主题提交判幂等。失败路由由 `pipeline.json` 的 `onFail`（`{to, retry}`）声明，run 文件记录 `retries` / `nextTarget`，`check-pipeline-state.mjs` 静态校验该表闭合。
 - 流水线多角色与背书（`pipeline-run.mjs`，口径见 `.agents/commands/pipeline-run.md`）：工单按类型映射模型角色并裁剪上下文；代码 diff 独立复核——`review` 阶段另签复核工单、`code-review` 阶段校验，机器写入 `workflow/tasks/<task>/code-review.md` 的基准与范围，范围前移即重签；`verifyReviewEndorsement` 要求带上下文 id 的复核记录，L3 要两位不同会话、不同模型族，异构校验单源 `dispatch.json` 的 `reviewPolicy.enforceHeterogeneous`（出厂不强制）；队列熔断 `queuePolicy.enforceQueueBrake`（出厂不启用）；复盘处方沉淀到 `.agents/notes/prescriptions.json`；语义沙箱按 plan「改动方案」括号声明做符号级授权。背书凭证 `endorsement-protocol.mjs` 可由复核者经 `sign` 签署，读取端校验并绑定复核范围。
-- 引擎侧评测与进化工具（随包分发，`flow-kit run <脚本>` 手动调用，不进任何门禁、不改流水线状态）：`agent-evaluator.mjs` 出评分卡与基准任务集，实测通过率可落进 `agent-eval.mjs` 凭证；`dynamic-test-impact.mjs` 解析 JS/TS、Python、Go 依赖图做增量选测，触碰架构定义、全局策略、包清单或无法解析引用时回退全量；`headless-driver.mjs` 是受控无头驱动与影子试跑（步数预算、总耗时 / 连续失败熔断、状态指纹空转拦截）；`skill-optimizer.mjs` 从处方与失败日志提炼补丁，在影子沙箱 A/B 对质，零回归且提升达标才应用；`timeline-trace.mjs` 按时序落 `.agents/traces/<run-id>.timeline.jsonl`，支持关键帧回溯与离线复盘包。处方单源 `.agents/notes/prescriptions.json`（读写单源 `self-healing-prescriptions.mjs`），各工具只读。
+- 引擎侧评测与进化工具（随包分发，`flow-kit run <脚本>` 手动调用，不进任何门禁、不改流水线状态）：`agent-evaluator.mjs` 出评分卡与基准任务集，实测通过率可落进 `agent-eval.mjs` 凭证；`dynamic-test-impact.mjs` 解析 JS/TS、Python、Go 依赖图生成测试影响建议（advisory），触碰架构定义、全局策略、包清单或无法解析引用时建议回退全量；CI 与正式验证仍跑全量；`headless-driver.mjs` 是受控无头驱动与影子试跑（步数预算、总耗时 / 连续失败熔断、状态指纹空转拦截）；`skill-optimizer.mjs` 从处方与失败日志提炼补丁，在影子沙箱 A/B 对质，零回归且提升达标才应用；`timeline-trace.mjs` 按时序落 `.agents/traces/<run-id>.timeline.jsonl`，支持关键帧回溯与离线复盘包。处方单源 `.agents/notes/prescriptions.json`（读写单源 `self-healing-prescriptions.mjs`），各工具只读。
 - 成本与延迟：`usage-log.mjs` 追加角色/模型调用凭据（`.agents/usage.jsonl`，gitignore）；`observability.mjs` 聚合 pipeline run 事件、verify 凭证、eval-log、usage 与复核产物，支持 `--format prom|otel` 与 `--baseline` 对比（handbook §7.7）；`metrics-core.mjs` 是聚合纯函数；口径 `.agents/config/observability.json`；缺 token/价格的调用记 `unpricedCalls`，不按 0 计费。
 - 模型升级治理：`.agents/skills/model-upgrade/SKILL.md`；严格度分层：`.agents/config/steering.json` + `steering.mjs`。
 - 策略即代码：`.agents/config/policy.json`（`schemas/policy.schema.json`）声明策略面路径、机制闭集、预算上限、枚举键与角色映射；`policy check|explain` 双向核对 `mechanisms.required` 与 `mechanism-registry.md`、复用 `rule-budget.mjs --all` 执法预算、校验 `workflow-enums.txt` / `pipeline.json` / `model-roles.json` / `pr-review.json` 引用；`gen-effective-policy` 生成 `workflow/effective-policy.md`；CI 跑 `npm run policy:check`（见 handbook §8.3）。

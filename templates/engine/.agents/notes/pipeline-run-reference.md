@@ -25,7 +25,7 @@
 - **失败路由与状态**：`onFail` 声明 `{to, retry}`（默认 `verify → fix`，`retry: 3`），`check-pipeline-state.mjs` 静态校验；`retries` / `nextTarget` 记录现场；Smart Fix 自动归因 6 类故障并给建议命令。
 - **代码 diff 独立复核（`review → code-review`）**：`review` 阶段签发独立工单，机器写入基准 SHA 与范围 `基准..头`，结论写入 `workflow/tasks/<date>-<topic>/code-review.md`「确认与复核」并受 `stageArtifacts` 强制门控；未通过转 `fix` 后重跑 verify 与复核。
 - **语义沙箱（可选）**：plan 路径后加括号 `- src/a.mjs (symbols: x, y; freeze: z; freeze-exports)`，`next --files` 校验（支持 JS/TS/Python/Go）。
-- **演进联动**：失败自动匹配 `.agents/notes/prescriptions.json` 处方；verify 支持增量选测；L3 背书落 `.agents/endorsements.d/`，架构详见 `.agents/notes/evolution-architecture.md`。
+- **演进联动**：失败自动匹配 `.agents/notes/prescriptions.json` 处方；verify 可读取 TIA 增量测试建议（advisory），正式验证仍跑全量；L3 背书落 `.agents/endorsements.d/`，架构详见 `.agents/notes/evolution-architecture.md`。
 
 ## 4. 跨模型降级与工单上下文预算
 

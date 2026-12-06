@@ -48,6 +48,28 @@ test('bare host repo: check-loop loud-skips missing enum single source', () => {
   assert.ok(r.stderr.includes('跳过闭环门禁'), r.stderr);
 });
 
+test('check-loop --rev reports missing engine assets in the target commit tree', () => {
+  const dir = makeTmp('flow-kit-rev-tree-');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# rev tree fixture\n');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  spawnSync('git', ['add', '.'], { cwd: dir });
+  const first = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'without engine assets'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(first.status, 0, first.stderr);
+  const oldRev = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+
+  fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
+  fs.copyFileSync(path.join(KIT, 'templates', 'engine', '.agents', 'config', 'workflow-enums.txt'), path.join(dir, '.agents', 'config', 'workflow-enums.txt'));
+  spawnSync('git', ['add', '.'], { cwd: dir });
+  const second = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'add engine assets'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(second.status, 0, second.stderr);
+
+  const r = run(['run', 'check-loop.mjs', '--rev', oldRev], dir);
+  assert.equal(r.status, 0, `exit ${r.status}\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /该提交的树不含引擎资产/);
+  assert.match(r.stderr, /\.agents\/ 未入库/);
+  assert.doesNotMatch(r.stderr, /未安装引擎资产/);
+});
+
 test('bare host repo: verify-wiki-consistency skips without wiki dir', () => {
   const dir = bareRepo();
   const r = run(['run', 'verify-wiki-consistency.mjs', '--root', dir], dir);

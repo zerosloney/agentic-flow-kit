@@ -88,6 +88,14 @@ function renderTerminalPosture(posture, t) {
     `${bold(t('govern.postureMaturityTier') || '成熟度等级')}: ${tierColor(bold(`[${posture.tier.id} - ${posture.tier.name} (${posture.tier.label})]`))}  ` +
     `|  ${bold(t('govern.postureScore') || '治理综合得分')}: ${scoreColor(bold(`${posture.compositeScore} / 100`))}`
   );
+  const assurance = posture.assurance;
+  if (assurance) {
+    const s = assurance.summary;
+    lines.push(
+      `${bold(t('govern.postureAssurance') || '治理保障级别')}: ${bold(assurance.level)}  ` +
+      `${dim(`configured=${s.configured} validated=${s.validated} enforced=${s.enforced} evidenced=${s.evidenced}`)}`,
+    );
+  }
   lines.push(dim('─'.repeat(68)));
   lines.push(bold(t('govern.dimensionsHeader') || '四维治理评估雷达:'));
 
@@ -134,12 +142,12 @@ function renderTerminalFix(fixResult, t) {
     lines.push(dim('─'.repeat(68)));
   }
 
-  lines.push(bold(t('govern.fixAppliedTitle', { count: applied.length }) || `已应用修复项 [${applied.length}]:`));
+  lines.push(bold(t('govern.fixScaffoldTitle', { count: applied.length }) || `已创建治理脚手架 [${applied.length}]:`));
   if (applied.length === 0) {
     lines.push(dim(`  (${t('govern.fixNoneApplied') || '无需要应用的自动修复项'})`));
   } else {
     for (const item of applied) {
-      const act = dryRun ? dim('[WOULD_CREATE]') : green('[CREATED]');
+      const act = dryRun ? dim('[WOULD_CREATE]') : green('[SCAFFOLDED]');
       lines.push(`  ✓ ${bold(`[${item.gapId}]`)} ${act} ${item.file}`);
       if (item.description) {
         lines.push(`     ${dim('↳')} ${item.description}`);
@@ -156,6 +164,7 @@ function renderTerminalFix(fixResult, t) {
   }
 
   lines.push(dim('─'.repeat(68)));
+  lines.push(dim(t('govern.fixScaffoldNote') || '仅创建或同步配置；不代表规则已强制或已有持续证据。'));
   if (dryRun) {
     // 预览模式不做虚假跃迁承诺：dry-run 未写盘，不渲染 before/after 块
     lines.push(dim(t('govern.fixDryRunNoTransition') || 'Dry-run preview does not estimate posture transitions; rerun without --dry-run to apply.'));
@@ -174,6 +183,9 @@ function renderTerminalFix(fixResult, t) {
       `  ${t('govern.postureMaturityTier') || '成熟度等级'}: [${beforeT.id} - ${beforeT.name}] ➔ ` +
       `${cyan(bold(`[${afterT.id} - ${afterT.name} (${afterT.label})]`))}`
     );
+    if (transition.after.assurance) {
+      lines.push(`  ${t('govern.postureAssurance') || '治理保障级别'}: ${transition.after.assurance.level}`);
+    }
   }
 
   return box(cyan(bold(` flow-kit govern fix `)), lines).join('\n');
@@ -656,7 +668,8 @@ export async function governCommand({ args, t, lang = 'zh-CN' }) {
 
     if (isStrict) {
       const remainingCount = fixResult.remainingGaps?.length || 0;
-      return remainingCount === 0 ? 0 : 1;
+      const assuranceLevel = fixResult.transition?.after?.assurance?.level;
+      return remainingCount === 0 && (assuranceLevel === 'enforced' || assuranceLevel === 'evidenced') ? 0 : 1;
     }
 
     return 0;

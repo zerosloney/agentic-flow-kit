@@ -458,6 +458,35 @@ function checkBudgets(root, cfg, problems, summary, runBudgets) {
     }
   }
 
+  // 常驻资产数量预算：不依赖各 stack 的 rule-budgets.txt 是否非空，所有安装都受同一上限约束。
+  const countEntries = (dir, predicate) => {
+    try {
+      return fs.readdirSync(path.join(root, dir), { withFileTypes: true }).filter(predicate).length;
+    } catch {
+      return 0;
+    }
+  };
+  const assetCounts = {
+    maxCommandFiles: countEntries('.agents/commands', (entry) => entry.isFile() && entry.name.endsWith('.md')),
+    maxSkillFiles: countEntries('.agents/skills', (entry) => entry.isDirectory()
+      && fs.existsSync(path.join(root, '.agents', 'skills', entry.name, 'SKILL.md'))),
+  };
+  for (const [key, actual] of Object.entries(assetCounts)) {
+    const limit = cfg.budgets?.[key];
+    if (!isPositiveInt(limit)) {
+      problems.push({ code: 'POLICY_BUDGET', message: `policy.json budgets.${key} 必须为正整数` });
+    } else if (actual > limit) {
+      problems.push({ code: 'POLICY_BUDGET', message: `.agents/${key === 'maxCommandFiles' ? 'commands' : 'skills'} ${actual} 项超过策略上限 ${limit} 项——新增须先退役一项` });
+    }
+  }
+  const mechanismLimit = cfg.budgets?.maxMechanismRows;
+  if (!isPositiveInt(mechanismLimit)) {
+    problems.push({ code: 'POLICY_BUDGET', message: 'policy.json budgets.maxMechanismRows 必须为正整数' });
+  } else if (summary.mechanisms?.total > mechanismLimit) {
+    problems.push({ code: 'POLICY_BUDGET', message: `机制台账 ${summary.mechanisms.total} 行超过策略上限 ${mechanismLimit} 行——新增须先退役一项` });
+  }
+  if (summary) summary.budgets = { ...(summary.budgets || {}), ...assetCounts };
+
   const ruleRel = surfaces.ruleBudgets;
   const ruleText = isString(ruleRel) ? readText(root, ruleRel) : null;
   const optional = Array.isArray(cfg.optionalSurfaces) ? cfg.optionalSurfaces : [];
@@ -685,6 +714,26 @@ export function checkPolicy(root, { runBudgets = true } = {}) {
   return { ok: problems.length === 0, problems, summary };
 }
 
+// 退役闭环的只读月度视图：把台账里已进入待退役、或复评日期到期的机制变成显式待办。
+// 不根据「零命中」自动改状态——数据充分性与附加条件仍由月度对账裁决；本视图只负责催办已作出的决定。
+export function reviewMechanisms(root, { now = new Date() } = {}) {
+  const problems = [];
+  const cfg = readPolicyConfig(root, problems);
+  const text = cfg?.registry ? readText(root, cfg.registry) : null;
+  const rows = text === null ? [] : parseMechanismRegistry(text);
+  const today = now.toISOString().slice(0, 10);
+  const pending = rows.filter((row) => row.status === '待退役');
+  const overdue = rows.filter((row) => {
+    if (!/^复评\s*\d{4}-\d{2}-\d{2}$/.test(row.deadline)) return false;
+    return row.deadline.replace(/^复评\s*/, '') < today;
+  });
+  return {
+    ok: problems.length === 0 && pending.length === 0 && overdue.length === 0,
+    problems,
+    review: { asOf: today, pending, overdue },
+  };
+}
+
 // explain / gen-effective-policy 共用的策略面视图；只读、不写盘。
 export function renderPolicySection(root, result = checkPolicy(root, { runBudgets: false })) {
   const jsonOf = (rel) => {
@@ -805,11 +854,13 @@ function applyPolicyFixes(root, problems, { json, stdout, stderr }) {
 
 const POLICY_USAGE = `用法：
   flow-kit run policy.mjs check [--root <dir>] [--json] [--fix]
+  flow-kit run policy.mjs review [--root <dir>] [--json] [--check]
   flow-kit run policy.mjs explain [--root <dir>] [--json]
 
 check 校验机制登记、预算、枚举闭集、角色/模型引用与策略面完整性；
 check --fix 一次性迁移升级后的双向登记漂移（台账缺行取自 kit 模板原行、required 缺名追加数组尾；
 类型/状态闭集、门禁位置、期限格式、重复登记不自动修），写入后重跑 check 按最终结果退出。
+review 只读列出待退役与复评到期机制；--check 在存在待办时退出 1，供 CI 强制月度处置。
 explain 输出当前生效策略视图（gen-effective-policy 亦复用同一视图）。`;
 
 function emitCheckResult(result, { json, stdout, stderr }) {
@@ -834,7 +885,7 @@ export function runPolicyCli(argv, { stdout = console.log, stderr = console.erro
   const root = path.resolve(rootIndex >= 0 && argv[rootIndex + 1]
     ? argv[rootIndex + 1]
     : process.env.FLOW_KIT_PROJECT_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'));
-  if (first !== 'check' && first !== 'explain') {
+  if (first !== 'check' && first !== 'review' && first !== 'explain') {
     stderr(POLICY_USAGE);
     return 2;
   }
@@ -848,6 +899,16 @@ export function runPolicyCli(argv, { stdout = console.log, stderr = console.erro
     const changed = applyPolicyFixes(root, firstResult.problems, { json, stdout, stderr });
     const result = changed ? checkPolicy(root, { runBudgets: true }) : firstResult;
     return emitCheckResult(result, { json, stdout, stderr });
+  }
+  if (first === 'review') {
+    const result = reviewMechanisms(root);
+    if (json) stdout(JSON.stringify(result, null, 2));
+    else {
+      stdout(`[policy] 退役闭环复盘（${result.review.asOf}）：待退役 ${result.review.pending.length} / 复评到期 ${result.review.overdue.length}`);
+      for (const row of result.review.pending) stdout(`  [待退役] ${row.name}｜${row.gate}`);
+      for (const row of result.review.overdue) stdout(`  [复评到期] ${row.name}｜${row.deadline}`);
+    }
+    return argv.includes('--check') && !result.ok ? 1 : 0;
   }
   const result = checkPolicy(root, { runBudgets: first === 'check' });
   if (first === 'explain') {

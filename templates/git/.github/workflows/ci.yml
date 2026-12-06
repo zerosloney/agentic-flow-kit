@@ -27,29 +27,31 @@ jobs:
           if [ -f go.mod ]; then go mod download; fi
       - name: Static gates
         run: npx --yes agentic-flow-kit@{{kitVersion}} run verify --full
+      - name: Policy and mechanism review
+        run: |
+          npx --yes agentic-flow-kit@{{kitVersion}} run policy check
+          npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
       - name: Local gate wiring audit
         run: npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
-        continue-on-error: true
-      - name: Behavior eval (drift-blocking)
-        run: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --advisory --block-on-drift
+{{ciLocalGatesGithub}}
+      - name: Behavior eval (tiered policy)
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check{{ciBehaviorEvalArgs}}
       - name: Secrets scan (gitleaks / lite fallback)
         run: npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
-        continue-on-error: true
-      - name: SBOM & license policy (advisory)
+      - name: SBOM & license policy
         run: npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
-        continue-on-error: true
-      - name: Devcontainer declaration (advisory)
+      - name: Devcontainer declaration
         run: npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs
-        continue-on-error: true
+{{ciDevcontainerGithub}}
       - name: Pipeline state closure
         run: npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state
-        continue-on-error: true
+{{ciPipelineStateGithub}}
       - name: Injected memory budget
         run: npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit
-        continue-on-error: true
+{{ciMemoryBudgetGithub}}
       - name: Memory lifecycle audit
         run: npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
-        continue-on-error: true
+{{ciMemoryLifecycleGithub}}
 
       # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
       - name: Evidence SBOM (flow-kit)

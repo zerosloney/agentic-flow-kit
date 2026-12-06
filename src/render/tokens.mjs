@@ -49,7 +49,7 @@ function buildProductNote(product, language, apiPort, webPort) {
     : `前端 dev ${webPort} 连 API http://localhost:${apiPort}；API 须监听 ${apiPort} 才联通。`;
 }
 
-export function buildVars({ target, projectName, stack, language, hosts, kitVersion, installedAt, trackHosts = false, stacks = null, ports = null, product = 'web' }) {
+export function buildVars({ target, projectName, stack, language, hosts, kitVersion, installedAt, trackHosts = false, stacks = null, ports = null, product = 'web', tier = 'standard', hardened = false }) {
   const d = STACK_DEFAULTS[stack] || STACK_DEFAULTS.empty;
   const description = stackDescription(stack, language);
   const stackList = stacks?.length ? stacks : [stack];
@@ -67,6 +67,12 @@ export function buildVars({ target, projectName, stack, language, hosts, kitVers
   const wikiNamesMember = language === 'zh-CN'
     ? ''
     : `,\n    "wiki": {\n      "board": ${JSON.stringify(wikiNames.board)},\n      "maintenance": ${JSON.stringify(wikiNames.maintenance)},\n      "schemaBatch": ${JSON.stringify(wikiNames.schemaBatch)},\n      "dataFixBatch": ${JSON.stringify(wikiNames.dataFixBatch)}\n    }`;
+  const enterprise = tier === 'enterprise' || hardened;
+  const advisory = (name, github, azure, gitlab) => ({
+    [`ci${name}Github`]: enterprise ? '' : github,
+    [`ci${name}Azure`]: enterprise ? '' : azure,
+    [`ci${name}Gitlab`]: enterprise ? '' : gitlab,
+  });
   return {
     projectName: projectName || pathBase(target),
     stack,
@@ -87,6 +93,15 @@ export function buildVars({ target, projectName, stack, language, hosts, kitVers
     installedAt,
     nodeMinimum: readNodeMinimum(),
     hostIgnores,
+    tier,
+    hardened,
+    ciEnterprise: enterprise,
+    ciBehaviorEvalArgs: enterprise ? ' --strict' : ' --advisory --block-on-drift',
+    ...advisory('LocalGates', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
+    ...advisory('Devcontainer', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
+    ...advisory('PipelineState', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
+    ...advisory('MemoryBudget', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
+    ...advisory('MemoryLifecycle', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
     ...wikiTokens(language),
     wikiNamesMember,
   };

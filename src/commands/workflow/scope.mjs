@@ -399,6 +399,8 @@ export async function testImpactCommand(ctx) {
       suggestedCommand,
       run: runResult,
       strict: isStrict,
+      advisory: true,
+      ciPolicy: 'full-suite',
     }, null, 2));
     if (runResult && runResult.status !== 0) return runResult.status;
     if (isStrict && hasSafetyFallback) return 1;
@@ -406,8 +408,8 @@ export async function testImpactCommand(ctx) {
   }
 
   console.log(isEn
-    ? '🧪 Test Impact Selection (flow-kit workflow test-impact)'
-    : '🧪 智能测试影响分析与动态选测（Test Impact Selection）');
+    ? '🧪 Test Impact Advisory (flow-kit workflow test-impact; CI still runs the full suite)'
+    : '🧪 测试影响建议（advisory；CI 仍运行全量测试）');
   console.log(`  ${isEn ? 'Source' : '变更来源'}: ${source} (${changed.length} ${isEn ? 'files' : '个文件'})`);
   console.log(`  ${isEn ? 'Mode' : '选测模式'}: ${decision.mode} (${decision.reason})`);
   console.log(`  ${isEn ? 'Coverage' : '覆盖概览'}: ${decision.impactedTests.length}/${decision.totalKnownTests} ${isEn ? 'tests' : '个用例'} | ${isEn ? 'Skipped' : '跳过'}=${decision.skippedTestsCount} (${(decision.accelerationRatio * 100).toFixed(1)}% ${isEn ? 'speedup' : '加速比'})`);
@@ -442,9 +444,9 @@ export async function testImpactCommand(ctx) {
 
   if (runResult) {
     if (runResult.status === 0) {
-      console.log(`\n  ${t('workflow.testImpactRunPass') || (isEn ? '✅ Selected test execution passed' : '✅ 动态选测执行通过')}`);
+      console.log(`\n  ${t('workflow.testImpactRunPass') || (isEn ? '✅ Advisory selected-test execution passed' : '✅ 建议选测执行通过（advisory）')}`);
     } else {
-      console.log(`\n  ${t('workflow.testImpactRunFail', { code: runResult.status }) || (isEn ? `❌ Selected test execution failed (exit code: ${runResult.status})` : `❌ 动态选测执行失败（退出码: ${runResult.status}）`)}`);
+      console.log(`\n  ${t('workflow.testImpactRunFail', { code: runResult.status }) || (isEn ? `❌ Advisory selected-test execution failed (exit code: ${runResult.status})` : `❌ 建议选测执行失败（退出码: ${runResult.status}）`)}`);
       return runResult.status;
     }
   }

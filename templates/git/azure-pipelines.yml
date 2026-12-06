@@ -31,36 +31,39 @@ steps:
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run verify --full
     displayName: 'Static gates (verify --full)'
 
+  - script: |
+      npx --yes agentic-flow-kit@{{kitVersion}} run policy check
+      npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
+    displayName: 'Policy and mechanism review'
+
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
     displayName: 'Local gate wiring audit'
-    continueOnError: true
+{{ciLocalGatesAzure}}
 
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --advisory --block-on-drift
-    displayName: 'Behavior eval (drift-blocking)'
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check{{ciBehaviorEvalArgs}}
+    displayName: 'Behavior eval (tiered policy)'
 
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
     displayName: 'Secrets scan (gitleaks / lite fallback)'
-    continueOnError: true
 
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state
     displayName: 'Pipeline state closure'
-    continueOnError: true
+{{ciPipelineStateAzure}}
 
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
-    displayName: 'SBOM & license policy (advisory)'
-    continueOnError: true
+    displayName: 'SBOM & license policy'
 
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs
-    displayName: 'Devcontainer declaration (advisory)'
-    continueOnError: true
+    displayName: 'Devcontainer declaration'
+{{ciDevcontainerAzure}}
 
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit
     displayName: 'Injected memory budget'
-    continueOnError: true
+{{ciMemoryBudgetAzure}}
 
   - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
     displayName: 'Memory lifecycle audit'
-    continueOnError: true
+{{ciMemoryLifecycleAzure}}
 
   # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
   - script: npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json

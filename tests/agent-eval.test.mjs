@@ -234,6 +234,16 @@ test('check --advisory --block-on-drift keeps expired matching credentials advis
   assert.match(res.stdout, /eval-expired/);
 });
 
+test('check --strict overrides advisory config and blocks missing credentials', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  write(root, '.agents/config/agent-eval.json', JSON.stringify({ advisory: true }));
+  writeResults(root, []);
+  const res = checkCli(root, ['--strict']);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(`${res.stdout}${res.stderr}`, /no-eval-for-tree/);
+});
+
 test('strict check still fails on drift with or without --block-on-drift', () => {
   const root = tmp();
   write(root, '.agents/skills/demo/SKILL.md', 'x\n');

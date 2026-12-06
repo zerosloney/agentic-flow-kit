@@ -129,10 +129,10 @@ flow-kit pipeline diff-scope ...
   4. **爆炸半径评级**：综合越界文件、沙箱违规与改动文件总数，计算爆炸半径风险等级（`LOW` / `MEDIUM` / `HIGH` / `CRITICAL`）。
 - **选项**：`--base <sha>` 指定比对基线；`--staged` 仅核对暂存区；`--strict` 发现越界或沙箱违规时直接退出 1（适合 CI 门禁或 Step 推进前拦截）；`--json` 输出结构化审计结果。
 
-### 9. 智能测试影响分析与动态选测 (`flow-kit workflow test-impact` / `impact-tests` / `test-target`)
+### 9. 测试影响建议（advisory）(`flow-kit workflow test-impact` / `impact-tests` / `test-target`)
 
 ```bash
-# 自动基于 Git 差异或活跃 Plan 预测测试影响面
+# 基于 Git 差异或活跃 Plan 生成测试影响建议
 flow-kit workflow test-impact [--base <sha>] [--staged] [--strict] [--run] [--json]
 
 # 显式指定改动文件清单
@@ -146,12 +146,13 @@ flow-kit pipeline impact-tests ...
 flow-kit pipeline test-target ...
 ```
 
-- **执行动作与分析机制**：
-  1. **输入源智能解析**：支持显式指定改动文件（`--files`）、Plan 声明范围（`--plan`）、当前 Git Diff（工作区、`--staged` 或自 `--base` 基线），并在工作区干净时自动定位在途活跃 Plan 进行前置预测。
-  2. **多语言依赖图谱追溯**：基于 AST 与正则静态分析，跨 JS/TS/Go/Python 递归追溯直接依赖与间接影响链，精准锁定相关联的单测与集成测试文件。
-  3. **加速比评估与安全兜底**：计算测试文件过滤加速比（`acceleration`）；当改动核心基础设施（如 package.json、tsconfig、CI 脚本）、全量受影响或命中未映射文件时，自动安全回退至全量测试。
-  4. **一键动态执行**：支持传入 `--run` 自动适配当前项目单测执行器（如 `node --test`、`pytest`、`go test` 或 `npm test`）执行精准选测并返回退出码。
-- **选项**：`--files <a,b>` 显式指定改动文件；`--plan <path>` 指定计划；`--base <sha>` 指定 Git 基线；`--staged` 仅查暂存区；`--run` 直接执行筛选出的测试；`--strict` 在触发安全兜底或改动未映射文件时判 1；`--json` 输出结构化依赖与测试拓扑。
+- **定位**：TIA 当前只提供影响面与本地试跑建议，**CI 与正式验证仍运行全量测试**。静态拓扑尚未达到可靠选测门槛，不得用增量结果替代全量门禁。
+- **分析机制**：
+  1. **输入源解析**：支持显式文件、Plan 声明范围、Git Diff，并在工作区干净时自动定位活跃 Plan。
+  2. **依赖图谱追溯**：基于 AST 与正则静态分析，跨 JS/TS/Go/Python 追溯直接与间接影响链，输出建议测试集。
+  3. **安全兜底**：触碰核心基础设施、未映射文件或无法解析引用时，建议回退全量。
+  4. **本地试跑**：`--run` 可执行建议测试集，但结果仅作本地反馈，不作为 CI 阻断依据。
+- **选项**：`--files <a,b>` 显式指定改动文件；`--plan <path>` 指定计划；`--base <sha>` 指定 Git 基线；`--staged` 仅查暂存区；`--run` 本地执行建议测试；`--strict` 在触发安全兜底或未知依赖告警时判 1；`--json` 输出结构化建议与拓扑数据。
 
 ### 10. 上下文收敛与任务交接卡片 (`flow-kit workflow handoff` / `card` / `sheet`)
 
@@ -190,9 +191,9 @@ flow-kit pipeline sheet ...
    - 新会话或会话恢复第一步，优先执行 `flow-kit workflow status` 快速建立全景上下文，避免重复立档或误改在途任务。
 4. **与范围护栏与沙箱 `workflow scope` 联动**：
    - 在流水线单步推进（step/next）或关单闭环前，运行 `flow-kit workflow scope --strict` 确保实际代码改动严格在 Plan 允许的白名单与符号沙箱之内。
-5. **与动态测试选测 `workflow test-impact` 联动**：
-   - 编码与提交前：运行 `flow-kit workflow test-impact --run` 毫秒级反馈受本次改动波及的局部测试集，大幅缩短单步循环周期。
-   - CI 门禁与 Step 守卫：结合 `--strict` 作为高频快检门禁，核心变动触发兜底全跑，普通功能仅跑精准选测。
+5. **与测试影响建议 `workflow test-impact` 联动**：
+   - 编码与提交前：可运行 `flow-kit workflow test-impact --run` 获取局部测试建议，缩短本地反馈周期。
+   - CI 与正式验证：仍运行全量测试；TIA 只作 advisory，不得替代全量门禁。
 6. **与会话压缩与任务交接卡片 `workflow handoff` 联动**：
    - 长会话收敛与换班交接前：运行 `flow-kit workflow handoff --strict` 提取在途 Plan 进度与 Git 变动，生成零污染的任务交接卡片。
    - 新会话启动或跨 Agent 协作：通过 `flow-kit workflow handoff list` 和 `flow-kit workflow handoff show` 快速定位并继承上一阶段状态，结合卡片底部的唤醒指令秒级恢复任务上下文。

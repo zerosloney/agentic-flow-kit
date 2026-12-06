@@ -326,14 +326,14 @@ Aliases:
     en: `Usage: flow-kit workflow test-impact [--plan <path>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
   flow-kit pipeline test-impact [--plan <path>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
 
-Analyze dependency topology against changes or plan scope to compute and selectively run impacted tests.
+Analyze dependency topology against changes or plan scope to compute impacted-test suggestions. This is advisory only; CI and formal verification still run the full suite.
 
 Options:
   --plan <path>       Target plan path to predict test impact from declared scope (default: active plan if clean)
   --base <sha>        Compare against specific commit sha (base..HEAD)
   --staged            Compare only git staged changes
   --files <a,b>       Explicit comma-separated list of changed files
-  --run               Directly execute the suggested test command for impacted tests
+  --run               Locally execute the suggested impacted tests (advisory, not a CI gate)
   --strict            Strict mode: exit with code 1 if safety fallback triggered or warnings exist
   --target <dir>      Target project root (default: current directory)
   --json              Output test impact selection decision as JSON
@@ -346,14 +346,14 @@ Aliases:
     zh: `用法：flow-kit workflow test-impact [--plan <路径>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
   flow-kit pipeline test-impact [--plan <路径>] [--base <sha>] [--staged] [--files <a,b>] [--run] [--strict] [--target <dir>] [--json]
 
-分析源码与测试依赖拓扑，基于实际 Git 改动或 Plan 声明改动面逆向计算受影响测试集并支持动态执行。
+分析源码与测试依赖拓扑，基于实际 Git 改动或 Plan 声明改动面逆向计算受影响测试建议。当前仅为 advisory；CI 与正式验证仍运行全量测试。
 
 选项：
   --plan <路径>       目标 Plan 文件路径（缺省在工作区无修改时自动探测活跃计划并预测测试面）
   --base <sha>        与指定 commit sha 比对变更（base..HEAD）
   --staged            仅比对暂存区变更
   --files <a,b>       显式指定逗号分隔的变更文件清单
-  --run               直接执行针对受影响测试用例的测试命令
+  --run               本地执行受影响测试建议（advisory，不作为 CI 门禁）
   --strict            严格模式：当触碰安全兜底回退全量或存在未知依赖告警时以退出码 1 退出
   --target <dir>      目标项目根目录（缺省为当前目录）
   --json              以 JSON 格式输出测试影响决策与拓扑数据
@@ -519,7 +519,7 @@ Options:
   'verify-plan': {
     en: `Usage: flow-kit workflow verify-plan [options]
 
-Build a risk-aware verification plan from changed files, test impact, package scripts and review requirements.
+Build a risk-aware verification plan from changed files, package scripts and review requirements. Test impact is advisory; the required test step uses the full suite.
 
 Options:
   --base <ref>     Compare <ref>...HEAD
@@ -533,7 +533,7 @@ Options:
   -h, --help       Show help for verify-plan subcommand`,
     zh: `用法：flow-kit workflow verify-plan [选项]
 
-根据改动文件、测试影响、包脚本和复核要求生成风险感知验证计划。
+根据改动文件、包脚本和复核要求生成风险感知验证计划。测试影响仅为建议，必跑测试步骤使用全量测试。
 
 选项：
   --base <ref>     比较 <ref>...HEAD
@@ -992,7 +992,7 @@ Subcommands:
   journal      Canonical journal for native and portable workflow runs (list/status/events/verify/replay)
   conformance  Compile Workflow IR and execute native scripts against a deterministic runtime to compare semantic traces
   bridge       Import host-native workflow run snapshots into the canonical journal (idempotent)
-  verify-plan  Build a risk-aware verification plan from changed files, test impact, and review requirements
+  verify-plan  Build a risk-aware verification plan; required tests use the full suite, TIA is advisory
   schedule     Estimate node cost, latency and critical path, and recommend model tiers
   approvals    Cross-run approval workbench for DAG human-approval nodes (list/show/approve/reject)
   step         Advance pipeline state machine to next phase boundary (alias: next)
@@ -1000,7 +1000,7 @@ Subcommands:
   abort        Safely abort an active pipeline run
   watchdog     Inspect pipeline health, detect deadlocks/timeouts, or execute emergency circuit break
   scope        Reconcile change scope and semantic sandbox against plan (alias: diff-scope)
-  test-impact  Analyze test impact and selectively run tests (alias: impact-tests, test-target)
+  test-impact  Advisory impacted-test suggestions; CI still runs the full suite (alias: impact-tests, test-target)
   handoff      Extract context, touch-set, and todos into task handoff card (alias: card)
   dag          Declarative multi-agent DAG pipeline engine (run/status/resume/graph/inspect/abort)
   ticket       Agent ticket protocol & dynamic context distillation (list/inspect/distill)
@@ -1054,7 +1054,7 @@ Examples:
   journal      原生与可移植工作流运行的统一台账（list/status/events/verify/replay）
   conformance  编译 Workflow IR 并用确定性运行时执行原生脚本，对比语义 trace
   bridge       将宿主原生工作流运行快照导入统一台账（重复导入幂等）
-  verify-plan  根据改动文件、测试影响和复核要求生成风险感知验证计划
+  verify-plan  生成风险感知验证计划；必跑测试使用全量测试，TIA 仅为建议
   schedule     估算节点成本、时延和关键路径，并按调度目标推荐模型档位
   approvals    跨运行 DAG 人工审批工作台（list/show/approve/reject）
   step         单步推进流水线状态机至下一边界或恢复断点（别名：next）
@@ -1062,7 +1062,7 @@ Examples:
   abort        安全放弃活跃中的流水线任务并将文档归档至放弃态
   watchdog     巡检流水线健康、检测死循环/停滞超时或执行紧急熔断
   scope        对账计划声明改动面与语义沙箱护栏，防止改动蔓延（别名：diff-scope）
-  test-impact  分析源码拓扑并动态选测受影响用例（别名：impact-tests、test-target）
+  test-impact  测试影响建议（advisory）；CI 仍运行全量测试（别名：impact-tests、test-target）
   handoff      萃取上下文、改动面与待办至任务交接卡片（别名：card）
   dag          声明式多智能体 DAG 流水线引擎（run/status/resume/graph/inspect/abort）
   ticket       智能工单协同协议与上下文动态蒸馏系统（list/inspect/distill）

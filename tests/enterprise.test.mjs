@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { makeTmp } from './helpers/tmp.mjs';
+import { makeTmp, makeFlowKitShim, withFlowKitShim } from './helpers/tmp.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +12,7 @@ const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
 const FIXTURES = path.join(KIT, 'tests', 'fixtures', 'enterprise');
 const HOSTS_ALL = ['claude', 'qwen', 'qoder', 'commandcode', 'codebuddy', 'trae', 'zcode', 'opencode', 'pi', 'cline'];
+const FLOW_KIT_SHIM = makeFlowKitShim(BIN);
 
 function tmpRepo() {
   const dir = makeTmp('flow-kit-enterprise-');
@@ -23,7 +24,7 @@ function run(args, cwd) {
   return spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, FLOW_KIT_TEST: '1' },
+    env: withFlowKitShim(FLOW_KIT_SHIM, { FLOW_KIT_TEST: '1' }),
   });
 }
 

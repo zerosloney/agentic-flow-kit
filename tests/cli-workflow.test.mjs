@@ -1060,7 +1060,7 @@ test('CLI workflow test-impact --help and aliases display test-impact help', () 
   const rEn = run(['workflow', 'test-impact', '--help', '--lang', 'en']);
   assert.equal(rEn.status, 0);
   assert.match(rEn.stdout, /Usage:\s+flow-kit workflow test-impact/);
-  assert.match(rEn.stdout, /suggested test command/);
+  assert.match(rEn.stdout, /advisory only/);
 });
 
 test('CLI workflow test-impact computes selective impact for explicit files and respects --run', () => {
@@ -1101,18 +1101,20 @@ test('CLI workflow test-impact computes selective impact for explicit files and 
   assert.equal(j.skippedTestsCount, 1);
   assert.equal(j.impactedTests[0], 'tests/math.test.mjs');
   assert.equal(j.accelerationRatio, 0.5);
+  assert.equal(j.advisory, true);
+  assert.equal(j.ciPolicy, 'full-suite');
 
   // 2. Standard human output
   const rHuman = run(['workflow', 'test-impact', '--files', 'src/math.mjs', '--target', dir]);
   assert.equal(rHuman.status, 0);
-  assert.match(rHuman.stdout, /智能测试影响分析与动态选测/);
+  assert.match(rHuman.stdout, /测试影响建议（advisory；CI 仍运行全量测试）/);
   assert.match(rHuman.stdout, /50\.0% 加速比/);
   assert.match(rHuman.stdout, /tests\/math\.test\.mjs/);
 
   // 3. Execution with --run
   const rRun = run(['workflow', 'test-impact', '--files', 'src/math.mjs', '--target', dir, '--run']);
   assert.equal(rRun.status, 0);
-  assert.match(rRun.stdout, /动态选测执行通过/);
+  assert.match(rRun.stdout, /建议选测执行通过（advisory）/);
 });
 
 test('CLI workflow test-impact returns mode none when only documentation changed', () => {
@@ -1491,7 +1493,7 @@ test('CLI workflow test-impact --run executes suggested command with spaced test
 
   const rRun = run(['workflow', 'test-impact', '--files', 'src/math.mjs', '--target', dir, '--run']);
   assert.equal(rRun.status, 0);
-  assert.match(rRun.stdout, /动态选测执行通过/);
+  assert.match(rRun.stdout, /建议选测执行通过（advisory）/);
 });
 
 test('CLI workflow help lists compile and workflow-extension subcommands in en and zh-CN', () => {

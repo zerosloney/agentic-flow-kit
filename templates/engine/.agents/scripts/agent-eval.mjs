@@ -14,7 +14,7 @@
 // 本脚本负责把「跑过没有、跑的是不是当前配置」变成机器可判的门。
 //
 // 用法：
-//   flow-kit run agent-eval.mjs check [--advisory] [--block-on-drift] [--json]
+//   flow-kit run agent-eval.mjs check [--advisory|--strict] [--block-on-drift] [--json]
 //   flow-kit run agent-eval.mjs record --pass-rate 0.9 --tasks 10 --model opus [--host claude] [--prompt-version <ver>] [--note "..."]
 //   flow-kit run agent-eval.mjs status [--json]
 //   flow-kit run agent-eval.mjs signature
@@ -29,8 +29,9 @@
 //   --host <name>       record 时记录执行评测的宿主名（registry 宿主名，如 claude）
 //   --prompt-version <ver> record 时记录提示词材料的版本标识（kit 版本或双臂标记）
 //   --block-on-drift    advisory 下「有基线但签名不匹配」也判红（试点期逐步收紧）
+//   --strict            强制阻断无凭证/过期/不达标/漂移，覆盖配置中的 advisory:true
 //
-// 退出码：check 通过 0；无凭证/过期/不达标 1（--advisory 时仍为 0 并打 WARN）。
+// 退出码：check 通过 0；无凭证/过期/不达标 1（--advisory 时仍为 0 并打 WARN；--strict 恒阻断）。
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -360,7 +361,7 @@ function main() {
     return 0;
   }
 
-  const advisory = argv.includes('--advisory') || result.cfg.advisory;
+  const advisory = !argv.includes('--strict') && (argv.includes('--advisory') || result.cfg.advisory);
   if (result.ok) {
     console.log(`✅ agent-eval: ${result.reason}`);
     return 0;

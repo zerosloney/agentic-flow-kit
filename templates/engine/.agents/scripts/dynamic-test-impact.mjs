@@ -8,6 +8,7 @@
  * 3. 动态测试影响倒排：基于变更文件集（git diff / files），经 BFS 深度传导计算受影响测试子集。
  * 4. 核心安全兜底防线：触碰架构定义、全局策略、包清单或无法解析的未知引用时，自动回退全量回归。
  * 5. 零外部运行时依赖，纯 Node.js 标准库实现。
+ * 6. 当前定位为 advisory：只提供影响面与本地试跑建议，CI / 正式验证仍运行全量测试。
  */
 
 import fs from 'node:fs';
@@ -751,6 +752,8 @@ function createDecision(mode, reason, impactedTests, changedFiles, graph, warnin
   return {
     mode,
     reason,
+    advisory: true,
+    ciPolicy: 'full-suite',
     impactedTests: selectedTests,
     directImpactedTests: impactDetail ? impactDetail.directImpactedTests : [],
     transitiveImpactedTests: impactDetail ? impactDetail.transitiveImpactedTests : [],
@@ -868,6 +871,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
         '  --files <list>       逗号分隔的变更文件。缺省时用 git diff HEAD 加未跟踪文件',
         '  --range <old> <new>  用 git diff old..new 作为变更集合',
         '  --json               输出 JSON',
+        '',
+        '当前为 advisory：只提供测试影响建议，CI 与正式验证仍运行全量测试。',
       ].join('\n'),
       [
         'Usage: node dynamic-test-impact.mjs [--root <dir>] [--files a,b] [--range <old> <new>] [--json]',
@@ -877,6 +882,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
         '  --files <list>       Comma-separated changed files. Default is git diff HEAD plus untracked files',
         '  --range <old> <new>  Use git diff old..new as the change set',
         '  --json               Print JSON',
+        '',
+        'Advisory only: suggestions do not replace the full suite in CI or formal verification.',
       ].join('\n'),
     ));
     process.exit(0);

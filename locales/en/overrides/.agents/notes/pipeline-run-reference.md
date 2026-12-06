@@ -25,7 +25,7 @@ Detailed runtime options, TUI shortcuts, debugging modes, and budgeting rules mo
 - **Failure routing**: `onFail` in `pipeline.json` configures `{to, retry}` (`verify → fix`, `retry: 3`), tracked via `retries` / `nextTarget`; Smart Fix classifies failures into 6 categories with targeted fix hints.
 - **Code-diff review (`review → code-review`)**: writes "Review baseline SHA" and range `base..head` into `workflow/tasks/<date>-<topic>/code-review.md` ("Confirmation and Review"), gated via `stageArtifacts`; rejection routes to `fix` and re-verifies.
 - **Semantic sandbox (optional)**: annotate plan paths with `(symbols: x; freeze: y; freeze-exports)` for JS/TS/Python/Go; enforced by `next --files`.
-- **Evolution integration**: matches `.agents/notes/prescriptions.json` on failure; supports AST-scoped verify and `.agents/endorsements.d/` (see `.agents/notes/evolution-architecture.md`).
+- **Evolution integration**: matches `.agents/notes/prescriptions.json` on failure; TIA incremental test suggestions are advisory and formal verification still runs the full suite; L3 endorsements live in `.agents/endorsements.d/` (see `.agents/notes/evolution-architecture.md`).
 
 ## 4. Review Downgrade & Work-Order Context Budget
 

@@ -93,6 +93,95 @@ function probeScoreAndGap(probe, { skippedBaseline = 70, missingConfigHint = '' 
   }
 }
 
+const ASSURANCE_RULES = {
+  arch: { config: ['.agents/config/architecture.json'], evidence: ['.agents/verifications.jsonl'], enforce: ['check-architecture'] },
+  secrets: { config: ['.agents/config/secrets.json'], evidence: ['.agents/verifications.jsonl'], enforce: ['check-secrets', 'secrets-scan'] },
+  notary: { config: ['.agents/keys/flow-kit-key.pub.pem', '.agents/notary/public.pem'], evidence: ['.agents/attestation.sig', '.agents/sbom.sig'], enforce: ['verify-sig', 'sbom verify'] },
+  sbom: { config: ['.agents/sbom/a-sbom.json'], evidence: ['.agents/sbom.sig', '.agents/attestation.sig'], enforce: ['sbom-license', 'sbom verify'] },
+  mcp: { config: ['.agents/config/mcp-gateway.json'], evidence: ['.agents/mcp-audit.jsonl'], enforce: ['mcp check-call', 'mcp audit'] },
+  sandbox: { config: ['.agents/config/sandbox.json'], evidence: ['.agents/verifications.jsonl'], enforce: ['sandbox route', 'sandbox exec'] },
+  runtime: { config: ['.agents/config/runtime-defense.json'], evidence: ['.agents/runtime/taint-ledger.json'], enforce: ['govern status', 'runtime-defense'] },
+  gateway: { config: ['.agents/config/agent-contracts.json'], evidence: ['.agents/runtime/agent-gateway-audit.jsonl'], enforce: ['govern status', 'gateway validate'] },
+  skills: { config: ['.agents/evals/skills/'], evidence: ['.agents/evals/eval-log.json', '.agents/evals/results.jsonl'], enforce: ['agent-eval', 'skills eval'] },
+  policy: { config: ['.agents/config/policy.json'], evidence: ['.agents/verifications.jsonl'], enforce: ['policy check', 'policy review'] },
+  metrics: { config: [], evidence: ['.agents/usage.jsonl', '.agents/verifications.jsonl'], enforce: ['metrics check', 'govern status'] },
+};
+
+const hasNonemptyFile = (root, rel) => {
+  try {
+    const file = path.join(root, rel);
+    if (!fs.statSync(file).isFile()) return false;
+    if (file.endsWith('.jsonl')) return fs.readFileSync(file, 'utf8').trim().length > 0;
+    if (file.endsWith('.json')) {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Array.isArray(value)) return value.length > 0;
+      if (Array.isArray(value?.entries)) return value.entries.length > 0;
+      if (Array.isArray(value?.events)) return value.events.length > 0;
+      return Boolean(value && Object.keys(value).length);
+    }
+    return fs.readFileSync(file, 'utf8').trim().length > 0;
+  } catch {
+    return false;
+  }
+};
+
+const hasConfig = (root, rel) => {
+  try {
+    return rel.endsWith('/') ? fs.statSync(path.join(root, rel)).isDirectory() : fs.existsSync(path.join(root, rel));
+  } catch {
+    return false;
+  }
+};
+
+function readEnforcementText(root) {
+  const files = ['.githooks/pre-commit', '.githooks/pre-push', '.githooks/commit-msg', 'azure-pipelines.yml', '.gitlab-ci.yml'];
+  try {
+    const workflows = path.join(root, '.github', 'workflows');
+    if (fs.existsSync(workflows)) {
+      for (const entry of fs.readdirSync(workflows)) {
+        if (entry.endsWith('.yml') || entry.endsWith('.yaml')) files.push(`.github/workflows/${entry}`);
+      }
+    }
+  } catch {}
+  return files.map((rel) => {
+    try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return ''; }
+  }).join('\n');
+}
+
+function assessProbeAssurance(root, probe, enforcementText) {
+  const rule = ASSURANCE_RULES[probe.id] || { config: [], evidence: [], enforce: [] };
+  const configured = rule.config.some((rel) => hasConfig(root, rel));
+  const validated = probe.status === 'passed';
+  const enforced = validated && rule.enforce.some((token) => enforcementText.includes(token));
+  const evidenced = validated && rule.evidence.some((rel) => hasNonemptyFile(root, rel));
+  const level = evidenced ? 'evidenced' : enforced ? 'enforced' : validated ? 'validated' : configured ? 'configured' : 'none';
+  return { id: probe.id, status: probe.status, configured, validated, enforced, evidenced, level };
+}
+
+function assessOverallAssurance(root, probes) {
+  const enforcementText = readEnforcementText(root);
+  const rows = probes.map((probe) => assessProbeAssurance(root, probe, enforcementText));
+  const applicable = rows.filter((row) => row.status !== 'skipped' || row.configured);
+  const hasConfigured = applicable.some((row) => row.configured);
+  const allValidated = applicable.length > 0 && applicable.every((row) => row.validated);
+  const allEnforced = allValidated && applicable.every((row) => row.enforced);
+  const allEvidenced = allEnforced && applicable.every((row) => row.evidenced);
+  const level = allEvidenced ? 'evidenced' : allEnforced ? 'enforced' : allValidated && hasConfigured ? 'validated' : hasConfigured ? 'configured' : 'none';
+  const count = (key) => rows.filter((row) => row[key]).length;
+  return {
+    level,
+    summary: {
+      total: rows.length,
+      applicable: applicable.length,
+      configured: count('configured'),
+      validated: count('validated'),
+      enforced: count('enforced'),
+      evidenced: count('evidenced'),
+    },
+    probes: rows,
+  };
+}
+
 /**
  * 评估治理成熟度态势（四维评分 + 等级定级 + 差距诊断）
  */
@@ -107,6 +196,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
   // 1. 获取探针状态
   const probeBatch = probesResult || runGovernanceProbes({ target: absTarget, policy: { sync: false }, t });
   const byId = probeBatch.byId || {};
+  const assurance = assessOverallAssurance(absTarget, probeBatch.probes || []);
 
   const gaps = [];
 
@@ -359,6 +449,11 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
     tierKey = 'L1';
   }
 
+  // 等级封顶：评分只描述当前检查结果，不能把「配置已创建」当成「规则已强制」。
+  // L3 必须有 CI/钩子执法接线，L4 还必须有持续运行证据。
+  if (tierKey === 'L4' && assurance.level !== 'evidenced') tierKey = 'L3';
+  if (tierKey === 'L3' && assurance.level !== 'enforced' && assurance.level !== 'evidenced') tierKey = 'L2';
+
   // 等级封顶：最近一次 DAG 运行失败/阻塞/合流冲突时不得评为 L4，
   // 零信任闭环要求最近一次流水线运行无异常。
   if (workflowImpaired && tierKey === 'L4') {
@@ -424,6 +519,7 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
       hardened: Boolean(actualManifest.hardened),
     },
     compositeScore,
+    assurance,
     dimensions: [
       {
         id: 'arch',
@@ -472,6 +568,11 @@ export function renderMarkdownReport({ posture, probeBatch, t = (k) => k, date =
   lines.push(`- **引擎版本**: agentic-flow-kit v${posture.kitVersion}`);
   lines.push(`- **成熟度等级**: **${posture.tier.id} - ${posture.tier.name} (${posture.tier.label})**`);
   lines.push(`- **综合治理得分**: **${posture.compositeScore} / 100**`);
+  if (posture.assurance) {
+    const s = posture.assurance.summary;
+    lines.push(`- **治理保障级别**: **${posture.assurance.level}**（configured=${s.configured} / validated=${s.validated} / enforced=${s.enforced} / evidenced=${s.evidenced}）`);
+  }
+  lines.push(`- **合规声明**: 本报告只陈述当前探针与保障证据；配置存在不等于规则已强制，也不等于已持续合规。`);
   lines.push(``);
 
   lines.push(`---`);
@@ -510,7 +611,7 @@ export function renderMarkdownReport({ posture, probeBatch, t = (k) => k, date =
   lines.push(`## 三、 差距分析与改进指引 (Gap Analysis)`);
   lines.push(``);
   if (posture.gaps.length === 0) {
-    lines.push(`> 🎉 **当前未发现明显治理差距**。全仓探针运转健康，满足零信任架构要求。`);
+    lines.push(`> 当前未发现明显治理差距；合规等级仍受治理保障级别约束，配置存在不等于规则已强制。`);
   } else {
     lines.push(`发现 **${posture.gaps.length}** 项可改进差距：`);
     lines.push(``);

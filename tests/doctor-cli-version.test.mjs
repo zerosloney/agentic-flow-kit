@@ -96,6 +96,35 @@ test('doctor warns but stays green when the flow-kit on PATH differs from the ma
   assert.equal(json.ok, true, 'a warn-only check must not turn doctor red');
 });
 
+test('enterprise doctor fails when the flow-kit on PATH differs from the manifest version', () => {
+  const dir = tmpRepo();
+  const installed = install(dir, ['--tier', 'enterprise']);
+  assert.equal(installed.status, 0, installed.stderr);
+
+  const binDir = makeTmp('flow-kit-doctor-cli-bin-');
+  writeFakeFlowKit(binDir, '2.0.0');
+  const r = runIn(['doctor', '--target', '.', '--json'], dir, { PATH: `${binDir}${path.delimiter}${process.env.PATH}` });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const json = JSON.parse(r.stdout);
+  const item = flowKitCliCheck(json);
+  assert.equal(item.ok, false);
+  assert.equal(item.warn, false);
+  assert.ok(item.detail.includes('2.0.0'));
+  assert.ok(item.detail.includes(PKG_VERSION));
+  assert.equal(json.ok, false);
+});
+
+test('enterprise doctor fails when the current CLI differs from the manifest version', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir, ['--tier', 'enterprise']).status, 0);
+  setManifestVersion(dir, '9.9.9');
+  const r = runIn(['doctor', '--target', '.', '--json'], dir);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const item = cliVersionCheck(JSON.parse(r.stdout));
+  assert.equal(item.ok, false);
+  assert.equal(item.warn, false);
+});
+
 test('doctor keeps the plain check when the flow-kit on PATH matches the manifest version', () => {
   const dir = tmpRepo();
   assert.equal(install(dir).status, 0);

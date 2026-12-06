@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerosloney/agentic-flow-kit/schemas/platform-governance.schema.json",
+  "title": "agentic-flow-kit platform governance evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "platform", "subject", "checkedAt", "controls"],
+  "properties": {
+    "version": { "const": 1 },
+    "platform": { "enum": ["azure", "gitlab"] },
+    "subject": { "type": "string", "minLength": 1 },
+    "checkedAt": { "type": "string", "format": "date-time" },
+    "controls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protectedBranches": { "type": "boolean" },
+        "requiredReviewers": { "type": "integer", "minimum": 0 },
+        "requiredApprovals": { "type": "integer", "minimum": 0 },
+        "buildValidation": { "type": "boolean" },
+        "environmentApprovals": { "type": "boolean" },
+        "serviceConnectionLeastPrivilege": { "type": "boolean" },
+        "secretsProtected": { "type": "boolean" },
+        "pipelinePermissionsRestricted": { "type": "boolean" },
+        "evidenceRetentionDays": { "type": "integer", "minimum": 0 },
+        "pipelinesMustSucceed": { "type": "boolean" },
+        "protectedMaskedVariables": { "type": "boolean" },
+        "protectedEnvironments": { "type": "boolean" },
+        "tokenScopesMinimal": { "type": "boolean" },
+        "runnerLocked": { "type": "boolean" },
+        "artifactRetentionDays": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "platform": { "const": "azure" },
+        "controls": {
+          "required": [
+            "protectedBranches",
+            "requiredReviewers",
+            "buildValidation",
+            "environmentApprovals",
+            "serviceConnectionLeastPrivilege",
+            "secretsProtected",
+            "pipelinePermissionsRestricted",
+            "evidenceRetentionDays"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "platform": { "const": "gitlab" },
+        "controls": {
+          "required": [
+            "protectedBranches",
+            "requiredApprovals",
+            "pipelinesMustSucceed",
+            "protectedMaskedVariables",
+            "protectedEnvironments",
+            "tokenScopesMinimal",
+            "runnerLocked",
+            "artifactRetentionDays"
+          ]
+        }
+      }
+    }
+  ]
+}

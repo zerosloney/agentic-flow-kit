@@ -92,6 +92,22 @@ test('policy check fails when the rule budget is exceeded', () => {
   assert.ok(out.problems.some((p) => p.code === 'POLICY_BUDGET'), JSON.stringify(out.problems));
 });
 
+test('policy check enforces resident command and skill count budgets', () => {
+  const dir = installTarget();
+  fs.writeFileSync(path.join(dir, '.agents/commands/budget-extra.md'), 'extra\n', 'utf8');
+  fs.mkdirSync(path.join(dir, '.agents/skills/budget-extra'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents/skills/budget-extra/SKILL.md'), '---\nname: budget-extra\ndescription: test\n---\n', 'utf8');
+  editJson(dir, '.agents/config/policy.json', (data) => {
+    data.budgets.maxCommandFiles = 1;
+    data.budgets.maxSkillFiles = 1;
+  });
+  const r = policy(dir, ['check', '--json']);
+  assert.equal(r.status, 1);
+  const out = json(r);
+  assert.ok(out.problems.some((p) => p.code === 'POLICY_BUDGET' && p.message.includes('.agents/commands')));
+  assert.ok(out.problems.some((p) => p.code === 'POLICY_BUDGET' && p.message.includes('.agents/skills')));
+});
+
 test('policy check enforces enum closures and role/model references', () => {
   const dir = installTarget();
   editJson(dir, '.agents/config/pipeline.json', (data) => {
@@ -260,6 +276,34 @@ test('parseMechanismRegistry treats escaped pipes as cell content', () => {
   );
   assert.equal(row.status, '现役');
   assert.equal(row.tag, '检出型');
+});
+
+test('policy review reports overdue and pending mechanism decisions without writing files', () => {
+  const dir = installTarget();
+  const file = path.join(dir, '.agents/config/mechanism-registry.md');
+  const before = fs.readFileSync(file, 'utf8');
+  const edited = before
+    .replace('| 三件套同名配对 |', '| 三件套同名配对 |')
+    .replace(/复评 2027-01-21/, '复评 2020-01-01')
+    .replace('现役 [检出型] | 复评 2020-01-01', '待退役 [检出型] | 复评 2020-01-01');
+  fs.writeFileSync(file, edited, 'utf8');
+  const r = policy(dir, ['review', '--check', '--json']);
+  assert.equal(r.status, 1, r.stderr);
+  const out = json(r);
+  assert.equal(out.ok, false);
+  assert.ok(out.review.pending.some((row) => row.name === '三件套同名配对'));
+  assert.ok(out.review.overdue.some((row) => row.name === '三件套同名配对'));
+  assert.equal(fs.readFileSync(file, 'utf8'), edited, 'review must stay read-only');
+});
+
+test('policy review stays green when no decision is due and --check is optional', () => {
+  const dir = installTarget();
+  const r = policy(dir, ['review', '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  const out = json(r);
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.review.pending, []);
+  assert.deepEqual(out.review.overdue, []);
 });
 
 test('kit template registry parses every human-readable body row and matches policy.json required', () => {

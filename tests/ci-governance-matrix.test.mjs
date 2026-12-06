@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { buildVars, render } from "../src/render/tokens.mjs";
 
 const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
 const lines = (text) => text.split(/\r?\n/);
@@ -15,8 +16,29 @@ const TEMPLATES = {
 };
 const PLATFORMS = Object.keys(TEMPLATES);
 
+function renderedTemplates(tier) {
+  const vars = buildVars({
+    target: "demo",
+    projectName: "demo",
+    stack: "node",
+    language: "zh-CN",
+    hosts: ["claude"],
+    kitVersion: "0.0.0",
+    installedAt: "2026-01-01T00:00:00.000Z",
+    tier,
+    hardened: tier === "enterprise",
+  });
+  return Object.fromEntries(PLATFORMS.map((platform) => [platform, render(TEMPLATES[platform], vars)]));
+}
+
+const RENDERED = {
+  standard: renderedTemplates("standard"),
+  enterprise: renderedTemplates("enterprise"),
+};
+
 const EXPECTED_IDS = [
   "static-gates",
+  "policy-review",
   "local-gates-audit",
   "behavior-eval",
   "secrets-scan",
@@ -34,6 +56,7 @@ const EXPECTED_IDS = [
 
 const GATE_TOKENS = {
   "static-gates": "run verify --full",
+  "policy-review": "run policy review --check",
   "local-gates-audit": "run check-local-gates",
   "behavior-eval": "run agent-eval check",
   "secrets-scan": "run check-secrets",
@@ -54,9 +77,9 @@ function section(doc, heading) {
 }
 
 /** 解析能力矩阵表：id、性质、三个平台单元格、备注。 */
-function parseRows(doc) {
+function parseRows(doc, heading) {
   const rows = [];
-  for (const line of section(doc, "## 能力矩阵")) {
+  for (const line of section(doc, heading)) {
     if (!line.trim().startsWith("|")) continue;
     const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
     if (cells.length !== 6) continue;
@@ -152,9 +175,9 @@ function detectLockedInstall(platform, text) {
 }
 
 function detectKitVersionLock(text) {
-  const versioned = count(text, "npx --yes agentic-flow-kit@{{kitVersion}}");
   const total = count(text, "npx --yes agentic-flow-kit");
-  return versioned > 0 && versioned === total ? "具备" : "缺失";
+  const versioned = [...text.matchAll(/npx --yes agentic-flow-kit@([^\s]+)/g)];
+  return total > 0 && versioned.length === total && versioned.every((match) => /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(match[1])) ? "具备" : "缺失";
 }
 
 function detectActionPin(text) {
@@ -212,8 +235,7 @@ function detectBehaviorEval(platform, text) {
   return command && command.includes("--block-on-drift") ? "漂移阻断" : status;
 }
 
-function detect(row, platform) {
-  const text = TEMPLATES[platform];
+function detect(row, platform, text) {
   if (row.id === "behavior-eval") return detectBehaviorEval(platform, text);
   if (row.id === "locked-install") return detectLockedInstall(platform, text);
   if (row.id === "kit-version-lock") return detectKitVersionLock(text);
@@ -223,51 +245,58 @@ function detect(row, platform) {
   return detectGate(platform, text, GATE_TOKENS[row.id]);
 }
 
-const rows = parseRows(DOC);
+const ROWS = {
+  standard: parseRows(DOC, "## 能力矩阵（standard）"),
+  enterprise: parseRows(DOC, "## 能力矩阵（enterprise）"),
+};
 
-test("能力矩阵恰好覆盖 14 项能力", () => {
-  assert.deepEqual(rows.map((row) => row.id).sort(), [...EXPECTED_IDS].sort());
-});
+for (const tier of ["standard", "enterprise"]) {
+  test(`${tier} 能力矩阵恰好覆盖 15 项能力`, () => {
+    assert.deepEqual(ROWS[tier].map((row) => row.id).sort(), [...EXPECTED_IDS].sort());
+  });
 
-test("矩阵状态词汇与能力性质一致", () => {
-  for (const row of rows) {
-    const allowed = row.nature === "门禁"
-      ? ["阻断", "漂移阻断", "告警", "缺失"]
-      : ["具备", "缺失", "平台侧", "不适用"];
+  test(`${tier} 矩阵状态词汇与能力性质一致`, () => {
+    for (const row of ROWS[tier]) {
+      const allowed = row.nature === "门禁"
+        ? ["阻断", "漂移阻断", "告警", "缺失"]
+        : ["具备", "缺失", "平台侧", "不适用"];
+      for (const platform of PLATFORMS) {
+        assert.ok(allowed.includes(row[platform]),
+          `${tier} ${row.id} × ${platform}: 状态 "${row[platform]}" 不属于 ${row.nature} 的词汇`);
+      }
+    }
+  });
+
+  for (const row of ROWS[tier]) {
     for (const platform of PLATFORMS) {
-      assert.ok(allowed.includes(row[platform]),
-        `${row.id} × ${platform}: 状态 "${row[platform]}" 不属于 ${row.nature} 的词汇`);
+      test(`${tier} ${row.id} × ${platform} 与渲染模板一致`, () => {
+        const detected = detect(row, platform, RENDERED[tier][platform]);
+        assert.equal(detected, row[platform],
+          `${tier} ${row.id} × ${platform}: 文档为 "${row[platform]}"，模板检测为 "${detected}"`);
+      });
     }
   }
-});
 
-for (const row of rows) {
-  for (const platform of PLATFORMS) {
-    test(`${row.id} × ${platform} 与模板一致`, () => {
-      const detected = detect(row, platform);
-      assert.equal(detected, row[platform],
-        `${row.id} × ${platform}: 文档为 "${row[platform]}"，模板检测为 "${detected}"`);
-    });
-  }
+  test(`${tier} 矩阵不存在缺失能力`, () => {
+    for (const row of ROWS[tier]) {
+      for (const platform of PLATFORMS) {
+        assert.notEqual(row[platform], "缺失", `${tier} ${row.id} × ${platform}: 矩阵仍标记为缺失`);
+      }
+    }
+  });
 }
-
-test("矩阵不存在缺失能力", () => {
-  for (const row of rows) {
-    for (const platform of PLATFORMS) {
-      assert.notEqual(row[platform], "缺失", `${row.id} × ${platform}: 矩阵仍标记为缺失`);
-    }
-  }
-});
 
 test("平台侧与不适用状态都有备注且平台清单覆盖", () => {
   const checklist = section(DOC, "## 平台侧清单").join("\n");
-  for (const row of rows) {
-    for (const platform of PLATFORMS) {
-      const cell = row[platform];
-      if (cell !== "平台侧" && cell !== "不适用") continue;
-      assert.ok(row.note.length > 0, `${row.id} × ${platform}: ${cell} 缺少备注`);
-      if (cell === "平台侧") {
-        assert.ok(checklist.includes(platform), `${row.id} × ${platform}: 平台侧清单未说明 ${platform}`);
+  for (const tier of ["standard", "enterprise"]) {
+    for (const row of ROWS[tier]) {
+      for (const platform of PLATFORMS) {
+        const cell = row[platform];
+        if (cell !== "平台侧" && cell !== "不适用") continue;
+        assert.ok(row.note.length > 0, `${tier} ${row.id} × ${platform}: ${cell} 缺少备注`);
+        if (cell === "平台侧") {
+          assert.ok(checklist.includes(platform), `${tier} ${row.id} × ${platform}: 平台侧清单未说明 ${platform}`);
+        }
       }
     }
   }

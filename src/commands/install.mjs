@@ -455,6 +455,8 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     trackHosts,
     ports,
     product,
+    tier,
+    hardened,
   });
 
   // --baseline-only：只重建基线目录，不重装。基线（.agents/.kit/baseline）被 .gitignore 忽略，
@@ -489,6 +491,8 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       trackHosts,
       ports,
       product,
+      tier,
+      hardened,
     });
     const managed = previous.files || {};
     const rebuilt = [];

@@ -4,7 +4,7 @@
 >
 > agentic-flow-kit 只生成流水线 YAML（`templates/git/azure-pipelines.yml`），绝不自动修改 Azure DevOps 的分支策略、审批、服务连接等远端配置；以下条目须在平台侧人工落实并定期核对。
 >
-> 本模板与 `docs/CI_GOVERNANCE_MATRIX.md` 的「平台侧清单」逐项对应。
+> 本模板与 `docs/CI_GOVERNANCE_MATRIX.md` 的「平台侧清单」逐项对应。只读核对结果可写入 `platform-governance.json`，再运行 `npm run check:platform-governance -- --file platform-governance.json --json` 做本地机器核验。
 
 ## 与治理矩阵的对照
 

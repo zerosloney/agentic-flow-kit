@@ -441,6 +441,7 @@ export async function fixGovernanceGaps(target, {
         gapId: id,
         file: res.file,
         action: dryRun ? 'would_create' : res.action,
+        assurance: 'configured',
         description: res.description || fixer.description,
       });
     } else {
@@ -466,6 +467,7 @@ export async function fixGovernanceGaps(target, {
     target: absTarget,
     dryRun,
     force,
+    complianceClaim: false,
     applied,
     skipped,
     transition: {
@@ -474,10 +476,12 @@ export async function fixGovernanceGaps(target, {
       before: {
         score: beforeScore,
         tier: beforeTier,
+        assurance: beforePosture.assurance,
       },
       after: {
         score: afterPosture.compositeScore,
         tier: afterPosture.tier,
+        assurance: afterPosture.assurance,
       },
       scoreDelta: afterPosture.compositeScore - beforeScore,
     },

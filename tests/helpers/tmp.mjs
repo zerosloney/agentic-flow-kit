@@ -32,6 +32,27 @@ export function makeTmp(prefix = 'flow-kit-test-') {
   return dir;
 }
 
+// 把本仓 CLI 放到 PATH 首位，避免 doctor 等检查读到测试机全局安装的旧版 flow-kit。
+export function makeFlowKitShim(binPath, prefix = 'flow-kit-shim-') {
+  const dir = makeTmp(prefix);
+  const binFwd = binPath.split(path.sep).join('/');
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(dir, 'flow-kit.cmd'), `@echo off\r\n"${process.execPath}" "${binFwd}" %*\r\n`, 'utf8');
+  } else {
+    const file = path.join(dir, 'flow-kit');
+    fs.writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${binFwd}" "$@"\n`, 'utf8');
+    fs.chmodSync(file, 0o755);
+  }
+  return dir;
+}
+
+export function withFlowKitShim(shim, extraEnv = {}) {
+  const env = { ...process.env, ...extraEnv };
+  delete env.Path;
+  env.PATH = `${shim}${path.delimiter}${process.env.PATH || process.env.Path || ''}`;
+  return env;
+}
+
 // 隔离用户目录（HOME + USERPROFILE）的 CLI 子进程运行器：阻断 userHooks 等能力写宿主机真实家目录。
 export function makeIsolatedCliRunner(binPath, prefix = 'flow-kit-home-') {
   const fakeHome = makeTmp(prefix);

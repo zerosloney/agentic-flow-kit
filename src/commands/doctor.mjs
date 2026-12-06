@@ -84,6 +84,7 @@ export function doctorCommand({ args, t }) {
   const roleVal = (entry) => (typeof entry === 'string' ? entry : entry?.model || null);
 
   const manifest = readManifest(target);
+  const enterpriseMode = manifest?.tier === 'enterprise' || Boolean(manifest?.hardened);
   const gates = manifest ? readGatesSpecs(manifest.language || 'zh-CN') : { hooks: null, permissions: null };
   const permissionSpec = gates.permissions;
   const permissionDeclared = Boolean(permissionSpec
@@ -93,13 +94,13 @@ export function doctorCommand({ args, t }) {
     add(false, 'install-manifest', t('doctor.manifestMissing'));
   } else {
     add(true, 'install-manifest', `.agents/install-manifest.json (v${manifest.version || '?'})`);
-    // BACKLOG #51：当前 CLI 与清单版本错配只提示不判红——CLI 旧时文档命令可能不存在，装户旧时可用 upgrade 补齐。
+    // standard/lean 只提示；enterprise 档要求安装树与执行 CLI 严格同版，避免高风险门禁语义漂移。
     const versionDrift = kitVersionDrift(readKitVersion(), manifest.version || '');
     if (versionDrift) {
       const hintKey = versionDrift.cliOlder ? 'versionDrift.cliOlderHint' : 'versionDrift.manifestOlderHint';
-      add(true, 'cli-version',
+      add(!enterpriseMode, 'cli-version',
         t('versionDrift.line', { detail: t('versionDrift.detail', versionDrift), hint: t(hintKey, versionDrift) }),
-        t(hintKey, versionDrift), { warn: true });
+        t(hintKey, versionDrift), { warn: !enterpriseMode });
     }
     for (const rel of Object.keys(manifest.files || {})) {
       if (!fs.existsSync(path.join(target, rel))) add(false, `file ${rel}`, t('doctor.fileMissing'));
@@ -139,8 +140,8 @@ export function doctorCommand({ args, t }) {
   if (kitProbe.status === 0) {
     const drift = flowKitVersionDrift(String(kitProbe.stdout || ''), manifest?.version || '');
     if (drift) {
-      // 版本不一致只提示不判红：旧版 CLI 仍可用，钩子与 MCP 的失效风险交给 hint 说明。
-      add(true, 'flow-kit cli', t('doctor.flowKitVersionMismatch', drift), t('doctor.flowKitVersionMismatchHint'), { warn: true });
+      // 钩子与 MCP 实际执行 PATH 版本；enterprise 档不允许把版本漂移降级为告警。
+      add(!enterpriseMode, 'flow-kit cli', t('doctor.flowKitVersionMismatch', drift), t('doctor.flowKitVersionMismatchHint'), { warn: !enterpriseMode });
     } else {
       add(true, 'flow-kit cli', String(kitProbe.stdout || '').trim() || 'flow-kit');
     }

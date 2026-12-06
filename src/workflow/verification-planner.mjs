@@ -89,8 +89,9 @@ export function planVerification(target, options = {}) {
   if (fs.existsSync(path.join(target, '.agents'))) add(plan, 'workflow-contract', 'flow-kit workflow check --strict', { required: true, reason: 'workflow documents and pipeline closure' });
   else skipped.push({ name: 'workflow-contract', reason: 'engine not installed' });
 
-  if (tia.command) add(plan, 'tests', tia.command, { required: true, reason: tia.reason || 'test impact selection' });
-  else skipped.push({ name: 'tests', reason: tia.reason || 'no test command available' });
+  // TIA 当前只作影响面建议；CI / 验证计划仍以全量测试为必跑项，避免静态拓扑漏测。
+  if (fallbackCommand) add(plan, 'tests', fallbackCommand, { required: true, reason: 'full suite required; test impact is advisory' });
+  else skipped.push({ name: 'tests', reason: 'no full test command available' });
 
   if (scripts.lint) add(plan, 'lint', 'npm run lint', { required: false, reason: 'package script available' });
   if (scripts.typecheck) add(plan, 'typecheck', 'npm run typecheck', { required: false, reason: 'package script available' });
@@ -112,15 +113,15 @@ export function planVerification(target, options = {}) {
     confidence -= 0.1;
     reasons.push('no changed files detected');
   }
-  if (tia.mode === 'incremental') {
-    confidence += 0.2;
-    reasons.push('incremental test impact available');
-  } else if (tia.mode === 'full') {
+  if (fallbackCommand) {
     confidence += 0.12;
-    reasons.push('full test fallback selected');
+    reasons.push('full test command available');
+  } else if (tia.command) {
+    confidence -= 0.05;
+    reasons.push('only advisory test impact is available');
   } else {
     confidence -= 0.1;
-    reasons.push('no automated test selection available');
+    reasons.push('no automated test command available');
   }
   if (riskLevel === 'L3') confidence -= 0.08;
   if (riskLevel === 'L2') confidence -= 0.04;
@@ -134,6 +135,12 @@ export function planVerification(target, options = {}) {
     plan,
     skipped,
     tia,
+    advisory: tia.command ? [{
+      name: 'test-impact',
+      mode: tia.mode,
+      command: tia.command,
+      reason: tia.reason || 'advisory test impact suggestion',
+    }] : [],
     reasons,
   };
 }

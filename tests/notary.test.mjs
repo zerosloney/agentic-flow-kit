@@ -323,6 +323,10 @@ test('installed gitignore keeps the notary private key out of git', () => {
   const gitignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
   assert.equal(check.status, 0, `private key is not ignored:\n${check.stderr}${gitignore}`);
   assert.match(check.stdout, /\.agents\/keys\//);
+
+  const legacyCheck = spawnSync('git', ['check-ignore', '-v', '.agents/notary/private.pem'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(legacyCheck.status, 0, `legacy private key is not ignored:\n${legacyCheck.stderr}${gitignore}`);
+  assert.match(legacyCheck.stdout, /\.agents\/notary\/private\.pem/);
 });
 
 test('canonical and getPayloadDigest normalize CRLF identically across representations', () => {
