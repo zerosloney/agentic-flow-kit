@@ -1,5 +1,5 @@
 ---
-description: pipeline-run 自动化驱动入口——单命令驱动六阶段闭环（工单协议+机器门+原话代录）；与手动阶段路由二选一，禁混用
+description: pipeline-run 自动化驱动入口——单命令驱动四阶段逻辑视图与内部状态机（工单协议+机器门+原话代录）；与手动阶段路由二选一，禁混用
 stage: entry
 triggers:
   - "pipeline-run"

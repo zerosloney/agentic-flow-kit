@@ -1,5 +1,5 @@
 ---
-description: pipeline-run automated driver entry — single command drives the six-stage closed loop (work-order protocol + machine gates + verbatim recording); mutually exclusive with manual stage routing, do not mix
+description: pipeline-run automated driver entry — single command drives a four-stage logical view backed by an internal state machine (work-order protocol + machine gates + verbatim recording); mutually exclusive with manual stage routing, do not mix
 stage: entry
 triggers:
   - "pipeline-run"

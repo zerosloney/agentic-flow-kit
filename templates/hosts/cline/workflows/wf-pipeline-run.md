@@ -1,6 +1,6 @@
 ---
 name: wf-pipeline-run
-description: pipeline-run 自动化驱动入口——单命令驱动六阶段闭环（工单协议+机器门+原话代录）
+description: pipeline-run 自动化驱动入口——单命令驱动四阶段逻辑视图与内部状态机（工单协议+机器门+原话代录）
 ---
 
 权威命令：`.agents/commands/pipeline-run.md`

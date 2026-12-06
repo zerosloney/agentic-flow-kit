@@ -37,7 +37,7 @@ const COMMAND_DESC = {
   'wf-review': 'Code review standard: risk-graded machine gates + AI self-review checklist; user decides severity and merge',
   'wf-deploy': 'Deploy: merge checklist (static gates + pair checks + regression + DB + authorization + PR review/merge)',
   'wf-maintain': 'Maintain: incident record + retrospective trio (fix / prevention / rule entries)',
-  'wf-pipeline-run': 'pipeline-run automation entry: single command drives the six-stage loop (experimental; state machine unverified)',
+  'wf-pipeline-run': 'pipeline-run automation entry: single command drives a four-stage logical view backed by an internal state machine (work-order protocol + machine gates + verbatim recording)',
   'wf-dynamic': 'Dynamic workflow entry: compile Workflow IR into a native host script, with portable DAG fallback',
   'wf-pr-review': 'PR panel review: multi-agent finders + independent votes + ledger',
 };

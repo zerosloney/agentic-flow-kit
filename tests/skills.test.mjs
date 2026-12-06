@@ -455,6 +455,44 @@ test('new-task headline distinguishes per-hop confirmation from L1 batch confirm
   assert.doesNotMatch(en, /confirm each item/i);
 });
 
+test('pipeline-run docs use four-stage logical view wording instead of six-stage loop', () => {
+  const zhFiles = [
+    'templates/engine/.agents/commands/pipeline-run.md',
+    'templates/engine/.agents/scripts/pipeline-run.mjs',
+    'templates/hosts/claude/commands/wf-pipeline-run.md',
+    'templates/hosts/cline/workflows/wf-pipeline-run.md',
+    'templates/hosts/codebuddy/commands/wf-pipeline-run.md',
+    'templates/hosts/commandcode/commands/wf-pipeline-run.md',
+    'templates/hosts/opencode/commands/wf-pipeline-run.md',
+    'templates/hosts/qoder/commands/wf-pipeline-run.md',
+    'templates/hosts/qwen/commands/wf-pipeline-run.md',
+    'templates/hosts/trae/commands/wf-pipeline-run.md',
+  ];
+  const enFiles = [
+    'locales/en/overrides/.agents/commands/pipeline-run.md',
+    'locales/en/overrides/.claude/commands/wf-pipeline-run.md',
+    'locales/en/overrides/.cline/workflows/wf-pipeline-run.md',
+    'locales/en/overrides/.codebuddy/commands/wf-pipeline-run.md',
+    'locales/en/overrides/.commandcode/commands/wf-pipeline-run.md',
+    'locales/en/overrides/.opencode/commands/wf-pipeline-run.md',
+    'locales/en/overrides/.qoder/commands/wf-pipeline-run.md',
+    'locales/en/overrides/.qwen/commands/wf-pipeline-run.md',
+    'locales/en/overrides/.trae/commands/wf-pipeline-run.md',
+    'tools/make-en-host-overrides.mjs',
+  ];
+  for (const rel of zhFiles) assert.doesNotMatch(fs.readFileSync(path.join(KIT, rel), 'utf8'), /六阶段闭环/, rel);
+  for (const rel of enFiles) assert.doesNotMatch(fs.readFileSync(path.join(KIT, rel), 'utf8'), /six-stage (?:closed )?loop/, rel);
+  assert.match(fs.readFileSync(path.join(KIT, zhFiles[0]), 'utf8'), /四阶段逻辑视图与内部状态机/);
+  assert.match(fs.readFileSync(path.join(KIT, enFiles[0]), 'utf8'), /four-stage logical view backed by an internal state machine/);
+});
+
+test('workflow README documents the L1 two-commit exception', () => {
+  const zh = fs.readFileSync(path.join(KIT, 'templates/scaffold/workflow/README.md'), 'utf8');
+  const en = fs.readFileSync(path.join(KIT, 'locales/en/overrides/workflow/README.md'), 'utf8');
+  assert.match(zh, /L1 普通需求：先提交 approved plan \+ 代码，再提交 plan\(done\) \+ 确认分片 \+ verify 凭证，共两笔/);
+  assert.match(en, /ordinary L1 requirements: first commit the approved plan with the code, then commit plan\(done\) \+ confirmation shard \+ verify evidence, for two commits total/i);
+});
+
 test('pause-safely reuses the session-resume handoff template', () => {
   const resume = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/skills/session-resume/SKILL.md'), 'utf8');
   const pause = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/skills/pause-safely/SKILL.md'), 'utf8');

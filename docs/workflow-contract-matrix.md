@@ -7,18 +7,17 @@
 
 ## 1. 结论摘要
 
-当前工作流主干基本闭合并经过大量回归测试。P0 与 P1 均已处理：
+当前工作流主干基本闭合并经过大量回归测试。P0、P1、P2 均已处理：
 
 1. **fixed 状态语义已统一**：`fixed` 明确为 incident 的活跃中间态，只有 `closed` 才是终态；状态视图、归档技能和测试已对齐。
 2. **活跃 Plan 定位已改为枚举驱动**：`scope` / `test-impact` / `handoff` 只接受 `doc.status.active` 中的状态，不再使用枚举外状态，也不再回退到终态 Plan。
 3. **incident fixed 历史门已落地**：`fixed → closed` 前必须留下 fixed 提交；pipeline 在两跳之间自动补留痕提交。
 4. **关单前检查已进入关单序列**：`workflow-closeout` 明确先执行 `workflow check` 与显式 Plan 的 `scope --strict`。
 5. **L1 批量确认文案已统一**：首屏改为“逐跳迁移确认”，L1 多份首次确认使用 `--batch`。
+6. **pipeline-run 阶段术语已统一**：改为“四阶段逻辑视图 + 内部状态机”，不再使用“六阶段闭环”。
+7. **workflow README 已补充 L1 两笔提交例外**：明确 approved plan + 代码第一笔、done + 凭证第二笔。
 
-剩余 P2 问题：
-
-1. pipeline“六阶段”与实际 stage 数不一致。
-2. workflow README 的提交形态概括未体现 L1 两笔提交例外。
+本轮契约盘点发现的问题已全部处理。
 
 ## 2. 图例
 
@@ -38,7 +37,7 @@
 | C04 | incident 生命周期 | `maintain.md`、`workflow-closeout`：open → fixed → closed | `confirm-doc.mjs` `nextStage` 两跳 | `confirm-doc-tasks-path.test.mjs` 多组两跳测试 | 一致 |
 | C05 | 状态唯一写入口 | 命令 / 技能：只能 `confirm-doc` 改状态 | `applyTransition` 写 frontmatter | `ledgerStateGate` 防手改回退 | 一致 |
 | C06 | L1 批量确认 | `new-task.md` 首屏“逐跳迁移确认”，L1 多份首次确认用 `--batch` | `confirm-doc.mjs` 仅 low 泳道可 `--batch` | `confirm-doc-tasks-path.test.mjs` 批量正反例、`skills.test.mjs` 文案契约 | 已处理（F4） |
-| C07 | L1 关单提交 | `new-task.md` 第 6 步：approved plan + 代码第一笔，done + 凭证第二笔 | `doneGateFor` 要求 approved 历史；`closeout.mjs` 只收文档候选 | `closeout.test.mjs`、提交门测试 | 一致；README 概括有歧义 |
+| C07 | L1 关单提交 | `new-task.md` 第 6 步：approved plan + 代码第一笔，done + 凭证第二笔 | `doneGateFor` 要求 approved 历史；`closeout.mjs` 只收文档候选 | `closeout.test.mjs`、提交门测试、README 中英文契约 | 已处理（F7） |
 | C08 | docs → done 历史门 | `workflow-closeout`：approved 须先在 git 历史 | `doneGateFor` 检查 `状态: approved` 历史 | `confirm-doc` done 门测试 | 一致 |
 | C09 | incident → closed 历史门 | `workflow-closeout`：fixed 须先在 git 历史 | `fixedGateFor` 检查 fixed 历史；pipeline 两跳间自动提交 | 新增 fixed 缺失/存在/legacy/tasks incident 与 pipeline 集成用例 | 已处理（F3） |
 | C10 | 验收证据 | `workflow-closeout` §2：验收逐条勾选且带证据 | `acceptanceEvidenceGate` | `confirm-doc` 验收门测试 | 一致 |
@@ -47,7 +46,7 @@
 | C13 | 归档终态 | `workflow` 技能：done/closed/superseded/cancelled 可归档；fixed 为活跃中间态 | `archive-sweep.mjs` terminal 不含 fixed，active 含 fixed | `archive-sweep.test.mjs` 新增 fixed 不归档用例 | 已处理（F1） |
 | C14 | 活跃 incident | `workflow-enums.txt`：incident.active = open fixed | `status` / INDEX 按枚举，fixed 保持活跃 | `cli-workflow.test.mjs` 断言 open 与 fixed 均 active | 已处理（F1） |
 | C15 | 活跃 Plan 定位 | `workflow` 技能：仅 draft / approved，状态取自 workflow-enums | `findActivePlan` 读取目标项目枚举，缺失时回退 kit 单源；无活跃 Plan 返回 null | 新增终态/非法 Plan 拒绝与 draft Plan 定位用例 | 已处理（F2） |
-| C16 | pipeline 阶段数量 | `pipeline-run.md` / 脚本头注：“六阶段闭环” | `pipeline.json` 登记 31 个 stage；`stageBar` 显示 4 个逻辑阶段 | 静态闭包测试只校验可达性 | 歧义 |
+| C16 | pipeline 阶段数量 | `pipeline-run.md` / 脚本头注：四阶段逻辑视图 + 内部状态机 | `pipeline.json` 登记 31 个 stage；`stageBar` 显示 4 个逻辑阶段 | `skills.test.mjs` 中英文术语契约 | 已处理（F6） |
 | C17 | 关单前 workflow check | `workflow-closeout` §0.1：关单前先跑 `workflow check` | 明确写入关单执行序列；`closeout.mjs` 保持薄串接，不重复实现 CLI | `closeout.test.mjs` 中英文文案契约 | 已处理（F5） |
 | C18 | 关单前 scope 检查 | `workflow-closeout` §0.1：显式 Plan 路径运行 `scope --strict` | 明确写入关单执行序列；避免自动定位到已归档 Plan | `closeout.test.mjs` 中英文文案契约 | 已处理（F5） |
 
@@ -156,9 +155,9 @@ Agent 从 `workflow-closeout` 入口出发时，可能完全看不到协同节�
 
 已在 `workflow-closeout` §0.1 显式写入两项前置检查，并要求显式传入同名 Plan 路径；暂不扩大 `closeout.mjs` 职责，避免重复实现 CLI 与归档 Plan 自动定位冲突。
 
-### F6 · 中低：pipeline “六阶段”与实际 stage 数不一致
+### F6 · 中低（已处理）：pipeline “六阶段”与实际 stage 数不一致
 
-**证据**
+**处理前证据**
 
 - `templates/engine/.agents/commands/pipeline-run.md:2`：描述“六阶段闭环”。
 - `templates/engine/.agents/scripts/pipeline-run.mjs:3`：同款表述。
@@ -173,13 +172,11 @@ Agent 从 `workflow-closeout` 入口出发时，可能完全看不到协同节�
 
 统一定义：
 
-- 逻辑阶段：Plan / Design / Build / Test。
-- 内部状态：以 `pipeline.json.stages` 为准。
-- 删除“六阶段”或改为“四阶段显示 + 内部状态机”。
+已统一为“四阶段逻辑视图 + 内部状态机”：逻辑阶段为 Plan / Design / Build / Test，内部状态以 `pipeline.json.stages` 为准；引擎命令、脚本头注、8 个宿主指针、英文覆盖与生成器均已同步。
 
-### F7 · 低：README 的提交形态概括未体现 L1 例外
+### F7 · 低（已处理）：README 的提交形态概括未体现 L1 例外
 
-**证据**
+**处理前证据**
 
 - `templates/scaffold/workflow/README.md:48`：概括为“确认后的 workflow 文档一笔，代码另笔”。
 - `templates/engine/.agents/commands/new-task.md:69`：L1 第一笔是 approved plan + 代码，第二笔才是 done + 凭证。
@@ -190,7 +187,7 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 
 **建议**
 
-在 README 的追溯节明确 L1 两笔提交例外，或直接指向 `new-task.md` 第 6 步，避免复制规则。
+已在 workflow README 中英文追溯节明确 L1 两笔提交例外，并新增文档契约测试。
 
 ## 5. 修复优先级
 
@@ -205,7 +202,7 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 4. **F5 关单前检查入序列**：让 closeout 入口自包含。
 5. **F4 L1 batch 文案**：减少确认门摩擦。
 
-### P2：术语和概括清理
+### P2（已处理）：术语和概括清理
 
 6. **F6 pipeline 阶段术语**。
 7. **F7 README 提交形态**。
@@ -216,6 +213,8 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 - P0 结果：**227 项通过，0 失败，0 跳过**。
 - P1 针对性测试：`node --test tests/confirm-doc-tasks-path.test.mjs tests/closeout.test.mjs tests/pipeline-executor.test.mjs tests/skills.test.mjs tests/cli-workflow.test.mjs`
 - P1 结果：**256 项通过，0 失败，0 跳过**。
+- P2 针对性测试：`node --test tests/skills.test.mjs tests/pipeline-executor.test.mjs tests/cli-workflow.test.mjs`
+- P2 结果：**197 项通过，0 失败，0 跳过**。
 - `npm run lint:templates`：5 个检查面全部通过。
 - `npm run check:i18n`：148 个英文覆盖文件均为最新。
 - `npm run policy:check`：策略面一致，51 行机制登记。
@@ -233,6 +232,9 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
   - pipeline 在两跳之间自动提交 fixed 留痕
   - 关单技能中英文均包含 `workflow check` 与 `scope --strict`
   - new-task 首屏中英文均不再使用“逐份确认 / confirm each item”
+- P2 新增验证：
+  - pipeline-run 引擎命令、脚本头注、宿主指针与英文覆盖均不再使用“六阶段闭环 / six-stage loop”
+  - workflow README 中英文均明确 L1 两笔提交例外
 - 未运行完整 `npm test`。
 
 ## 7. 后续维护建议
@@ -280,3 +282,18 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 - 要求显式传入活跃或归档 Plan 路径，不依赖自动定位。
 - `closeout.mjs` 保持薄串接；避免把 CLI 编排与归档 Plan 定位重复实现进运行时脚本。
 - `closeout.test.mjs` 新增中英文前置检查文案契约测试。
+
+## 10. P2 处理记录（2026-12-06）
+
+### F6：pipeline-run 阶段术语
+
+- 引擎命令与脚本头注改为“四阶段逻辑视图 + 内部状态机”。
+- 8 个宿主指针同步更新，英文覆盖与 `make-en-host-overrides.mjs` 生成映射同步。
+- `new-task` 的六阶段生命周期索引保持不变，避免混淆两种层级。
+- `skills.test.mjs` 新增中英文术语契约测试。
+
+### F7：workflow README 的 L1 提交形态
+
+- 中文 README 追溯节明确：L1 先提交 approved plan + 代码，再提交 plan(done) + 确认分片 + verify 凭证。
+- 英文覆盖同步说明 two commits total。
+- `skills.test.mjs` 新增中英文 README 契约测试。

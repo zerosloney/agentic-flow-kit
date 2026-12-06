@@ -1,5 +1,5 @@
 ---
-description: "pipeline-run automation entry: single command drives the six-stage loop (experimental; state machine unverified)"
+description: "pipeline-run automation entry: single command drives a four-stage logical view backed by an internal state machine (work-order protocol + machine gates + verbatim recording)"
 ---
 
 Authoritative command: `.agents/commands/pipeline-run.md`
