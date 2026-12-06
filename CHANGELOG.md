@@ -2,6 +2,185 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.16.0]
+
+### 新增
+
+- feat(delivery): import metrics and link incidents
+- feat(delivery): add health check gate
+- feat(delivery): add runtime feedback loop
+- feat(delivery): add proof chains, CI adoption and deployment records
+- feat(confirm): 委托引文上限 500 字、复用判定扩为互相包含；incident 修复前置门自带豁免（BACKLOG #61 #59）
+- feat(confirm): 跨文档复用同一句委托引文在落账前阻断（BACKLOG #48）
+- feat(cli): doctor 与 status 点名 CLI 与装户清单的版本错配（BACKLOG #51）
+- feat(governance): 退役接线宣称一致性机制，校正后端测试分档与会话入口路由令台账口径（BACKLOG #47）
+- feat(ci): PR 快速道与夜间重档，分片与 TIA 影子工具（BACKLOG #46）
+- feat(governance): 新增CI治理能力矩阵与统一证据包，评测漂移阻断，修正AI-DORA口径
+- feat(skills): 新增故障诊断技能并统一复核技能命名
+- feat(platform): 新增跨仓控制面与本地 API
+- feat(workflow): 完成动态工作流与审批调度增强
+- feat(workflow): 实现三模型族Usage采集、处方提案消费闭环与跨仓DAG断点续跑
+- feat(workflow): 打通DAG驾驶舱审批与预算消费面并新增smart-delivery模板与手册同步
+- feat(workflow): 实现DAG条件分支、动态扇出、写集护栏、硬预算熔断、受控MCP与跨仓编排
+- feat(workflow): 新增DAG人工审批节点与REJECTED终态及多模型族执行器路由
+- feat(governance): 激活WorkflowFact消费链与治理态势感知并支持进程内结构化Gate自愈
+- feat(workflow): 接入子进程沙箱环境脱敏与MCP策略自动透传
+- feat(governance): 打通运行时动态防御双向闭环与宿主Hook熔断联动
+- feat(pipeline): 传统 pipeline 阶段推进前接入治理层运行时防御熔断门禁
+- feat(gate): 新增 --require-dag 显式开关，避免 --strict 误伤未启用 DAG 的项目
+- feat(governance): 收口 WorkflowFact 工作流—治理集成契约
+- feat(handoff): 统一 DAG 跨角色交接与公证信封证据链
+- feat(governance): 闭环 DAG 门禁裁决与节点执行前运行时防御
+- feat(skills): 实现技能三层分级索引与退火审计并瘦身命令目录体积
+- feat(workflow): 实现 DAG 子智能体标准执行器协议并接入 --executor CLI
+- feat(mcp): 内置零依赖只读工作流 MCP Server 并接入 RBAC 单源
+- feat(roles): 收敛全仓角色单源注册表并前移写前 Hook 与会话态感知
+- feat(governance): 加固只读角色机器侧双门拦截并补齐英文全量门禁回归
+- feat(workflow): 打通跨运行自愈处方库与 evolution 进化飞轮
+- feat(workflow): 实现声明式 DAG 预置模板库与 CI 门禁桥接报告
+- feat(board): 实现 DAG / 工单 / 自愈 / Worktree 一体化实时驾驶舱与控制台 API
+- feat(workflow): 实现 DAG 并发 Worktree 沙箱隔离、三方合并仲裁器与 workflow worktree 子命令
+- feat(workflow): 实现多智能体流水线自愈与自适应动态重规划引擎及 workflow heal 子命令
+- feat(workflow): implement agent ticket protocol and context distillation router
+- feat(workflow): 实现声明式多智能体 DAG 流水线引擎与 workflow dag 子命令
+- feat(govern): 实现多智能体协作与工作流防漂移网关、角色沙箱与异构审查
+- feat(govern): 实现 AI 软件供应链防篡改、A-SBOM 物料清单体系与公证信任库
+- feat(govern): 实现运行时动态防御、指令污染追踪与熔断自愈联动
+- feat(govern): 引入治理中心、差距自动修复与门禁阻断自愈联动
+- feat(hook): 支持 hook list/check/status/test 命令行门禁审计与测试能力
+- feat(workflow): 支持 workflow/pipeline check/build/status 命令行工作流与多语言集成
+- feat(wiki): 支持 wiki check/build/search 知识库命令行工作流与多语言集成
+- feat(mcp): 支持 mcp policy 策略查询与多语言帮助子命令
+- feat(evolution): 支持演进命令英文帮助与时序重放路由并补齐模型升级治理英文技能
+- feat(i18n): 补齐演进系列命令英文本地化覆盖
+- feat(skills): 扩展核心工程交付、质量门禁与契约守护技能矩阵
+
+### 修复
+
+- fix(pipeline): preserve non-ASCII paths in git status
+- fix(tools): parity-report 退出码改用 exitCode，避免 Linux 下管道写被 process.exit 截断
+- fix(workflow): 补齐关单历史门与确认契约
+- fix(workflow): 统一活跃状态与计划定位契约
+- fix(skills): 宿主指针哈希按 sha256Text 口径比对，remove-skill 不再误判 CRLF 篡改
+- fix(parity): 复核对齐（只读命令不因容器形态崩溃、sbom --check 判定、tfs/端口/校验器契约）
+- fix(security): 关闭复核发现的递归删除、win32 引号逃逸与配置类型绕过
+- fix(gates): 模板门禁 stderr 契约、脚本恒查与工具/端口/架构边界修复
+- fix(rules): when/glob 越界拒绝，notify 守卫与适配器收敛为未配置 SKIP
+- fix(install): 容器形态 fail-closed、BOM 解析与 adopt/remove-host/hooks 契约
+- fix(cli): --json 版本/帮助单对象与旗标语义收紧，metrics/skills/tui 边界修复
+- fix(workflow): 断点续跑配置回放、预算入账、跨进程锁与命令注入修复
+- fix(security): 收敛交接/公证/沙箱/供应链边界缺口并补回归测试
+- fix(hooks): 提交门把归档路径映射回活跃路径（BACKLOG #68）
+- fix(workflow): 关单门认 lite 验收节名，修复族 plan 自带验收证据（BACKLOG #62）
+- fix(scripts): 月份键整套换成本地日历月（BACKLOG #60）
+- fix(workflow): 确认路径补批量提示、回滚对账门与归档暂存（BACKLOG #56 #58 #63 #65 #66）
+- fix(workflow): incident 脚手架不再预填「用户确认」（BACKLOG #64）
+- fix(confirm): incident 修复前置门；fill-plan 起草门被拒时也提示 --batch（BACKLOG #56 #59）
+- fix(engine): 日历日统一取本地时区，共享 local-date 模块（BACKLOG #58）
+- fix(engine): verify 自产摘要不再使绿凭证过期；fill-plan 日期取文件名并在起草时提示 --batch（BACKLOG #56 #58）
+- fix(confirm): 引文复用门的拒绝提示写明已落账的确认不可回退（BACKLOG #48）
+- fix(confirm): 同文档的后续跳不再被跨文档引文复用门误拦（BACKLOG #48）
+- fix(docs): profile 文档的 jsonl-union 驱动串与门禁期望统一，消除新装树的悬空引用（BACKLOG #49 #52）
+- fix(verify): node-test 门因缺 test 脚本而跳过时点名已发现的测试文件（BACKLOG #53）
+- fix(scripts): fill-plan 支持 --dry-run 并拒绝未知选项（BACKLOG #50）
+- fix(policy): 机制台账解析识别转义竖线，required 补齐两个机制名（BACKLOG #54）
+- fix(workflow): IR运行时校验拒绝未知顶层键，对齐workflow.schema.json契约
+- fix(workflow): 修复四提交审查发现的控制面RCE、跨仓预算双扣、resume数据丢失与help清单缺失等缺陷
+- fix(workflow): 修复预算消费口径、扇出安全、语义合流、暂停计时与导入防注入等预推送审查缺陷
+- fix(governance): 补齐治理i18n缺口与WorkflowFact校验并打通worktree运行态探针
+- fix(workflow): 封堵DAG后置污点与自愈旁路并对齐子进程环境白名单与退出码
+- fix(governance): 统一运行时防御状态契约并封堵宿主Hook自清与改写旁路
+- fix(workflow): 修复自愈治理旁路与Worktree合流并统一Notary私钥与处方防投毒
+- fix(pipeline): 对齐 runtime-defense 熔断冷却期判定（lastTransition + cooldownMinutes）
+- fix(governance): 修复公证签名信封、运行时扫描字段、重试幂等与门禁 i18n 缺陷
+- fix(roles): POSIX 下写前钩子按真实文件名裁决反斜杠路径
+- fix(roles): 对齐裸 * glob 语义并固化边界与 RBAC 授权基线
+- fix(workflow): 子进程输出按字节封顶并在溢出后停止累积
+- fix(mcp): 审计落盘前对工具入参统一脱敏
+- fix(mcp): 无 id 的 JSON-RPC 请求一律按 notification 静默
+- fix(workflow): 执行器回执按退出码 fail-closed 并修复 win32 宿主 CLI 启动
+- fix(roles): 恢复路径式角色名归一化并收敛平台边界匹配口径
+- fix(governance): 拒绝未注册探针名防止 gate_check 假 APPROVED
+- fix(ci): 修复两处仅在 CI 环境暴露的既有缺陷，恢复主干全绿
+- fix(workflow): 修复自愈处方飞轮与 DAG 预置模板/CI 桥接的推送阻塞缺陷
+- fix(workflow): 修复 DAG 流水线续跑/中止/自愈守卫与沙箱防护缺陷
+- fix(test): owner-digest 最近记录月断言改为随夹具台账派生
+- fix(govern): 坏签名、坏熔断文件和坏契约改为失败关闭
+- fix(govern): 修复治理中心与工作流审查坐实的 P1/P2 缺陷
+- fix(mcp): 修复审计行 role/tool/tokens 形状导致的统计失真与原型污染
+- fix(hook): 收敛 hook test 子进程 env 至 runtimeEnv 单源
+- fix(cli): 修复 --h 前置旗标使 run/hook 帮助误报 unknown option
+- fix(hook): 补齐 status 空值兜底碎片的中英本地化
+- fix(mcp): 修复损坏审计行使 mcp audit 统计失真并崩溃
+- fix(cli): 修复前置旗标使 run/hook 早期分派失明误报 unknown command
+- fix(mcp): 修复手写策略角色形状导致 policy 显示路径崩溃
+- fix(wiki): 修复 --strict 文本模式失效、checkOk 未接线与残缺 wiki 面崩栈
+- fix(workflow): 修复 --strict 文本模式失效、枚举偏离单源与残缺目录崩栈
+- fix(hook): 修复解析器丢弃 .mjs 适配器阻断 git 提交与旗标透传契约
+- fix(cli): 修复演进仲裁参数透传与信封异常工件计数字段
+
+### 文档
+
+- docs(workflow): 统一阶段术语与 L1 提交说明
+- docs(backlog): #46 验收线调到 6 分钟并收单（ROADMAP R8-3 → DONE）
+- docs(backlog): #46 状态行补快速道五个样本与夜间重档首夜证据
+- docs(backlog): #68 状态行回填提交哈希（e0596e8）
+- docs(backlog): #55 #60 #62 状态行回填提交哈希（00d8b48 9735020 3d07e99）
+- docs(engine): 常驻面减负——CLAUDE.md 去重、gate-diet 落账表迁 ADR、机制台账长行压缩（BACKLOG #55）
+- docs(backlog): #56 #58 #63 #65 #66 状态行回填提交哈希（110ddbf）
+- docs(backlog): #64 状态行收口为 DONE（cc6c44d）
+- docs(engine): 台账补登记跨文档复用门与复盘三件套门，同步 policy.json（BACKLOG #48）
+- docs(engine): L1 确认与关单口径对齐门禁；回填第 6、7 轮盲评与基线行（BACKLOG #56 #57）
+- docs(backlog): 回填第 5 轮盲评证据，新立 #61–#63
+- docs(backlog): 回填 #56 第 4 轮盲评证据，另立 #59、#60
+- docs(backlog): 回填 #47–#54 关单证据与 #46 PR 实测，另立 #56–#58
+- docs(backlog): 回填 #46 的首次 CI 实测数据与 #47 退役后的台账体积
+- docs(backlog): 立条 #48–#54，回填 #46 / #47 进度
+- docs(governance): 新增 Azure Pipelines 与 GitLab 发布平台政策模板（BACKLOG #47）
+- docs(agents): 移除 doctor:self 在本仓告警的说明
+- docs(dag): 补充 approved-delivery 与 smart-delivery 预置模板说明
+- docs(eval): 出厂凭证定型——两轮盲评 60/60，写入新签名基线行
+- docs: 修正手册运行时脚本与沙箱环境变量说明并改为文档驱动安装契约测试
+- docs: 修正手册 CLI 用法并补契约测试
+- docs(skills): 补齐 skills audit 帮助与引擎面无测试门说明
+- docs(arch): 同步重构进度表至最新单源收敛与测试基线
+- docs(arch): 补记架构降熵第二期清单（E-11..E-15）、Batch 7 推进记录与执行面审计结论
+- docs(arch): 同步架构文档至 workflow/governance 分层并补齐 8 个底层模块进程内单测
+
+### 其他
+
+- perf(govern): doctor 进程内解析 .git/config 替代逐键 git config 子进程
+- perf(govern): secrets 扫描改并行工作池，检测原语拆出单源
+- perf(workflow): check-ledger-invariant 去重 git 元数据子进程 11→7
+- perf(workflow): check-local-gates 用进程内版本信息替代探测子进程；run 入口注入版本环境
+- perf(workflow): workflow check/build 改为进程内调度编排检查脚本
+- chore: 提交工作区既有未完成改动作为性能优化基线
+- chore(style): 清理注释噪声，消除与实现不符的陈旧说法
+- chore(ci): 登记新增测试文件的耗时
+- test(commands): 为 platform 与 workflow 四个子命令适配器补直接测试
+- test(skills-tiers): en 命令预算断言按规范检出形态计算，线由 79000 调至 79500
+- refactor(workflow): help文案表驱动化并将子命令别名单源化至叶子模块
+- refactor(workflow): 控制面列表端点改分区读取并收敛逃逸检查与常量单源
+- refactor(workflow): 收敛claude/dsh编译器共享实现至common参数化函数
+- refactor(workflow): 将三模型族usage解析块拆出provider-usage叶子模块
+- refactor(workflow): 拆分dag-engine为守卫、执行器、节点执行、审批与调度五个子模块
+- ci: 加固工作流并补齐回归测试
+- test(skills): 锁定 en 分级索引与技能分层名单漂移
+- style(test): 修正 win32 执行器用例断行
+- refactor(workflow): DAG 运行快照列举下沉 run-store 单源
+- refactor(workflow): 深脱敏递归收敛至 ticket-router 单源
+- refactor(engine): 重构 principles 索引为五分组无栈噪音体系并升级全表指针守卫与原则回执
+- test(workflow): 修复跨模块处方归一对比的毫秒时间戳 flake
+- refactor(engine): 下沉 check-ledger-invariant 与 verify 的纯函数核心并补进程内单测
+- refactor(arch): KIT_ROOT 收敛单源至 install/runtime-paths.mjs
+- refactor(cli): 命令分派改懒加载并将 isObject 归位 kernel 层
+- refactor(arch): 拆解 dag-engine 与 probes 两个上帝模块，探针资产触碰判定收敛单源
+- refactor(workflow): 拆解 workflow.mjs 上帝模块为薄路由与领域处理器
+- refactor(arch): 收口 src/templates 双源漂移并逆转 src→templates 反向依赖
+- refactor(arch): 解耦进程树执行器、归一 isObject 单源并下沉策略漂移校验
+- chore(runtime): 清理孤儿 import 与注释级残留
+- refactor(runtime): 收敛 hook/runtime 双份运行时助手至 runtime-helpers 单源
+
 ## [2.15.1]
 
 ### 修复
