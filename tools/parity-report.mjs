@@ -122,4 +122,6 @@ for (const f of uncovered.slice(0, 60)) console.log(`  - ${f}`);
 if (uncovered.length > 60) console.log(`  ... ${uncovered.length - 60} more`);
 
 // 退出码：uncovered / different / missingCurrent 任一非空都判红（此前只看 uncovered）。
-process.exit(uncovered.length || different.length || missingCurrent.length ? 1 : 0);
+// 退出码用 exitCode 而非 process.exit()：报告的 console.log 是异步管道写，
+// Linux 下 process.exit() 会丢弃未刷新的尾部输出（实测截断在 ~10KB，断言随机失配）。
+process.exitCode = uncovered.length || different.length || missingCurrent.length ? 1 : 0;
