@@ -192,6 +192,16 @@ test('parity: notify guard config (violation, allowfile, comment line)', () => {
   assert.equal(rules(dir).status, 0);
 });
 
+test('parity: notify guard with empty arrays is a no-op (targets/ext present but [])', () => {
+  const dir = fixture();
+  write(dir, '.agents/hooks/notify-guard.json', json({
+    targets: [], ext: [], pattern: 'message\\.(error|warning|warn|info)\\s*\\(',
+  }));
+  write(dir, 'frontend/src/a.vue', "message.error('x');\n");
+  assert.equal(gate(dir, 'check-notify-guard.mjs').status, 0);
+  assert.equal(rules(dir).status, 0);
+});
+
 test('notify guard unconfigured = loud-skip（gate SKIP，不再内置默认扫描面）', () => {
   const dir = fixture();
   write(dir, 'frontend/src/a.vue', "message.error('x');\n");

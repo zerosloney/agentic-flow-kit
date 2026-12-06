@@ -35,9 +35,11 @@ test('forgeFromRemote recognizes gitlab.com and self-hosted gitlab hosts', () =>
   assert.equal(forgeFromRemote('https://dev.azure.com/org/project/_git/repo'), 'azure');
   assert.equal(forgeFromRemote('https://org.visualstudio.com/proj/_git/repo'), 'azure');
   assert.equal(forgeFromRemote('ssh://git@ssh.dev.azure.com:v3/org/proj/br'), 'azure');
-  // 回归：路径含 /tfs/ 或 /_git/ 不代表 Azure（须托管主机名）；仅含 "gitlab" 子串的第三方域不算 gitlab。
-  assert.equal(forgeFromRemote('ssh://git@host/tfs/COLL/PROJ/_git/R'), null);
-  assert.equal(forgeFromRemote('https://example.com/a/_git/b.git'), null);
+  // 自托管 Azure：/tfs/、/_git/ 路径段或 tfs 标签主机；github/gitlab 主机名先短路；
+  // 仅含 "gitlab" 子串的第三方域不算 gitlab。
+  assert.equal(forgeFromRemote('ssh://git@host/tfs/COLL/PROJ/_git/R'), 'azure');
+  assert.equal(forgeFromRemote('https://example.com/a/_git/b.git'), 'azure');
+  assert.equal(forgeFromRemote('https://github.com/x/y/tfs/z'), 'github');
   assert.equal(forgeFromRemote('https://mygitlab.com/a/b.git'), null);
   assert.equal(forgeFromRemote('https://example.com/gitlab/a/b.git'), null);
   assert.equal(forgeFromRemote(''), null);

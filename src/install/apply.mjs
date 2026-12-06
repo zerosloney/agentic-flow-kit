@@ -94,6 +94,19 @@ export function readPlanEntry(entry, vars) {
   return text;
 }
 
+/**
+ * 只读诊断路径的渲染（diff/explain/adopt/remove-host）：容器形态异常（CONFIG_CONTAINER_SHAPE）
+ * 只代表"预期值不可得"，由调用方按 user-modified / 跳过处理；其余错误照常抛出。
+ */
+export function readPlanEntrySafe(entry, vars) {
+  try {
+    return readPlanEntry(entry, vars);
+  } catch (err) {
+    if (err && err.code === 'CONFIG_CONTAINER_SHAPE') return null;
+    throw err;
+  }
+}
+
 export function renderMergeBlock(entry, vars) {
   const text = readPlanEntry(entry, vars) || '';
   const begin = entry.kind === 'merge-gitattributes' ? GITATTR_BEGIN : GITIGNORE_BEGIN;

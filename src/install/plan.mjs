@@ -12,7 +12,7 @@ import {
 } from './devcontainer.mjs';
 import { HOOKS_SPEC_REL, mergeHooksIntoRoot, parseHookSpec } from './hooks.mjs';
 import { compilePermissions, mergePermissionsIntoRoot, parsePermissionSpec } from './permissions.mjs';
-import { readPlanEntry } from './apply.mjs';
+import { readPlanEntry, readPlanEntrySafe } from './apply.mjs';
 import { parseFrontmatter, yamlScalar } from './frontmatter.mjs';
 import { SKILL_NAME_RE } from '../skills/lint.mjs';
 import { classifySkillTier, formatTieredSkillsIndex } from '../skills/tiers.mjs';
@@ -263,7 +263,7 @@ function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, man
       getText: (vars) => {
         const abs = path.join(target, rel);
         const exists = fs.existsSync(abs);
-        const baseText = !exists && baseEntry ? readPlanEntry(baseEntry, vars) : null;
+        const baseText = !exists && baseEntry ? readPlanEntrySafe(baseEntry, vars) : null;
         const sourceText = exists ? fs.readFileSync(abs, 'utf8') : (baseText || '');
         let root = {};
         if (sourceText.trim()) {
@@ -333,7 +333,7 @@ function addMcpEntries({ plan, target, hosts }) {
       mcpFormat: h.mcp.format,
       mcpNames: Object.keys(servers),
       getText: (vars) => {
-        const baseText = baseEntry ? readPlanEntry(baseEntry, vars) : null;
+        const baseText = baseEntry ? readPlanEntrySafe(baseEntry, vars) : null;
         const merged = mergeMcpFile(path.join(target, rel), servers, h.mcp.format, baseText);
         return merged ? merged.text : null;
       },

@@ -25,13 +25,16 @@
 // 退出码：0 无违规；1 发现违规；2 配置/lockfile 失守。
 // 用法：flow-kit run sbom-license.mjs [--check | --report <dir>] [--json]
 //   缺省     = 生成 SBOM 到 .agents/sbom/spdx.json + 许可证检查
-//   --check  = 只读：SBOM 与磁盘一致 + 许可证检查都过才 0（CI / verify 门用）
+//   --check  = 只读：许可证违规（deny/unknown）照常 exit 1；SBOM 已生成则比对漂移（漂移 → exit 1）；
+//              SBOM 尚未生成（新装项目）不因缺失判红，只记 sbomMissing 告警 + sbomDrift:false，
+//              按活体违规裁决退出（CI / verify 门用）
 //   --report = SBOM 另写一份到指定目录（artifact 归档），主判定不变
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { t } from './lang.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.env.FLOW_KIT_PROJECT_ROOT || path.join(SCRIPT_DIR, '..', '..'));
@@ -371,12 +374,18 @@ function main() {
     fs.writeFileSync(path.join(reportDir, 'spdx.json'), sbomText, 'utf8');
   }
 
-  // --check 只读：SBOM 缺失按 fail-closed 判红退出 2（缺工件不是「无漂移」，不得静默通过）。
+  // --check 只读：SBOM 缺失不再判红——活体清单/违规照常执法（deny/unknown 仍 exit 1），
+  // 缺工件只记 sbomMissing 告警 + sbomDrift:false（工件尚未生成 ≠ 供应链失守；
+  // verify 门恒跑本脚本，新装项目无 spdx.json 不应整门飘红）。
   if (CHECK && !fs.existsSync(sbomAbs)) {
-    const missing = { ok: false, source, packages: packages.length, sbomPath: SBOM_REL, sbomMissing: true, violations, warnings };
+    const missing = { ok: !failHard, source, packages: packages.length, sbomPath: SBOM_REL, sbomMissing: true, sbomDrift: false, violations, warnings };
     if (jsonOut) console.log(JSON.stringify(missing, null, 2));
-    else console.error(`[sbom-license] ❌ ${SBOM_REL} 缺失（--check 只读不生成；重跑 flow-kit run sbom-license.mjs 生成）。`);
-    process.exit(2);
+    else console.error(t(`[sbom-license] ⚠ ${SBOM_REL} 缺失（--check 只读不生成；重跑 flow-kit run sbom-license.mjs 生成），本轮仅按活体依赖判定。`,
+      `[sbom-license] ⚠ ${SBOM_REL} missing (--check is read-only; rerun flow-kit run sbom-license.mjs to generate); judging on the live dependency inventory this run.`, ROOT));
+    if (failHard) {
+      for (const v of violations) console.error(`  · ${v.name}@${v.version} — ${v.license}（${v.verdict}）`);
+    }
+    process.exit(failHard ? 1 : 0);
   }
   const sbomDrift = CHECK && fs.existsSync(sbomAbs) ? fs.readFileSync(sbomAbs, 'utf8') !== sbomText : false;
   const summary = {

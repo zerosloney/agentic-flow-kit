@@ -230,15 +230,24 @@ const optionalString = (a, key) => {
   if (value == null) return null;
   return typeof value === 'string' && value.trim() !== '' ? null : `${key} must be a non-empty string`;
 };
+// 可数值化输入（数字或数字串；数组/对象/NaN 串拒绝），语义由 handler 的 Number()+钳制处理。
+const isNumberCoercible = (value) =>
+  (typeof value === 'number' || typeof value === 'string') && Number.isFinite(Number(value));
+const optionalStringAllowEmpty = (a, key) => {
+  const value = a[key];
+  if (value == null) return null;
+  return typeof value === 'string' ? null : `${key} must be a string`;
+};
 const TOOL_ARG_VALIDATORS = {
-  dag_status: (a) => optionalString(a, 'runId')
-    || (a.limit != null && !Number.isInteger(a.limit) ? 'limit must be an integer' : null),
+  dag_status: (a) => optionalStringAllowEmpty(a, 'runId')
+    || (a.limit != null && !isNumberCoercible(a.limit) ? 'limit must be an integer' : null),
   dag_approve: (a) => optionalString(a, 'runId')
     || (a.nodeId != null && typeof a.nodeId !== 'string' ? 'nodeId must be a string' : null),
   dag_reject: (a) => optionalString(a, 'runId')
     || (a.nodeId != null && typeof a.nodeId !== 'string' ? 'nodeId must be a string' : null),
-  ticket_distill: (a) => optionalString(a, 'role')
-    || (a.maxChars != null && !(Number.isInteger(a.maxChars) && a.maxChars >= 1000 && a.maxChars <= 64000) ? 'maxChars must be an integer between 1000 and 64000' : null),
+  ticket_distill: (a) => optionalString(a, 'runId')
+    || optionalStringAllowEmpty(a, 'role')
+    || (a.maxChars != null && !(isNumberCoercible(a.maxChars) && Number(a.maxChars) > 0) ? 'maxChars must be a positive number' : null),
   heal_diagnose: (a) => {
     if (a.runId != null && a.runId !== '' && typeof a.runId !== 'string') return 'runId must be a string';
     for (const key of ['errorText', 'stdout', 'stderr']) {
@@ -246,14 +255,14 @@ const TOOL_ARG_VALIDATORS = {
     }
     if (a.rejectReasons != null && !Array.isArray(a.rejectReasons)) return 'rejectReasons must be an array of strings';
     // topK 允许 0/负数等可数值化输入：用点处 || 3 回退默认，不视为类型违约。
-    if (a.topK != null && !(typeof a.topK === 'number' && Number.isInteger(a.topK))) return 'topK must be an integer';
+    if (a.topK != null && !isNumberCoercible(a.topK)) return 'topK must be a number';
     return null;
   },
   gate_check: (a) => {
     if (a.probes != null && typeof a.probes !== 'string' && !Array.isArray(a.probes)) {
       return 'probes must be a probe name string or an array of probe name strings';
     }
-    if (Array.isArray(a.probes) && a.probes.some((p) => typeof p !== 'string' || !p.trim())) {
+    if (Array.isArray(a.probes) && a.probes.some((p) => typeof p !== 'string')) {
       return 'probes must be a probe name string or an array of probe name strings';
     }
     if (a.runId != null && a.runId !== '' && typeof a.runId !== 'string') return 'runId must be a string';

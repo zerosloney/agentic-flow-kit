@@ -1,4 +1,5 @@
-// sbom-license --check fail-closed：缺失 spdx.json 时必须判红（exit 2），不得静默通过。
+// sbom-license --check：SBOM 工件缺失不判红（记 sbomMissing 告警，按活体违规裁决）；
+// 生成后的漂移与违规语义不变。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,12 +11,12 @@ import { makeTmp } from './helpers/tmp.mjs';
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(KIT, 'templates/engine/.agents/scripts/sbom-license.mjs');
 
-function fixtureProject() {
+function fixtureProject(license = 'MIT') {
   const dir = makeTmp('sbom-check-');
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'sbom-check-fixture', version: '1.0.0', dependencies: { leftpad: '^1.0.0' } }), 'utf8');
   fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({
     name: 'sbom-check-fixture', version: '1.0.0', lockfileVersion: 3,
-    packages: { 'node_modules/leftpad': { version: '1.3.0', license: 'MIT' } },
+    packages: { 'node_modules/leftpad': { version: '1.3.0', license } },
   }), 'utf8');
   return dir;
 }
@@ -26,12 +27,27 @@ const run = (dir, args) =>
     env: { ...process.env, FLOW_KIT_PROJECT_ROOT: dir },
   });
 
-test('--check：缺失 spdx.json 判红 exit 2（fail-closed），不再静默通过', () => {
+test('--check：缺失 spdx.json + 干净依赖 → exit 0 + sbomMissing 告警，不因缺工件判红', () => {
   const dir = fixtureProject();
-  const r = run(dir, ['--check']);
-  assert.equal(r.status, 2, `stdout=${r.stdout}\nstderr=${r.stderr}`);
-  const out = `${r.stdout}${r.stderr}`;
-  assert.match(out, /spdx\.json/);
+  const r = run(dir, ['--check', '--json']);
+  assert.equal(r.status, 0, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.sbomMissing, true);
+  assert.equal(out.sbomDrift, false);
+  assert.deepEqual(out.violations, []);
+  const human = run(fixtureProject(), ['--check']);
+  assert.equal(human.status, 0);
+  assert.match(`${human.stdout}${human.stderr}`, /spdx\.json/);
+});
+
+test('--check：缺失 spdx.json + deny 违规 → exit 1（活体违规照常执法）', () => {
+  const dir = fixtureProject('AGPL-3.0');
+  const r = run(dir, ['--check', '--json']);
+  assert.equal(r.status, 1, `stdout=${r.stdout}\nstderr=${r.stderr}`);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.sbomMissing, true);
+  assert.equal(out.violations.length, 1);
+  assert.equal(out.violations[0].name, 'leftpad');
 });
 
 test('--check：生成后一致 → exit 0；漂移 → exit 1', () => {

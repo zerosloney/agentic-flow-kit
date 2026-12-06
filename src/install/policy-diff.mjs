@@ -6,7 +6,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { writeAtomicSync } from './atomic.mjs';
-import { readPlanEntry } from './apply.mjs';
+import { readPlanEntrySafe } from './apply.mjs';
 import { sha256File } from './manifest.mjs';
 import { resolveInside } from './path-guard.mjs';
 
@@ -252,7 +252,7 @@ export function explainPolicyDiff({ target, plan, vars }) {
     seen.add(rel);
     const entry = plan.entries.find((item) => item.targetRel === rel);
     if (!entry) continue;
-    const next = readPlanEntry(entry, vars);
+    const next = readPlanEntrySafe(entry, vars);
     if (typeof next !== 'string') continue;
     const before = readText(path.join(target, rel));
     if (before === next) continue;

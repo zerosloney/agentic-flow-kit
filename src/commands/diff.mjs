@@ -4,7 +4,7 @@ import { flag } from '../cli/args.mjs';
 import { buildPlan } from '../install/plan.mjs';
 import { buildVars } from '../render/tokens.mjs';
 import { readManifest, requireManifest, sha256Text } from '../install/manifest.mjs';
-import { readPlanEntry, renderMergeBlock, extractMergeBlock, dedupeMergeBlock } from '../install/apply.mjs';
+import { readPlanEntrySafe, renderMergeBlock, extractMergeBlock, dedupeMergeBlock } from '../install/apply.mjs';
 import { readInjectedModels } from '../models/resolve.mjs';
 import { derivedModeOf, detectAnchorTextOverwritten } from '../install/derived.mjs';
 import { makeT } from '../i18n.mjs';
@@ -41,7 +41,7 @@ function expectedEntry(entry, vars) {
     const { begin, end, block } = renderMergeBlock(entry, vars);
     return { expectedHash: sha256Text(block), block, begin, end };
   }
-  const text = readPlanEntry(entry, vars);
+  const text = readPlanEntrySafe(entry, vars);
   if (text == null) return null;
   return { expectedHash: sha256Text(text) };
 }
@@ -72,7 +72,7 @@ export function classifyEntry({ target, entry, vars, managedHash, derived = fals
     // issue #86：锚点外原文疑似被旧版安装覆盖——须有 git 证据才报（健康新装户不误报）。
     let overwritten = null;
     if (exists && derivedModeOf(entry.targetRel) === 'anchor') {
-      const templateText = readPlanEntry(entry, vars);
+      const templateText = readPlanEntrySafe(entry, vars);
       if (templateText != null) {
         overwritten = detectAnchorTextOverwritten({
           target,

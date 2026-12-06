@@ -156,6 +156,23 @@ test('rules export - cli main end-to-end', async () => {
     const loaded = loadModel(root);
     assert.deepEqual(loaded.model.faces.code, ['src']);
   });
+
+  // notify 守卫空数组（无匹配面/无操作）与 hook 的 arr() 同口径合法：导出与装配不受影响
+  await withTempDir(async (root) => {
+    fs.mkdirSync(path.join(root, '.agents', 'hooks'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, '.agents', 'hooks', 'notify-guard.json'),
+      JSON.stringify({ targets: [], ext: [], pattern: 'message\\.error\\s*\\(' }),
+      'utf8',
+    );
+    const exitCode = await main(['rules', 'export', '--target', root, '--out', 'empty-notify.yml']);
+    assert.equal(exitCode, 0);
+    const loaded = loadModel(root);
+    const rule = loaded.model.rules.find((r) => r.id === 'notify.message-guard');
+    assert.ok(rule, 'empty-array notify guard must still project a rule');
+    assert.deepEqual(rule.assert.args.targets, []);
+    assert.deepEqual(rule.assert.args.ext, []);
+  });
 });
 
 test('rules export - multiline message survives YAML round-trip', () => {

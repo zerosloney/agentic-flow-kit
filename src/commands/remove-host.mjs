@@ -5,7 +5,7 @@ import { buildPlan } from '../install/plan.mjs';
 import { buildVars } from '../render/tokens.mjs';
 import {
   GITATTR_BEGIN, GITATTR_END, GITIGNORE_BEGIN, GITIGNORE_END,
-  readPlanEntry, renderMergeBlock, replaceMergeBlock, stripMergeBlock,
+  readPlanEntrySafe, renderMergeBlock, replaceMergeBlock, stripMergeBlock,
 } from '../install/apply.mjs';
 import { MANIFEST_REL, readManifest, requireManifest, sha256Text, writeManifest } from '../install/manifest.mjs';
 import { acquireInstallLock } from '../install/lock.mjs';
@@ -363,7 +363,7 @@ function removeHostUnlocked({ args, t }) {
       continue;
     }
     if (hashOf(abs) !== managedHash) continue; // 用户已修改
-    const text = readPlanEntry(entry, vars);
+    const text = readPlanEntrySafe(entry, vars);
     if (text == null) continue;
     const nextHash = sha256Text(text);
     if (nextHash === managedHash) continue;

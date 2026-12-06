@@ -10,8 +10,12 @@ export function forgeFromRemote(url) {
   // 只认子域名形态，mygitlab.com 这类仅含子串的第三方域不误判。
   const host = (/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]+@)?([^/:]+)/.exec(u) || [])[1] || '';
   if (host === 'gitlab.com' || host.endsWith('.gitlab.com') || host.startsWith('gitlab.')) return 'gitlab';
-  // Azure 只认托管主机名（dev.azure.com / *.visualstudio.com）；路径含 /tfs/ 或 /_git/ 不代表 Azure。
+  // Azure 托管主机名（dev.azure.com / *.visualstudio.com）优先；其后自托管 Azure DevOps Server
+  // 兜底：主机名带 tfs 标签（tfs.corp.local / a.tfs.corp）或路径含 /tfs/、/_git/ 段。
+  // github / gitlab 已在上面先判短路（github.com/x/y/tfs/z 仍归 github）；
+  // mygitlab.com 这类仅含子串的第三方域不误判。
   if (host === 'dev.azure.com' || host.endsWith('.dev.azure.com') || host.endsWith('.visualstudio.com')) return 'azure';
+  if (host.split('.').includes('tfs') || /\/(?:tfs|_git)\//.test(u)) return 'azure';
   return null;
 }
 

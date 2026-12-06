@@ -738,6 +738,13 @@ describe('rules/adapters', () => {
       assert.equal(args.pattern, 'toast\\(');
       assert.deepEqual(args.allow, [{ glob: 'web/src/notify.ts' }]);
     });
+    // 空数组与 hook 的 arr() 同口径合法（无匹配面/无操作）：targets/ext 键在、值为 []
+    withTmp((dir) => {
+      write(dir, '.agents/hooks/notify-guard.json', JSON.stringify({ targets: [], ext: [], pattern: 'toast\\(' }));
+      const rule = findRule(adaptLegacy(dir).rules, 'notify.message-guard');
+      assert.deepEqual(rule.assert.args.targets, []);
+      assert.deepEqual(rule.assert.args.ext, []);
+    });
     const base = { targets: ['web/src'], ext: ['.tsx'], pattern: 'toast\\(' };
     const bad = [
       [{ ...base, targets: 'web/src' }, /「targets」必须是非空字符串数组/],

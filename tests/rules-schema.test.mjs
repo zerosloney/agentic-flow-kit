@@ -119,7 +119,9 @@ test('wrong types are rejected (arrays, booleans, env values, _note)', () => {
   assert.throws(() => validateRule(contentRule({}, { when: [''] }), 'r'), /when 必须是非空字符串数组/);
   // 空 when 在旧脚本里是「永不启用」，语义含糊：schema 一律拒绝（要么写条件，要么别声明）。
   assert.throws(() => validateRule(contentRule({}, { when: [] }), 'r'), /when 必须是非空字符串数组/);
-  assert.throws(() => validateRule(contentRule({ targets: [] }), 'r'), /targets 必须是非空字符串数组/);
+  // content.targets 与 legacy notify 守卫对齐：空数组合法（无扫描面/无操作），files 空仍拒绝
+  assert.doesNotThrow(() => validateRule(contentRule({ targets: [] }), 'r'));
+  assert.throws(() => validateRule(contentRule({ files: [] }), 'r'), /files 必须是非空字符串数组/);
   assert.throws(
     () => validateRule(rule('inventory', { scan: [], baseline: 'b.json' }), 'r'),
     /scan 必须是非空的对象数组/,

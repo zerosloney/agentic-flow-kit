@@ -593,3 +593,54 @@ test('workflow MCP server exposes dag_plan_preview and enforces RBAC on dag_appr
   assert.equal(rejData.decision, 'rejected');
   assert.equal(rejData.status, RUN_STATUS.REJECTED);
 });
+
+test('workflow MCP server arg validators match handler contracts', async () => {
+  const { dir, runId } = setupWorkflowFixture({ withGit: true });
+  const srv = createWorkflowMcpServer({ target: dir, role: 'independent-reviewer' });
+  const call = (id, name, args) => srv.handleRequest({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+
+  // dag_status: runId '' 是合法的"列出模式"
+  const listByEmptyRunId = JSON.parse((await call(1, 'dag_status', { runId: '' })).result.content[0].text);
+  assert.equal(listByEmptyRunId.total, 1);
+  assert.equal(listByEmptyRunId.runs[0].runId, runId);
+
+  // heal_diagnose: topK 0 可被接受（handler 回退默认，不视为类型违约）
+  const healTopK0 = JSON.parse((await call(2, 'heal_diagnose', { runId, errorText: 'boom', topK: 0 })).result.content[0].text);
+  assert.ok(healTopK0);
+  const healTopKArray = await call(3, 'heal_diagnose', { runId, errorText: 'boom', topK: [5] });
+  assert.match(healTopKArray.result.content[0].text, /topK must be a number/);
+
+  // ticket_distill: maxChars 接受数字串（handler Number() 后钳制）
+  const distillStr = JSON.parse((await call(4, 'ticket_distill', { runId, maxChars: '4000' })).result.content[0].text);
+  assert.equal(distillStr.budgetLimit, 4000);
+  const distillBad = await call(5, 'ticket_distill', { runId, maxChars: 'not-a-number' });
+  assert.match(distillBad.result.content[0].text, /maxChars must be a positive number/);
+
+  // gate_check: probes 数组元素必须是字符串
+  const gateBad = await call(6, 'gate_check', { probes: [42] });
+  assert.match(gateBad.result.content[0].text, /probes must be a probe name string/);
+});
+
+test('workflow MCP server dag_approve rejects missing nodeId when multiple approvals are pending', async () => {
+  const { DagEngine } = await import('../src/workflow/dag-engine.mjs');
+  const { dir } = setupWorkflowFixture({ withGit: true });
+  const dagDef = {
+    name: 'mcp-multi-approval',
+    version: '1',
+    nodes: [
+      { id: 'a', role: 'governor', action: 'human-approval', approval: { prompt: 'A?' } },
+      { id: 'b', role: 'governor', action: 'human-approval', approval: { prompt: 'B?' } },
+    ],
+  };
+  const engine = new DagEngine({ target: dir, dag: dagDef, runId: 'run-mcp-multi-approval-1' });
+  await engine.run();
+  const govSrv = createWorkflowMcpServer({ target: dir, role: 'governor', record: true });
+  const res = await govSrv.handleRequest({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'dag_approve', arguments: { runId: 'run-mcp-multi-approval-1' } },
+  });
+  assert.equal(res.result.isError, true);
+  assert.match(res.result.content[0].text, /specify nodeId/);
+});

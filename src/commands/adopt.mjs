@@ -4,7 +4,7 @@ import { flag } from '../cli/args.mjs';
 import { listFiles, RUNTIME_DIRS, RUNTIME_FILES, isRuntimeEnginePath } from '../install/plan.mjs';
 import { CURRENT_SCHEMA_VERSION, MANIFEST_REL, readManifest, sha256Text, writeManifest } from '../install/manifest.mjs';
 import { acquireInstallLock } from '../install/lock.mjs';
-import { dedupeMergeBlock, extractMergeBlock, readPlanEntry, renderMergeBlock } from '../install/apply.mjs';
+import { dedupeMergeBlock, extractMergeBlock, readPlanEntrySafe, renderMergeBlock } from '../install/apply.mjs';
 import { DERIVED_RELS } from '../install/derived.mjs';
 import { HOSTS } from '../hosts/registry.mjs';
 import { detectHosts } from '../hosts/detect.mjs';
@@ -147,7 +147,7 @@ function scan({ target, plan, vars, hosts, existing }) {
       adopt(rel);
       continue;
     }
-    const expected = readPlanEntry(entry, vars);
+    const expected = readPlanEntrySafe(entry, vars);
     if (expected == null) continue; // 二进制模板不参与接管
     const current = fs.readFileSync(abs, 'utf8');
     if (norm(current) === norm(expected)) {

@@ -19,9 +19,18 @@ export function shiftPort(port) {
 
 /** 解析看板基端口。explicit 传调用方的 --port 原始字符串；root 为仓库根（engine.json 定位用）。 */
 export function resolveBoardPort({ explicit = '', root } = {}) {
-  // 显式端口 = 绝对值，不吃槽位偏移（逃生口）；须为 1..65535 整数，否则回落配置基线（board-port-clamp）
-  const explicitPort = Number(explicit);
-  if (explicit && Number.isInteger(explicitPort) && explicitPort >= 1 && explicitPort <= 65535) return explicitPort;
+  // 显式端口 = 绝对值，不吃槽位偏移（逃生口）；用户显式给出的值非法（非整数/越界）不静默回落，
+  // 抛 BAD_PORT 用法错（exit.mjs 已登记）——静默回落会把错配的看板端口变成「看起来正常」。
+  // 槽位偏移与 engine.json 配置基线仍保持回落/钳制语义（见 shiftPort 与下方 try/catch）。
+  if (explicit) {
+    const p = Number(explicit);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) {
+      const err = new Error(`--port 须为 1..65535 的整数：${explicit}`);
+      err.code = 'BAD_PORT';
+      throw err;
+    }
+    return p;
+  }
   // 基端口取引擎配置（init 询问值）；无配置或解析失败回落基线；再叠加槽位偏移（board-slot-strict）
   let configured = BASE_BOARD_PORT;
   try {

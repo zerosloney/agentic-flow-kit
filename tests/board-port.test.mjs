@@ -92,8 +92,12 @@ test('端口钳制（board-port-clamp）：负数/小数槽位按 0；偏移越�
   assert.equal(shiftPort(BASE_BOARD_PORT), 8933, '偏移越界（>65535）回落原端口');
   clearSlotEnv();
 
-  assert.equal(resolveBoardPort({ explicit: '0' }), 8933, '显式端口 0 非法回落基线（空目录）');
-  assert.equal(resolveBoardPort({ explicit: '70000', root: makeTmp('board-port-hi-') }), 8933, '显式端口越界回落基线');
+  assert.throws(() => resolveBoardPort({ explicit: '0' }), { code: 'BAD_PORT' }, '显式端口 0 抛 BAD_PORT');
+  assert.throws(() => resolveBoardPort({ explicit: '70000' }), { code: 'BAD_PORT' }, '显式端口越界抛 BAD_PORT');
+  assert.throws(() => resolveBoardPort({ explicit: 'abc' }), { code: 'BAD_PORT' }, '非数字显式端口抛 BAD_PORT');
+  assert.throws(() => resolveBoardPort({ explicit: '8933.5' }), { code: 'BAD_PORT' }, '小数显式端口抛 BAD_PORT');
+  assert.equal(resolveBoardPort({ explicit: '1' }), 1, '合法显式端口原样通过');
+  assert.equal(resolveBoardPort({ explicit: '65535', root: makeTmp('board-port-hi-') }), 65535, '上界合法显式端口原样通过');
 });
 
 test('端到端：装好的项目里 ensure-board 撞上他人服务 → 报占用退出非 0，不再 ERR_MODULE_NOT_FOUND', async () => {

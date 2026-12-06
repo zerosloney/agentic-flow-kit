@@ -183,7 +183,8 @@ function adaptNotifyGuard(root, rules) {
       if (required) bad(NOTIFY_FILE, `「${key}」为必填项`);
       return [];
     }
-    if (!Array.isArray(v) || v.length === 0 || v.some((s) => typeof s !== 'string' || s === '')) bad(NOTIFY_FILE, `「${key}」必须是非空字符串数组`);
+    // 与 check-notify-guard.mjs 的 arr() 同口径：元素必须是非空字符串，但空数组本身合法（=无匹配面/无操作）
+    if (!Array.isArray(v) || v.some((s) => typeof s !== 'string' || s === '')) bad(NOTIFY_FILE, `「${key}」必须是非空字符串数组`);
     return v;
   };
   const targets = strict('targets', { required: true });

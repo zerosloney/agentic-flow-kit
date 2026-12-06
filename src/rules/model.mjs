@@ -129,7 +129,9 @@ const LAYER_SPEC = {
 // tests/rules-parity-static.test.mjs 对拍两边（改这里忘了改文档会红）。
 const ARGS_SPEC = {
   content: {
-    targets: T.strs1, files: T.strs1, ext: T.strs, contains: T.strs1, matches: listOf(T.regex, '正则字符串数组'),
+    // targets 允许空数组（与 legacy notify 守卫的 arr() 同口径：空 = 无扫描面/无操作）；
+    // 文件清单 files 仍要求非空——写了 files 却为空基本是配置笔误。
+    targets: T.strs, files: T.strs1, ext: T.strs, contains: T.strs1, matches: listOf(T.regex, '正则字符串数组'),
     pattern: T.regex, unless: T.regex, exclude: T.strs,
     allow: listOf(shape(ALLOW_SPEC, '对象'), '对象数组'),
     allowFiles: T.strs, allowLines: T.strs, copyPattern: T.regex, optional: T.bool, once: T.bool,

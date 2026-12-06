@@ -30,8 +30,11 @@ test('forgeFromRemote classifies github, gitlab, azure, and the rest', () => {
   assert.equal(forgeFromRemote('git@github.com:a/b.git'), 'github');
   assert.equal(forgeFromRemote('https://dev.azure.com/org/project/_git/repo'), 'azure');
   assert.equal(forgeFromRemote('https://org.visualstudio.com/proj/_git/repo'), 'azure');
-  // 路径含 /tfs/ 不代表 Azure（须 dev.azure.com / *.visualstudio.com 主机名）
-  assert.equal(forgeFromRemote('ssh://git@host/tfs/COLL/PROJ/_git/R'), null);
+  // 自托管 Azure DevOps Server：tfs 标签主机或 /tfs/、/_git/ 路径段；github 主机优先短路
+  assert.equal(forgeFromRemote('https://tfs.corp.local/tfs/COLL/PROJ/_git/R'), 'azure');
+  assert.equal(forgeFromRemote('ssh://git@host/tfs/COLL/PROJ/_git/R'), 'azure');
+  assert.equal(forgeFromRemote('https://github.com/x/y/tfs/z'), 'github');
+  assert.equal(forgeFromRemote('https://mygitlab.com/a/b.git'), null);
   assert.equal(forgeFromRemote('https://gitlab.com/a/b.git'), 'gitlab');
   assert.equal(forgeFromRemote(''), null);
 });
