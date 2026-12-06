@@ -385,6 +385,8 @@ test('R3-4: pristine install output is not counted as work-order changes', () =>
 test('checkAuthorized: real fresh install excludes derived and runtime artifacts on first run', () => {
   const root = makeTmp('pipeline-real-install-');
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  // 固定开启 git 默认路径转义，确保 Windows/Linux 都能复现非 ASCII 文件名回归。
+  assert.equal(spawnSync('git', ['config', 'core.quotepath', 'true'], { cwd: root }).status, 0);
   const installed = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--ci', 'none', '--no-git-config', '--json'], {
     cwd: root,
     encoding: 'utf8',
@@ -399,11 +401,11 @@ test('checkAuthorized: real fresh install excludes derived and runtime artifacts
   fs.mkdirSync(path.join(root, 'tmp'), { recursive: true });
   fs.writeFileSync(path.join(root, 'tmp', 'verify-secrets-scan.log'), '机器日志\n');
   fs.mkdirSync(path.join(root, 'src'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'src', 'change.js'), 'export const changed = true;\n');
+  fs.writeFileSync(path.join(root, 'src', '变更.js'), 'export const changed = true;\n');
 
   const ctx = { root, gitPrefix: ['git'], runsDir: path.join(root, '.agents', 'cache', 'pipeline-runs') };
   const run = { runId: 'real-install', stage: 'implement', events: [], docs: { plan: null } };
-  const result = checkAuthorized(ctx, run, 'src/change.js');
+  const result = checkAuthorized(ctx, run, 'src/变更.js');
   assert.equal(result.ok, true, JSON.stringify(result));
 });
 

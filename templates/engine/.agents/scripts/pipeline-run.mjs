@@ -428,9 +428,14 @@ export async function runGateGroup(ctx, run, stage, jobs, cap = 0) {
 
 function runGit(ctx, run, args, { optional = false } = {}) {
   if (args.some((a) => GIT_NEVER_FLAGS.includes(a))) fail('不变量破坏：git 调用携带禁用旗标', 1);
-  const cmd = `git ${args.join(' ')}`;
+  // 路径清单必须关闭 core.quotepath：git 默认会把非 ASCII 文件名 C 引号化并八进制转义，
+  // 与磁盘真实 UTF-8 路径比对后会被误判为计划外改动（Windows CI 首跑回归）。
+  const rawPathArgs = args[0] === 'status'
+    || ((args[0] === 'diff' || args[0] === 'log') && args.includes('--name-only'));
+  const effectiveArgs = rawPathArgs ? ['-c', 'core.quotepath=off', ...args] : args;
+  const cmd = `git ${effectiveArgs.join(' ')}`;
   const t0 = Date.now();
-  const p = spawnSync(ctx.gitPrefix[0], [...ctx.gitPrefix.slice(1), ...args], { cwd: ctx.root, encoding: 'utf8', windowsHide: true, timeout: gateTimeout(ctx) });
+  const p = spawnSync(ctx.gitPrefix[0], [...ctx.gitPrefix.slice(1), ...effectiveArgs], { cwd: ctx.root, encoding: 'utf8', windowsHide: true, timeout: gateTimeout(ctx) });
   const ms = Date.now() - t0;
   const timedOut = p.error?.code === 'ETIMEDOUT';
   const exit = timedOut ? 1 : (p.status ?? 1);
