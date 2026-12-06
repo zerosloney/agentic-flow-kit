@@ -62,7 +62,7 @@ export function withLockFile(lockPath, fn) {
   };
   try {
     if (fd !== null) {
-      // H5：持锁期间刷新锁 mtime，超过 LOCK_STALE_MS 的长操作不会被第二获取方当陈锁抢走。
+      // 持锁期间刷新锁 mtime，超过 LOCK_STALE_MS 的长操作不会被第二获取方当陈锁抢走。
       const touch = () => {
         try {
           const now = new Date();

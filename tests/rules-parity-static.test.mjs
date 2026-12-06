@@ -12,7 +12,7 @@ const read = (rel) => fs.readFileSync(path.join(KIT, rel), 'utf8').replace(/\r\n
 
 test('notify guard: legacy gate carries no built-in scan defaults (unconfigured = SKIP)', () => {
   // 2026-11 起 gate 未配置即 loud-skip，不再内置技术栈默认扫描面（frontend/src/.ts/.vue 等）。
-  // 注：rules 引擎侧适配器（src/rules/adapters.mjs NOTIFY_DEFAULTS）仍保留默认值，二者口径待上游收敛。
+  // rules 引擎侧适配器（src/rules/adapters.mjs）同口径：未配置 = SKIP，无内建默认。
   const body = read('templates/engine/.agents/hooks/check-notify-guard.mjs');
   assert.doesNotMatch(body, /DEFAULTS/, 'gate 不得再内置技术栈默认扫描面');
   assert.match(body, /SKIP——未配置/);

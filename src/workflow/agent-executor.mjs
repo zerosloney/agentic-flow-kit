@@ -618,14 +618,13 @@ export function resolveWindowsExecutable(command) {
     .map((e) => e.toUpperCase());
   const exts = [...new Set([...DEFAULT_PATH_EXT, ...pathExt])];
   for (const dir of pathDirs) {
-    // 先试裸名与既有扩展名（如 'node.exe'），再补 PATHEXT 变体
     const names = [command, ...exts.map((ext) => command + ext)];
     for (const name of [...new Set(names)]) {
       const candidate = path.join(dir, name);
       try {
         if (fs.statSync(candidate).isFile()) return candidate;
       } catch {
-        // 不存在则继续探测下一个变体
+        continue; // 探测失败按不存在处理
       }
     }
   }

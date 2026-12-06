@@ -160,7 +160,6 @@ export function abortDagRun(target, runId, reason = 'Aborted by user') {
     }
     if (!ABORTABLE_RUN_STATUSES.has(data.status)) {
       const err = new Error(`DAG run '${runId}' is already in terminal status '${data.status}' and cannot be aborted (only PENDING/RUNNING/SUSPENDED runs are abortable)`);
-      // BAD_ARGS 已在 exit.mjs 注册（BAD_STATE 未注册且 exit.mjs 不在本修复的授权范围）
       err.code = 'BAD_ARGS';
       throw err;
     }

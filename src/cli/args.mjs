@@ -88,7 +88,7 @@ function argError(code, message) {
 }
 
 // 已知旗标闭集（布尔 ∪ 取值 ∪ 双模）：不在其中的旗标收进 args.unknown，
-// 由 main.mjs 在命令分派前按用法错误拒掉，不再静默吞掉拼错/拼错的旗标。
+// 由 main.mjs 提示到 stderr（开放旗标面，不硬拒）。
 const KNOWN_FLAGS = new Set([
   ...BOOLEAN_FLAGS,
   ...VALUE_FLAGS,
