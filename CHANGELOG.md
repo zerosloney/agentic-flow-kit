@@ -2,6 +2,26 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.16.2]
+
+### 新增
+
+- feat(stage-gates): 关单改动面对账硬前置 scopeGate（issue #104）
+
+### 修复
+
+- fix(policy): 机制登记校验行内引用的 kit 导出存在（issue #106）
+
+### 文档
+
+- docs(site): 落地页顶部导航新增完整手册跳转（handbook.html）
+- docs: 全量同步文档与代码现状，手册页改名 handbook.html 并挂落地页入口
+
+### 其他
+
+- refactor(engine): check-scope 范围采集抽成 rangeChanges 共享单源（issue #104 前置）
+- test(check-scope): 重建关单对账脚本的测试护栏，plan 不可读按契约 exit 2（issue #105）
+
 ## [2.16.1]
 
 ### 修复
