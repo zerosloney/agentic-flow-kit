@@ -5,10 +5,10 @@
 //   只做单向交集（提交须触及至少一个声明文件），夹带 plan 外文件不报——本件补越界方向。
 // 语义与红线：只读裁决（判红绿，不改任何状态——命名规约 check- 前缀）；默认 advisory（exit 0 出报告），
 //   --strict 时越界件非空 exit 1（供门禁化调用方使用）；plan 不可读 exit 2（fail-loud，不静默放行）。
-//   文件匹配沿检查 8 宽松规则（f===df / 后缀 / 双向 includes）——声明粒度粗（写目录或部分路径）不误报越界；
+//   文件匹配按路径边界（f===df / 声明作目录前缀 / 部分路径尾段对齐）——双向 includes 已废，跨边界子串不算命中；
 //   白名单豁免：workflow/ 台账（intents/specs/plans/incidents/INDEX）、.agents/confirmations.jsonl、
 //   .agents/confirmations.d/ 分片、package-lock.json——闭环随行件不算越界。
-// 测试面已随引擎减重退役（2026-10-28，owner 决策），本脚本现无测试兜底
+// 测试面 2026-10-28 随引擎减重退役，2026-12-07 于 tests/check-scope.test.mjs 重建（issue #105）
 // 用法：flow-kit run check-scope.mjs workflow/plans/<name>.md [--base <sha>|--staged] [--strict] [--root <dir>]
 //   默认比对工作区（含未跟踪，git status --porcelain 口径）；--base <sha> 比对 sha..HEAD 已提交变更；
 //   --staged 仅比对暂存区。
@@ -98,9 +98,11 @@ for (let i = 0; i < args.length; i++) {
 const ROOT = path.resolve(rootArg || process.env.FLOW_KIT_PROJECT_ROOT || process.cwd());
 if (!planRel) { console.error('用法: flow-kit run check-scope.mjs workflow/plans/<name>.md [--base <sha>|--staged] [--strict] [--root <dir>]'); process.exit(2); }
 const planAbs = path.isAbsolute(planRel) ? planRel : path.join(ROOT, planRel);
-if (!fs.existsSync(planAbs)) { console.error(`plan 不可读: ${planRel}`); process.exit(2); }
-
-const declared = extractDeclared(planAbs);
+// 2026-12-07 修（issue #105）：读不到即 exit 2——不存在、路径是目录、文件被占用都算「不可读」。
+// 原先只判存在性，目录 / 占用下 readFileSync 异常逃逸成 exit 1，与 --strict 的「越界」退出码无法区分。
+let declared;
+try { declared = extractDeclared(planAbs); }
+catch { console.error(`plan 不可读: ${planRel}`); process.exit(2); }
 
 const git = (gitArgs, opts = {}) => spawnSync('git', gitArgs, { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...opts });
 let changed = [];
