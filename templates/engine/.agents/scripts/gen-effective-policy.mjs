@@ -60,6 +60,7 @@ const CONSUMERS = {
   coverageSince: ['confirm-doc（stage-gates coverageGate）', 'spec 确认门验收覆盖门——intent 验收编号 A1..An 每条至少被 spec 判据表「对应验收」列引用一次（单向）', 'hard'],
   premiseSince: ['confirm-doc（stage-gates premiseGate）', 'spec 确认门前提质询门——锚起新建 spec 须有非空且非占位的「前提质询」表（拦「自信的错误解读」进事实源；无解读风险写「无关键前提」行 + 理由）', 'hard'],
   regrEnforcerSince: ['检查 29', '回归清单执法者配对——锚起数据行「执法者」列须非空（真执法资产或显式 [prompt-only]）——锚前存量不追溯', 'hard'],
+  scopeSince: ['confirm-doc 置 done（stage-gates.scopeGate）', 'plan→done 关单改动面对账门生效锚：自 approved 提交起逐提交对账到工作区，改了未声明文件即拒；锚前存量沿 stockExempt 豁免', 'hard'],
 };
 
 // ---- 现役门禁清单（人读，2026-11-16）----

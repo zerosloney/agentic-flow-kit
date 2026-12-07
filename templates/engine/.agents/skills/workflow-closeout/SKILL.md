@@ -22,7 +22,7 @@ description: 关单序列：verify --scope、验收勾验、closeout.mjs 落终�
 
 ### 0.1 关单前检查
 1. 先跑 `flow-kit workflow check`，确认同族文档、编排规范和 INDEX 无断档；非 0 即停，修复后再关单。
-2. 再跑 `flow-kit workflow scope <同名 plan 路径> --strict`，确认实际代码改动仍在 Plan 白名单与符号沙箱内；Plan 可在活跃目录或归档目录，显式传路径，不依赖自动定位。非 0 即停，先回 Build 修复或重新确认计划。
+2. 再跑 `flow-kit workflow scope <同名 plan 路径> --strict`，确认实际代码改动仍在 Plan 白名单与符号沙箱内；Plan 可在活跃目录或归档目录，显式传路径，不依赖自动定位。非 0 即停，先回 Build 修复或重新确认计划。confirm-doc 置 done 时另有关单改动面对账门硬拦（判据单源 `stage-gates.scopeGate`，锚 policy scopeSince）；本步只是提前预览，门与推送面 check-scope-range 共用口径。
 3. 两项都通过后，才进入下面的自核、验证与代录。只改 workflow 文档 / 确认分片 / 凭证的关单提交仍应通过 scope（这些路径属 scope 白名单）。
 
 ### 0. 关单自核（原 check-loop §1/§3x hard 职责下沉，2026-10-21 门禁极小化第 2 批）
@@ -80,7 +80,8 @@ incident 从 `fixed` 到 `closed` 再跑一次。spec 标 `done` 时，第 1 步
 
 任一步失败即停，修因后**重跑同一命令**（幂等：终态跳过代录、索引生成幂等、无暂存改动跳过 commit）：
 
-- confirm-doc 拒：该份未落账、未写盘；按报错补齐（配对 / 三件套 / 复核行 / 验收证据 / 委派台账）后重跑。
+- confirm-doc 拒：该份未落账、未写盘；按报错补齐（配对 / 三件套 / 复核行 / 验收证据 / 委派台账 / 改动面对账）后重跑。
+- 改动面对账门拒绝：越界件确属本 plan → 把路径补进「改动面」后 `confirm-doc.mjs <doc> --reconfirm --delegated "<用户原话>"` 重新点头再关；不属本 plan → 拆出单独提交或另立 plan。预览：`flow-kit run check-scope.mjs <doc> --base <approved 提交>`。
 - 凭证过期：重跑 `verify.mjs --scope` 刷新 dirty 快照后重跑。
 - 承诺面指纹不符：先 `confirm-doc.mjs <doc> --reconfirm --delegated "<用户原话>"` 重新点头，再关单。
 - 暂存区夹带外来路径：脚本拒绝提交并列出；单独提交或撤销这些路径后重跑（代录与索引已完成，重跑只提交）。

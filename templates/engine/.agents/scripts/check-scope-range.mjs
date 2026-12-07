@@ -26,6 +26,7 @@
 //   - --strict 时越界件非空 exit 1；默认 advisory（exit 0 出报告）。
 // 白名单（静态正则 ∪ manifest 托管件，loadWhitelist）与宽松匹配规则与 check-scope.mjs 单源（import 复用，不复制）。
 // 用法：flow-kit run check-scope-range.mjs <oldSha> <newSha> [--strict] [--root <dir>]
+//   职责边界（issue #104）：本件 = 推送面硬门；关单硬门 = stage-gates.scopeGate（自 plan 的 approved 提交起，范围采集复用本件 rangeChanges）；本地预览 = check-scope.mjs。
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';

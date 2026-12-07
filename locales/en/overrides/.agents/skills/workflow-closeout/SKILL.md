@@ -22,7 +22,7 @@ The status line is changed only by `confirm-doc.mjs`. Proxy recording uses the u
 
 ### 0.1 Pre-close-out checks
 1. Run `flow-kit workflow check` first to verify family documents, orchestration contracts, and INDEX consistency; stop on any non-zero exit and fix the issue before close-out.
-2. Then run `flow-kit workflow scope <same-name plan path> --strict` to verify code changes remain within the Plan whitelist and symbol sandbox; the Plan may be in an active or archived directory, so pass its path explicitly instead of relying on auto-detection. Stop on any non-zero exit and return to Build or re-confirm the Plan.
+2. Then run `flow-kit workflow scope <same-name plan path> --strict` to verify code changes remain within the Plan whitelist and symbol sandbox; the Plan may be in an active or archived directory, so pass its path explicitly instead of relying on auto-detection. Stop on any non-zero exit and return to Build or re-confirm the Plan. confirm-doc additionally enforces a close-out change-surface gate at done (criteria single source `stage-gates.scopeGate`, anchor policy scopeSince); this step is only an early preview. The gate shares its criteria with the push-side check-scope-range.
 3. Only after both pass may you proceed to self-check, verification, and proxy recording. A close-out commit that only changes workflow documents, confirmation shards, or evidence must still pass scope (those paths are scope-whitelisted).
 
 ### 0. Close-out self-check (former check-loop §1/§3x hard responsibilities pushed down, 2026-10-21 gate minimization batch 2)
@@ -80,7 +80,8 @@ Chain order: confirm-doc writes terminal state → gen-workflow-index regenerate
 
 On any step failure stop, fix the cause then **rerun the same command** (idempotent: terminal state skips proxy record, index generation idempotent, no staged changes skips commit):
 
-- confirm-doc rejects: that document not recorded, not written; fill per the error (pairing / trio / review line / acceptance evidence / delegation ledger) then rerun.
+- confirm-doc rejects: that document not recorded, not written; fill per the error (pairing / trio / review line / acceptance evidence / delegation ledger / change-surface reconciliation) then rerun.
+- Change-surface gate rejects: if the files truly belong to this plan, add them to the plan's change-surface section and re-confirm (`confirm-doc.mjs <doc> --reconfirm --delegated "<user's original utterance>"`) before closing; if not, commit them separately or file another plan. Preview: `flow-kit run check-scope.mjs <doc> --base <approved commit>`.
 - Evidence stale: rerun `verify.mjs --scope` to refresh the dirty snapshot then rerun.
 - Commitment-surface fingerprint mismatch: first `confirm-doc.mjs <doc> --reconfirm --delegated "<user's original utterance>"` to re-nod, then close out.
 - Staging area contains foreign paths: the script rejects the commit and lists them; commit or revert these paths separately then rerun (proxy record and index already done; rerun only commits).

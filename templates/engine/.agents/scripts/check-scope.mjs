@@ -8,6 +8,8 @@
 //   文件匹配按路径边界（f===df / 声明作目录前缀 / 部分路径尾段对齐）——双向 includes 已废，跨边界子串不算命中；
 //   白名单豁免：workflow/ 台账（intents/specs/plans/incidents/INDEX）、.agents/confirmations.jsonl、
 //   .agents/confirmations.d/ 分片、package-lock.json——闭环随行件不算越界。
+//   职责边界（issue #104）：本件 = 本地预览（工作区 / --base / --staged 三种口径）；推送面硬门 =
+//   check-scope-range（old..new 一次推送的范围）；关单硬门 = stage-gates.scopeGate（自 plan 的 approved 提交起）。
 // 测试面 2026-10-28 随引擎减重退役，2026-12-07 于 tests/check-scope.test.mjs 重建（issue #105）
 // 用法：flow-kit run check-scope.mjs workflow/plans/<name>.md [--base <sha>|--staged] [--strict] [--root <dir>]
 //   默认比对工作区（含未跟踪，git status --porcelain 口径）；--base <sha> 比对 sha..HEAD 已提交变更；

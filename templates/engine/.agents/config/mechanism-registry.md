@@ -66,6 +66,7 @@
 | 流水线时序轨迹与回溯对质 | `timeline-trace.mjs`（全生命周期规范时序事件流追加、关键帧索引、自包含复盘包导出与时间旅行投影回放） | 时序追踪运行批次（月）+ 离线复盘包导出数（月）+ 回滚回溯分析数（月） | 不退役（全链路可观测与事故对质主干） | 2026-11-25 建（离线复盘 HTML 渲染与时间旅行切片） | 现役 [不退役主干] | — |
 | 统一证据包 | GitHub Actions / Azure Pipelines / GitLab CI 证据归档步（`sbom export` → `doctor --attest` → `evidence.mjs pack` → upload artifact；best-effort，失败不阻断但留痕） | 证据包产出次数（月）+ pack / verify 失败次数（月） | 连续 6 个有数据月零产出 → 评估退役（数据面非门禁） | 2026-12-04 建（测试报告 / 评测 / SBOM / attestation 统一归档，manifest `flow-kit-evidence/v1` 逐件 sha256） | 现役 [数据面] | — |
 | 退役闭环复盘 | `flow-kit run policy.mjs review --check`（CI 与策略面检查；只读列出待退役及复评到期机制） | 待退役项 / 复评到期项数（月） | 不退役（机制治理主干） | 2026-12-06 建（把人工月度对账的已决策待办变成 CI 可见阻断） | 现役 [不退役主干] | — |
+| 关单改动面对账门 | confirm-doc 置 done 落账前，plans →done（判据单源 `stage-gates.scopeGate`：自 plan 的 approved 提交起逐提交对账到工作区，改了未声明的文件即拒；范围采集与 L0 豁免同推送面 check-scope-range，白名单 / 匹配同 check-scope；锚 policy scopeSince，锚前存量 / 非 git / plan 无声明路径 / 批准提交是合并或根提交时跳过并打印原因） | hard「越界件非空」拒绝计数（月，人工对账；本门不落 judgments） | 不退役（改动面主干） | 2026-12-07 建门（issue #104） | 现役 [不退役主干] | — |
 
 ## 维护纪律
 

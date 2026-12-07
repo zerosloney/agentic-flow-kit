@@ -60,7 +60,7 @@ import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { BATCH_HINT, confirmGateFor, doneGateFor, fixedGateFor, acceptanceEvidenceGate, ACCEPTANCE_SECTION_RE, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
+import { BATCH_HINT, confirmGateFor, doneGateFor, fixedGateFor, acceptanceEvidenceGate, ACCEPTANCE_SECTION_RE, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, scopeGate, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
 import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
@@ -538,6 +538,22 @@ if (isMain) {
         console.error(`   ${gate.hint}（本份未落账、未写盘）`);
         refused++;
         continue;
+      }
+      // 关单改动面对账门（issue #104）：plan →done 须过 stage-gates.scopeGate——自 approved 提交起
+      // 逐提交对账到工作区，改了未声明的文件即拒；推送面 check-scope-range 只看单次推送范围（职责边界
+      // 见两脚本头注）。fail-open 的跳过场景打印原因，不拦关单；policy 未选入锚时整门静默（不打扰旧装户）。
+      if (isPlan) {
+        const scope = scopeGate(root, abs, doc);
+        if (scope.ok && scope.skipped && scope.skipped !== 'policy') {
+          console.error(`ℹ️  ${doc} 改动面对账门跳过：${scope.reason}`);
+        } else if (!scope.ok) {
+          console.error(`❌ ${doc} 未过关单改动面对账门：${scope.reason}`);
+          for (const f of scope.outOfScope) console.error(`    - ${f}`);
+          console.error(`   ${scope.hint}`);
+          console.error('   （本份未落账、未写盘）');
+          refused++;
+          continue;
+        }
       }
       // 关单格式门（done-evidence-gate）：关单是最后一次写入——验收节证据标注（intent /
       // 独立 L1 plan）与「验收判据」表（L2/L3 spec）须落账前就位，否则 s08/s23 关单后 hard 只能重确认返工

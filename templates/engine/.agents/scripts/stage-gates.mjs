@@ -941,6 +941,75 @@ export function incidentFixGate(root, docRel, { currentBatch } = {}) {
   return { ok: true, planRel };
 }
 
+// ---- 关单改动面对账门（plan→done，issue #104）----
+// 背景：关单技能 §0.1 写了「关单前跑 scope --strict，非 0 即停」，但 confirm-doc 置 done 从不核改动面，
+// 机制登记因此可以声称「越界即拒关单」而机器上没有执法点。推送面 check-scope-range 只看单次推送的
+// 范围，不带 plan 的推送只打 advisory——本门按 plan 锚定补上关单时刻的执法：
+// 自 plan 的 approved 提交（含该提交本身，兼容 L1 快车道「approved plan + 代码同一笔入库」）起，
+// 逐提交取改动到 HEAD（合并提交只出冲突解决件），并上工作区已跟踪文件的未提交改动；未跟踪文件不计
+// （closeout 提交的候选路径清单不含它们）。范围采集与 L0 豁免 = check-scope-range.rangeChanges，
+// 白名单 / 匹配 / 对账 = check-scope.mjs，均单源复用。声明集 = 本 plan 的声明 ∪ 范围内其他 plan 的声明
+// （多任务同分支推进，别的 plan 已承诺的不算越界）。
+// 跳过（fail-open，confirm-doc 打印原因）：policy 无 scopeSince 键 / 锚前存量 / legacy / declared /
+// 非 git / plan 未解析到声明路径 / 批准提交不在首父链或本身是合并 / 根提交 / git 失败。
+import { extractDeclared, isPlanDoc, loadWhitelist, reconcile } from './check-scope.mjs';
+import { rangeChanges } from './check-scope-range.mjs';
+
+const SCOPE_SKIP_REASONS = {
+  policy: 'engine.json policyVersion 未选入 scopeSince 锚（v1–v16）',
+  'legacy-era': '建档日早于 scopeSince 锚，存量件不追溯',
+  legacy: '流程: legacy',
+  declared: '声明了存量确认态豁免',
+  'no-git': '非 git 仓',
+  'no-declared': 'plan 未解析到声明路径（核对改动面/任务拆解/改动方案节）',
+  'no-anchor': 'approved 态未入 git 历史（先提交 approved 再置 done）',
+  'merge-anchor': 'approved 提交是合并提交，分支侧改动无法按首父链归属',
+  'root-commit': 'approved 提交是根提交，无父提交可作对账基线',
+  'git-error': 'git 调用失败',
+};
+export function scopeGate(root, abs, rel) {
+  let pol;
+  try { pol = loadKitPolicy(root); } catch { return { ok: true, skipped: 'policy', reason: SCOPE_SKIP_REASONS.policy }; }
+  if (typeof pol.scopeSince !== 'string') return { ok: true, skipped: 'policy', reason: SCOPE_SKIP_REASONS.policy };
+  const stock = stockExempt(root, rel, pol.scopeSince);
+  if (stock) return { ok: true, skipped: stock, reason: SCOPE_SKIP_REASONS[stock] || stock };
+  const declaredOwn = extractDeclared(abs);
+  if (!declaredOwn.length) return { ok: true, skipped: 'no-declared', reason: SCOPE_SKIP_REASONS['no-declared'] };
+  // 路径含非 ASCII 时不做引号转义（与 check-scope-range 的 gitOut 同口径），否则与声明路径对不上
+  const gitLines = (args) => {
+    const r = gitRun(root, ['-c', 'core.quotepath=off', ...args]);
+    return r === null ? null : r.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  };
+  const anchorLines = gitLines(['log', '-1', '--format=%H', '--first-parent', '-G', '^状态:[[:space:]]*approved', '--', rel]);
+  if (anchorLines === null) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
+  const anchor = anchorLines[0] || '';
+  if (!anchor) return { ok: true, skipped: 'no-anchor', reason: SCOPE_SKIP_REASONS['no-anchor'] };
+  const parents = gitLines(['rev-list', '--parents', '-n', '1', anchor]);
+  if (parents === null || !parents.length) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
+  const parentList = parents[0].split(/\s+/).slice(1);
+  if (parentList.length !== 1) {
+    const code = parentList.length ? 'merge-anchor' : 'root-commit';
+    return { ok: true, skipped: code, reason: SCOPE_SKIP_REASONS[code] };
+  }
+  const range = rangeChanges(root, parentList[0], 'HEAD');
+  if (range.error) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
+  const dirty = gitLines(['diff', '--name-only', 'HEAD']) || [];
+  const changed = [...new Set([...range.changed, ...dirty])];
+  const others = changed.filter((f) => f !== rel && isPlanDoc(f) && fs.existsSync(path.join(root, f)));
+  const declared = [...new Set([...declaredOwn, ...others.flatMap((p) => extractDeclared(path.join(root, p)))])];
+  const { outOfScope } = reconcile(changed, declared, { whitelisted: loadWhitelist(root), l0Exempt: range.l0Exempt });
+  if (outOfScope.length) {
+    return {
+      ok: false,
+      base: anchor,
+      outOfScope,
+      reason: `自 approved 提交 ${anchor.slice(0, 8)} 起有 ${outOfScope.length} 个改动不在 plan 声明内`,
+      hint: '① 确属本 plan → 把这些路径补进「改动面」后重新确认（confirm-doc <doc> --reconfirm）；② 不属本 plan → 拆出单独提交或另立 plan。预览：flow-kit run check-scope.mjs <doc> --base <approved 提交>',
+    };
+  }
+  return { ok: true, base: anchor };
+}
+
 // ledgerStateGate：回滚对账门（BACKLOG 56，2026-12-05；仅委托代录形态调用）。
 // 背景：确认门被拒后，agent 手改已确认文档的状态行、删除确认分片再「重做」确认——引擎无感，
 // 台账留下「approved、prev=draft」的第二行。本门在入口处对账状态行与台账：

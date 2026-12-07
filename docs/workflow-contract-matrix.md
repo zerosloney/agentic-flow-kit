@@ -217,7 +217,7 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 - P2 结果：**197 项通过，0 失败，0 跳过**。
 - `npm run lint:templates`：5 个检查面全部通过。
 - `npm run check:i18n`：148 个英文覆盖文件均为最新。
-- `npm run policy:check`：策略面一致，52 行机制登记。
+- `npm run policy:check`：策略面一致，53 行机制登记。
 - `git diff --check`：通过。
 - P0 处理后探针确认：
   - `incident.status.active = ["open", "fixed"]`

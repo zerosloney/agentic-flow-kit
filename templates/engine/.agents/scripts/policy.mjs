@@ -177,6 +177,15 @@ const V16 = merge(V15, {
   regrEnforcerSince: '2026-11-12', // 检查 29 回归清单执法者配对生效锚（2026-11-11 regr-enforcer，owner 拍板决策二）；v1–v15 无此键 → 该门整体跳过
 });
 
+// 版本 17 = v16 + plan→done 关单改动面对账门的生效锚 scopeSince（issue #104）。
+// 背景：关单技能 §0.1 写了「关单前跑 scope --strict，非 0 即停」，但 confirm-doc 置 done 从不核改动面，
+// 机制登记因此可以声称「越界即拒关单」而机器上没有执法点。锚日起新建档的 plan 置 done 须过
+// stage-gates.scopeGate（自 approved 提交起逐提交对账到工作区，改了未声明的文件即拒）；锚前存量件
+// 沿 stockExempt 放行。缺键（v1–v16）→ 该门整体跳过，装户经 engine.json policyVersion: 17 选入。
+const V17 = merge(V16, {
+  scopeSince: '2026-12-08', // plan→done 改动面对账门生效锚（issue #104）；v1–v16 无此键 → 该门整体跳过
+});
+
 export const POLICIES = {
   1: V1,
   2: V2,
@@ -194,6 +203,7 @@ export const POLICIES = {
   14: V14,
   15: V15,
   16: V16,
+  17: V17,
 };
 
 export function loadKitPolicy(root) {
