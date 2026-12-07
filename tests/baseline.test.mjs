@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { applyPlan } from '../src/install/apply.mjs';
 import { BASELINE_DIR, listBaselines, mergeThreeWay, readBaseline } from '../src/install/baseline.mjs';
-import { readManifest, sha256Text } from '../src/install/manifest.mjs';
+import { MANIFEST_REL, readManifest, sha256Text } from '../src/install/manifest.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -309,4 +309,136 @@ test('applyPlan preserves user file when git is signal-killed', () => {
       process.env.PATH = prevPath;
     }
   }
+});
+
+// issue #102（2026-12-06 装户实证）：基线目录被 .gitignore 忽略，旧装户 / fresh clone 后无基线文本——
+// 原实现直接落 conflictKeep 且不写基线，「已安装后被修改，跳过」每次升级重现，三方合并永远不可达。
+// 修法：基线缺失时按 manifest 记录的模板侧哈希，从 git 历史找回工具写入的原文作 base。
+// 不能拿磁盘现文充基线（issue 正文的原建议）：实测下一轮 base === ours，git merge-file 直接取新模板、抹掉用户改动。
+
+// 旧装户形态：安装产物 + manifest 入库（无基线）。
+function legacyRepo(dir, rel, initial) {
+  const first = apply({ target: dir, rel, text: initial, baseline: false });
+  fs.mkdirSync(path.join(dir, path.dirname(MANIFEST_REL)), { recursive: true });
+  fs.writeFileSync(path.join(dir, MANIFEST_REL), JSON.stringify({ files: first.files }));
+  commitAll(dir);
+  return first;
+}
+
+test('missing baseline is recovered from git history: legacy installs merge instead of being skipped forever (issue #102)', () => {
+  const dir = tmpRepo();
+  const rel = 'notes/legacy.txt';
+  const first = legacyRepo(dir, rel, 'a\nb\nc\nd\n');
+  fs.writeFileSync(path.join(dir, rel), 'A\nb\nc\nd\n', 'utf8');
+  commitAll(dir);
+
+  const theirs = 'a\nb\nc\nD\n';
+  const merged = apply({ target: dir, rel, text: theirs, manifest: { files: first.files } });
+  assert.equal(merged.stats.merge, 1);
+  assert.equal(merged.stats.conflict, 0);
+  // 用户改动（A）与新模板 delta（D）都在——磁盘现文作基线的做法在这里只会剩下 a b c D
+  assert.equal(fs.readFileSync(path.join(dir, rel), 'utf8'), 'A\nb\nc\nD\n');
+  assert.equal(readBaseline(dir, rel), theirs);
+  assert.equal(merged.files[rel], sha256Text(theirs));
+
+  // 同一模板再跑：不再是死路
+  const again = apply({ target: dir, rel, text: theirs, manifest: { files: merged.files }, benignUnchanged: true });
+  assert.equal(again.stats.conflict, 0);
+  assert.equal(fs.readFileSync(path.join(dir, rel), 'utf8'), 'A\nb\nc\nD\n');
+});
+
+test('after a merge the baseline can be wiped again (fresh clone): the next upgrade still merges via an older tool version in git (issue #102)', () => {
+  const dir = tmpRepo();
+  const rel = 'notes/reclone.txt';
+  const first = legacyRepo(dir, rel, 'a\nb\nc\nd\ne\nf\n');
+  fs.writeFileSync(path.join(dir, rel), 'A\nb\nc\nd\ne\nf\n', 'utf8');
+  commitAll(dir);
+  const v2 = 'a\nb\nc\nd\ne\nF\n';
+  const merged = apply({ target: dir, rel, text: v2, manifest: { files: first.files } });
+  assert.equal(merged.stats.merge, 1);
+  // 合并产物与新 manifest 入库；纯模板 v2 从未落盘，历史里只有合并结果。基线目录不随 clone 传播。
+  fs.writeFileSync(path.join(dir, MANIFEST_REL), JSON.stringify({ files: merged.files }));
+  commitAll(dir);
+  fs.rmSync(path.join(dir, BASELINE_DIR), { recursive: true, force: true });
+  assert.equal(readBaseline(dir, rel), null);
+
+  // base 只能取到历史原文（首版）：用户改动（第 1 行）与两版模板改动（第 3、6 行）互不相邻
+  const v3 = 'a\nb\nC\nd\ne\nF\n';
+  const next = apply({ target: dir, rel, text: v3, manifest: { files: merged.files } });
+  assert.equal(next.stats.merge, 1);
+  assert.equal(next.stats.conflict, 0);
+  assert.equal(fs.readFileSync(path.join(dir, rel), 'utf8'), 'A\nb\nC\nd\ne\nF\n');
+  assert.equal(readBaseline(dir, rel), v3);
+});
+
+test('an older base turns adjacent template deltas into conflict markers, not a silent wrong merge (issue #102)', () => {
+  const dir = tmpRepo();
+  const rel = 'notes/adjacent.txt';
+  const first = legacyRepo(dir, rel, 'a\nb\nc\nd\n');
+  fs.writeFileSync(path.join(dir, rel), 'A\nb\nc\nd\n', 'utf8');
+  commitAll(dir);
+  const merged = apply({ target: dir, rel, text: 'a\nb\nc\nD\n', manifest: { files: first.files } });
+  assert.equal(merged.stats.merge, 1);
+  fs.writeFileSync(path.join(dir, MANIFEST_REL), JSON.stringify({ files: merged.files }));
+  commitAll(dir);
+  fs.rmSync(path.join(dir, BASELINE_DIR), { recursive: true, force: true });
+
+  // 新模板改第 3 行，紧挨上一版模板改过的第 4 行：两块并成同一冲突区，两侧内容不同 → 出冲突标记
+  const next = apply({ target: dir, rel, text: 'a\nb\nC\nD\n', manifest: { files: merged.files } });
+  assert.equal(next.stats.merge, 0);
+  assert.equal(next.stats.conflict, 1);
+  assert.match(fs.readFileSync(path.join(dir, rel), 'utf8'), /<<<<<<< current/);
+  assert.equal(readBaseline(dir, rel), null);
+});
+
+test('no tool-written version in git: the conflict-keep behavior is kept and nothing is written as baseline (issue #102)', () => {
+  const dir = tmpRepo();
+  const rel = 'notes/never-committed.txt';
+  const first = apply({ target: dir, rel, text: 'old\n', baseline: false });
+  fs.writeFileSync(path.join(dir, rel), 'user\n', 'utf8'); // 工具原文从未入库
+  fs.mkdirSync(path.join(dir, path.dirname(MANIFEST_REL)), { recursive: true });
+  fs.writeFileSync(path.join(dir, MANIFEST_REL), JSON.stringify({ files: first.files }));
+  commitAll(dir);
+  const kept = apply({ target: dir, rel, text: 'new\n', manifest: { files: first.files } });
+  assert.equal(kept.stats.conflict, 1);
+  assert.equal(kept.stats.conflictKeep, 1);
+  assert.equal(fs.readFileSync(path.join(dir, rel), 'utf8'), 'user\n');
+  assert.equal(readBaseline(dir, rel), null);
+
+  // 非 git 目录同样回落
+  const plain = makeTmp('flow-kit-baseline-nogit-');
+  const noGit = apply({ target: plain, rel, text: 'old\n', baseline: false });
+  fs.writeFileSync(path.join(plain, rel), 'user\n', 'utf8');
+  const keptToo = apply({ target: plain, rel, text: 'new\n', manifest: { files: noGit.files } });
+  assert.equal(keptToo.stats.conflictKeep, 1);
+  assert.equal(fs.readFileSync(path.join(plain, rel), 'utf8'), 'user\n');
+});
+
+test('a recovered base still writes conflict markers when user and template touch the same region (issue #102)', () => {
+  const dir = tmpRepo();
+  const rel = 'notes/legacy-conflict.txt';
+  const first = legacyRepo(dir, rel, 'value\n');
+  fs.writeFileSync(path.join(dir, rel), 'user value\n', 'utf8');
+  commitAll(dir);
+  const merged = apply({ target: dir, rel, text: 'kit value\n', manifest: { files: first.files } });
+  assert.equal(merged.stats.conflict, 1);
+  assert.match(fs.readFileSync(path.join(dir, rel), 'utf8'), /<<<<<<< current/);
+  assert.equal(readBaseline(dir, rel), null);
+});
+
+test('a CRLF, non-ASCII tool version committed as-is is still recovered (hash is CRLF-normalized, batch sizes are bytes) (issue #102)', () => {
+  const dir = tmpRepo();
+  // 机器全局 core.autocrlf=true 时入库会被转成 LF；关掉转换，确保仓里就是 CRLF 字节
+  spawnSync('git', ['config', 'core.autocrlf', 'false'], { cwd: dir });
+  const rel = 'notes/crlf.txt';
+  const first = legacyRepo(dir, rel, '名称=a\r\n路径=b\r\n');
+  fs.writeFileSync(path.join(dir, rel), '名称=A\r\n路径=b\r\n', 'utf8');
+  commitAll(dir);
+  const theirs = '名称=a\r\n路径=b\r\n备注=c\r\n';
+  const merged = apply({ target: dir, rel, text: theirs, manifest: { files: first.files } });
+  assert.equal(merged.stats.merge, 1);
+  assert.equal(merged.stats.conflict, 0);
+  // mergeThreeWay 输出按 CRLF→LF 归一
+  assert.equal(fs.readFileSync(path.join(dir, rel), 'utf8'), '名称=A\n路径=b\n备注=c\n');
+  assert.equal(readBaseline(dir, rel), theirs);
 });

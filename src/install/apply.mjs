@@ -3,7 +3,7 @@ import path from 'node:path';
 import { render } from '../render/tokens.mjs';
 import { setField } from './frontmatter.mjs';
 import { sha256Text } from './manifest.mjs';
-import { isBinaryPath, mergeThreeWay, readBaseline, writeBaseline } from './baseline.mjs';
+import { isBinaryPath, mergeThreeWay, readBaseline, recoverBaseline, writeBaseline } from './baseline.mjs';
 import { ensureModeSync, writeAtomicSync } from './atomic.mjs';
 import { countDiscardableLines, derivedModeOf, detectAnchorTextOverwritten, inspectWholeDerived } from './derived.mjs';
 import { mergeCiFile } from './ci-adopt.mjs';
@@ -346,7 +346,10 @@ export function applyPlan({ plan, vars, manifest, dryRun, force, log, baseline =
       // 三方合并：baseline 为 base、磁盘为 ours、新模板为 theirs。
       // 仅文本文件、且模板相对基线确有变化时尝试；git 不可用或二进制回退旧语义。
       if (baseline && !isBinaryPath(rel)) {
-        const base = readBaseline(target, rel);
+        // 基线文本缺失（旧装户 / fresh clone 清空被 .gitignore 忽略的 .agents/.kit）：从 git 历史找回
+        // 工具写入的原文作 base（哈希 = manifest 记录的模板侧哈希），三方合并得以可达；找不到维持冲突保留（issue #102）。
+        let base = readBaseline(target, rel);
+        if (base == null) base = recoverBaseline(target, rel, managedHash);
         if (base != null && base === text && benignUnchanged) {
           // 升级时模板侧没变：保留用户改动，不算冲突。
           stats.skip += 1;

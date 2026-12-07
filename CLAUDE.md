@@ -64,7 +64,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 
 - 目标不存在 → 创建；目标哈希等于 manifest → 更新；被用户改过 → 三方合并或冲突跳过；非本工具安装 → 跳过；`--force` 覆盖。
 - 落盘统一走 `writeAtomicSync`（同目录 `.tmp` 再 rename）；磁盘内容与待写文本相同时不重写（空跑 `upgrade` 不刷 mtime），stats 计数与日志口径不变。
-- 文本直写文件的基线保存在 `.agents/.kit/baseline/<targetRel>`（默认 gitignore；`--no-baseline` 关闭，`--baseline` 重新开启）。升级时若用户改过且模板相对基线确有变化，以 baseline 为 base、磁盘为 ours、新模板为 theirs 调用 `git merge-file`：clean 自动写回并把基线更新为模板侧内容，conflict 写冲突标记、保留 manifest 旧哈希并计入 `conflict`。无基线、二进制或 git 不可用时回退为哈希冲突跳过。合并块 / MCP / hooks 配置不存基线（自身已有合并语义）。
+- 文本直写文件的基线保存在 `.agents/.kit/baseline/<targetRel>`（默认 gitignore；`--no-baseline` 关闭，`--baseline` 重新开启）。升级时若用户改过且模板相对基线确有变化，以 baseline 为 base、磁盘为 ours、新模板为 theirs 调用 `git merge-file`：clean 自动写回并把基线更新为模板侧内容，conflict 写冲突标记、保留 manifest 旧哈希并计入 `conflict`。基线缺失时（旧装户 / fresh clone）先按 manifest 记录的模板侧哈希从目标仓 git 历史找回工具原文作 base（`recoverBaseline`）；找不到、二进制或 git 不可用时回退为哈希冲突跳过。合并块 / MCP / hooks 配置不存基线（自身已有合并语义）。
 - `.gitattributes` / `.gitignore` 使用带标记的合并块，重复执行不重复追加。
 - `manifest.schemaVersion` 记录 manifest 结构版本（当前 3）；`manifest.baseline` / `baselineVersion` 记录基线状态，基线内容不参与哈希（哈希口径见 `AGENTS.md`「硬性约定」）；`manifest.managedPermissions` 记录上次编译进各宿主配置的权限条目，`manifest.mergeOrigins` 记录合并型配置首次安装时是否已存在。`manifest.prevHooksPath` 记录安装前本地 `core.hooksPath`（`null` = 未设置；读到本工具的 `.githooks` 也按 `null` 记）：只在首次配置 git 时写入，升级 / 重装原样保留；完整 `uninstall` 且当前值仍是 `.githooks` 时据此还原，用户后来改过就不动，`remove-host` 不还原。
 - `src/install/migrations.mjs` 在 `upgrade` 前按 `manifest.schemaVersion` 顺序加载 `migrations/<from>-<to>.mjs`，全部成功后才写 manifest，失败零写盘；`--dry-run` 只报告，`--json` 增加 `migration`。迁移只转换 manifest，不改目标文件；缺失 schemaVersion 视为 0，高于当前支持版本时拒绝升级。
