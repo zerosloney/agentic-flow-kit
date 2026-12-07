@@ -84,6 +84,19 @@ export const matches = (f, df) =>
   f === df || f.endsWith(`/${df}`) || f.startsWith(`${df}/`) || f.includes(`/${df}/`);
 const norm = (p) => p.replace(/\\/g, '/');
 
+// plan 文档路径（承诺来源）：workflow/plans/ 下的 .md；INDEX 索引与 _TEMPLATE.md 模板不算。
+// check-scope-range（推送面）与 stage-gates.scopeGate（关单面，issue #104）共用。
+export const isPlanDoc = (f) => /^workflow\/plans\/.+\.md$/i.test(f) && !f.endsWith('/INDEX.md') && path.basename(f) !== '_TEMPLATE.md';
+
+// 对账算术（单源）：越界件 = 改了未声明且不在白名单（调用方可传 L0 豁免集，推送面 / 关单面用）；
+// 未落件 = 声明未变更。入参出参都是正斜杠相对路径。check-scope 本地预览、check-scope-range 推送面、
+// stage-gates.scopeGate 关单面共用，防三处口径漂移。
+export function reconcile(changed, declared, { whitelisted, l0Exempt = new Set() } = {}) {
+  const outOfScope = changed.filter((f) => !l0Exempt.has(f) && !whitelisted(f) && !declared.some((df) => matches(f, df)));
+  const notLanded = declared.filter((df) => !changed.some((f) => matches(f, df)));
+  return { outOfScope, notLanded };
+}
+
 function main() {
 const args = process.argv.slice(2);
 let planRel = '', base = '', staged = false, strict = false, rootArg = '';
@@ -126,8 +139,7 @@ if (base) {
 }
 
 const whitelisted = loadWhitelist(ROOT);
-const outOfScope = changed.filter((f) => !whitelisted(norm(f)) && !declared.some((df) => matches(norm(f), df)));
-const notLanded = declared.filter((df) => !changed.some((f) => matches(norm(f), df)));
+const { outOfScope, notLanded } = reconcile(changed.map(norm), declared, { whitelisted });
 
 console.log(`▶ check-scope（plan 改动面 ↔ git 变更对账）: ${planRel}`);
 console.log(`  声明 ${declared.length} ｜ 变更 ${changed.length}${base ? `（${base}..HEAD）` : staged ? '（staged）' : '（工作区）'}`);

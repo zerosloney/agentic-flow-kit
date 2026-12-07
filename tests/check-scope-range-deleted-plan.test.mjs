@@ -521,3 +521,81 @@ test('真 plan 与根 package.json 同范围：无需 plan 声明（--strict exi
   assert.match(flaggedOut, /越界件[\s\S]*-\s+frontend\/package\.json/);
   assert.doesNotMatch(flaggedOut, /^\s+- package\.json\s*$/m);
 });
+
+// issue #104：范围采集抽为 rangeChanges 导出（推送面 / 关单面单源），两次 git log 口径的行为钉子。
+test('rangeChanges：合并提交只出冲突解决件，合入分支带来的文件不入集', async () => {
+  const dir = makeTmp('flow-kit-rangechanges-merge-');
+  git(dir, 'init', '-q');
+  write(dir, 'src/a.cs', 'class A {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'c0');
+  const c0 = git(dir, 'rev-parse', 'HEAD');
+  const mainBranch = git(dir, 'rev-parse', '--abbrev-ref', 'HEAD');
+  git(dir, 'checkout', '-q', '-b', 'develop');
+  write(dir, 'src/dev.cs', 'class D {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'develop adds dev.cs');
+  git(dir, 'checkout', '-q', mainBranch);
+  write(dir, 'src/a.cs', 'class A { int X; }\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'main edits a.cs');
+  git(dir, 'merge', '--no-ff', '-q', '-m', 'merge develop', 'develop');
+  write(dir, 'src/resolved.cs', 'class R {}\n');
+  git(dir, 'add', 'src/resolved.cs');
+  git(dir, 'commit', '-q', '--amend', '--no-edit');
+  const newSha = git(dir, 'rev-parse', 'HEAD');
+
+  const { rangeChanges } = await import(`file:///${SCRIPT.replace(/\\/g, '/')}`);
+  const { changed, l0Exempt, error } = rangeChanges(dir, c0, newSha);
+  assert.equal(error, '');
+  assert.deepEqual([...changed].sort(), ['src/a.cs', 'src/resolved.cs']);
+  assert.equal(l0Exempt.size, 0);
+});
+
+test('rangeChanges：L0 提交豁免产品路径，被非 L0 提交再碰即收回', async () => {
+  const dir = makeTmp('flow-kit-rangechanges-l0-');
+  git(dir, 'init', '-q');
+  write(dir, 'README.md', 'x\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'c0');
+  const c0 = git(dir, 'rev-parse', 'HEAD');
+  write(dir, 'backend/ok.cs', 'class Ok {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'feat: tweak', '-m', 'L0: 文案微调');
+  const l0Sha = git(dir, 'rev-parse', 'HEAD');
+  write(dir, 'backend/ok.cs', 'class Ok { int X; }\n');
+  write(dir, 'backend/no.cs', 'class No {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'feat: non-L0');
+  const endSha = git(dir, 'rev-parse', 'HEAD');
+
+  const { rangeChanges } = await import(`file:///${SCRIPT.replace(/\\/g, '/')}`);
+  const l0Only = rangeChanges(dir, c0, l0Sha);
+  assert.equal(l0Only.error, '');
+  assert.deepEqual([...l0Only.l0Exempt].sort(), ['backend/ok.cs']);
+  const { l0Exempt, error } = rangeChanges(dir, c0, endSha);
+  assert.equal(error, '');
+  assert.equal(l0Exempt.size, 0);
+});
+
+test('rangeChanges：重命名 / 删除 / 非 ASCII 与带空格路径口径不变', async () => {
+  const dir = makeTmp('flow-kit-rangechanges-paths-');
+  git(dir, 'init', '-q');
+  write(dir, 'src/a.cs', 'class A {}\n');
+  write(dir, 'src/计划.cs', 'class P {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'c0');
+  const c0 = git(dir, 'rev-parse', 'HEAD');
+  git(dir, 'mv', 'src/计划.cs', 'src/计划2.cs');
+  git(dir, 'rm', '-q', 'src/a.cs');
+  write(dir, 'docs/x y/z.md', 'doc\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'rename/delete/add');
+  const c1 = git(dir, 'rev-parse', 'HEAD');
+
+  const { rangeChanges } = await import(`file:///${SCRIPT.replace(/\\/g, '/')}`);
+  const { changed, l0Exempt, error } = rangeChanges(dir, c0, c1);
+  assert.equal(error, '');
+  assert.deepEqual([...changed].sort(), ['docs/x y/z.md', 'src/a.cs', 'src/计划.cs', 'src/计划2.cs']);
+  assert.equal(l0Exempt.size, 0);
+});

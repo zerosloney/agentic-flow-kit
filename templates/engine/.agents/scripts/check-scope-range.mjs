@@ -29,10 +29,53 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { extractDeclared, loadWhitelist, matches } from './check-scope.mjs';
+import { fileURLToPath } from 'node:url';
+import { extractDeclared, isPlanDoc, loadWhitelist, reconcile } from './check-scope.mjs';
 import { classifyFace } from './verify-scope.mjs';
 import { L0_MAX, isProductPath, l0JudgementFromText } from '../hooks/check-confirm-order.mjs';
 
+// 范围变更集采集（推送面 / 关单面共用单源，issue #104 抽出）：oldSha..newSha 首父链逐提交取改动并集
+// + L0 豁免集。两次 git log 取代逐提交 rev-list / diff-tree（N=200 实测 12870ms → 139ms，逐文件等价）：
+// 普通提交取全量改动；合并提交取 combined diff（--diff-merges=combined，只出「与所有父都不同」的冲突
+// 解决件），被合入分支带来的文件天然不入集。返回 { changed, l0Exempt, error }；error 非空 = git 失败
+// stderr（调用方 fail-loud exit 2）。
+export function rangeChanges(root, oldSha, newSha) {
+  const norm = (p) => p.replace(/\\/g, '/');
+  const gitOut = (args) => spawnSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const range = `${oldSha}..${newSha}`;
+  const log = gitOut(['log', '--first-parent', '--reverse', '--diff-merges=combined', '--name-only', '--no-renames', '--format=%x1e%H %P', range]);
+  if (log.status !== 0) return { changed: [], l0Exempt: new Set(), error: `check-scope-range: git log 失败: ${log.stderr}` };
+  const msgs = gitOut(['log', '--first-parent', '--reverse', '--format=%x1e%H%x00%B', range]);
+  if (msgs.status !== 0) return { changed: [], l0Exempt: new Set(), error: `check-scope-range: git log 失败: ${msgs.stderr}` };
+  const msgBySha = new Map();
+  for (const rec of msgs.stdout.split('\x1e').filter((r) => r.trim())) {
+    const cut = rec.indexOf('\x00');
+    if (cut > 0) msgBySha.set(rec.slice(0, cut).trim(), rec.slice(cut + 1));
+  }
+  const changedSet = new Set();
+  const l0ExemptSet = new Set();
+  const nonL0Touched = new Set();
+  for (const block of log.stdout.split('\x1e').filter((r) => r.trim())) {
+    const lines = block.split(/\r?\n/);
+    const [sha, ...parentShas] = lines[0].trim().split(/\s+/);
+    const files = lines.slice(1).map((l) => l.trim()).filter(Boolean).map(norm);
+    for (const f of files) changedSet.add(f);
+    // 合并提交不适用 L0（提交时刻 isMergeLike 会让 check-confirm-order 整条跳过，豁免本就未被授予）
+    let granted = false;
+    if (parentShas.length === 1) {
+      const l0 = l0JudgementFromText(msgBySha.get(sha));
+      const products = files.filter(isProductPath);
+      granted = Boolean(l0) && products.length > 0 && products.length <= L0_MAX;
+      if (granted) for (const p of products) l0ExemptSet.add(p);
+    }
+    // 同一文件被任一非 L0 提交（含合并提交）碰过即失豁免——防越界件搭同范围另一笔 L0 提交的便车
+    if (!granted) for (const f of files) nonL0Touched.add(f);
+  }
+  for (const f of nonL0Touched) l0ExemptSet.delete(f);
+  return { changed: [...changedSet], l0Exempt: l0ExemptSet, error: '' };
+}
+
+function main() {
 const args = process.argv.slice(2);
 let oldSha = '', newSha = '', strict = false, rootArg = '';
 for (let i = 0; i < args.length; i++) {
@@ -45,54 +88,13 @@ for (let i = 0; i < args.length; i++) {
 const ROOT = path.resolve(rootArg || process.env.FLOW_KIT_PROJECT_ROOT || process.cwd());
 if (!oldSha || !newSha) { console.error('用法: flow-kit run check-scope-range.mjs <oldSha> <newSha> [--strict] [--root <dir>]'); process.exit(2); }
 
-const norm = (p) => p.replace(/\\/g, '/');
-
 if (/^0+$/.test(oldSha)) {
   console.log('▶ check-scope-range：old 全零（新分支首推），范围判不出——skip');
   process.exit(0);
 }
 
-// 2026-11-10 修（合并提交实证）：`git diff old..new` 把 merge 带进来的目标分支整批变更也算「本范围改了」——
-// 那些文件由目标分支侧的 plan 声明，本地范围里没有对应 plan → 恒判越界，合并后永远推不上去
-// （实证：合入 develop 后 8 个文件被判越界，全是 develop 侧的任务产物）。
-// 改为逐提交取改动：普通提交取 diff-tree 全量；合并提交取 combined diff（`-c`，只出「与所有父都不同」的
-// 冲突解决件），被合入分支带来的文件天然不入集；合并中手工解冲突的文件仍会被计入。
-const gitOut = (args) => spawnSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-const revs = gitOut(['rev-list', '--first-parent', '--reverse', `${oldSha}..${newSha}`]);
-if (revs.status !== 0) { console.error(`check-scope-range: git rev-list 失败: ${revs.stderr}`); process.exit(2); }
-// L0 豁免（2026-11-11）：一次性取范围内提交消息，逐提交判 `L0:` trailer 与该提交产品路径数。
-// 取不到消息 → 空表 → 不给豁免（fail-closed，与提交时刻「无消息文件豁免不生效」同口径）。
-const msgs = gitOut(['log', '--first-parent', '--reverse', '--format=%x1e%H%x00%B', `${oldSha}..${newSha}`]);
-const msgBySha = new Map();
-for (const rec of (msgs.status === 0 ? msgs.stdout : '').split('\x1e').filter((r) => r.trim())) {
-  const cut = rec.indexOf('\x00');
-  if (cut > 0) msgBySha.set(rec.slice(0, cut).trim(), rec.slice(cut + 1));
-}
-const changedSet = new Set();
-const l0ExemptSet = new Set();
-const nonL0Touched = new Set();
-for (const sha of revs.stdout.split(/\r?\n/).filter(Boolean)) {
-  const parents = gitOut(['rev-list', '--parents', '-n', '1', sha]).stdout.trim().split(/\s+/).slice(1);
-  const dt = parents.length > 1
-    ? gitOut(['diff-tree', '-c', '--no-commit-id', '--name-only', '--no-renames', '-r', sha])
-    : gitOut(['diff-tree', '--no-commit-id', '--name-only', '--no-renames', '-r', sha]);
-  if (dt.status !== 0) { console.error(`check-scope-range: git diff-tree 失败（${sha}）: ${dt.stderr}`); process.exit(2); }
-  const files = dt.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(norm);
-  for (const f of files) changedSet.add(f);
-  // 合并提交不适用 L0：提交时刻 isMergeLike 会让 check-confirm-order 整条跳过，L0 豁免未被授予。
-  let granted = false;
-  if (parents.length === 1) {
-    const l0 = l0JudgementFromText(msgBySha.get(sha));
-    const products = files.filter(isProductPath);
-    granted = Boolean(l0) && products.length > 0 && products.length <= L0_MAX;
-    if (granted) for (const p of products) l0ExemptSet.add(p);
-  }
-  // 同一文件只要被任一非 L0 提交（含合并提交）碰过，就不享受豁免——否则非 L0 提交的越界件
-  // 可借同范围另一笔 L0 提交搭车洗白（豁免按文件计，不能只按提交计）。
-  if (!granted) for (const f of files) nonL0Touched.add(f);
-}
-for (const f of nonL0Touched) l0ExemptSet.delete(f);
-const changed = [...changedSet];
+const { changed, l0Exempt: l0ExemptSet, error } = rangeChanges(ROOT, oldSha, newSha);
+if (error) { console.error(error); process.exit(2); }
 
 // 盲面封堵（2026-11-10）辅助判定（只服务下方 skip 路径的 advisory，不改越界对账）：
 //   - 引擎面 = AGENTS.md 引擎面豁免清单 + wiki 豁免：其变更不算产品面，纯引擎面推送不触警告。
@@ -105,7 +107,7 @@ const isIntentSpecDoc = (f) => /^workflow\/(?:intents|specs)\/.+\.md$/i.test(f) 
 const isIncidentDoc = (f) => /^workflow\/incidents\/.+\.md$/i.test(f) && !f.endsWith('/INDEX.md');
 
 // 范围内新增/修改的 plan（删除的 plan 不构成承诺来源；plans 目录外不看；_TEMPLATE.md 是模板不是承诺来源）
-const plansInRangeAll = changed.filter((f) => /^workflow\/plans\/.+\.md$/i.test(f) && !f.endsWith('/INDEX.md') && path.basename(f) !== '_TEMPLATE.md');
+const plansInRangeAll = changed.filter(isPlanDoc);
 // 2026-11-16 修（plan 更名实证）：范围内 plan 被后续提交删除/更名（`git mv` 逐提交取 diff-tree 且
 // --no-renames，产 D old + A new）时，old 路径在 HEAD 已不存在——原实现直接 exit 2 fail-loud，
 // 含 plan 更名的分支此后永远推不上去。上方注释已声明「删除的 plan 不构成承诺来源」，此处按同口径
@@ -165,8 +167,7 @@ for (const rel of plansInRange) {
 
 // L0 极简道提交的产品路径不进越界集（提交时刻已由 check-confirm-order 豁免 A 放行，推送侧同口径）。
 const whitelisted = loadWhitelist(ROOT);
-const outOfScope = changed.filter((f) => !l0ExemptSet.has(f) && !whitelisted(f) && !declared.some((df) => matches(f, df)));
-const notLanded = declared.filter((df) => !changed.some((f) => matches(f, df)));
+const { outOfScope, notLanded } = reconcile(changed, declared, { whitelisted, l0Exempt: l0ExemptSet });
 
 console.log(`▶ check-scope-range（推送范围 plan 改动面对账）: ${oldSha.slice(0, 8)}..${newSha.slice(0, 8)}`);
 console.log(`  范围 plan ${plansInRange.length} 份（${plansInRange.join('、')}）｜ 声明 ${declared.length} ｜ 变更 ${changed.length}${l0ExemptSet.size ? ` ｜ L0 豁免 ${l0ExemptSet.size}` : ''}`);
@@ -186,3 +187,9 @@ else if (!strict) console.log('  （advisory 报告——--strict 时越界件�
 
 if (strict && outOfScope.length) process.exit(1);
 process.exit(0);
+}
+
+// 直接执行才跑 CLI；被 stage-gates.mjs import 时只取共享函数
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  main();
+}
