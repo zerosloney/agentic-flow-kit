@@ -2,6 +2,13 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.16.1]
+
+### 修复
+
+- fix(workflow): scope 对账不计 plans 模板，白名单补根 .gitignore / package.json 与 manifest 托管件（issue #103）
+- fix(install): 无基线时从 git 历史找回工具原文作三方合并 base（issue #102）
+
 ## [2.16.0]
 
 ### 新增
