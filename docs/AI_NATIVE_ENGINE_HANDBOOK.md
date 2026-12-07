@@ -444,6 +444,7 @@ flow-kit run verify.mjs --scope
 # 关单前检查（关单门同款）：索引无断档 + scope 对账
 flow-kit workflow check
 flow-kit workflow scope workflow/plans/2026-12-03-export-profile.md --strict
+# confirm-doc 落 done 时另有关单改动面对账门（scopeGate）：自 plan 的 approved 提交起逐提交对账，改了未声明的文件即拒；锚 policy scopeSince（v17）
 
 # 关单＝两笔提交：① 先提交 approved plan + 代码（done 前置门要求 git 历史留有 approved 态）
 git add workflow/plans/2026-12-03-export-profile.md src/ tests/ && git commit -m "feat: 用户数据导出接口"
@@ -925,6 +926,8 @@ flow-kit rules check --staged --with-commands
 flow-kit run policy.mjs check
 flow-kit run policy.mjs explain
 ```
+
+`check` 还校验机制登记行内反引号「脚本名.符号」（如 `stage-gates.incidentFixGate`）引用的 kit 导出存在；裸写法、配置键与下游自有脚本不校验。
 
 ### 8.4 扩展宿主
 
