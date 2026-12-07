@@ -43,7 +43,7 @@ CLI 位于这些入口之下，是 Agent 调用的**确定性运行时**：负�
 | 形态 | 主入口 | 适用场景 | 是否需要 Agent |
 |---|---|---|---|
 | **宿主交互模式，推荐** | `/wf-new-task`、`/wf-stages`、`/wf-pipeline-run` | 日常研发、需求推进、代码实现、独立复核 | 需要 |
-| **CLI / CI 自动化模式** | `flow-kit gate`、`doctor`、`rules`、`attest` | CI、脚本、运维、治理检查 | 不需要 |
+| **CLI / CI 自动化模式** | `flow-kit gate`、`doctor --attest`、`rules` | CI、脚本、运维、治理检查 | 不需要 |
 | **无 Agent 受限模式** | `flow-kit install`、`workflow new`、`gate` | 安装、脚手架、治理与状态查看 | 不需要，但无法完成 AI 工作流 |
 
 ### 0.2 谁负责什么
@@ -228,7 +228,7 @@ flow-kit install --agent claude --stack node --target . --dry-run
 - 生成 `.agents/` 声明面；
 - 生成宿主命令壳、角色适配、技能指针；
 - 编译 hooks、permissions、MCP；
-- 安装 Git hooks 与 CI；
+- 安装 Git hooks；CI 按 `--ci` / 远端平台自适应生成（lean 档不发，enterprise 双平台）；
 - 生成 wiki/workflow 脚手架；
 - 写入 `.agents/install-manifest.json` 作为唯一账本。
 
@@ -259,7 +259,7 @@ flow-kit gate --strict
 
 建议顺序：
 
-1. `doctor`：确认安装、hooks、宿主接线在位；
+1. `doctor`：确认安装、hooks、宿主接线在位，并点名 CLI 与装户清单的版本错配；
 2. `govern fix --tier L3`：创建架构、密钥、MCP、沙箱、运行时防御等治理脚手架；
 3. 审查生成文件，并把门禁接入 CI / hooks；`govern fix` 只代表配置已创建，不代表规则已强制；
 4. `govern posture` 查看治理保障级别：configured（已配置）→ validated（已验证）→ enforced（已强制）→ evidenced（有持续证据）；
@@ -277,6 +277,8 @@ flow-kit run check-local-gates.mjs --fix
 ```
 
 这些配置保证本地钩子、合并保护和 JSONL 台账合并策略真正生效。
+
+升级基线缺失（新 clone 或 `git clean` 之后）时，`upgrade` 会从 git 历史按 manifest 哈希找回工具原文作为三方合并 base，找回失败才回落为冲突保留；也可以用 `flow-kit install --baseline-only` 只重建基线。
 
 ---
 
@@ -317,6 +319,9 @@ flow-kit run check-local-gates.mjs --fix
 | Antigravity | 根 `GEMINI.md` 路由到 `.agents/commands/`，技能由 `.agents/skills/` 发现 |
 | PI | 主 Agent 读取根 `AGENTS.md`，子 Agent 由 `.pi/agents/` 适配，hooks 由 extensions 接线 |
 | Cursor | 通过规则、技能索引和自然语言触发；以实际安装产物为准 |
+| ZCode | `.zcode/workflows/*.dwf.ts` 原生动态工作流 + `.zcode/agents`、技能索引；hooks 由 `.zcode/config.json` 接线 |
+| DSH（DeepSeek Harness） | 技能（`.dsh/skills/`）+ JSON 原生工作流 `{meta,script}`；无命令壳，自然语言触发 |
+| CodeArtsDoer | 技能（`.codeartsdoer/skills/`）+ 华为云规则面；门禁经项目 `.github/hooks/flow-kit-gates.json` |
 
 核心原则：**支持命令壳的宿主用命令，不支持命令壳的宿主用自然语言 + 权威 playbook 路径。**
 
@@ -356,7 +361,7 @@ Hooks 在 Agent 工具活动时自动触发：
 执行命令 → Pre-Shell Hook → deny/ask/危险命令检查
 提交 → pre-commit / commit-msg → 规则、构建、提交卫生
 推送 → pre-push → 测试与证据检查
-CI → flow-kit gate --strict → 零信任裁决
+CI → 装户 CI 模板（run verify --full 等静态门）→ 质量与门禁接线裁决
 ```
 
 Hooks 不负责“下一步做什么”，工作流推进由命令 playbook 和状态机负责。
@@ -436,9 +441,19 @@ flow-kit run confirm-doc.mjs workflow/plans/2026-12-03-export-profile.md \
 # 验证
 flow-kit run verify.mjs --scope
 
-# 关单，approved → done
+# 关单前检查（关单门同款）：索引无断档 + scope 对账
+flow-kit workflow check
+flow-kit workflow scope workflow/plans/2026-12-03-export-profile.md --strict
+
+# 关单＝两笔提交：① 先提交 approved plan + 代码（done 前置门要求 git 历史留有 approved 态）
+git add workflow/plans/2026-12-03-export-profile.md src/ tests/ && git commit -m "feat: 用户数据导出接口"
+
+# ② confirm-doc 落 done，approved → done
 flow-kit run confirm-doc.mjs workflow/plans/2026-12-03-export-profile.md \
   --delegated "验收通过，关单吧。"
+
+# ③ 再提交 done 文档、确认分片与 verify 凭证
+git add workflow/ && git commit -m "chore: 关单留痕"
 ```
 
 用户不需要手敲这些命令；它们是 Agent 的机器步骤。
@@ -503,11 +518,13 @@ Agent：静态门已通过。
 Reviewer：发现 1 个 P1 问题，拒绝。
 
 Agent：已回到 Build 修复，重新跑 Test……
-      复核通过，验收项已全部勾选并补证据，请关单。
+      复核通过。关单前检查：workflow check 与 workflow scope --strict
+      均通过，验收项已全部勾选并补证据，请关单。
 
 用户：确认关单。
 
-Agent：已置 done，归档同族文档，提交证据与代码。
+Agent：先提交 approved plan 与代码，confirm-doc 落 done；
+      再提交 done 文档、确认分片与 verify 凭证（两笔提交）。
 ```
 
 ### 5.5 修复与事故流
@@ -515,8 +532,8 @@ Agent：已置 done，归档同族文档，提交证据与代码。
 修复入口是 `/wf-maintain`：
 
 - L1 非事故：立同名 plan 后回 L1 快速道；
-- L2/L3 修复：incident → spec（如需要）→ plan → 实现 → 验证；
-- incident 状态：`open → fixed → closed`，不允许单跳；
+- L2/L3 修复：incident → spec → plan → 实现 → 验证（spec 必须确认；L2/L3 plan 的关单门会校验前置 spec 已确认）；
+- incident 状态：`open → fixed → closed`，不允许单跳；`fixed → closed` 前必须先提交 fixed 态 incident（pipeline 会自动补该留痕提交）；
 - 复盘三件套缺一不可：结构性修复、防复发验证、规范条目；
 - 根因属于门禁缺位或规范未落地时，即使修复完成也必须另立 intent。
 
@@ -560,6 +577,8 @@ stateDiagram-v2
     done_confirm --> done: 用户确认
     done --> [*]
 ```
+
+上图是四阶段逻辑视图；内部状态以 `.agents/config/pipeline.json` 的 31 个 kebab-case stage 为准，起草同样经由工单停机点（如 `spec-draft` / `plan-draft`）。
 
 ### 6.2 停机点矩阵
 
@@ -650,7 +669,7 @@ flow-kit workflow dag presets
 flow-kit workflow dag init smart-delivery
 
 # 运行并控制硬预算，待审时批准或驳回
-flow-kit workflow dag run .agents/pipelines/smart-delivery.json --executor auto --isolate --budget-tokens 120000
+flow-kit workflow dag run .agents/pipelines/dag-smart-delivery.json --executor auto --isolate --budget-tokens 120000
 flow-kit workflow dag approve <run-id> --node approve-plan --approver user
 flow-kit workflow dag reject <run-id> --node approve-release --comment "需要补充边界测试"
 
@@ -679,7 +698,7 @@ Agent 推送 / 合并 → ④ CI 质量门
 | 写前门 | 宿主 PreToolUse(write) | 路径边界、红线快照、台账保护、自保护 |
 | 命令门 | 宿主 PreToolUse(shell) | deny/ask、危险命令、hooksPath、凭据保护 |
 | Git 门 | pre-commit / commit-msg / pre-push | 规则、构建、测试、提交卫生、证据 |
-| CI 门 | `flow-kit gate --strict` | 11 个治理探针 + DAG 运行事实 |
+| CI 门 | 装户 CI 模板：`run verify --full`、`check-local-gates` 等 | 静态门、secrets/license/SBOM、行为评测漂移与门禁接线审计 |
 
 ### 7.2 规则引擎
 
@@ -707,7 +726,7 @@ command / navProperties / plugin
 
 | 命令 | 用途 |
 |---|---|
-| `flow-kit gate --strict` | 执行零信任质量门，失败阻断 |
+| `flow-kit gate --strict` | 执行零信任质量门，失败阻断；无 DAG 运行记录默认跳过该检查，`--require-dag` 才阻断 |
 | `flow-kit doctor --deep` | 安装、接线、规则、门禁完整体检 |
 | `flow-kit govern status` | 运行 11 个治理探针 |
 | `flow-kit govern posture` | 四维成熟度评分、差距分析与 configured/validated/enforced/evidenced 保障级别 |
@@ -729,7 +748,7 @@ strict 模式下，非 advisory 的 warning 会升级为失败；advisory 告警
 
 - **Agent 网关**：角色契约、写路径边界、交接拓扑、异构复核；
 - **污染追踪**：检测指令覆盖、门禁绕过、系统提示泄露、秘密外传、沙箱逃逸；
-- **高危 sink**：`.agents/keys`、`.env`、CI 文件、hooks、MCP 网关等受保护；
+- **高危 sink**：`.agents/keys`、`.env`、`.github/workflows/`、`.gitlab-ci.yml`、hooks、MCP 网关等受保护；
 - **熔断器**：`CLOSED → OPEN → HALF_OPEN → CLOSED`，失败达到阈值后全局阻断。
 
 DAG 与 `pipeline-run` 共享同一份熔断和污点台账，避免执行层各管一套。
@@ -750,8 +769,9 @@ MCP 网关负责：
 
 - L0–L3 命令风险分级；
 - auto / strict / always 路由；
-- 容器隔离、环境变量脱敏、输出脱敏；
-- 超时杀整棵进程树。
+- 容器隔离与环境变量脱敏。
+
+输出脱敏与超时杀整棵进程树属于受控执行层（`safeExec`）的职责，`sandbox route/exec` 自身不做这两项。
 
 环境变量清洗由 `.agents/config/sandbox.json` 的 `passEnv` / `stripEnv` 控制，DAG 脚本与 `agent-executor` 启动的子进程都读取这份配置。两项都支持 `*` 通配符，匹配不区分大小写，并与内置名单合并。需要让子进程读取自定义环境变量时，把变量名或模式加入 `passEnv`；放行优先于剥离。
 
@@ -780,7 +800,9 @@ flow-kit sandbox exec "npm test" --offline
 - `flow-kit govern sbom verify`：检查资产漂移；
 - `flow-kit govern trust`：管理可信签名者；
 - `flow-kit doctor --attest --sign`：生成并签名安装证明；
-- `flow-kit sign` / `verify-sig`：对 attestation 或 SBOM 签名验签。
+- `flow-kit delivery attest|verify|record|promote|rollback|observe|status|check`：交付证明、部署记录、晋升/回滚与运行观察健康门禁；
+- `flow-kit adopt-ci`：接管既有 CI 工作流；
+- `flow-kit sign` / `verify-sig`：对 attestation、SBOM 或 delivery 证明签名验签。
 
 A-SBOM 覆盖提示词规则、技能、MCP 服务、模型与运行时配置；证明链绑定 manifest、托管文件、策略、评测凭证和 git 状态。密钥生成、信任库登记、轮换、撤销与泄露应急步骤见 [签名与信任库运维 Runbook](signing-trust-runbook.md)。
 
@@ -788,18 +810,20 @@ A-SBOM 覆盖提示词规则、技能、MCP 服务、模型与运行时配置；
 
 ```bash
 flow-kit metrics report --days 30
-flow-kit timeline --list
+flow-kit timeline list
 flow-kit timeline --run <run-id>
 ```
 
 数据源包括：
 
-- pipeline run 事件；
-- verify 凭证；
-- eval 记录；
-- usage 台账；
-- review 工件；
+- verify 凭证（verifications 台账）；
+- incident 台账；
+- git 提交历史；
+- review 工件（reviews.d）；
+- MCP 审计日志；
 - DAG 运行与自愈记录。
+
+eval 记录与 usage 台账由 `flow-kit run observability.mjs` 单独读取。
 
 缺失数据会显式列出，不把“未知”当成 0。
 
@@ -854,6 +878,8 @@ flow-kit rules check --staged
 flow-kit rules check --staged --with-commands
 ```
 
+`rules init` 把 legacy/stack 规则投影成 `.agents/rules/project.json` 起点；`rules export` 把全部规则合拢为 `flow-rules.yml`。
+
 ### 8.2 产品门
 
 产品门用于补充技术栈之外的构建、测试和兼容性检查：
@@ -862,18 +888,27 @@ flow-kit rules check --staged --with-commands
 {
   "gates": [
     {
+      "id": "payment-smoke",
+      "name": "支付接口冒烟",
+      "cmd": "npm run test:smoke",
+      "folder": "modules/payment",
+      "timeoutMs": 30000
+    },
+    {
       "id": "payment-api-compat",
       "name": "支付接口向前兼容性检测",
       "cmd": "npm run test:compat",
       "folder": "modules/payment",
-      "deps": ["custom.test-coverage"],
+      "deps": ["product.payment-smoke"],
       "timeoutMs": 60000
     }
   ]
 }
 ```
 
-可拆分为 `.agents/config/product-gates.<name>.json`，按文件名顺序叠加。
+可拆分为 `.agents/config/product-gates.<name>.json`，按文件名顺序叠加。`deps` 只接受产品门 id（适配后统一加 `product.` 前缀，如上例依赖同文件的 `payment-smoke`），不会解析 §8.1 的项目规则 id。
+
+安装形态用 `--product web|api|library|cli|monorepo` 声明（或自动探测），`--api-port` / `--web-port` 约定端口；前端产品另受 `ci-assert-frontend-deps` 的 devDependencies 断言约束。
 
 ### 8.3 机制登记与预算
 
@@ -915,7 +950,7 @@ flow-kit skills lint --target .
 flow-kit remove-skill my-skill --target .
 ```
 
-git/npm 来源必须显式 `--allow-network`。技能安装后由 lockfile 和 manifest 共同记录，升级与移除都有哈希闸。
+git/npm 来源必须显式 `--allow-network`。技能安装后由 lockfile 和 manifest 共同记录：`remove-skill` 有哈希闸（与 manifest 逐文件比对），`add-skill --update` 只要求技能已登记在 lockfile。技能按 `core` / `on-demand` / `stack` 三层分级索引，`flow-kit skills audit` 会输出各层计数。
 
 ---
 
@@ -1055,11 +1090,11 @@ POSIX 下还要确认 `.githooks/*` 具有可执行位。
 2. Agent 将原话传给 `confirm-doc` 或 `pipeline-run next --delegated`；
 3. 不允许 Agent 自己编造原话或自动放行。
 
-### 10.5 `Commitment fingerprint mismatch`
+### 10.5 承诺面指纹不匹配（未过承诺面绑定门）
 
 说明 approved 后承诺面被改写。处理方式：
 
-- 如果承诺确实变化：用户重新点头，执行 `confirm-doc --reconfirm`；
+- 如果承诺确实变化：用户重新点头，执行 `flow-kit run confirm-doc.mjs <doc> --reconfirm --delegated "<用户原话>"`（`--reconfirm` 必须配 `--delegated`）；
 - 如果只是勾验收、补证据、回填复核行：不应触发，检查归一规则或登记 papercut；
 - 不要手改 frontmatter 状态。
 
@@ -1078,7 +1113,7 @@ flow-kit sandbox inspect
 flow-kit sandbox route "npm install"
 ```
 
-- `auto` 模式缺容器引擎时只警告；
+- `auto` 模式缺容器引擎时仅非危险命令回落宿主；危险命令同样 fail-closed（`sandbox route` 退出 1）；
 - `strict` / `always` 模式缺引擎会 fail-closed；
 - 危险命令必须进入沙箱；
 - 不要通过修改 sandbox 配置关闭隔离，完整性检查会拒绝降级。
@@ -1100,7 +1135,7 @@ flow-kit doctor --deep
 flow-kit gate --strict
 ```
 
-升级默认保留用户修改；冲突会跳过或写冲突标记，不要直接用 `--force` 覆盖用户资产。
+升级默认保留用户修改；冲突会跳过或写冲突标记，不要直接用 `--force` 覆盖用户资产。基线缺失时 `upgrade` 会先从 git 历史按 manifest 哈希找回工具原文作三方合并 base；仍失败时用 `flow-kit install --baseline-only` 重建基线再升级。
 
 ### 10.10 手册同步
 
@@ -1131,6 +1166,7 @@ CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命�
 | `flow-kit remove-host` | 移除宿主 |
 | `flow-kit upgrade` | 按 manifest 重放升级 |
 | `flow-kit adopt` | 接管已有安装 |
+| `flow-kit adopt-ci` | 接管既有 CI 工作流 |
 | `flow-kit prune` | 清理孤儿文件 |
 | `flow-kit uninstall` | 卸载托管文件 |
 | `flow-kit diff` / `status` | 漂移与状态 |
@@ -1153,7 +1189,7 @@ CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命�
 | `flow-kit run pipeline-run.mjs resume` | 断点续跑 |
 | `flow-kit workflow abort` | 放弃任务 |
 | `flow-kit workflow watchdog` | 巡检与紧急熔断 |
-| `flow-kit workflow scope` | 改动范围与语义沙箱 |
+| `flow-kit workflow scope` | 改动范围与语义沙箱（引擎面白名单与 manifest 托管件免声明） |
 | `flow-kit workflow test-impact` | 动态选测 |
 | `flow-kit workflow handoff` | 生成交接卡片 |
 | `flow-kit workflow dag` | DAG 多智能体执行、审批、预算与预置模板 |
@@ -1176,6 +1212,7 @@ CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命�
 | `flow-kit mcp` | MCP 预检、审计、统计与服务 |
 | `flow-kit sandbox` | 沙箱检视、路由与执行 |
 | `flow-kit sbom` | SBOM 导出与验签 |
+| `flow-kit delivery` | 交付证明、部署记录、晋升/回滚、运行观察与健康门禁 |
 | `flow-kit keygen` / `sign` / `verify-sig` | 公证签名 |
 | `flow-kit handoff` | 接力信封 |
 | `flow-kit metrics` | AI-DORA 指标 |
@@ -1214,10 +1251,24 @@ Hook 诊断还支持 `check`、`status`、`test` 子命令，用于检查接线�
 | `flow-kit shadow-run` | 影子试跑 |
 | `flow-kit eval` | 行为评测 |
 | `flow-kit optimize-skill` | 技能自优化 |
-| `flow-kit skills` | 技能安装、lint、eval、审计 |
+| `flow-kit skills` | 技能 lint、eval、审计（安装用 `flow-kit add-skill`） |
 | `flow-kit wiki` | 知识库检索与一致性 |
 | `flow-kit workspace` | 多仓聚合 |
 | `flow-kit devcontainer` | 开发容器检查与构建 |
+
+### 11.6 退出码与 JSON 输出契约
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 成功（含告警性 advisory 输出） |
+| 1 | 冲突 / 严格模式漂移 / 门禁失败 |
+| 2 | 用法错误（未知命令、未知宿主、缺参） |
+| 3 | 目标目录或 manifest 缺失 |
+| 4 | 未知宿主 |
+| 5 | IO 失败 |
+| 6 | 安装锁冲突 |
+
+`--json` 契约：stdout 只输出最终单个 JSON 对象，人类进度与告警写 stderr；`--version --json` 输出 `{"version":…}`，`--help --json` 输出 `{"help":…}`。
 
 ---
 

@@ -508,7 +508,7 @@ code {
     <div class="sidebar-title" id="sidebar-title">手册目录</div>
     <button class="sidebar-close" id="sidebar-close" type="button" aria-label="关闭目录" onclick="closeSidebar()">×</button>
   </div>
-  <nav class="toc" aria-label="手册目录"><ul class="toc-list"><li class="toc-item toc-h1"><a href="#ai-native-软件工程工作流与治理引擎完全手册">AI-Native 软件工程工作流与治理引擎完全手册</a><ul class="toc-list"><li class="toc-item toc-h2"><a href="#目录-table-of-contents">目录 (Table of Contents)</a></li><li class="toc-item toc-h2"><a href="#0-先读-三种使用形态与职责边界">0. 先读：三种使用形态与职责边界</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#0-1-三种使用形态">0.1 三种使用形态</a></li><li class="toc-item toc-h3"><a href="#0-2-谁负责什么">0.2 谁负责什么</a></li><li class="toc-item toc-h3"><a href="#0-3-一句话记住">0.3 一句话记住</a></li></ul></li><li class="toc-item toc-h2"><a href="#1-范式跃迁-为什么需要-ai-native-软件工程引擎">1. 范式跃迁：为什么需要 AI-Native 软件工程引擎？</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#1-1-从代码补全到自主协同">1.1 从代码补全到自主协同</a></li><li class="toc-item toc-h3"><a href="#1-2-大语言模型在真实工程中的-脱缰五毒">1.2 大语言模型在真实工程中的“脱缰五毒”</a></li><li class="toc-item toc-h3"><a href="#1-3-核心哲学-用确定性防线包容不确定性探索">1.3 核心哲学：用确定性防线包容不确定性探索</a></li></ul></li><li class="toc-item toc-h2"><a href="#2-系统架构-宿主控制面-确定性运行时">2. 系统架构：宿主控制面 + 确定性运行时</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#2-1-整体分层">2.1 整体分层</a></li><li class="toc-item toc-h3"><a href="#2-2-工作流面与工程治理面">2.2 工作流面与工程治理面</a></li><li class="toc-item toc-h3"><a href="#2-3-宿主适配层">2.3 宿主适配层</a></li><li class="toc-item toc-h3"><a href="#2-4-安装面与运行面分离">2.4 安装面与运行面分离</a></li></ul></li><li class="toc-item toc-h2"><a href="#3-安装与首次运行">3. 安装与首次运行</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#3-1-安装-cli">3.1 安装 CLI</a></li><li class="toc-item toc-h3"><a href="#3-2-安装到目标项目">3.2 安装到目标项目</a></li><li class="toc-item toc-h3"><a href="#3-3-第一次在宿主里启动">3.3 第一次在宿主里启动</a></li><li class="toc-item toc-h3"><a href="#3-4-首次体检与治理基线">3.4 首次体检与治理基线</a></li><li class="toc-item toc-h3"><a href="#3-5-克隆仓库后的本地准备">3.5 克隆仓库后的本地准备</a></li></ul></li><li class="toc-item toc-h2"><a href="#4-宿主命令-技能-角色与-hooks">4. 宿主命令、技能、角色与 Hooks</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#4-1-宿主命令是日常主入口">4.1 宿主命令是日常主入口</a></li><li class="toc-item toc-h3"><a href="#4-2-不同宿主的触发方式">4.2 不同宿主的触发方式</a></li><li class="toc-item toc-h3"><a href="#4-3-技能-按需装载的方法论">4.3 技能：按需装载的方法论</a></li><li class="toc-item toc-h3"><a href="#4-4-角色-可委派的专家子-agent">4.4 角色：可委派的专家子 Agent</a></li><li class="toc-item toc-h3"><a href="#4-5-hooks-实时治理-不是工作流入口">4.5 Hooks：实时治理，不是工作流入口</a></li></ul></li><li class="toc-item toc-h2"><a href="#5-l0-l3-工作流实战">5. L0–L3 工作流实战</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#5-1-风险定级">5.1 风险定级</a></li><li class="toc-item toc-h3"><a href="#5-2-l0-极简道">5.2 L0 极简道</a></li><li class="toc-item toc-h3"><a href="#5-3-l1-快速道">5.3 L1 快速道</a><ul class="toc-list"><li class="toc-item toc-h4"><a href="#宿主内完整对话">宿主内完整对话</a></li><li class="toc-item toc-h4"><a href="#agent-内部会调用">Agent 内部会调用</a></li></ul></li><li class="toc-item toc-h3"><a href="#5-4-l2-l3-四阶段流">5.4 L2/L3 四阶段流</a><ul class="toc-list"><li class="toc-item toc-h4"><a href="#plan-立-intent">Plan：立 intent</a></li><li class="toc-item toc-h4"><a href="#design-起-spec-独立复核">Design：起 spec + 独立复核</a></li><li class="toc-item toc-h4"><a href="#build-起-plan-实现">Build：起 plan + 实现</a></li><li class="toc-item toc-h4"><a href="#test-静态门-ui-实测-独立复核-关单">Test：静态门 + UI 实测 + 独立复核 + 关单</a></li></ul></li><li class="toc-item toc-h3"><a href="#5-5-修复与事故流">5.5 修复与事故流</a></li></ul></li><li class="toc-item toc-h2"><a href="#6-pipeline-run-自动执行模式">6. pipeline-run 自动执行模式</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#6-1-状态机主链路">6.1 状态机主链路</a></li><li class="toc-item toc-h3"><a href="#6-2-停机点矩阵">6.2 停机点矩阵</a></li><li class="toc-item toc-h3"><a href="#6-3-宿主内循环">6.3 宿主内循环</a></li><li class="toc-item toc-h3"><a href="#6-4-agent-内部的-cli-形态">6.4 Agent 内部的 CLI 形态</a></li><li class="toc-item toc-h3"><a href="#6-5-关键机制">6.5 关键机制</a></li><li class="toc-item toc-h3"><a href="#6-6-不要混用">6.6 不要混用</a></li><li class="toc-item toc-h3"><a href="#6-7-多智能体-dag-编排与人机协同">6.7 多智能体 DAG 编排与人机协同</a></li></ul></li><li class="toc-item toc-h2"><a href="#7-工程治理面">7. 工程治理面</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#7-1-四层门禁">7.1 四层门禁</a></li><li class="toc-item toc-h3"><a href="#7-2-规则引擎">7.2 规则引擎</a></li><li class="toc-item toc-h3"><a href="#7-3-gate-doctor-与-govern">7.3 gate、doctor 与 govern</a></li><li class="toc-item toc-h3"><a href="#7-4-运行时动态防御">7.4 运行时动态防御</a></li><li class="toc-item toc-h3"><a href="#7-5-mcp-与沙箱">7.5 MCP 与沙箱</a></li><li class="toc-item toc-h3"><a href="#7-6-供应链与证明链">7.6 供应链与证明链</a></li><li class="toc-item toc-h3"><a href="#7-7-可观测性">7.7 可观测性</a></li></ul></li><li class="toc-item toc-h2"><a href="#8-项目自定义与扩展">8. 项目自定义与扩展</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#8-1-项目规则包">8.1 项目规则包</a></li><li class="toc-item toc-h3"><a href="#8-2-产品门">8.2 产品门</a></li><li class="toc-item toc-h3"><a href="#8-3-机制登记与预算">8.3 机制登记与预算</a></li><li class="toc-item toc-h3"><a href="#8-4-扩展宿主">8.4 扩展宿主</a></li><li class="toc-item toc-h3"><a href="#8-5-技能扩展">8.5 技能扩展</a></li></ul></li><li class="toc-item toc-h2"><a href="#9-无-agent-模式与-cli-自动化">9. 无 Agent 模式与 CLI 自动化</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#9-1-没有-agent-时能做什么">9.1 没有 Agent 时能做什么</a></li><li class="toc-item toc-h3"><a href="#9-2-没有-agent-时不能做什么">9.2 没有 Agent 时不能做什么</a></li><li class="toc-item toc-h3"><a href="#9-3-人肉驱动算不算可用">9.3 人肉驱动算不算可用</a></li><li class="toc-item toc-h3"><a href="#9-4-产品定位总结">9.4 产品定位总结</a></li></ul></li><li class="toc-item toc-h2"><a href="#10-排错与维护">10. 排错与维护</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#10-1-宿主里找不到-wf">10.1 宿主里找不到 `/wf-*`</a></li><li class="toc-item toc-h3"><a href="#10-2-flow-kit-command-not-found">10.2 `flow-kit: command not found`</a></li><li class="toc-item toc-h3"><a href="#10-3-hooks-未生效">10.3 hooks 未生效</a></li><li class="toc-item toc-h3"><a href="#10-4-await-confirm-卡住">10.4 `await-confirm` 卡住</a></li><li class="toc-item toc-h3"><a href="#10-5-commitment-fingerprint-mismatch">10.5 `Commitment fingerprint mismatch`</a></li><li class="toc-item toc-h3"><a href="#10-6-work-order-一直停着">10.6 `work-order` 一直停着</a></li><li class="toc-item toc-h3"><a href="#10-7-sandbox-警告或命令被拒">10.7 sandbox 警告或命令被拒</a></li><li class="toc-item toc-h3"><a href="#10-8-mcp-限流不生效">10.8 MCP 限流不生效</a></li><li class="toc-item toc-h3"><a href="#10-9-升级前检查">10.9 升级前检查</a></li><li class="toc-item toc-h3"><a href="#10-10-手册同步">10.10 手册同步</a></li></ul></li><li class="toc-item toc-h2"><a href="#11-附录-cli-与运行时速查">11. 附录：CLI 与运行时速查</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#11-1-安装与生命周期">11.1 安装与生命周期</a></li><li class="toc-item toc-h3"><a href="#11-2-工作流与流水线">11.2 工作流与流水线</a></li><li class="toc-item toc-h3"><a href="#11-3-治理与安全">11.3 治理与安全</a></li><li class="toc-item toc-h3"><a href="#11-4-运行时脚本">11.4 运行时脚本</a></li><li class="toc-item toc-h3"><a href="#11-5-演进与评测">11.5 演进与评测</a></li></ul></li></ul></li></ul></nav>
+  <nav class="toc" aria-label="手册目录"><ul class="toc-list"><li class="toc-item toc-h1"><a href="#ai-native-软件工程工作流与治理引擎完全手册">AI-Native 软件工程工作流与治理引擎完全手册</a><ul class="toc-list"><li class="toc-item toc-h2"><a href="#目录-table-of-contents">目录 (Table of Contents)</a></li><li class="toc-item toc-h2"><a href="#0-先读-三种使用形态与职责边界">0. 先读：三种使用形态与职责边界</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#0-1-三种使用形态">0.1 三种使用形态</a></li><li class="toc-item toc-h3"><a href="#0-2-谁负责什么">0.2 谁负责什么</a></li><li class="toc-item toc-h3"><a href="#0-3-一句话记住">0.3 一句话记住</a></li></ul></li><li class="toc-item toc-h2"><a href="#1-范式跃迁-为什么需要-ai-native-软件工程引擎">1. 范式跃迁：为什么需要 AI-Native 软件工程引擎？</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#1-1-从代码补全到自主协同">1.1 从代码补全到自主协同</a></li><li class="toc-item toc-h3"><a href="#1-2-大语言模型在真实工程中的-脱缰五毒">1.2 大语言模型在真实工程中的“脱缰五毒”</a></li><li class="toc-item toc-h3"><a href="#1-3-核心哲学-用确定性防线包容不确定性探索">1.3 核心哲学：用确定性防线包容不确定性探索</a></li></ul></li><li class="toc-item toc-h2"><a href="#2-系统架构-宿主控制面-确定性运行时">2. 系统架构：宿主控制面 + 确定性运行时</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#2-1-整体分层">2.1 整体分层</a></li><li class="toc-item toc-h3"><a href="#2-2-工作流面与工程治理面">2.2 工作流面与工程治理面</a></li><li class="toc-item toc-h3"><a href="#2-3-宿主适配层">2.3 宿主适配层</a></li><li class="toc-item toc-h3"><a href="#2-4-安装面与运行面分离">2.4 安装面与运行面分离</a></li></ul></li><li class="toc-item toc-h2"><a href="#3-安装与首次运行">3. 安装与首次运行</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#3-1-安装-cli">3.1 安装 CLI</a></li><li class="toc-item toc-h3"><a href="#3-2-安装到目标项目">3.2 安装到目标项目</a></li><li class="toc-item toc-h3"><a href="#3-3-第一次在宿主里启动">3.3 第一次在宿主里启动</a></li><li class="toc-item toc-h3"><a href="#3-4-首次体检与治理基线">3.4 首次体检与治理基线</a></li><li class="toc-item toc-h3"><a href="#3-5-克隆仓库后的本地准备">3.5 克隆仓库后的本地准备</a></li></ul></li><li class="toc-item toc-h2"><a href="#4-宿主命令-技能-角色与-hooks">4. 宿主命令、技能、角色与 Hooks</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#4-1-宿主命令是日常主入口">4.1 宿主命令是日常主入口</a></li><li class="toc-item toc-h3"><a href="#4-2-不同宿主的触发方式">4.2 不同宿主的触发方式</a></li><li class="toc-item toc-h3"><a href="#4-3-技能-按需装载的方法论">4.3 技能：按需装载的方法论</a></li><li class="toc-item toc-h3"><a href="#4-4-角色-可委派的专家子-agent">4.4 角色：可委派的专家子 Agent</a></li><li class="toc-item toc-h3"><a href="#4-5-hooks-实时治理-不是工作流入口">4.5 Hooks：实时治理，不是工作流入口</a></li></ul></li><li class="toc-item toc-h2"><a href="#5-l0-l3-工作流实战">5. L0–L3 工作流实战</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#5-1-风险定级">5.1 风险定级</a></li><li class="toc-item toc-h3"><a href="#5-2-l0-极简道">5.2 L0 极简道</a></li><li class="toc-item toc-h3"><a href="#5-3-l1-快速道">5.3 L1 快速道</a><ul class="toc-list"><li class="toc-item toc-h4"><a href="#宿主内完整对话">宿主内完整对话</a></li><li class="toc-item toc-h4"><a href="#agent-内部会调用">Agent 内部会调用</a></li></ul></li><li class="toc-item toc-h3"><a href="#5-4-l2-l3-四阶段流">5.4 L2/L3 四阶段流</a><ul class="toc-list"><li class="toc-item toc-h4"><a href="#plan-立-intent">Plan：立 intent</a></li><li class="toc-item toc-h4"><a href="#design-起-spec-独立复核">Design：起 spec + 独立复核</a></li><li class="toc-item toc-h4"><a href="#build-起-plan-实现">Build：起 plan + 实现</a></li><li class="toc-item toc-h4"><a href="#test-静态门-ui-实测-独立复核-关单">Test：静态门 + UI 实测 + 独立复核 + 关单</a></li></ul></li><li class="toc-item toc-h3"><a href="#5-5-修复与事故流">5.5 修复与事故流</a></li></ul></li><li class="toc-item toc-h2"><a href="#6-pipeline-run-自动执行模式">6. pipeline-run 自动执行模式</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#6-1-状态机主链路">6.1 状态机主链路</a></li><li class="toc-item toc-h3"><a href="#6-2-停机点矩阵">6.2 停机点矩阵</a></li><li class="toc-item toc-h3"><a href="#6-3-宿主内循环">6.3 宿主内循环</a></li><li class="toc-item toc-h3"><a href="#6-4-agent-内部的-cli-形态">6.4 Agent 内部的 CLI 形态</a></li><li class="toc-item toc-h3"><a href="#6-5-关键机制">6.5 关键机制</a></li><li class="toc-item toc-h3"><a href="#6-6-不要混用">6.6 不要混用</a></li><li class="toc-item toc-h3"><a href="#6-7-多智能体-dag-编排与人机协同">6.7 多智能体 DAG 编排与人机协同</a></li></ul></li><li class="toc-item toc-h2"><a href="#7-工程治理面">7. 工程治理面</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#7-1-四层门禁">7.1 四层门禁</a></li><li class="toc-item toc-h3"><a href="#7-2-规则引擎">7.2 规则引擎</a></li><li class="toc-item toc-h3"><a href="#7-3-gate-doctor-与-govern">7.3 gate、doctor 与 govern</a></li><li class="toc-item toc-h3"><a href="#7-4-运行时动态防御">7.4 运行时动态防御</a></li><li class="toc-item toc-h3"><a href="#7-5-mcp-与沙箱">7.5 MCP 与沙箱</a></li><li class="toc-item toc-h3"><a href="#7-6-供应链与证明链">7.6 供应链与证明链</a></li><li class="toc-item toc-h3"><a href="#7-7-可观测性">7.7 可观测性</a></li></ul></li><li class="toc-item toc-h2"><a href="#8-项目自定义与扩展">8. 项目自定义与扩展</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#8-1-项目规则包">8.1 项目规则包</a></li><li class="toc-item toc-h3"><a href="#8-2-产品门">8.2 产品门</a></li><li class="toc-item toc-h3"><a href="#8-3-机制登记与预算">8.3 机制登记与预算</a></li><li class="toc-item toc-h3"><a href="#8-4-扩展宿主">8.4 扩展宿主</a></li><li class="toc-item toc-h3"><a href="#8-5-技能扩展">8.5 技能扩展</a></li></ul></li><li class="toc-item toc-h2"><a href="#9-无-agent-模式与-cli-自动化">9. 无 Agent 模式与 CLI 自动化</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#9-1-没有-agent-时能做什么">9.1 没有 Agent 时能做什么</a></li><li class="toc-item toc-h3"><a href="#9-2-没有-agent-时不能做什么">9.2 没有 Agent 时不能做什么</a></li><li class="toc-item toc-h3"><a href="#9-3-人肉驱动算不算可用">9.3 人肉驱动算不算可用</a></li><li class="toc-item toc-h3"><a href="#9-4-产品定位总结">9.4 产品定位总结</a></li></ul></li><li class="toc-item toc-h2"><a href="#10-排错与维护">10. 排错与维护</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#10-1-宿主里找不到-wf">10.1 宿主里找不到 `/wf-*`</a></li><li class="toc-item toc-h3"><a href="#10-2-flow-kit-command-not-found">10.2 `flow-kit: command not found`</a></li><li class="toc-item toc-h3"><a href="#10-3-hooks-未生效">10.3 hooks 未生效</a></li><li class="toc-item toc-h3"><a href="#10-4-await-confirm-卡住">10.4 `await-confirm` 卡住</a></li><li class="toc-item toc-h3"><a href="#10-5-承诺面指纹不匹配-未过承诺面绑定门">10.5 承诺面指纹不匹配（未过承诺面绑定门）</a></li><li class="toc-item toc-h3"><a href="#10-6-work-order-一直停着">10.6 `work-order` 一直停着</a></li><li class="toc-item toc-h3"><a href="#10-7-sandbox-警告或命令被拒">10.7 sandbox 警告或命令被拒</a></li><li class="toc-item toc-h3"><a href="#10-8-mcp-限流不生效">10.8 MCP 限流不生效</a></li><li class="toc-item toc-h3"><a href="#10-9-升级前检查">10.9 升级前检查</a></li><li class="toc-item toc-h3"><a href="#10-10-手册同步">10.10 手册同步</a></li></ul></li><li class="toc-item toc-h2"><a href="#11-附录-cli-与运行时速查">11. 附录：CLI 与运行时速查</a><ul class="toc-list"><li class="toc-item toc-h3"><a href="#11-1-安装与生命周期">11.1 安装与生命周期</a></li><li class="toc-item toc-h3"><a href="#11-2-工作流与流水线">11.2 工作流与流水线</a></li><li class="toc-item toc-h3"><a href="#11-3-治理与安全">11.3 治理与安全</a></li><li class="toc-item toc-h3"><a href="#11-4-运行时脚本">11.4 运行时脚本</a></li><li class="toc-item toc-h3"><a href="#11-5-演进与评测">11.5 演进与评测</a></li><li class="toc-item toc-h3"><a href="#11-6-退出码与-json-输出契约">11.6 退出码与 JSON 输出契约</a></li></ul></li></ul></li></ul></nav>
 </aside>
 
 <main class="main-wrapper">
@@ -559,7 +559,7 @@ code {
 <thead><tr><th>形态</th><th>主入口</th><th>适用场景</th><th>是否需要 Agent</th></tr></thead>
 <tbody>
 <tr><td><strong>宿主交互模式，推荐</strong></td><td><code>/wf-new-task</code>、<code>/wf-stages</code>、<code>/wf-pipeline-run</code></td><td>日常研发、需求推进、代码实现、独立复核</td><td>需要</td></tr>
-<tr><td><strong>CLI / CI 自动化模式</strong></td><td><code>flow-kit gate</code>、<code>doctor</code>、<code>rules</code>、<code>attest</code></td><td>CI、脚本、运维、治理检查</td><td>不需要</td></tr>
+<tr><td><strong>CLI / CI 自动化模式</strong></td><td><code>flow-kit gate</code>、<code>doctor --attest</code>、<code>rules</code></td><td>CI、脚本、运维、治理检查</td><td>不需要</td></tr>
 <tr><td><strong>无 Agent 受限模式</strong></td><td><code>flow-kit install</code>、<code>workflow new</code>、<code>gate</code></td><td>安装、脚手架、治理与状态查看</td><td>不需要，但无法完成 AI 工作流</td></tr>
 </tbody></table></div>
 
@@ -811,7 +811,7 @@ CI / devcontainer</code></pre>
 <li class="indent-0">生成 <code>.agents/</code> 声明面；</li>
 <li class="indent-0">生成宿主命令壳、角色适配、技能指针；</li>
 <li class="indent-0">编译 hooks、permissions、MCP；</li>
-<li class="indent-0">安装 Git hooks 与 CI；</li>
+<li class="indent-0">安装 Git hooks；CI 按 <code>--ci</code> / 远端平台自适应生成（lean 档不发，enterprise 双平台）；</li>
 <li class="indent-0">生成 wiki/workflow 脚手架；</li>
 <li class="indent-0">写入 <code>.agents/install-manifest.json</code> 作为唯一账本。</li>
 
@@ -858,7 +858,7 @@ flow-kit gate --strict</code></pre>
 
 <p>建议顺序：</p>
 
-<li class="numbered"><code>doctor</code>：确认安装、hooks、宿主接线在位；</li>
+<li class="numbered"><code>doctor</code>：确认安装、hooks、宿主接线在位，并点名 CLI 与装户清单的版本错配；</li>
 <li class="numbered"><code>govern fix --tier L3</code>：创建架构、密钥、MCP、沙箱、运行时防御等治理脚手架；</li>
 <li class="numbered">审查生成文件，并把门禁接入 CI / hooks；<code>govern fix</code> 只代表配置已创建，不代表规则已强制；</li>
 <li class="numbered"><code>govern posture</code> 查看治理保障级别：configured（已配置）→ validated（已验证）→ enforced（已强制）→ evidenced（有持续证据）；</li>
@@ -884,6 +884,8 @@ flow-kit run check-local-gates.mjs --fix</code></pre>
 </div>
 
 <p>这些配置保证本地钩子、合并保护和 JSONL 台账合并策略真正生效。</p>
+
+<p>升级基线缺失（新 clone 或 <code>git clean</code> 之后）时，<code>upgrade</code> 会从 git 历史按 manifest 哈希找回工具原文作为三方合并 base，找回失败才回落为冲突保留；也可以用 <code>flow-kit install --baseline-only</code> 只重建基线。</p>
 
 <hr />
 
@@ -936,6 +938,9 @@ flow-kit run check-local-gates.mjs --fix</code></pre>
 <tr><td>Antigravity</td><td>根 <code>GEMINI.md</code> 路由到 <code>.agents/commands/</code>，技能由 <code>.agents/skills/</code> 发现</td></tr>
 <tr><td>PI</td><td>主 Agent 读取根 <code>AGENTS.md</code>，子 Agent 由 <code>.pi/agents/</code> 适配，hooks 由 extensions 接线</td></tr>
 <tr><td>Cursor</td><td>通过规则、技能索引和自然语言触发；以实际安装产物为准</td></tr>
+<tr><td>ZCode</td><td><code>.zcode/workflows/*.dwf.ts</code> 原生动态工作流 + <code>.zcode/agents</code>、技能索引；hooks 由 <code>.zcode/config.json</code> 接线</td></tr>
+<tr><td>DSH（DeepSeek Harness）</td><td>技能（<code>.dsh/skills/</code>）+ JSON 原生工作流 <code>{meta,script}</code>；无命令壳，自然语言触发</td></tr>
+<tr><td>CodeArtsDoer</td><td>技能（<code>.codeartsdoer/skills/</code>）+ 华为云规则面；门禁经项目 <code>.github/hooks/flow-kit-gates.json</code></td></tr>
 </tbody></table></div>
 
 
@@ -991,7 +996,7 @@ flow-kit run check-local-gates.mjs --fix</code></pre>
 执行命令 → Pre-Shell Hook → deny/ask/危险命令检查
 提交 → pre-commit / commit-msg → 规则、构建、提交卫生
 推送 → pre-push → 测试与证据检查
-CI → flow-kit gate --strict → 零信任裁决</code></pre>
+CI → 装户 CI 模板（run verify --full 等静态门）→ 质量与门禁接线裁决</code></pre>
 </div>
 
 <p>Hooks 不负责“下一步做什么”，工作流推进由命令 playbook 和状态机负责。</p>
@@ -1106,9 +1111,19 @@ flow-kit run confirm-doc.mjs workflow/plans/2026-12-03-export-profile.md \
 # 验证
 flow-kit run verify.mjs --scope
 
-# 关单，approved → done
+# 关单前检查（关单门同款）：索引无断档 + scope 对账
+flow-kit workflow check
+flow-kit workflow scope workflow/plans/2026-12-03-export-profile.md --strict
+
+# 关单＝两笔提交：① 先提交 approved plan + 代码（done 前置门要求 git 历史留有 approved 态）
+git add workflow/plans/2026-12-03-export-profile.md src/ tests/ &amp;&amp; git commit -m &quot;feat: 用户数据导出接口&quot;
+
+# ② confirm-doc 落 done，approved → done
 flow-kit run confirm-doc.mjs workflow/plans/2026-12-03-export-profile.md \
-  --delegated &quot;验收通过，关单吧。&quot;</code></pre>
+  --delegated &quot;验收通过，关单吧。&quot;
+
+# ③ 再提交 done 文档、确认分片与 verify 凭证
+git add workflow/ &amp;&amp; git commit -m &quot;chore: 关单留痕&quot;</code></pre>
 </div>
 
 <p>用户不需要手敲这些命令；它们是 Agent 的机器步骤。</p>
@@ -1205,11 +1220,13 @@ Agent：开始实现。每个任务完成后回填勾选与留痕；
 Reviewer：发现 1 个 P1 问题，拒绝。
 
 Agent：已回到 Build 修复，重新跑 Test……
-      复核通过，验收项已全部勾选并补证据，请关单。
+      复核通过。关单前检查：workflow check 与 workflow scope --strict
+      均通过，验收项已全部勾选并补证据，请关单。
 
 用户：确认关单。
 
-Agent：已置 done，归档同族文档，提交证据与代码。</code></pre>
+Agent：先提交 approved plan 与代码，confirm-doc 落 done；
+      再提交 done 文档、确认分片与 verify 凭证（两笔提交）。</code></pre>
 </div>
 
 <h3 id="5-5-修复与事故流" class="heading-anchor" tabindex="-1"><a href="#5-5-修复与事故流" class="anchor-link">#</a>5.5 修复与事故流</h3>
@@ -1217,8 +1234,8 @@ Agent：已置 done，归档同族文档，提交证据与代码。</code></pre>
 <p>修复入口是 <code>/wf-maintain</code>：</p>
 
 <li class="indent-0">L1 非事故：立同名 plan 后回 L1 快速道；</li>
-<li class="indent-0">L2/L3 修复：incident → spec（如需要）→ plan → 实现 → 验证；</li>
-<li class="indent-0">incident 状态：<code>open → fixed → closed</code>，不允许单跳；</li>
+<li class="indent-0">L2/L3 修复：incident → spec → plan → 实现 → 验证（spec 必须确认；L2/L3 plan 的关单门会校验前置 spec 已确认）；</li>
+<li class="indent-0">incident 状态：<code>open → fixed → closed</code>，不允许单跳；<code>fixed → closed</code> 前必须先提交 fixed 态 incident（pipeline 会自动补该留痕提交）；</li>
 <li class="indent-0">复盘三件套缺一不可：结构性修复、防复发验证、规范条目；</li>
 <li class="indent-0">根因属于门禁缺位或规范未落地时，即使修复完成也必须另立 intent。</li>
 
@@ -1273,6 +1290,8 @@ Agent：已置 done，归档同族文档，提交证据与代码。</code></pre>
   </div>
   <figcaption>横向滚动查看完整图；聚焦后可用方向键浏览。</figcaption>
 </figure>
+
+<p>上图是四阶段逻辑视图；内部状态以 <code>.agents/config/pipeline.json</code> 的 31 个 kebab-case stage 为准，起草同样经由工单停机点（如 <code>spec-draft</code> / <code>plan-draft</code>）。</p>
 
 <h3 id="6-2-停机点矩阵" class="heading-anchor" tabindex="-1"><a href="#6-2-停机点矩阵" class="anchor-link">#</a>6.2 停机点矩阵</h3>
 
@@ -1390,7 +1409,7 @@ flow-kit workflow dag presets
 flow-kit workflow dag init smart-delivery
 
 # 运行并控制硬预算，待审时批准或驳回
-flow-kit workflow dag run .agents/pipelines/smart-delivery.json --executor auto --isolate --budget-tokens 120000
+flow-kit workflow dag run .agents/pipelines/dag-smart-delivery.json --executor auto --isolate --budget-tokens 120000
 flow-kit workflow dag approve &lt;run-id&gt; --node approve-plan --approver user
 flow-kit workflow dag reject &lt;run-id&gt; --node approve-release --comment &quot;需要补充边界测试&quot;
 
@@ -1428,7 +1447,7 @@ Agent 推送 / 合并 → ④ CI 质量门</code></pre>
 <tr><td>写前门</td><td>宿主 PreToolUse(write)</td><td>路径边界、红线快照、台账保护、自保护</td></tr>
 <tr><td>命令门</td><td>宿主 PreToolUse(shell)</td><td>deny/ask、危险命令、hooksPath、凭据保护</td></tr>
 <tr><td>Git 门</td><td>pre-commit / commit-msg / pre-push</td><td>规则、构建、测试、提交卫生、证据</td></tr>
-<tr><td>CI 门</td><td><code>flow-kit gate --strict</code></td><td>11 个治理探针 + DAG 运行事实</td></tr>
+<tr><td>CI 门</td><td>装户 CI 模板：<code>run verify --full</code>、<code>check-local-gates</code> 等</td><td>静态门、secrets/license/SBOM、行为评测漂移与门禁接线审计</td></tr>
 </tbody></table></div>
 
 
@@ -1475,7 +1494,7 @@ command / navProperties / plugin</code></pre>
 <div class="table-container"><table>
 <thead><tr><th>命令</th><th>用途</th></tr></thead>
 <tbody>
-<tr><td><code>flow-kit gate --strict</code></td><td>执行零信任质量门，失败阻断</td></tr>
+<tr><td><code>flow-kit gate --strict</code></td><td>执行零信任质量门，失败阻断；无 DAG 运行记录默认跳过该检查，<code>--require-dag</code> 才阻断</td></tr>
 <tr><td><code>flow-kit doctor --deep</code></td><td>安装、接线、规则、门禁完整体检</td></tr>
 <tr><td><code>flow-kit govern status</code></td><td>运行 11 个治理探针</td></tr>
 <tr><td><code>flow-kit govern posture</code></td><td>四维成熟度评分、差距分析与 configured/validated/enforced/evidenced 保障级别</td></tr>
@@ -1507,7 +1526,7 @@ metrics / secrets / runtime / sbom / gateway</code></pre>
 
 <li class="indent-0"><strong>Agent 网关</strong>：角色契约、写路径边界、交接拓扑、异构复核；</li>
 <li class="indent-0"><strong>污染追踪</strong>：检测指令覆盖、门禁绕过、系统提示泄露、秘密外传、沙箱逃逸；</li>
-<li class="indent-0"><strong>高危 sink</strong>：<code>.agents/keys</code>、<code>.env</code>、CI 文件、hooks、MCP 网关等受保护；</li>
+<li class="indent-0"><strong>高危 sink</strong>：<code>.agents/keys</code>、<code>.env</code>、<code>.github/workflows/</code>、<code>.gitlab-ci.yml</code>、hooks、MCP 网关等受保护；</li>
 <li class="indent-0"><strong>熔断器</strong>：<code>CLOSED → OPEN → HALF_OPEN → CLOSED</code>，失败达到阈值后全局阻断。</li>
 
 <p>DAG 与 <code>pipeline-run</code> 共享同一份熔断和污点台账，避免执行层各管一套。</p>
@@ -1528,8 +1547,9 @@ metrics / secrets / runtime / sbom / gateway</code></pre>
 
 <li class="indent-0">L0–L3 命令风险分级；</li>
 <li class="indent-0">auto / strict / always 路由；</li>
-<li class="indent-0">容器隔离、环境变量脱敏、输出脱敏；</li>
-<li class="indent-0">超时杀整棵进程树。</li>
+<li class="indent-0">容器隔离与环境变量脱敏。</li>
+
+<p>输出脱敏与超时杀整棵进程树属于受控执行层（<code>safeExec</code>）的职责，<code>sandbox route/exec</code> 自身不做这两项。</p>
 
 <p>环境变量清洗由 <code>.agents/config/sandbox.json</code> 的 <code>passEnv</code> / <code>stripEnv</code> 控制，DAG 脚本与 <code>agent-executor</code> 启动的子进程都读取这份配置。两项都支持 <code>*</code> 通配符，匹配不区分大小写，并与内置名单合并。需要让子进程读取自定义环境变量时，把变量名或模式加入 <code>passEnv</code>；放行优先于剥离。</p>
 
@@ -1574,7 +1594,9 @@ flow-kit sandbox exec &quot;npm test&quot; --offline</code></pre>
 <li class="indent-0"><code>flow-kit govern sbom verify</code>：检查资产漂移；</li>
 <li class="indent-0"><code>flow-kit govern trust</code>：管理可信签名者；</li>
 <li class="indent-0"><code>flow-kit doctor --attest --sign</code>：生成并签名安装证明；</li>
-<li class="indent-0"><code>flow-kit sign</code> / <code>verify-sig</code>：对 attestation 或 SBOM 签名验签。</li>
+<li class="indent-0"><code>flow-kit delivery attest|verify|record|promote|rollback|observe|status|check</code>：交付证明、部署记录、晋升/回滚与运行观察健康门禁；</li>
+<li class="indent-0"><code>flow-kit adopt-ci</code>：接管既有 CI 工作流；</li>
+<li class="indent-0"><code>flow-kit sign</code> / <code>verify-sig</code>：对 attestation、SBOM 或 delivery 证明签名验签。</li>
 
 <p>A-SBOM 覆盖提示词规则、技能、MCP 服务、模型与运行时配置；证明链绑定 manifest、托管文件、策略、评测凭证和 git 状态。密钥生成、信任库登记、轮换、撤销与泄露应急步骤见 <a href="signing-trust-runbook.md" target="_blank" rel="noopener noreferrer">签名与信任库运维 Runbook</a>。</p>
 
@@ -1590,18 +1612,20 @@ flow-kit sandbox exec &quot;npm test&quot; --offline</code></pre>
     </button>
   </div>
   <pre><code class="language-bash">flow-kit metrics report --days 30
-flow-kit timeline --list
+flow-kit timeline list
 flow-kit timeline --run &lt;run-id&gt;</code></pre>
 </div>
 
 <p>数据源包括：</p>
 
-<li class="indent-0">pipeline run 事件；</li>
-<li class="indent-0">verify 凭证；</li>
-<li class="indent-0">eval 记录；</li>
-<li class="indent-0">usage 台账；</li>
-<li class="indent-0">review 工件；</li>
+<li class="indent-0">verify 凭证（verifications 台账）；</li>
+<li class="indent-0">incident 台账；</li>
+<li class="indent-0">git 提交历史；</li>
+<li class="indent-0">review 工件（reviews.d）；</li>
+<li class="indent-0">MCP 审计日志；</li>
 <li class="indent-0">DAG 运行与自愈记录。</li>
+
+<p>eval 记录与 usage 台账由 <code>flow-kit run observability.mjs</code> 单独读取。</p>
 
 <p>缺失数据会显式列出，不把“未知”当成 0。</p>
 
@@ -1672,6 +1696,8 @@ flow-kit rules check --staged
 flow-kit rules check --staged --with-commands</code></pre>
 </div>
 
+<p><code>rules init</code> 把 legacy/stack 规则投影成 <code>.agents/rules/project.json</code> 起点；<code>rules export</code> 把全部规则合拢为 <code>flow-rules.yml</code>。</p>
+
 <h3 id="8-2-产品门" class="heading-anchor" tabindex="-1"><a href="#8-2-产品门" class="anchor-link">#</a>8.2 产品门</h3>
 
 <p>产品门用于补充技术栈之外的构建、测试和兼容性检查：</p>
@@ -1688,18 +1714,27 @@ flow-kit rules check --staged --with-commands</code></pre>
   <pre><code class="language-json">{
   &quot;gates&quot;: [
     {
+      &quot;id&quot;: &quot;payment-smoke&quot;,
+      &quot;name&quot;: &quot;支付接口冒烟&quot;,
+      &quot;cmd&quot;: &quot;npm run test:smoke&quot;,
+      &quot;folder&quot;: &quot;modules/payment&quot;,
+      &quot;timeoutMs&quot;: 30000
+    },
+    {
       &quot;id&quot;: &quot;payment-api-compat&quot;,
       &quot;name&quot;: &quot;支付接口向前兼容性检测&quot;,
       &quot;cmd&quot;: &quot;npm run test:compat&quot;,
       &quot;folder&quot;: &quot;modules/payment&quot;,
-      &quot;deps&quot;: [&quot;custom.test-coverage&quot;],
+      &quot;deps&quot;: [&quot;product.payment-smoke&quot;],
       &quot;timeoutMs&quot;: 60000
     }
   ]
 }</code></pre>
 </div>
 
-<p>可拆分为 <code>.agents/config/product-gates.&lt;name&gt;.json</code>，按文件名顺序叠加。</p>
+<p>可拆分为 <code>.agents/config/product-gates.&lt;name&gt;.json</code>，按文件名顺序叠加。<code>deps</code> 只接受产品门 id（适配后统一加 <code>product.</code> 前缀，如上例依赖同文件的 <code>payment-smoke</code>），不会解析 §8.1 的项目规则 id。</p>
+
+<p>安装形态用 <code>--product web|api|library|cli|monorepo</code> 声明（或自动探测），<code>--api-port</code> / <code>--web-port</code> 约定端口；前端产品另受 <code>ci-assert-frontend-deps</code> 的 devDependencies 断言约束。</p>
 
 <h3 id="8-3-机制登记与预算" class="heading-anchor" tabindex="-1"><a href="#8-3-机制登记与预算" class="anchor-link">#</a>8.3 机制登记与预算</h3>
 
@@ -1765,7 +1800,7 @@ flow-kit skills lint --target .
 flow-kit remove-skill my-skill --target .</code></pre>
 </div>
 
-<p>git/npm 来源必须显式 <code>--allow-network</code>。技能安装后由 lockfile 和 manifest 共同记录，升级与移除都有哈希闸。</p>
+<p>git/npm 来源必须显式 <code>--allow-network</code>。技能安装后由 lockfile 和 manifest 共同记录：<code>remove-skill</code> 有哈希闸（与 manifest 逐文件比对），<code>add-skill --update</code> 只要求技能已登记在 lockfile。技能按 <code>core</code> / <code>on-demand</code> / <code>stack</code> 三层分级索引，<code>flow-kit skills audit</code> 会输出各层计数。</p>
 
 <hr />
 
@@ -1980,11 +2015,11 @@ flow-kit doctor --deep</code></pre>
 <li class="numbered">Agent 将原话传给 <code>confirm-doc</code> 或 <code>pipeline-run next --delegated</code>；</li>
 <li class="numbered">不允许 Agent 自己编造原话或自动放行。</li>
 
-<h3 id="10-5-commitment-fingerprint-mismatch" class="heading-anchor" tabindex="-1"><a href="#10-5-commitment-fingerprint-mismatch" class="anchor-link">#</a>10.5 <code>Commitment fingerprint mismatch</code></h3>
+<h3 id="10-5-承诺面指纹不匹配-未过承诺面绑定门" class="heading-anchor" tabindex="-1"><a href="#10-5-承诺面指纹不匹配-未过承诺面绑定门" class="anchor-link">#</a>10.5 承诺面指纹不匹配（未过承诺面绑定门）</h3>
 
 <p>说明 approved 后承诺面被改写。处理方式：</p>
 
-<li class="indent-0">如果承诺确实变化：用户重新点头，执行 <code>confirm-doc --reconfirm</code>；</li>
+<li class="indent-0">如果承诺确实变化：用户重新点头，执行 <code>flow-kit run confirm-doc.mjs &lt;doc&gt; --reconfirm --delegated &quot;&lt;用户原话&gt;&quot;</code>（<code>--reconfirm</code> 必须配 <code>--delegated</code>）；</li>
 <li class="indent-0">如果只是勾验收、补证据、回填复核行：不应触发，检查归一规则或登记 papercut；</li>
 <li class="indent-0">不要手改 frontmatter 状态。</li>
 
@@ -2011,7 +2046,7 @@ flow-kit doctor --deep</code></pre>
 flow-kit sandbox route &quot;npm install&quot;</code></pre>
 </div>
 
-<li class="indent-0"><code>auto</code> 模式缺容器引擎时只警告；</li>
+<li class="indent-0"><code>auto</code> 模式缺容器引擎时仅非危险命令回落宿主；危险命令同样 fail-closed（<code>sandbox route</code> 退出 1）；</li>
 <li class="indent-0"><code>strict</code> / <code>always</code> 模式缺引擎会 fail-closed；</li>
 <li class="indent-0">危险命令必须进入沙箱；</li>
 <li class="indent-0">不要通过修改 sandbox 配置关闭隔离，完整性检查会拒绝降级。</li>
@@ -2049,7 +2084,7 @@ flow-kit doctor --deep
 flow-kit gate --strict</code></pre>
 </div>
 
-<p>升级默认保留用户修改；冲突会跳过或写冲突标记，不要直接用 <code>--force</code> 覆盖用户资产。</p>
+<p>升级默认保留用户修改；冲突会跳过或写冲突标记，不要直接用 <code>--force</code> 覆盖用户资产。基线缺失时 <code>upgrade</code> 会先从 git 历史按 manifest 哈希找回工具原文作三方合并 base；仍失败时用 <code>flow-kit install --baseline-only</code> 重建基线再升级。</p>
 
 <h3 id="10-10-手册同步" class="heading-anchor" tabindex="-1"><a href="#10-10-手册同步" class="anchor-link">#</a>10.10 手册同步</h3>
 
@@ -2097,6 +2132,7 @@ flow-kit gate --strict</code></pre>
 <tr><td><code>flow-kit remove-host</code></td><td>移除宿主</td></tr>
 <tr><td><code>flow-kit upgrade</code></td><td>按 manifest 重放升级</td></tr>
 <tr><td><code>flow-kit adopt</code></td><td>接管已有安装</td></tr>
+<tr><td><code>flow-kit adopt-ci</code></td><td>接管既有 CI 工作流</td></tr>
 <tr><td><code>flow-kit prune</code></td><td>清理孤儿文件</td></tr>
 <tr><td><code>flow-kit uninstall</code></td><td>卸载托管文件</td></tr>
 <tr><td><code>flow-kit diff</code> / <code>status</code></td><td>漂移与状态</td></tr>
@@ -2122,7 +2158,7 @@ flow-kit gate --strict</code></pre>
 <tr><td><code>flow-kit run pipeline-run.mjs resume</code></td><td>断点续跑</td></tr>
 <tr><td><code>flow-kit workflow abort</code></td><td>放弃任务</td></tr>
 <tr><td><code>flow-kit workflow watchdog</code></td><td>巡检与紧急熔断</td></tr>
-<tr><td><code>flow-kit workflow scope</code></td><td>改动范围与语义沙箱</td></tr>
+<tr><td><code>flow-kit workflow scope</code></td><td>改动范围与语义沙箱（引擎面白名单与 manifest 托管件免声明）</td></tr>
 <tr><td><code>flow-kit workflow test-impact</code></td><td>动态选测</td></tr>
 <tr><td><code>flow-kit workflow handoff</code></td><td>生成交接卡片</td></tr>
 <tr><td><code>flow-kit workflow dag</code></td><td>DAG 多智能体执行、审批、预算与预置模板</td></tr>
@@ -2148,6 +2184,7 @@ flow-kit gate --strict</code></pre>
 <tr><td><code>flow-kit mcp</code></td><td>MCP 预检、审计、统计与服务</td></tr>
 <tr><td><code>flow-kit sandbox</code></td><td>沙箱检视、路由与执行</td></tr>
 <tr><td><code>flow-kit sbom</code></td><td>SBOM 导出与验签</td></tr>
+<tr><td><code>flow-kit delivery</code></td><td>交付证明、部署记录、晋升/回滚、运行观察与健康门禁</td></tr>
 <tr><td><code>flow-kit keygen</code> / <code>sign</code> / <code>verify-sig</code></td><td>公证签名</td></tr>
 <tr><td><code>flow-kit handoff</code></td><td>接力信封</td></tr>
 <tr><td><code>flow-kit metrics</code></td><td>AI-DORA 指标</td></tr>
@@ -2197,12 +2234,29 @@ flow-kit hook --help</code></pre>
 <tr><td><code>flow-kit shadow-run</code></td><td>影子试跑</td></tr>
 <tr><td><code>flow-kit eval</code></td><td>行为评测</td></tr>
 <tr><td><code>flow-kit optimize-skill</code></td><td>技能自优化</td></tr>
-<tr><td><code>flow-kit skills</code></td><td>技能安装、lint、eval、审计</td></tr>
+<tr><td><code>flow-kit skills</code></td><td>技能 lint、eval、审计（安装用 <code>flow-kit add-skill</code>）</td></tr>
 <tr><td><code>flow-kit wiki</code></td><td>知识库检索与一致性</td></tr>
 <tr><td><code>flow-kit workspace</code></td><td>多仓聚合</td></tr>
 <tr><td><code>flow-kit devcontainer</code></td><td>开发容器检查与构建</td></tr>
 </tbody></table></div>
 
+
+<h3 id="11-6-退出码与-json-输出契约" class="heading-anchor" tabindex="-1"><a href="#11-6-退出码与-json-输出契约" class="anchor-link">#</a>11.6 退出码与 JSON 输出契约</h3>
+
+<div class="table-container"><table>
+<thead><tr><th>退出码</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>成功（含告警性 advisory 输出）</td></tr>
+<tr><td>1</td><td>冲突 / 严格模式漂移 / 门禁失败</td></tr>
+<tr><td>2</td><td>用法错误（未知命令、未知宿主、缺参）</td></tr>
+<tr><td>3</td><td>目标目录或 manifest 缺失</td></tr>
+<tr><td>4</td><td>未知宿主</td></tr>
+<tr><td>5</td><td>IO 失败</td></tr>
+<tr><td>6</td><td>安装锁冲突</td></tr>
+</tbody></table></div>
+
+
+<p><code>--json</code> 契约：stdout 只输出最终单个 JSON 对象，人类进度与告警写 stderr；<code>--version --json</code> 输出 <code>{&quot;version&quot;:…}</code>，<code>--help --json</code> 输出 <code>{&quot;help&quot;:…}</code>。</p>
 
 <hr />
 

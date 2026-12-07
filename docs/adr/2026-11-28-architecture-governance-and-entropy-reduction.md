@@ -2,11 +2,11 @@
 
 ## 状态
 已实施 (Implemented) — 决策主体已落地（`e62ca67..beb48f3` 已合入 `main`）。两项偏离如实记录：
-1. 上下文 §2 中的 `isObject` 归一未在本轮执行，顺延为后续批次（对应 REFACTORING_PROGRESS.md E-06 待处理）。
+1. 上下文 §2 中的 `isObject` 归一已于后续批次完成（`src/kernel/is-object.mjs` 单源，REFACTORING_PROGRESS.md E-06 已完成）。
 2. 决策 §7 原计划的 `.agents/config/architecture.json` 配置文件未落地，由 `tests/kit-architecture.test.mjs` 以硬编码层规则等价实现替代。
 
 ## 上下文
-`agentic-flow-kit` 是面向 AI-Native 工作流引擎的安装器 CLI（Node.js ≥22、ESM、零运行时依赖）。随着系统演进至 14 个宿主、多栈配置、多层规则引擎、沙箱与门禁支持，代码库积累了以下架构熵：
+`agentic-flow-kit` 是面向 AI-Native 工作流引擎的安装器 CLI（Node.js ≥22、ESM、零运行时依赖）。随着系统演进至 15 个宿主、多栈配置、多层规则引擎、沙箱与门禁支持，代码库积累了以下架构熵：
 1. **循环依赖**：
    - `src/commands/install.mjs` ↔ `src/commands/bundle.mjs`（通过 `readKitVersion` 交叉依赖）。
    - `src/rules/model.mjs` ↔ `src/rules/yaml.mjs`（通过 `RulesConfigError` 交叉依赖）。

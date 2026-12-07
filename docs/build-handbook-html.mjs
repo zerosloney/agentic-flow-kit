@@ -6,7 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const mdPath = path.join(__dirname, 'AI_NATIVE_ENGINE_HANDBOOK.md');
-const outPath = path.join(__dirname, 'AI_NATIVE_ENGINE_HANDBOOK.html');
+const outPath = path.join(__dirname, 'handbook.html');
 
 const md = fs.readFileSync(mdPath, 'utf8');
 

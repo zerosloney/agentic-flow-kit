@@ -103,8 +103,8 @@ test('handbook HTML stays in sync with its Markdown source', () => {
   assert.equal(result.status, 0, result.stderr);
   const normalize = (text) => text.replace(/\r\n/g, '\n');
   assert.equal(
-    normalize(fs.readFileSync(path.join(docsDir, 'AI_NATIVE_ENGINE_HANDBOOK.html'), 'utf8')),
-    normalize(read('docs/AI_NATIVE_ENGINE_HANDBOOK.html')),
+    normalize(fs.readFileSync(path.join(docsDir, 'handbook.html'), 'utf8')),
+    normalize(read('docs/handbook.html')),
     'run node docs/build-handbook-html.mjs after editing the handbook Markdown',
   );
 });
@@ -121,7 +121,7 @@ test('handbook internal anchor links stay in the current page', () => {
     windowsHide: true,
   });
   assert.equal(result.status, 0, result.stderr);
-  const html = fs.readFileSync(path.join(docsDir, 'AI_NATIVE_ENGINE_HANDBOOK.html'), 'utf8');
+  const html = fs.readFileSync(path.join(docsDir, 'handbook.html'), 'utf8');
   const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]));
   const internalLinks = [...html.matchAll(/<a\s+href="#([^"]+)"[^>]*>/g)].map((match) => ({
     href: match[1],
@@ -135,7 +135,7 @@ test('handbook internal anchor links stay in the current page', () => {
 });
 
 test('handbook table of contents exposes nested navigation and focusable heading targets', () => {
-  const html = read('docs/AI_NATIVE_ENGINE_HANDBOOK.html');
+  const html = read('docs/handbook.html');
   assert.match(html, /<nav class="toc" aria-label="手册目录">/);
   assert.match(html, /aria-current/, 'handbook table of contents should expose the current section');
 
@@ -156,7 +156,7 @@ test('handbook table of contents exposes nested navigation and focusable heading
 });
 
 test('handbook Mermaid diagrams keep readable natural size in scrollable regions', () => {
-  const html = read('docs/AI_NATIVE_ENGINE_HANDBOOK.html');
+  const html = read('docs/handbook.html');
   assert.match(html, /flowchart:\s*\{\s*useMaxWidth:\s*false/);
   assert.match(html, /class="mermaid-scroll"[^>]*role="region"[^>]*tabindex="0"/);
   assert.match(html, /\.mermaid-scroll > svg,[\s\S]*?max-width:\s*none !important/);

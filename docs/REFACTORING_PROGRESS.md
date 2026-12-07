@@ -21,7 +21,7 @@
   src/install/*   : 安装管线、清单管理、基线三方合并、权限与 Hook 编译、派生工件
   src/rules/*     : 规则包模型、YAML/JSONC 解析、规则求值与插件系统
   src/models/*    : 模型角色解析、探测、已知模型表
-  src/hosts/*     : 14 宿主适配能力注册表、外部宿主加载、宿主探测
+  src/hosts/*     : 15 宿主适配能力注册表、外部宿主加载、宿主探测
   src/skills/*    : 技能包分发、校验与准入、评测线
   src/ci/*        : CI 门禁卡口流水线与工作流生成
   src/git/*       : 本地 git 状态、配置与钩子映射
@@ -47,7 +47,7 @@
 |---|---|---|---|---|
 | E-01 | 循环依赖 | `src/commands/install.mjs` ↔ `src/commands/bundle.mjs` | `bundle.mjs` 等改从 `src/install/version.mjs` 引入 `readKitVersion` | ✅ 已完成 (`e62ca67`) |
 | E-02 | 循环依赖 | `src/rules/model.mjs` ↔ `src/rules/yaml.mjs` | 抽离 `src/rules/errors.mjs`，解耦 `RulesConfigError` | ✅ 已完成 (`e62ca67`) |
-| E-03 | 工具重复 | `sha256` / `canonical` 重复出现在 5 个文件 | 归一至 `src/install/notary.mjs`，消除各处平行手写 | ✅ 已完成 (`e62ca67`) |
+| E-03 | 工具重复 | `sha256` / `canonical` 重复出现在 5 个文件 | 归一至 `src/install/notary.mjs`，消除各处平行手写（后续新增模块仍有本地 `createHash` 副本，待收口） | ✅ 已完成 (`e62ca67`) |
 | E-04 | 职责外溢 | 17 个命令从 `commands/install.mjs` 引入 `resolveTarget` | 提取 `src/install/target.mjs` 权威实现，迁移所有调用方 | ✅ 已完成 (`2acc10b`) |
 | E-05 | 逻辑重复 | `requireManifest` 在 `diff.mjs`、`skills.mjs`、`flows.mjs` 重复 | 归一至 `src/install/manifest.mjs` 单源，迁移所有命令 | ✅ 已完成 (`2acc10b`) |
 | E-06 | 逻辑重复 | `isObject` 校验在 5 个底层文件各自实现 | 新建 `src/kernel/is-object.mjs` 单源，迁移 5 处调用并由 `tests/kit-architecture.test.mjs` 锁定防回归 | ✅ 已完成 (`ec58350`, `a4bc6ab`) |
@@ -59,7 +59,7 @@
 | E-12 | 双源漂移 | 安装器源码与随包运行时模板存在 4 组平行实现：密钥规则、处方飞轮、只读角色契约、资产触碰判定（R5-1b 后运行时随包分发，双份实现无同步机制） | 分别收敛至 `src/install/secrets-guard.mjs`、`src/workflow/prescription-flywheel.mjs`、`src/governance/readonly-roles.cjs`（纯 CJS，兼容 Node 22.0–22.11 的 `require(esm)`）、`src/governance/probes/touches.mjs`；模板侧 re-export，导出面不变 | ✅ 已完成 (`ba171d3`, `f3583d1`) |
 | E-13 | 上帝模块 | `commands/workflow.mjs` 3726 行（单函数 2576 行 / 17 个 case）；`workflow/dag-engine.mjs` 2045 行（单类 1400 行）；`governance/probes.mjs` 1562 行（单表 988 行） | 按领域拆为 `commands/workflow/`（10 文件）、`workflow/dag/`（7 文件）、`governance/probes/`（12 文件）；入口文件保留并 re-export 全部原导出，消费者零改动 | ✅ 已完成 (`53fb54d`, `f3583d1`) |
 | E-14 | 层倒灌 | `hosts/external.mjs` 为取 4 行的 `isObject` 而依赖 `install` 层 | `isObject` 归位 `src/kernel/is-object.mjs`（零依赖叶子层）；守卫新增「`hosts` 不得依赖 `install`」 | ✅ 已完成 (`a4bc6ab`) |
-| E-15 | 入口耦合 | `cli/main.mjs` 静态 import 全部 28 个命令模块，任何短命令（`--version` / `help` / `hook`）都要解析 DAG 引擎与治理探针，静态可达图 139 个模块 | 命令表 + 无插值静态字符串 `import()` 懒加载；`KIT_ROOT` 改取零依赖的 `runtime-paths.mjs`；静态图降至 9 个模块。守卫仍可见全部 31 条 `cli → commands` 边 | ✅ 已完成 (`a4bc6ab`) |
+| E-15 | 入口耦合 | `cli/main.mjs` 静态 import 全部 28 个命令模块，任何短命令（`--version` / `help` / `hook`）都要解析 DAG 引擎与治理探针，静态可达图 139 个模块 | 命令表 + 无插值静态字符串 `import()` 懒加载；`KIT_ROOT` 改取零依赖的 `runtime-paths.mjs`；静态图降至 10 个模块。守卫仍可见全部 34 条 `cli → commands` 边 | ✅ 已完成 (`a4bc6ab`) |
 | E-16 | 逻辑重复 | `KIT_ROOT` 包根路径在 `install/{runtime-paths,plan,mcp}.mjs`、`commands/new-host.mjs`、`models/resolve.mjs`、`rules/load.mjs` 6 处各自计算 | 收敛至唯一单源 `src/install/runtime-paths.mjs`（`plan` / `mcp` / `new-host` 保留 re-export），并由 `tests/kit-architecture.test.mjs` 锁死防分裂 | ✅ 已完成 (`d2b3c75`) |
 
 ---
@@ -118,7 +118,7 @@
   - `watchdog`：看门狗健康巡检，检测门禁死循环震荡、心跳超时与停机信号，支持 `--strict` 与 `--circuit-break` 紧急原子熔断
   - `workflow` 与 `pipeline` 全子命令双向对称支持，提供中英双语帮助与 `--json` 机器可读输出
 - [x] 新增 `flow-kit workflow scope / diff-scope` 与 `flow-kit pipeline scope` P3 改动范围与语义沙箱护栏：
-  - 自动定位活跃 Plan（按 implementing > in_progress > approved > review 优先级排序）或显式指定 Plan
+  - 自动定位活跃 Plan（按 `workflow-enums` 的 `doc.status.active`：`draft` / `approved`）或显式指定 Plan
   - 对账 Plan 声明的改动面白名单（`Scope` / `Changes` / `Tasks` / `Verification`）与实际 git diff 变更集
   - 自动挂接 AST 静态分析（`verifySemanticSandbox`）检测导出面与受冻结符号篡改
   - 综合计算爆炸半径风险等级（`LOW` / `MEDIUM` / `HIGH` / `CRITICAL`）

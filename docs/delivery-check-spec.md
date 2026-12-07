@@ -38,7 +38,7 @@ flow-kit delivery check --record <record-id> [--on-degraded warn|fail] [--on-ins
 约束：
 
 - `failed` 永远 fail，不允许降级。
-- `healthy` 永远 pass。
+- `healthy` 在未触发 `stale-observation` 时永远 pass。
 - 策略参数使用显式枚举，避免多个布尔开关产生冲突组合。
 - `--max-age-seconds` 必须是正整数；缺值、0、负数、非数字均为用法错误。
 - `--record` 只在 `delivery` 顶层命令下取值；其他命令的 `--record` 既有布尔语义不变。
@@ -71,7 +71,7 @@ flow-kit delivery check --record <record-id> [--on-degraded warn|fail] [--on-ins
 
 ### 3.3 回滚建议
 
-- 当最新健康状态为 `failed` 且存在同证明、同制品的上一成功记录时，JSON 可携带 `rollbackRecommendation`。
+- 当最新健康状态为 `failed` 且存在同环境、同证明、同制品的上一成功记录时，JSON 可携带 `rollbackRecommendation`。
 - 建议必须保持 `advisory: true`。
 - `check` 只展示建议，不调用 `delivery rollback`，不写部署台账。
 
@@ -125,7 +125,7 @@ flow-kit delivery check --record <record-id> [--on-degraded warn|fail] [--on-ins
 
 ### 4.2 文本
 
-- pass：输出一行摘要，包含 record id、deployment id、health。
+- pass：输出一行摘要，包含 record id、health。
 - warn：输出 warning 摘要与原因。
 - fail：输出失败摘要与原因；文本模式写 stderr。
 - 中英文文案经 `locales/<lang>/installer.json`，不直接硬编码。
@@ -249,8 +249,8 @@ flow-kit delivery check --record <record-id> [--on-degraded warn|fail] [--on-ins
 - CLI：`flow-kit delivery check`
 - 专项测试：`tests/delivery-check.test.mjs`，覆盖 DC-U01–DC-U12 与 DC-C01–DC-C38
 - 实现状态：已完成。
-- 联合专项：`node --test tests/delivery-check.test.mjs tests/delivery-observe.test.mjs tests/delivery-record.test.mjs tests/delivery-attest.test.mjs tests/metrics.test.mjs`，69/69 通过。
+- 联合专项：`node --test tests/delivery-check.test.mjs tests/delivery-observe.test.mjs tests/delivery-record.test.mjs tests/delivery-attest.test.mjs tests/metrics.test.mjs`，77/77 通过。
 - 隔离复演：production 无观察 fail/1、healthy pass/0、degraded warn/0、failed fail/1、stale fail/1；证据见 `docs/reference-delivery-baseline-tfs-cli-2026-12-06.md` §9。
-- 全量回归：`npm test` 3154 项，3145 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。
-- 发布接入：opt-in runbook 见 `docs/delivery-release-runbook.md`；Deploy 命令中英文说明已同步，不默认改变 CI 行为。
+- 全量回归：`npm test` 3176 项，3167 通过、0 失败、9 跳过；`lint:templates`、`check:i18n`、`git diff --check` 均通过。
+- 发布接入：opt-in runbook 见 `docs/delivery-release-runbook.md`；Deploy 命令模板已补 observe/check、策略与退出码说明，英文覆盖仅链接 Runbook，不默认改变 CI 行为。
 - 后续反馈增强：`observe --input`、incident 引用校验/自动生成/恢复回填已完成；#36 真实安装首跑回归测试已补。

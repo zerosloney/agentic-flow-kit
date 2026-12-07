@@ -17,7 +17,7 @@
 
 ## 2. 指标文件
 
-`flow-kit delivery observe --input <metrics.json>` 接受闭集 `flow-kit-delivery-metrics-input/v1`：
+`flow-kit delivery observe --record <record-id> --input <metrics.json>` 接受闭集 `flow-kit-delivery-metrics-input/v1`：
 
 ```json
 {
@@ -38,6 +38,8 @@
 - CLI flags 按字段覆盖文件值，例如 `--error-rate 0.1` 覆盖文件中的 errorRate。
 - `--incident` 必须命中 `workflow/incidents/` 中的真实文件。
 - 失败观察可用 `--create-incident <slug> --incident-module <module>` 生成 open incident；后续 healthy 观察会幂等回填恢复时间线。
+- 健康阈值来自 `.agents/config/delivery-health.json`（`version: 1`，`thresholds` 下 `errorRate` / `availability` / `p95LatencyMs` 各含 `degraded` / `failed` 两档；缺省 errorRate 1/5、availability 99/95、p95LatencyMs 1000/3000）。
+- 引用 incident 时，即使指标全部健康，健康状态也会降为 `degraded`（默认 warn，可用 `--on-degraded fail` 阻断）。
 
 ## 3. 发布后门禁
 
@@ -56,7 +58,7 @@ flow-kit delivery check \
 | `degraded` | warn / 0 | 默认告警；`--on-degraded fail` 可阻断 |
 | `failed` | fail / 1 | 永远阻断，不允许降级 |
 | `insufficient-data` | fail / 1 | 无观察或指标不完整；test/staging 默认 warn |
-| stale | fail / 1 | 启用 max-age 后，旧观察始终阻断 |
+| `stale-observation`（reason，非健康状态） | fail / 1 | 启用 max-age 后，旧观察始终阻断 |
 
 退出码：0 通过或告警，1 门禁失败或台账损坏，2 用法错误，3 记录不存在/歧义，5 IO 错误。
 

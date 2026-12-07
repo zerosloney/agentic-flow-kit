@@ -13,7 +13,7 @@
 | 治理矩阵平台侧条目 | 本模板条目 |
 | --- | --- |
 | 保护分支 | G1 保护分支 |
-| 批准规则 | G2 合并请求审批规则；G3 流水线必须成功才能合并 |
+| 批准规则与合并检查 | G2 合并请求审批规则；G3 流水线必须成功才能合并 |
 | 环境与受保护 CI/CD 变量 | G4 CI/CD 变量；G5 保护环境与审批部署 |
 | 平台侧清单之外的配套项 | G6 访问令牌范围；G7 Runner 标签与锁定；G8 证据保留 |
 
@@ -35,7 +35,7 @@
 - [ ] 已将 `{{gitlabUrl}}`、`{{group}}`、`{{projectPath}}`、`{{projectId}}` 等占位符替换为项目实际值。
 - [ ] `main` 与 `develop` 已设为保护分支：禁止直推、关闭强推，合并角色为 `{{mergeRole}}`（Maintainer）。
 - [ ] 合并请求审批规则要求至少 `{{minApprovals}}` 名审批人，禁止作者自批，并在新推送后重置审批。
-- [ ] Merge checks 已要求流水线必须成功才能合并，且 `{{pipeline}}` 包含 `agent-eval check --advisory --block-on-drift` 漂移阻断门。
+- [ ] Merge checks 已要求流水线必须成功才能合并，且 `{{pipeline}}` 包含行为评测漂移阻断门（standard：`agent-eval check --advisory --block-on-drift`；enterprise：`agent-eval check --strict`）。
 - [ ] 机密变量已设为 Protected 与 Masked，`FLOW_KIT_IMAGE` 等配置变量已设为 Protected。
 - [ ] 环境 `{{environment}}` 已设为 Protected Environment，部署审批人与允许部署角色已核对。
 - [ ] 访问令牌 scope 最小化，有效期不超过 `{{tokenExpiryDays}}`，并已登记轮换责任人。

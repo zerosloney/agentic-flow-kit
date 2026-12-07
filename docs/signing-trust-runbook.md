@@ -1,6 +1,6 @@
 # 签名与信任库运维 Runbook
 
-适用范围：安装证明（attestation）、A-SBOM、技能签名与 `.agents/config/trust-store.json`。本流程只操作本地文件和仓库内信任配置，不连接远端平台。
+适用范围：安装证明（attestation）、交付证明（delivery）、A-SBOM、技能签名与 `.agents/config/trust-store.json`。本流程只操作本地文件和仓库内信任配置，不连接远端平台。
 
 ## 1. 安全边界
 
@@ -55,6 +55,13 @@
    ```bash
    flow-kit sbom export evidence/sbom.json --sign --key .agents/keys/release.pem
    flow-kit sbom verify evidence/sbom.json --key .agents/keys/release.pub.pem
+   ```
+
+7. 对交付证明（delivery attestation）签名并验签（签名目标支持 `delivery`，默认签名路径为 `<file>.sig`）：
+
+   ```bash
+   flow-kit sign delivery --file evidence/delivery-attestation.json --key .agents/keys/release.pem
+   flow-kit verify-sig delivery --file evidence/delivery-attestation.json --sig evidence/delivery-attestation.json.sig --key .agents/keys/release.pub.pem
    ```
 
 验收：验签退出码为 0；签名文件中的 `publicKeyFingerprint` 与台账一致；`git status` 不含私钥。
