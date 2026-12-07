@@ -299,6 +299,38 @@ export function parseMechanismRegistry(text) {
 // 而项目台账 userModified 不覆盖 → check 报「引用了未登记机制」，报错附可粘贴行、--fix 从这里取原行迁移。
 const KIT_TEMPLATE_REGISTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'mechanism-registry.md');
 
+// 机制登记的符号引用校验（issue #106）：台账行承诺的执法点必须真实存在，否则治理文本可以长期
+// 指向一个不存在的门而 check 全绿。可校验写法只有一种——反引号内的「脚本名.符号」（如
+// `stage-gates.incidentFixGate`）；裸写法、配置键（如 `reviewPolicy.enforceHeterogeneous`）、文件引用
+// （如 `verify.mjs`）与下游自有脚本都不校验，不误报。脚本按本脚本同目录的 kit 脚本解析（<脚本名>.mjs）。
+const SYMBOL_REF_RE = /`([A-Za-z0-9_-]+)\.([A-Za-z_$][A-Za-z0-9_$]*)`/g;
+const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+// 按源码文本解析 ESM 导出名（不 import：kit 脚本顶层会解析 argv / process.exit）。含 export default、
+// 声明式导出、export { a as b } 列表，并沿 export { … } from / export * from 跟一跳再导出。
+function scriptExports(file, seen = new Set()) {
+  if (seen.has(file)) return new Set();
+  seen.add(file);
+  let src;
+  try { src = fs.readFileSync(file, 'utf8'); } catch { return new Set(); }
+  // 注释按行剥（只删同一行内的块注释与行注释）：跨行剥离会被注释文字里的 /* 带偏，吞掉后面大段真实导出。
+  const code = src.split(/\r?\n/).map((line) => line.replace(/\/\*.*?\*\//g, ' ').replace(/\/\/.*$/, ' ')).join('\n');
+  const names = new Set();
+  if (/^\s*export\s+default\b/m.test(code)) names.add('default');
+  for (const m of code.matchAll(/^\s*export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1]);
+  for (const m of code.matchAll(/^\s*export\s*\{([^}]*)\}/gm)) {
+    for (const part of m[1].split(',')) {
+      const [local, alias] = part.trim().split(/\s+as\s+/);
+      const name = (alias || local || '').trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
+    }
+  }
+  for (const m of code.matchAll(/^\s*export\s*(?:\{[^}]*\}|\*)\s*from\s*['"]([^'"]+)['"]/gm)) {
+    for (const name of scriptExports(path.resolve(path.dirname(file), m[1]), seen)) names.add(name);
+  }
+  return names;
+}
+
 function kitTemplateRow(name) {
   let text;
   try {
@@ -383,6 +415,7 @@ function checkMechanisms(root, cfg, problems, summary) {
     return rows;
   }
   const names = new Set();
+  let symbolRefs = 0;
   for (const row of rows) {
     if (names.has(row.name)) problems.push({ code: 'POLICY_MECHANISM', message: `机制台账重复登记: ${row.name}` });
     names.add(row.name);
@@ -400,6 +433,19 @@ function checkMechanisms(root, cfg, problems, summary) {
     }
     if (isString(row.deadline) && row.deadline !== '—' && !/^复评\s*\d{4}-\d{2}-\d{2}$/.test(row.deadline)) {
       problems.push({ code: 'POLICY_MECHANISM', message: `机制处置期限格式非法（${row.name}）: ${row.deadline}` });
+    }
+    for (const cell of [row.gate, row.criterion, row.threshold, row.lastTrigger, row.statusRaw, row.deadline]) {
+      for (const m of cell.matchAll(SYMBOL_REF_RE)) {
+        const [, script, symbol] = m;
+        const file = path.join(SCRIPTS_DIR, `${script}.mjs`);
+        // 脚本不在 kit 里（下游自有 / 配置键）或 token 本身是 kit 目录下的文件引用（如 `verify.mjs`）→ 不校验
+        if (!fs.existsSync(file) || fs.existsSync(path.join(SCRIPTS_DIR, `${script}.${symbol}`))) continue;
+        if (scriptExports(file).has(symbol)) { symbolRefs++; continue; }
+        problems.push({
+          code: 'POLICY_MECHANISM_SYMBOL',
+          message: `机制登记引用了不存在的符号（${row.name}）: ${script}.mjs 未导出 ${symbol}——改成真实导出名，或删去该引用`,
+        });
+      }
     }
   }
   const requiredSet = new Set(required);
@@ -430,6 +476,7 @@ function checkMechanisms(root, cfg, problems, summary) {
       active: count('现役'),
       pending: count('待退役'),
       retired: count('已退役'),
+      symbolRefs,
     };
   }
   return rows;
@@ -857,9 +904,9 @@ const POLICY_USAGE = `用法：
   flow-kit run policy.mjs review [--root <dir>] [--json] [--check]
   flow-kit run policy.mjs explain [--root <dir>] [--json]
 
-check 校验机制登记、预算、枚举闭集、角色/模型引用与策略面完整性；
+check 校验机制登记（含反引号「脚本名.符号」引用的导出存在性）、预算、枚举闭集、角色/模型引用与策略面完整性；
 check --fix 一次性迁移升级后的双向登记漂移（台账缺行取自 kit 模板原行、required 缺名追加数组尾；
-类型/状态闭集、门禁位置、期限格式、重复登记不自动修），写入后重跑 check 按最终结果退出。
+类型/状态闭集、门禁位置、期限格式、重复登记、符号引用不自动修），写入后重跑 check 按最终结果退出。
 review 只读列出待退役与复评到期机制；--check 在存在待办时退出 1，供 CI 强制月度处置。
 explain 输出当前生效策略视图（gen-effective-policy 亦复用同一视图）。`;
 

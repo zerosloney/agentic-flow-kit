@@ -123,6 +123,41 @@ test('policy check enforces enum closures and role/model references', () => {
   assert.ok(out.problems.some((p) => p.code === 'POLICY_ROLE' && p.message.includes('nope')));
 });
 
+// ---- issue #106：台账行承诺的执法点必须真实存在。可校验写法 = 反引号内「脚本名.符号」。----
+
+test('policy check rejects a registry row that references a symbol the kit script does not export', () => {
+  const dir = installTarget();
+  editRegistry(dir, (lines) => lines.map((line) => (registryRowName(line) === 'incident 修复前置门'
+    ? line.replace('`stage-gates.incidentFixGate`', '`stage-gates.taskScopeGate`')
+    : line)));
+  const r = policy(dir, ['check']);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /\[POLICY_MECHANISM_SYMBOL\] 机制登记引用了不存在的符号（incident 修复前置门）: stage-gates\.mjs 未导出 taskScopeGate/);
+  const out = json(policy(dir, ['check', '--json']));
+  assert.equal(out.problems.filter((p) => p.code === 'POLICY_MECHANISM_SYMBOL').length, 1, JSON.stringify(out.problems));
+  // 无法推断正确写法，--fix 不代改
+  const fixed = policy(dir, ['check', '--fix', '--json']);
+  assert.equal(fixed.status, 1);
+  assert.equal(json(fixed).problems[0].code, 'POLICY_MECHANISM_SYMBOL');
+});
+
+test('policy check verifies the symbol references the kit template registry itself carries', () => {
+  const dir = installTarget();
+  const out = json(policy(dir, ['check', '--json']));
+  assert.equal(out.ok, true);
+  assert.ok(out.summary.mechanisms.symbolRefs >= 5, `symbolRefs: ${out.summary.mechanisms.symbolRefs}`);
+});
+
+test('policy check leaves non-kit and non-symbol dotted references alone', () => {
+  const dir = installTarget();
+  editRegistry(dir, (lines) => [...lines, '| 下游自建门 | `my-own-gate.scopeCheck` + `reviewPolicy.enforceHeterogeneous` + `verify.mjs` | 计数（月） | — | 2026-12-07 建 | 现役 [检出型] | — |']);
+  editJson(dir, '.agents/config/policy.json', (data) => { data.mechanisms.required.push('下游自建门'); });
+  const r = policy(dir, ['check', '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  const out = json(r);
+  assert.equal(out.problems.length, 0, JSON.stringify(out.problems));
+});
+
 test('policy command rejects unknown subcommands with usage exit code', () => {
   const dir = installTarget();
   const r = policy(dir, ['bogus']);
