@@ -924,6 +924,105 @@ test('CLI workflow scope auto-detects active plan and verifies clean in-scope ch
   assert.deepEqual(jsonRes.notLanded, []);
 });
 
+// issue #103（2026-12-07，owner 拍板）：根 .gitignore 进硬判白名单（单源 WHITELIST_RE）——kit 托管块写在根
+// .gitignore，升级批次与真 plan 同范围时不再要求 plan 声明；子目录 .gitignore 仍须声明。
+test('CLI workflow scope treats the root .gitignore as in scope and still flags nested .gitignore files', () => {
+  const dir = tmpRepo();
+  const plansDir = path.join(dir, 'workflow', 'plans');
+  fs.mkdirSync(plansDir, { recursive: true });
+  fs.writeFileSync(path.join(plansDir, '2026-12-07-active-task.md'), [
+    '---',
+    'name: active-task',
+    '状态: approved',
+    '---',
+    '# Active Task',
+    '## 改动方案',
+    '- src/app.mjs',
+  ].join('\n'), 'utf8');
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 1; }\n', 'utf8');
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--no-verify', '-m', 'init'], { cwd: dir });
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 2; }\n', 'utf8');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\n', 'utf8');
+
+  const clean = JSON.parse(run(['workflow', 'scope', '--target', dir, '--json']).stdout);
+  assert.equal(clean.counts.outOfScope, 0);
+  assert.deepEqual(clean.outOfScope, []);
+
+  fs.writeFileSync(path.join(srcDir, '.gitignore'), 'bin/\n', 'utf8');
+  const flagged = JSON.parse(run(['workflow', 'scope', '--target', dir, '--json']).stdout);
+  assert.deepEqual(flagged.outOfScope, ['src/.gitignore']);
+});
+
+// issue #103 收口（2026-12-07，owner 拍板）：白名单补「manifest 托管件」（单源 loadWhitelist）——静态名单外的
+// kit 引擎面文件（CLAUDE.md、.mcp.json、.devcontainer/ 等）与升级批次同范围时不再要求 plan 声明；无 manifest 回落静态白名单。
+test('CLI workflow scope exempts kit-managed files listed in the install manifest and falls back to the static whitelist without it', () => {
+  const dir = tmpRepo();
+  const plansDir = path.join(dir, 'workflow', 'plans');
+  fs.mkdirSync(plansDir, { recursive: true });
+  fs.writeFileSync(path.join(plansDir, '2026-12-07-active-task.md'), [
+    '---',
+    'name: active-task',
+    '状态: approved',
+    '---',
+    '# Active Task',
+    '## 改动方案',
+    '- src/app.mjs',
+  ].join('\n'), 'utf8');
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 1; }\n', 'utf8');
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--no-verify', '-m', 'init'], { cwd: dir });
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 2; }\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# CLAUDE\n', 'utf8');
+  fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'install-manifest.json'), JSON.stringify({ files: { 'CLAUDE.md': 'h' } }), 'utf8');
+
+  const exempt = JSON.parse(run(['workflow', 'scope', '--target', dir, '--json']).stdout);
+  assert.equal(exempt.counts.outOfScope, 0);
+  assert.deepEqual(exempt.outOfScope, []);
+
+  fs.rmSync(path.join(dir, '.agents', 'install-manifest.json'));
+  const flagged = JSON.parse(run(['workflow', 'scope', '--target', dir, '--json']).stdout);
+  assert.deepEqual(flagged.outOfScope, ['CLAUDE.md']);
+});
+
+// issue #103 收口（2026-12-07，owner 拍板）：根 package.json 进静态白名单（单源 WHITELIST_RE）——与 AGENTS.md「引擎面」
+// 文字对齐；子目录 package.json 仍须 plan 声明。
+test('CLI workflow scope treats the root package.json as in scope and still flags nested package.json files', () => {
+  const dir = tmpRepo();
+  const plansDir = path.join(dir, 'workflow', 'plans');
+  fs.mkdirSync(plansDir, { recursive: true });
+  fs.writeFileSync(path.join(plansDir, '2026-12-07-active-task.md'), [
+    '---',
+    'name: active-task',
+    '状态: approved',
+    '---',
+    '# Active Task',
+    '## 改动方案',
+    '- src/app.mjs',
+  ].join('\n'), 'utf8');
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 1; }\n', 'utf8');
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--no-verify', '-m', 'init'], { cwd: dir });
+  fs.writeFileSync(path.join(srcDir, 'app.mjs'), 'export function app() { return 2; }\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'package.json'), '{ "name": "demo", "private": true }\n', 'utf8');
+
+  const clean = JSON.parse(run(['workflow', 'scope', '--target', dir, '--json']).stdout);
+  assert.equal(clean.counts.outOfScope, 0);
+  assert.deepEqual(clean.outOfScope, []);
+
+  fs.mkdirSync(path.join(dir, 'frontend'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'frontend', 'package.json'), '{ "name": "web" }\n', 'utf8');
+  const flagged = JSON.parse(run(['workflow', 'scope', '--target', dir, '--json']).stdout);
+  assert.deepEqual(flagged.outOfScope, ['frontend/package.json']);
+});
+
 test('CLI workflow scope detects out-of-scope modifications with blast radius and strict mode', () => {
   const dir = tmpRepo();
   const plansDir = path.join(dir, 'workflow', 'plans');

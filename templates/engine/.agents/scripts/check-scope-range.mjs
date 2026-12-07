@@ -6,6 +6,7 @@
 //   - 只判越界方向（改了未声明）= hard；未落件（声明未改）仅 advisory 打印——多任务合推时声明先行、
 //     代码后推是合法节奏，硬判未落件必误报。
 //   - 范围内无 plan 新增/修改 → skip（exit 0）：该推送不携带新承诺，沿用提交时刻 check-confirm-order 执法。
+//     模板不算 plan（2026-12-07 修，issue #103）：workflow/plans/_TEMPLATE.md 不进 plan 集——其示例路径会被 extractDeclared 抽成「声明」，升级批次（改模板）被当成带 plan 的推送，根 .gitignore 等非白名单件被误判越界硬拦。
 //     例外（2026-11-23，issue #79）：范围内 plan 随关单归档（`git mv` 到 workflow/archive/<月>/plans/）时，
 //     本段确有 plan（终态），按「已承诺」skip——不再打「无 plan 变更」盲面 advisory（原实现只看 HEAD 存活路径）。
 //   - 盲面封堵（2026-11-10）：skip 前补 advisory——范围含产品面改动（判据单源复用 verify-scope.mjs
@@ -23,12 +24,12 @@
 //     不判 exit 2（否则含 `git mv` plan 的分支永远推不上去；2026-11-16 实证）。
 //   - old 全零（新分支首推）→ skip（exit 0）：范围判不出时不把整段历史误判越界。
 //   - --strict 时越界件非空 exit 1；默认 advisory（exit 0 出报告）。
-// 白名单与宽松匹配规则与 check-scope.mjs 单源（import 复用，不复制正则）。
+// 白名单（静态正则 ∪ manifest 托管件，loadWhitelist）与宽松匹配规则与 check-scope.mjs 单源（import 复用，不复制）。
 // 用法：flow-kit run check-scope-range.mjs <oldSha> <newSha> [--strict] [--root <dir>]
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { extractDeclared, WHITELIST_RE, matches } from './check-scope.mjs';
+import { extractDeclared, loadWhitelist, matches } from './check-scope.mjs';
 import { classifyFace } from './verify-scope.mjs';
 import { L0_MAX, isProductPath, l0JudgementFromText } from '../hooks/check-confirm-order.mjs';
 
@@ -103,8 +104,8 @@ const ENGINE_FILE_RE = /^(?:azure-pipelines\.yml|package\.json)$/i;
 const isIntentSpecDoc = (f) => /^workflow\/(?:intents|specs)\/.+\.md$/i.test(f) && !f.endsWith('/INDEX.md');
 const isIncidentDoc = (f) => /^workflow\/incidents\/.+\.md$/i.test(f) && !f.endsWith('/INDEX.md');
 
-// 范围内新增/修改的 plan（删除的 plan 不构成承诺来源；plans 目录外不看）
-const plansInRangeAll = changed.filter((f) => /^workflow\/plans\/.+\.md$/i.test(f) && !f.endsWith('/INDEX.md'));
+// 范围内新增/修改的 plan（删除的 plan 不构成承诺来源；plans 目录外不看；_TEMPLATE.md 是模板不是承诺来源）
+const plansInRangeAll = changed.filter((f) => /^workflow\/plans\/.+\.md$/i.test(f) && !f.endsWith('/INDEX.md') && path.basename(f) !== '_TEMPLATE.md');
 // 2026-11-16 修（plan 更名实证）：范围内 plan 被后续提交删除/更名（`git mv` 逐提交取 diff-tree 且
 // --no-renames，产 D old + A new）时，old 路径在 HEAD 已不存在——原实现直接 exit 2 fail-loud，
 // 含 plan 更名的分支此后永远推不上去。上方注释已声明「删除的 plan 不构成承诺来源」，此处按同口径
@@ -163,7 +164,8 @@ for (const rel of plansInRange) {
 }
 
 // L0 极简道提交的产品路径不进越界集（提交时刻已由 check-confirm-order 豁免 A 放行，推送侧同口径）。
-const outOfScope = changed.filter((f) => !l0ExemptSet.has(f) && !WHITELIST_RE.test(f) && !declared.some((df) => matches(f, df)));
+const whitelisted = loadWhitelist(ROOT);
+const outOfScope = changed.filter((f) => !l0ExemptSet.has(f) && !whitelisted(f) && !declared.some((df) => matches(f, df)));
 const notLanded = declared.filter((df) => !changed.some((f) => matches(f, df)));
 
 console.log(`▶ check-scope-range（推送范围 plan 改动面对账）: ${oldSha.slice(0, 8)}..${newSha.slice(0, 8)}`);

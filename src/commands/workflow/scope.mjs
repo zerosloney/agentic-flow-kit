@@ -45,7 +45,7 @@ export async function scopeCommand(ctx) {
     throw err;
   }
 
-  const { extractDeclared, WHITELIST_RE, matches } = await import(pathToFileURL(checkScopeScript).href);
+  const { extractDeclared, loadWhitelist, matches } = await import(pathToFileURL(checkScopeScript).href);
   let parsePlanSymbolRules = null;
   let hasSymbolRules = null;
   let verifySemanticSandbox = null;
@@ -105,8 +105,9 @@ export async function scopeCommand(ctx) {
   changed = [...new Set(changed.map((f) => String(f).replace(/\\/g, '/')).filter(Boolean))];
 
   const norm = (p) => String(p).replace(/\\/g, '/');
-  const outOfScope = changed.filter((f) => !WHITELIST_RE.test(norm(f)) && !declared.some((df) => matches(norm(f), df)));
-  const inScope = changed.filter((f) => WHITELIST_RE.test(norm(f)) || declared.some((df) => matches(norm(f), df)));
+  const whitelisted = loadWhitelist(target);
+  const outOfScope = changed.filter((f) => !whitelisted(norm(f)) && !declared.some((df) => matches(norm(f), df)));
+  const inScope = changed.filter((f) => whitelisted(norm(f)) || declared.some((df) => matches(norm(f), df)));
   const notLanded = declared.filter((df) => !changed.some((f) => matches(norm(f), df)));
 
   let sandboxViolations = [];

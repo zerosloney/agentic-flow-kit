@@ -39,7 +39,7 @@
 
 > **纠偏短名**：任务中途报短名即可，索引 `.agents/config/principles.md`。
 
-> **引擎面豁免**：改 AI-Native 治理引擎自身，**豁免工作流三件套**——不生成 intents/specs/plans、不走确认门，Conventional Commits 直接变更。引擎面 = `.agents/` 全部、`.githooks/`、CI 配置文件（如 `azure-pipelines.yml`、`.github/workflows/ci.yml` 等）、workflow/ 模板与台账、根 `package.json`、宿主适配目录；其中本机私有宿主目录不入库。**wiki 豁免**：调整 `wiki/` 知识文档内容（含 INDEX 与看板）同享上述豁免。**边界**：git 钩子与静态门照常执行；删除 wiki 文件仍须用户单独指令；数据维护 SQL 的**执行**不豁免。
+> **引擎面豁免**：改 AI-Native 治理引擎自身，**豁免工作流三件套**——不生成 intents/specs/plans、不走确认门，Conventional Commits 直接变更。引擎面 = `.agents/` 全部、`.githooks/`、CI 配置文件（如 `azure-pipelines.yml`、`.github/workflows/ci.yml` 等）、workflow/ 模板与台账、根 `package.json`、根 `.gitignore`、宿主适配目录，以及 `.agents/install-manifest.json` 登记的全部托管文件（如 `CLAUDE.md`、`.mcp.json`、`.devcontainer/`）；其中本机私有宿主目录不入库。**wiki 豁免**：调整 `wiki/` 知识文档内容（含 INDEX 与看板）同享上述豁免。**边界**：git 钩子与静态门照常执行；删除 wiki 文件仍须用户单独指令；数据维护 SQL 的**执行**不豁免。
 
 ## 5. 目录级规则 (Directory-level Rules)
 **禁止回填本文档**。具体实现细节请查阅对应目录的 `AGENTS.md`：

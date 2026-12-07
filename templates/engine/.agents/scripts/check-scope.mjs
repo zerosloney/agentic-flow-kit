@@ -55,7 +55,29 @@ export function extractDeclared(planAbs) {
 //      metrics.md / verify-evidence.md）、其 .d/ 月度分片、本机证据目录 workflow/evidence/（gitignore 排除）；
 //   ③ wiki 知识文档（内容调整同享豁免；删除 wiki 文件仍须单独指令，不由此门放开）。
 // 产品面（backend / frontend/src / tests / 数据维护 SQL）判据不变：改了未声明仍 hard。
-export const WHITELIST_RE = /^(?:workflow\/(?:intents|specs|plans|incidents)\/|workflow\/INDEX\.md$|workflow\/[^/]+\.md$|workflow\/[^/]+\.d\/|workflow\/evidence\/|wiki\/|\.agents\/|\.zcode\/|\.githooks\/|\.opencode\/|\.trae\/|\.codebuddy\/|\.qwen\/|azure-pipelines\.yml$|AGENTS\.md$|package-lock\.json$)/;
+// 2026-12-07 扩容（issue #103）：引擎面补根 .gitignore——kit 托管块（flow-kit ignores）由升级批次合并写入，
+//   与真 plan 同范围推送时不必再由 plan 声明。仅根级（^ 锚定，与 AGENTS\.md$ 同理）：子目录 .gitignore 照旧须声明。
+export const WHITELIST_RE = /^(?:workflow\/(?:intents|specs|plans|incidents)\/|workflow\/INDEX\.md$|workflow\/[^/]+\.md$|workflow\/[^/]+\.d\/|workflow\/evidence\/|wiki\/|\.agents\/|\.zcode\/|\.githooks\/|\.opencode\/|\.trae\/|\.codebuddy\/|\.qwen\/|azure-pipelines\.yml$|AGENTS\.md$|package-lock\.json$|\.gitignore$|package\.json$)/;
+// 2026-12-07 扩容（issue #103，owner 拍板）：引擎面补根 package.json——AGENTS.md「引擎面」文字早已列它，而门禁只放行
+//   根 package-lock.json（只放行锁文件不放行清单说不通）。同样仅根级：子目录 package.json（workspace 成员）照旧须声明。
+// kit 托管件同享白名单豁免（2026-12-07，issue #103）：manifest.files 的键是安装器写入 / 认领的引擎面文件全集，
+// 静态名单列不全（CLAUDE.md、.mcp.json、.devcontainer/ 等宿主适配与根配置）。升级批次改这些文件时与真 plan
+// 同范围推送，不再要求 plan 声明。无 manifest（未装 kit）/ 不可解析 → 只剩静态白名单（多拦不少拦）。
+// 只认整路径相等：manifest 键是相对项目根的正斜杠路径（读法同 pipeline-run.mjs manifestPristine）。
+const MANIFEST_REL = '.agents/install-manifest.json';
+
+/** 项目根 root 的白名单判定：静态 WHITELIST_RE ∪ manifest.files 登记的 kit 托管件。 */
+export function loadWhitelist(root) {
+  let managed = [];
+  try {
+    managed = Object.keys(JSON.parse(fs.readFileSync(path.join(root, MANIFEST_REL), 'utf8')).files || {});
+  } catch {
+    // 无 manifest / 不可解析：按未装 kit 处理
+  }
+  const kitManaged = new Set(managed);
+  return (f) => WHITELIST_RE.test(f) || kitManaged.has(f);
+}
+
 // 路径边界匹配（scope-boundary）：相等 / 声明作为目录前缀（含部分路径尾段对齐）。
 // 不再用双向子串包含——`foo-x.cs` 含子串 `x.cs` 这类跨边界误判会让越界件漏报。
 export const matches = (f, df) =>
@@ -101,7 +123,8 @@ if (base) {
   });
 }
 
-const outOfScope = changed.filter((f) => !WHITELIST_RE.test(norm(f)) && !declared.some((df) => matches(norm(f), df)));
+const whitelisted = loadWhitelist(ROOT);
+const outOfScope = changed.filter((f) => !whitelisted(norm(f)) && !declared.some((df) => matches(norm(f), df)));
 const notLanded = declared.filter((df) => !changed.some((f) => matches(norm(f), df)));
 
 console.log(`▶ check-scope（plan 改动面 ↔ git 变更对账）: ${planRel}`);
