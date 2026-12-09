@@ -2,6 +2,27 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.17.4]
+
+### 新增
+
+- feat(doctor): 新增 dangling references 检查，点名存量安装残留指针
+- feat(lint): 新增 closure / directives 检查面，安装产物不得悬空引用未安装目标
+- feat(render): 模板支持 flow-kit:if pack/tier 条件块，标记行渲染后不出现
+
+### 修复
+
+- fix(templates): 消除全部悬空引用——可选包与 lean 裁剪目标改条件块，mechanism-registry 升核心
+- fix(docs): 包内文档输出剥除条件标记行，内容保留
+
+### 文档
+
+- docs: 记录条件块语法与引用闭包检查约定
+
+### 其他
+
+- refactor(install): 引用判定抽为共享模块 references.mjs，prune 复用
+
 ## [2.17.3]
 
 ### 修复
