@@ -58,6 +58,8 @@ export function varsInputsFromManifest({ target, manifest, hosts, lang, kitVersi
     ports: manifest.ports,
     product: manifest.product,
     tier: manifest.tier || 'standard',
+    // 条件块按安装时的能力包渲染：不重放会让 diff / explain 把按包裁剪的行误判为模板更新。
+    packs: Array.isArray(manifest.packs) ? manifest.packs : [],
     hardened: Boolean(manifest.hardened),
   };
 }

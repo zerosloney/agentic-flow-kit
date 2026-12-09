@@ -468,6 +468,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     ports,
     product,
     tier,
+    packs,
     hardened,
   });
 
@@ -505,6 +506,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       ports,
       product,
       tier,
+      packs,
       hardened,
     });
     const managed = previous.files || {};

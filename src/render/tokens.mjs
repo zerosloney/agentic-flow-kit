@@ -49,7 +49,7 @@ function buildProductNote(product, language, apiPort, webPort) {
     : `前端 dev ${webPort} 连 API http://localhost:${apiPort}；API 须监听 ${apiPort} 才联通。`;
 }
 
-export function buildVars({ target, projectName, stack, language, hosts, kitVersion, installedAt, trackHosts = false, stacks = null, ports = null, product = 'web', tier = 'standard', hardened = false }) {
+export function buildVars({ target, projectName, stack, language, hosts, kitVersion, installedAt, trackHosts = false, stacks = null, ports = null, product = 'web', tier = 'standard', packs = [], hardened = false }) {
   const d = STACK_DEFAULTS[stack] || STACK_DEFAULTS.empty;
   const description = stackDescription(stack, language);
   const stackList = stacks?.length ? stacks : [stack];
@@ -94,6 +94,7 @@ export function buildVars({ target, projectName, stack, language, hosts, kitVers
     nodeMinimum: readNodeMinimum(),
     hostIgnores,
     tier,
+    packs: [...new Set(Array.isArray(packs) ? packs : [])],
     hardened,
     ciEnterprise: enterprise,
     ciBehaviorEvalArgs: enterprise ? ' --strict' : ' --advisory --block-on-drift',
@@ -114,5 +115,95 @@ function pathBase(p) {
 }
 
 export function render(text, vars) {
-  return text.replace(/\{\{(\w+)\}\}/g, (m, key) => (Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : m));
+  const replaced = text.replace(/\{\{(\w+)\}\}/g, (m, key) => (Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : m));
+  return applyDirectives(replaced, { tier: vars.tier ?? 'standard', packs: vars.packs ?? [] });
+}
+
+// 条件块：`.md` 模板可用 `<!-- flow-kit:if ... -->` / `<!-- flow-kit:endif -->` 按本次安装的
+// 能力包与档位裁剪常驻文档里的悬空引用。标记行不进入渲染结果，因此可夹在 Markdown 表格行之间。
+const DIRECTIVE_PACKS = ['wiki', 'pr-review', 'audit', 'evolution'];
+const DIRECTIVE_TIERS = ['lean', 'standard', 'enterprise'];
+const DIRECTIVE_IF_RE = /^\s*<!--\s*flow-kit:if\s+(.*?)\s*-->\s*$/;
+const DIRECTIVE_ENDIF_RE = /^\s*<!--\s*flow-kit:endif\s*-->\s*$/;
+
+function parseTerms(raw, lineNo, errors) {
+  const terms = [];
+  for (const token of raw.split(/\s+/)) {
+    const eq = token.indexOf('=');
+    const kind = eq > 0 ? token.slice(0, eq) : token;
+    const value = eq > 0 ? token.slice(eq + 1) : '';
+    if (kind === 'pack') {
+      if (!DIRECTIVE_PACKS.includes(value)) {
+        errors.push(`第 ${lineNo} 行：pack 值 "${value}" 不在允许列表（${DIRECTIVE_PACKS.join(', ')}）`);
+      }
+      terms.push({ kind, values: [value] });
+    } else if (kind === 'tier') {
+      const values = value.split(',').map((v) => v.trim());
+      if (values.some((v) => !DIRECTIVE_TIERS.includes(v))) {
+        errors.push(`第 ${lineNo} 行：tier 值 "${value}" 不在允许列表（${DIRECTIVE_TIERS.join(', ')}）`);
+      }
+      terms.push({ kind, values });
+    } else {
+      errors.push(`第 ${lineNo} 行：未知条件项 "${token}"（仅支持 pack= / tier=）`);
+    }
+  }
+  return terms;
+}
+
+// 解析条件块标记，返回行号区间（1 起、闭区间）与错误；不猜错误文本的语义，交给 applyDirectives 原样返回。
+export function parseDirectives(text) {
+  const lines = String(text).split('\n');
+  const errors = [];
+  const ranges = [];
+  let open = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.includes('flow-kit:if') && !line.includes('flow-kit:endif')) continue;
+    const lineNo = i + 1;
+    const start = DIRECTIVE_IF_RE.exec(line);
+    const end = DIRECTIVE_ENDIF_RE.exec(line);
+    if (start) {
+      if (open) {
+        errors.push(`第 ${lineNo} 行：条件块不允许嵌套（第 ${open.start} 行的块尚未闭合）`);
+        continue;
+      }
+      const raw = start[1].trim();
+      if (!raw) {
+        errors.push(`第 ${lineNo} 行：flow-kit:if 缺少条件项`);
+        continue;
+      }
+      open = { start: lineNo, terms: parseTerms(raw, lineNo, errors) };
+    } else if (end) {
+      if (!open) {
+        errors.push(`第 ${lineNo} 行：多余的 flow-kit:endif`);
+        continue;
+      }
+      ranges.push({ start: open.start, end: lineNo, terms: open.terms });
+      open = null;
+    } else {
+      errors.push(`第 ${lineNo} 行：条件标记必须独占一行`);
+    }
+  }
+  if (open) errors.push(`第 ${open.start} 行：条件块未闭合（缺少 flow-kit:endif）`);
+  return { errors, ranges };
+}
+
+// 条件成立时保留区域内内容行，不成立时整段剔除；两种情况下标记行本身都不输出。
+// 多个 TERM 为“且”；tier 列表内部为“或”。有解析错误时原样返回文本（不猜）。
+export function applyDirectives(text, { tier = 'standard', packs = [] } = {}) {
+  const source = String(text);
+  const { errors, ranges } = parseDirectives(source);
+  if (errors.length || !ranges.length) return source;
+  const lines = source.split('\n');
+  const activePacks = new Set(Array.isArray(packs) ? packs : []);
+  const dropped = new Array(lines.length).fill(false);
+  for (const range of ranges) {
+    const keep = range.terms.every((term) => (term.kind === 'pack'
+      ? term.values.some((value) => activePacks.has(value))
+      : term.values.includes(tier)));
+    for (let i = range.start - 1; i < range.end; i++) {
+      if (!keep || i === range.start - 1 || i === range.end - 1) dropped[i] = true;
+    }
+  }
+  return lines.filter((_, i) => !dropped[i]).join('\n');
 }
