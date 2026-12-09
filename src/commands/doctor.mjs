@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { flag } from '../cli/args.mjs';
-import { readManifest } from '../install/manifest.mjs';
+import { MANIFEST_REL, readManifest } from '../install/manifest.mjs';
 import { doctorGit, readLocalGitFacts } from '../git/config.mjs';
 import { HOSTS, hostTargetRel, hostSource } from '../hosts/registry.mjs';
-import { ciModeFor, ciTemplateRels, isHostTemplateIncluded, listFiles, readGatesSpecs, TEMPLATES } from '../install/plan.mjs';
+import { ciModeFor, ciTemplateRels, isHostTemplateIncluded, listAllInstallableTargets, listFiles, readGatesSpecs, TEMPLATES } from '../install/plan.mjs';
+import { readReferenceText, referenceNeedle, scanReferences } from '../install/references.mjs';
 import { readMcpServers, containerKey } from '../install/mcp.mjs';
 import { readToolPolicy } from '../install/tool-policy.mjs';
 import { checkDevcontainer } from '../install/devcontainer.mjs';
@@ -129,6 +130,37 @@ export function doctorCommand({ args, t }) {
     } catch (err) {
       if (err.code !== 'BAD_MANIFEST') throw err;
       add(false, 'manifest entries', err.message);
+    }
+  }
+
+  // 引用闭包兜底：托管 md 引用了 kit 全集里存在、本机未装的目标（如已卸载技能名）时点名。
+  // 只在有可读 .md 源时构建全集，无 markdown 源时零开销跳过。
+  if (manifest) {
+    const sources = [];
+    for (const rel of Object.keys(manifest.files || {})) {
+      if (rel === MANIFEST_REL || !rel.endsWith('.md')) continue;
+      if (!fs.existsSync(path.join(target, rel))) continue;
+      try {
+        const text = readReferenceText(target, rel);
+        if (text != null) sources.push({ rel: rel.replace(/\\/g, '/'), text });
+      } catch {
+        /* 读失败（权限等）按不可读跳过 */
+      }
+    }
+    if (sources.length) {
+      const missing = listAllInstallableTargets({ lang: manifest.language || 'zh-CN' })
+        .filter((rel) => !fs.existsSync(path.join(target, rel)));
+      const hits = [];
+      for (const [targetRel, refs] of scanReferences(sources, missing.map((rel) => referenceNeedle(rel)))) {
+        for (const ref of refs) hits.push(`${ref} → ${targetRel}`);
+      }
+      if (hits.length) {
+        add(true, 'dangling references',
+          t('doctor.dangling', { count: hits.length, sample: hits.slice(0, 5).join(', ') }),
+          t('doctor.danglingHint'), { warn: true });
+      } else {
+        add(true, 'dangling references', t('doctor.danglingNone'), '');
+      }
     }
   }
 

@@ -364,3 +364,44 @@ test('doctor and status omit the drift hint when the CLI matches the manifest ve
   assert.equal(human.status, 0, human.stderr);
   assert.ok(!human.stdout.includes('≠ 装户清单'), human.stdout);
 });
+
+// 并行模板改动下 lean 安装的其余 md 可能自带悬空引用：把源收缩到单个托管 md，
+// 让断言只针对本用例追加的引用，而不是全局计数归零。
+function isolateDanglingSource(dir) {
+  const file = path.join(dir, '.agents/install-manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const keep = Object.keys(manifest.files || {})
+    .find((rel) => rel.endsWith('.md') && fs.existsSync(path.join(dir, rel)));
+  assert.ok(keep, 'lean install must manage at least one markdown file');
+  fs.writeFileSync(path.join(dir, keep), '# dangling reference fixture\n', 'utf8');
+  manifest.files = { [keep]: manifest.files[keep] };
+  fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  return keep.replace(/\\/g, '/');
+}
+
+test('doctor reports dangling references when a managed md keeps a removed skill name', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir, ['--tier', 'lean']).status, 0, 'lean install must succeed');
+  const keep = isolateDanglingSource(dir);
+  fs.appendFileSync(path.join(dir, keep), '参见 `perf` 技能。\n', 'utf8');
+
+  const r = runIn(['doctor', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const line = r.stdout.split('\n').find((out) => out.includes('! dangling references'));
+  assert.ok(line, r.stdout);
+  const count = Number((line.match(/发现 (\d+) 处悬空引用/) || [])[1]);
+  assert.ok(count >= 1, line);
+  assert.ok(line.includes(`${keep}:2`), line);
+  assert.ok(line.includes('.agents/skills/perf/SKILL.md'), line);
+});
+
+test('doctor does not warn about dangling references when managed md carries no such reference', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir, ['--tier', 'lean']).status, 0, 'lean install must succeed');
+  isolateDanglingSource(dir);
+
+  const r = runIn(['doctor', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!r.stdout.includes('! dangling references'), r.stdout);
+  assert.match(r.stdout, /✓ dangling references — 无悬空引用/);
+});
