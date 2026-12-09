@@ -1,7 +1,3 @@
-# 合并保护：appsettings.json 数据库连接不参与分支合并，始终保留当前分支版本。
-# 需本地配置 merge.ours.driver true 才生效。
-**/appsettings.json merge=ours
-
 # 台账追加合并驱动——多人并发或单人多 worktree 并行时，.agents/*.jsonl
 # 尾部并发追加自动并集去重合并，避免文本冲突。需本地配置 merge.jsonl-union.driver 生效。
 .agents/*.jsonl merge=jsonl-union

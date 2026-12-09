@@ -56,218 +56,92 @@ approval_required: true
 next: chapter order Plan → Design → Build → Test; after Test, L2/L3 merge (PR review merge) → .agents/commands/deploy.md; L1 → .agents/commands/new-task.md §L1 Fast Track
 ---
 
-<!-- 2026-11-08 tier 2-F four-in-one (formerly plan/design/build/test.md), see git for history -->
-
-L1's filing, implementation, verification, and closeout are all in `.agents/commands/new-task.md` §L1 Fast Track; this file's four chapters Plan → Design → Build → Test serve only the L2/L3 staged flow. L1 opens it only when Plan §1 finds an existing same-named in-flight document, to align progress, then returns to the fast track.
+L1 tasks run directly in `.agents/commands/new-task.md` §L1 Fast Track; these four chapters (Plan → Design → Build → Test) serve L2/L3 staged workflows only.
 
 # Plan · L2/L3 File Intent
 
-Load `new-task.md` §1c Plan row.
+Load `.agents/commands/new-task.md` §1c Plan skills. Keep the level already determined by `new-task.md`.
 
-The level is already set by `new-task.md`; this chapter branches by level and must not re-grade.
+## 1. Admission & Search
+1. **Shortcut / re-entry**: check `workflow/intents/` for an existing same-topic doc; if terminal follow `next`, if in-flight align with `git status`.
+2. **Similar-case search**: run `flow-kit run kb-search.mjs "<keyword>" --scope workflow --type intents,plans,specs` and review existing conclusions.
 
-## 1. Admission and Shortcuts
-**Input**: user's raw requirement text + already-assigned level
-**Process**:
-1. **Shortcut check (also session re-entry, session-context)**: L1 checks whether `workflow/plans/` already has a same-named plan; L2/L3 checks whether `workflow/intents/` already has an approved intent. Existing and **terminal** → jump per `next`; existing and **in flight** (draft/approved, checked ≠ complete) → this is re-entry, not a new creation: read the plan's check states and `git status` to align subsequent work, do not file a new document. L1 returns to the fast track and does not enter the Build chapter.
-2. **Similar-case search**: `flow-kit run kb-search.mjs "<keyword>" --scope workflow --type intents,plans,specs` $\rightarrow$ on a same-kind hit, read the conclusion and acceptance criteria first
-**Output**: confirmed no same-kind entry / existing approved entry
-
-## 3. L2/L3: Draft Intent
-**Process**:
+## 2. Draft Intent
 1. **Generate draft**: `flow-kit run fill-intent.mjs --module <module> --level <L2|L3> --topic <topic> --output workflow/intents/<date>-<topic>.md --notes "<note>"`
-2. **Fill in**: background and problem / historical lessons and recurrence prevention / goals / non-goals / constraints / impact surface / touched red lines / acceptance criteria
-3. **Red-line check**: against root `AGENTS.md` and directory-level `AGENTS.md`. If not touched, do not check.
-**Output**: `workflow/intents/{name}.md` (Status: Draft)
-**Next**: Design chapter
+2. **Fill in**: context (or link external Jira/Issue URL), goals/non-goals, constraints, impact surface, touched red lines, and numbered acceptance criteria (`A1..An`).
 
-## 4. Confirmation and State Transition
-**Process**:
-1. **HALT**: output the full draft $\rightarrow$ wait for user confirmation
-2. **Status transition**: $\text{draft} \rightarrow \text{approved}$ (policy per `new-task.md` Fast Track step 4)
-3. **Trace commit**: L2/L3 immediately commit separately as `docs(workflow)`; **L1 two commits** — after verification is green, commit the approved plan with the code, then jump to done; plan(done)+confirmation shard+credentials land as the second commit (policy single source `new-task.md` Fast Track step 6).
-**Next**: L1 $\rightarrow$ `.agents/commands/new-task.md` §L1 Fast Track / L2,L3 $\rightarrow$ Design chapter
-
-## 🚫 Prohibitions
-| Operation | Machine behavior | Exception |
-|---|---|---|
-| Force-check red lines | check-loop judges "red-line under-grading" | Must be actually touched to check |
-| Force-fill criteria | Acceptance criteria untestable | If unclear, must HALT and clarify |
-| Directly edit status | Status transition disabled | Must go through `confirm-doc` |
-
-## 🛠️ Auxiliary Tools
-- **Requirement grilling**: `grilling` (backfill the 6 sections after answering)
+## 3. Confirm & Land
+1. **HALT**: output the full draft for user approval.
+2. **Transition**: run `flow-kit run confirm-doc.mjs <intent> --delegated "<quote>"` (`draft → approved`) and commit separately as `docs(workflow)`.
+3. **Helper**: use `grilling` to sharpen requirements.
 
 # Design · Draft Spec
 
-Load `new-task.md` §1c Design row.
+Load `new-task.md` §1c Design skills.
 
-## 1. Admission and Level Judgment
-**Input**: `workflow/intents/{name}.md` (Approved) or a confirmed incident draft. Level is L2 or L3.
-**Process**:
-1. **L1 forbidden in this stage**: on encountering L1 $\rightarrow$ **HALT** $\rightarrow$ return to `.agents/commands/new-task.md` §L1 Fast Track. This stage drafts only L2/L3 specs
-2. **Pre-check**: if the entry document has not passed the confirmation gate $\rightarrow$ **HALT** $\rightarrow$ return to the Plan chapter / `maintain.md` (exit 2)
-3. **Level determination** (against `new-task.md` two questions):
-   - **L2** (rule/contract): must draft a spec $\rightarrow$ if public API/signatures/DTOs change, load `.agents/skills/api-contract-guard/SKILL.md` (follow backward compatibility and Expand/Contract) $\rightarrow$ **mandatory independent review** (independent subagent or new session)
-   - **L3** (structure/Schema): must draft a spec $\rightarrow$ if database/schema/migration SQL changes, load `.agents/skills/db-migration-guard/SKILL.md` (evaluate lock safety, two-phase deployment compatibility, and rollback SQL) $\rightarrow$ **mandatory independent review** (same as above, cross-model preferred)
-**Output**: determined design level (L2/L3)
+## 1. Admission & Guards
+- **No L1**: return L1 tasks to `.agents/commands/new-task.md` §L1 Fast Track.
+- **L2**: load `.agents/skills/api-contract-guard/SKILL.md` for public contract changes.
+- **L3**: load `.agents/skills/db-migration-guard/SKILL.md` for schema/migration changes.
 
 ## 2. Draft Spec
-**Input**: selected level + entry document
-**Required inputs (complete before drafting; missing any one means HALT and return to this section to read; comparison results go into "Constraint Compliance Mapping" and "Assumptions and Inferences")**:
-1. Search `wiki/INDEX.md` for task documents related to this topic (product requirements / development plans / project rules / data dictionary / user features) — on a hit, read fully and write the basis into the relevant spec sections as path references (the source of the policy for feature behavior / data flow); if no hit, state the search terms and conclusion
-2. The full text of `backend/AGENTS.md` (§6 hard constraints / §7 machine-gate checklist; read only if present) — **regardless of whether this change touches the backend**
-3. The full text of `frontend/AGENTS.md` (gates G-2~G-3 / contract rules / list-page state rules; read only if present)
-**Process**:
-0. **Check before creating**: if a same-feature spec already exists (including archived) / `verify-ui/features` $\rightarrow$ revise the original, do not create new (single source `workflow/README.md` "same-feature continuation")
-1. **Generate draft**: run `flow-kit run fill-spec.mjs --level <L2|L3> --topic <topic> --output workflow/specs/<date>-<topic>.md`
-2. **Fill in content**: copy `_TEMPLATE.md` $\rightarrow$ fill in [feature behavior / data flow / system changes / constraint compliance mapping / risk assessment]
-3. **Constraint check**: against red lines in root `AGENTS.md` and directory-level `AGENTS.md`, explain how each is satisfied
-4. **Interaction confirmation**: explicitly mark the entry form (form/selector/dialog); do not presume
-5. **Entry verification**: [frontend-specific] search button events $\rightarrow$ trace router/Drawer $\rightarrow$ locate the actual rendering file $\rightarrow$ mark **entry evidence (file+line)** in the "System Change List"
-6. **Solution tradeoffs**: with multiple solutions $\rightarrow$ list [solution comparison table (tradeoff + recommendation)] $\rightarrow$ **HALT** $\rightarrow$ user selects. When branches are real and reasoning cannot decide (contract shape / data flow / performance tradeoff), first open **2 parallel solution routes** (a subagent per solution, read-only on the repository, output into the conversation or `tmp/`, no repository file changes), compare per "solution | key tradeoff | risk | evidence"; cap at 2 routes, do not run when reasoning can decide, and do not consume implementation-surface delegation concurrency
-7. **Ambiguity scan**: write an "ambiguity checklist", one line per 6 dimensions — state and boundaries / data policy / failure paths / contract symmetry / existing data / acceptance testability. Column order `dimension | conclusion | basis | status`.
-   - Experimentable $\rightarrow$ experiment first, write the experiment result as the basis, **do not ask the user**.
-   - Cannot be decided by experiment $\rightarrow$ status `待澄清` (to be clarified), ask in the current round.
-   - Upper bound: ≤2 lines per dimension, ≤12 total, ≤5 questions per round.
-   - Inferential conclusions $\rightarrow$ record separately in "Assumptions and Inferences".
-   - Missing section / missing dimension / 待澄清 ≠ 0 / empty basis / out of bounds → confirmation gate rejects.
-8. **Premise interrogation**: write a "premise interrogation" table listing interpretive premises, counter-questions, and chosen bases (small items without risk write "no key premises" + reason; missing/empty/placeholder → confirmation gate rejects).
-**Output**: `workflow/specs/{name}.md` (Status: Draft)
+**Required inputs**: read root `AGENTS.md` and touched subdirectory `AGENTS.md` files (and search `wiki/INDEX.md` if present).
+1. **Check before create**: revise any existing spec covering the same feature in place.
+2. **Generate draft**: `flow-kit run fill-spec.mjs --level <L2|L3> --topic <topic> --output workflow/specs/<date>-<topic>.md`.
+3. **Fill core sections**: behavior, data flow, system changes, constraint compliance mapping, acceptance criteria (linked to `A1..An`), and risk assessment.
+4. **Ambiguity scan**: fill all 6 dimensions in "歧义清单" (state/boundaries, data policy, failure paths, contract symmetry, existing data, testability); experiment first where possible and clear `待澄清` before confirmation.
+5. **Premise interrogation**: fill "前提质询" listing interpretive assumptions and counter-questions (or write "no key premises" + reason).
+6. **Tradeoff exploration**: for non-obvious architectural forks, spin up at most 2 read-only subagent explorations to compare options.
 
-## 3. Independent Review (L2/L3 Mandatory)
-L2/L3 mandatory: delegate `independent-reviewer`; trigger, form, required inputs, and persistence policy follow `.agents/roles/independent-reviewer.md` "Review Policy" (not restated here)
-**Output**: review failed $\rightarrow$ return to §2 to revise the spec
+## 3. Independent Review & Confirm
+1. **Mandatory independent review**: delegate to `.agents/roles/independent-reviewer.md`; fix findings in §2 if rejected.
+2. **HALT & transition**: present the full spec for approval, verify ambiguity & premise tables are complete, then run `confirm-doc.mjs` (`draft → approved`) and commit `docs(workflow)`.
 
-## 4. Confirmation and State Transition
-**Process**:
-1. **HALT**: output the full spec $\rightarrow$ wait for user confirmation. Before confirmation, self-check the ambiguity checklist and premise interrogation: 待澄清 zeroed, 6 dimensions complete, every line has a basis, premises have counter-questions and chosen bases (otherwise the transition is rejected)
-2. **Status transition**: $\text{draft} \rightarrow \text{approved}$
-3. **State entry point**: run `flow-kit run confirm-doc.mjs <path>` (policy per `new-task.md` Fast Track step 4, not restated here)
-4. **Trace commit**: immediately commit separately as `docs(workflow)`
-**Next**: Build chapter
+# Build · Draft Plan + Code
 
-## 🚫 Prohibitions
-| Operation | Consequence / machine behavior | Exception |
-|---|---|---|
-| Routing guesses the entry | → whole-round rework | Must provide measured evidence with file+line |
-| Presuming interaction | → UI does not match requirements | Form must be confirmed by the user |
-| L3 self-check masquerade | `.agents/skills/workflow-closeout/SKILL.md` §0.3 HALT. check-loop only WARNs on missing review context | Must be executed by `independent-reviewer` |
-| Passing confirmation gate with "待澄清" unresolved | `confirm-doc` rejects (ambiguity unresolved, exit 2, no persistence, no accounting); missing dimension / empty basis also rejected | Ask user for decision before transitioning |
-| Premises entering fact source without interrogation | `confirm-doc` rejects (premise interrogation missing section / empty / placeholder / missing counter-question or basis, exit 2) | If no interpretation risk, write "no key premises" with reason |
-| Asking the user about experimentable items | Extra round of confirmation tax, and the answer is obtainable by running | Query DB / run eval / prototype first; write the experiment conclusion as the basis |
-| "Decided" without writing a basis | `confirm-doc` rejects (equivalent to not having thought) | The basis must be identifiable (section number / code path / DB query result) |
-| Skipping required inputs / constraint mapping missing backend/frontend AGENTS entries | → independent review rejects and reworks (a missing mapping source counts as not doing the constraint check) | The two directory specs are the repository-wide contract baseline (read only if present), independent of this change's surface; wiki no-hit may exempt item 1 (must state the search terms) |
+Load `new-task.md` §1c Build skills.
 
-# Build · Draft Plan + Write Code
+## 1. Draft & Confirm Plan
+1. **Create & fill**: run `fill-plan.mjs` or copy `workflow/plans/_TEMPLATE.md`, filling changes, task breakdown (`文件` / `判据` / `切片` / `依赖` / `风险` / `留痕`), order, and verification plan.
+2. **Test design (advisory)**: optionally delegate `.agents/roles/test-designer.md` before confirmation (record reason if skipped).
+3. **HALT & commit**: present the full plan, run `confirm-doc.mjs` (`draft → approved`), and commit `docs(workflow)`.
 
-Load `new-task.md` §1c Build row.
+## 2. Change List & Overview
+1. **Pitfall search**: `flow-kit run kb-search.mjs --scope workflow --module <module> "<keyword>"`.
+2. **Overview (when `evolution` pack is enabled)**: run `gen-dev-tour.mjs --strict` and `auto-tour.mjs` per `.agents/skills/dev-tour/SKILL.md`.
+3. **HALT**: confirm the concrete file change list and backfill it into the plan.
 
-L1 does not draft a plan in this chapter; return to `.agents/commands/new-task.md` §L1 Fast Track step 4; this chapter is only for L2/L3 implementation, or delegating implementer (§3), handling plan deviations.
+## 3. Implement & Self-Verify
+1. **Session re-entry**: reconcile plan checkboxes with `git status` / `git diff` before coding.
+2. **Drive tasks**: advance along dependency frontier, checking off tasks with traces immediately; delegate bounded slices to `.agents/roles/implementer.md`. **Slice criterion (advisory)**: default ≤5 product files and ≤400 diff lines per task; split or justify under "风险".
+3. **Discipline & change control**: follow `.agents/skills/tdd-cycle/SKILL.md`, `.agents/skills/api-contract-guard/SKILL.md`, and `.agents/skills/db-migration-guard/SKILL.md`; HALT before deviating from approved scope.
+4. **Scope & safe edits**: verify with `flow-kit run check-scope.mjs workflow/plans/{name}.md --strict`; update workflow docs with `flow-kit run rewrite-file.mjs`.
 
-## 1. Draft Plan
-**Input**: `workflow/intents/{name}.md` (Approved) + `workflow/specs/{name}.md` (Approved)
-**Process**:
-1. **Create document**: copy `_TEMPLATE.md` $\rightarrow$ `workflow/plans/{name}.md`, fill in the change approach / task breakdown (each step with "files" and criteria) / execution order / verification plan
-2. **Test surface first (advisory)**: for L2/L3, after the plan draft and before confirmation, delegate `test-designer` to deepen the "Verification Approach / Verification Plan" section (trigger/inputs/deliverables per the frontmatter delegation block and `.agents/roles/test-designer.md`, not restated here; a skip must record a one-line self-perform reason in that section). Division of labor: test-designer owns what to test and how to judge; independent-reviewer owns whether the change is correct
-3. **HALT**: output the just-drafted full plan $\rightarrow$ wait for the user's item-by-item confirmation.
-**Output**: `workflow/plans/{name}.md` (Status: Approved)
-**Gates**:
-- **Confirmation gate (confirm-doc)**: $\text{draft} \rightarrow \text{approved}$ (policy per `new-task.md` Fast Track step 4)
-- **Basis**: `workflow/papercuts.md`
+# Test · Static Gates + Verification + Closeout
 
-## 2. Enter Plan Mode and List Changes
-**Input**: `workflow/plans/{name}.md` (Approved)
-**Process**:
-1. **Pitfall search**: `flow-kit run kb-search.mjs --scope workflow --module <module> "<keyword>"` $\rightarrow$ extract incident root causes into self-check items
-2. **List**: specify the [read-then-modify/new] file list + [action $\rightarrow$ object] execution steps
-3. **Sync audit**: when changes hit `.agents/commands/` or `.agents/roles/`, change only the authoritative source body; host shells stay pointers (see §🛠️ Auxiliary and Sync)
-4. **Red-line check**: against root `AGENTS.md` and directory-level `AGENTS.md`, mark touched red lines
-5. **Overview + dashboard**: run `flow-kit run gen-dev-tour.mjs workflow/plans/{name}.md --strict` (`- 文件：` required per code step), then `flow-kit run auto-tour.mjs workflow/plans/{name}.md`; reconcile out-of-bounds changes per `.agents/skills/dev-tour/SKILL.md`.
-6. **HALT**: output change list $\rightarrow$ wait for confirmation
-**Output**: backfill into plan's change surface / task breakdown (re-entry anchors: plan change surface + check states + `git status`), then rerun `auto-tour.mjs`.
-
-## 3. Implementation and Self-Verification
-**Input**: `workflow/plans/{name}.md` (Approved, with persisted change surface and task list)
-**Process**:
-1. **Session re-entry** (compaction/new session/handover): reconcile plan check states against `git status` / `git diff` before coding.
-2. **Drive implementation**: advance by dependency frontier (`dependency` clear), parallelizing independent worktrees/subagents; immediately backfill check marks + traces (SHA/test/output) and refresh `/tour` after each step; delegate `implementer` when contract fits. **Slice criterion (advisory)**: narrow end-to-end slice fitting budget — default ≤5 product files and ≤400 diff lines within one context; split over-budget tasks first or record justification under "风险", single source in `workflow/plans/_TEMPLATE.md`.
-3. **Architecture constraints**: strictly forbid inventing bypass data access; follow root/directory-level `AGENTS.md` red lines; features and bug fixes follow `tdd-cycle` (test-first and non-weakening guard); public contract changes follow `api-contract-guard`
-4. **L3 special case**: schema changes must follow the project's agreed maintenance method; do not introduce a migration mechanism arbitrarily; follow `db-migration-guard` for lock safety and bidirectional compatibility
-5. **Change control**: if a plan deviation is needed (change public interface / touch unlisted files / add new dependency) $\rightarrow$ **HALT** $\rightarrow$ continue after confirmation
-6. **Self-verification loop**: run [project build / type check / automated tests] (details in Test chapter §1); scope reconciliation `flow-kit run check-scope.mjs workflow/plans/{name}.md` — out-of-bounds items must be closed out (backfill the plan or roll back); **L2/L3 must pass with `--strict` before closeout**, L1 stays advisory (at push time, check-scope-range hard-blocks by old..new range)
-**Output**: implemented code changes + self-verification pass evidence
-
-## 4. Wind Down After Confirmation
-**Process**:
-1. **Status transition**: the plan stays `approved`, not set to `done` here. Closeout happens in Test chapter §5, set to `done` via confirm-doc.
-2. **Commit trace**: intent/spec are committed separately as `docs(workflow)` after design confirmation. The plan is likewise committed separately after confirmation, not in the same commit as code. Conventional Commits in Chinese.
-3. **Scripted rewrite**: to modify workflow documents or ledgers, use `flow-kit run rewrite-file.mjs <file> --find <literal string> --replace <literal string>`. Prohibit `node -e` with `writeFileSync` (on CRLF checkouts it silently does nothing yet prints success).
-**Next**: Test chapter
-
-## 🚫 Prohibitions
-| Operation | Machine behavior | Exception |
-|---|---|---|
-| Directly edit frontmatter | Status transition disabled | Must go through `confirm-doc` |
-| draft $\rightarrow$ done | check-loop 15 blocks | Must pass through approved |
-| Summary confirmation | confirm-doc rejects | Must review the full text |
-
-## 🛠️ Auxiliary and Sync
-- **Hosts are pointer shells**: when changing `.agents/commands/` or `.agents/roles/`, do not copy the body into opencode / trae / codebuddy. Shells keep only host frontmatter and state the authoritative path. The machine check only covers the five check-loop hard sections, not host shells; manually verify whether shells are disconnected/too thick.
-- **Change-surface discipline**: the plan change surface lists authoritative source paths. If host shells are unchanged, do not write `wf-*.md` into the change surface.
-- **Self-check**: after changing check-loop, run `flow-kit run check-loop.mjs`
-
-# Test · Static Gates + UI Verification
-
-Load `new-task.md` §1c Test row.
-
-This chapter is for L2/L3, DB-switch smoke tests, flaky, and independent review.
+Load `new-task.md` §1c Test skills.
 
 ## 1. Static Gates
-**Input**: code changes to verify
-**Process**:
-1. **Run gates**: `flow-kit run verify.mjs` (tier policy per the verify.mjs header note, not restated here). The single source for project build, test, and type-check command lists is `.agents/hooks/commit-check.config.json`.
-2. **Failure handling**: any failure $\rightarrow$ **HALT**. L1 returns to `.agents/commands/new-task.md` Fast Track step 5 to change code. L2/L3 return to the Build chapter to fix. For gate stalls and timeline troubleshooting use `diagnose-and-heal` to inspect keyframes and match prescriptions; for intermittent/cross-layer issues use `diagnosing-bugs` diagnosis. A full-suite first run red with an isolated rerun green does not count as green: file it as flaky (papercut/incident) and fix it; do not close out just because a rerun is green.
-3. **Tier by subtype**: docs/single-surface → default tier; cross-surface or pre-release → `--full`. The engine surface has no test gate; `*.test.mjs` is not checked in and does not run automatically (cleared 2026-10-29); manual tool — merge-semantics probe `flow-kit run check-loop-rev-semantics.mjs` (runs automatically at the end of FULL mode).
-**Output**: static-gate all-green evidence
-**Note**: runtime environment details in `.agents/notes/runtime-env.md` §1, §2; for long gate commands (verify full / `dotnet test`) **wait in segments + report progress per segment**, do not block to the timeout limit — policy in §6.4 "retrieving results of long background tasks"
+1. **Run verify**: `flow-kit run verify.mjs` (commands sourced from `.agents/hooks/commit-check.config.json`; pass `--full` for cross-surface or release checks).
+2. **Failures**: HALT and return to Build on any failure; diagnose via `diagnose-and-heal` or `diagnosing-bugs`. Flaky tests that fail on full run and pass only in isolation must be fixed before closeout.
+3. **Behavior eval**: run `flow-kit run agent-eval.mjs check` when modifying `.agents/skills|commands|roles` or model configs (score via `.agents/skills/eval/SKILL.md` if needed). Wrap bug-fix windows with `fix-task.mjs start` / `stop`.
 
-## 2. DB Smoke Test
-**Trigger**: changed the project DB connection config or added a target database
-**Process**:
-1. **Schema comparison**: actual target-DB schema $\leftrightarrow$ code expectation (recent change scripts + base tables)
-2. **Endpoint liveness**: run the smoke script $\rightarrow$ verify $\text{HTTP 200}$ against endpoints registered in runtime-env
-**Output**: liveness pass evidence
-**Fact**: smoke script path in `.agents/notes/runtime-env.md` §6.1
-**Fail**: any non-200 $\rightarrow$ **HARD-BLOCK** $\rightarrow$ stop at this step, no deployment.
+## 2. DB Smoke & UI Verification
+- **DB smoke**: verify schema and liveness endpoints when DB configuration changes (details in `.agents/notes/runtime-env.md`).
+- **UI verification**: run `.agents/skills/verify-ui/SKILL.md` whenever frontend files change after static gates pass.
 
-## 3. UI Verification
-**Trigger**: frontend changes involved $\text{AND}$ static gates have passed
-**Process**:
-1. **Invoke skill**: use `.agents/skills/verify-ui/SKILL.md` to perform verification.
-2. **Environment config**: details in `.agents/notes/runtime-env.md` §4 and §6.3
-**Output**: UI verification report (screenshots/DOM evidence)
+## 3. Independent Review (L2/L3 Mandatory)
+- Delegate read-only diff review to `.agents/roles/independent-reviewer.md` on a fixed git range; fix rejections in Build and re-verify.
 
-## 4. Independent Review (L2/L3 Mandatory)
-1. **Delegate review**: hand to `independent-reviewer` (must attach the role's `attach` from the file header; missing any one means do not dispatch; this section's scenario = independent review before closeout). Trigger, form, review package, persistence, opinion-level ledger, and cross-model policy follow `.agents/roles/independent-reviewer.md` "Review Policy" (not restated here)
-2. **Review classification**: based on the review opinions $\rightarrow$ adopt $\rightarrow$ return to the Build chapter to modify $\rightarrow$ rerun this stage
-**Output**: review conclusion (Approved / Reject) + opinion-level ledger line; signature and persistence policy per the role's "Review Policy"
-
-## 5. Closeout After Confirmation (Closure)
-L1 closeout is the two commits in `.agents/commands/new-task.md` Fast Track step 6 (closeout skill: second commit or plan-independent closeout only — policy single source new-task.md step 6); this section covers L2/L3 new requirements and fix-type work.
-**Process**:
-1. **Verify and close out**: per `.agents/skills/workflow-closeout/SKILL.md`.
-2. **Acceptance check-off**:
-   - **L2/L3 new requirement**: check off the intent's "acceptance criteria" one by one $\rightarrow$ backfill evidence $\rightarrow$ intent $\text{approved} \rightarrow \text{done}$
-   - **Fix-type**: verify recurrence-prevention landing $\rightarrow$ incident $\text{open} \rightarrow \text{fixed} \rightarrow \text{closed}$
-3. **Same-family cleanup**: plans with the same name as L2/L3 and fix-type work are also set to `done`. Do not leave `approved` orphans.
-4. **Trace record**: delegated tasks go into the `workflow/delegations.md` delegation results table; L2/L3 self-performed work goes into the self-performed task results table. Self-performed L1 is not written. Run `flow-kit run agg-delegations.mjs --write` only after a row is written.
-5. **Opportunistic backfeed (advisory)**: if there is friction, record it in `workflow/papercuts.md`; if not, write "no candidates" in the closeout reply.
-**Next**: L2/L3 $\rightarrow$ `.agents/commands/deploy.md`
+## 4. Closeout
+1. Follow `.agents/skills/workflow-closeout/SKILL.md`.
+2. Check off `intent` criteria with evidence and transition both `intent` and `plan` to `done` (or `incident` `open → fixed → closed`).
+3. If audit ledgers are enabled, update `workflow/delegations.md` and `workflow/papercuts.md` and run `flow-kit run agg-delegations.mjs --write`.
+4. Proceed to `.agents/commands/deploy.md` for release/merge checklist if applicable.
 
 ## 🚫 Prohibitions
 | Operation | Machine behavior | Exception |
 |---|---|---|
-| Opportunistic code changes | Violates the Test stage definition | Must return to the Build chapter to fix $\rightarrow$ rerun Test |
-| Partial pass | `ui-verifier` report blocked | Do not mark partially passed items as passed |
-| Checking without evidence | check-loop blocks | Must provide specific evidence (screenshot/SHA/Log) |
+| Direct frontmatter status edit | Transition rejected | Must use `confirm-doc` |
+| Confirming with unresolved ambiguities or empty premises | `confirm-doc` rejects | Resolve and document basis first |
+| Checking criteria without evidence | `check-loop` blocks | Attach test/command/evidence path |

@@ -3,39 +3,35 @@
 级别: L1
 日期: YYYY-MM-DD
 模块: <one of the vocabulary entries; see .agents/config/workflow-modules.txt>
-备注: <optional free-text note; check-loop does not parse>
+备注: <optional note or external ticket URL (Jira / GitHub Issue)>
 ---
 # INTENT — <topic>
-<!-- Copy this template to YYYY-MM-DD-<topic>.md and fill it in; a same-named file under plans/ pairs with this file -->
-<!-- frontmatter restricted subset (2026-09-13): one `key: value` per line; status ∈ draft/approved/done/superseded/cancelled (strict enum; put annotations in the note key); level ∈ L1/L2/L3; check-loop scans only frontmatter for machine fields, so do not repeat status/level lines in the body -->
+<!-- Copy this template to YYYY-MM-DD-<topic>.md; pairs with the same-named file under plans/. -->
 
 ## 背景与问题
-<Why do this; state the requirement source (ticket / communication record / to-do item)>
+<Why do this; link external Jira / GitHub Issue / ticket instead of duplicating specs>
 
 ## 目标
 - <Verifiable goal>
 
-## 非目标（L1 微改动无实质内容可删本节，不硬填）
-- <What is explicitly out of scope, to prevent scope creep>
+## 非目标（微改动可删本节）
+- <Explicitly out of scope>
 
-## 约束（L1 微改动无实质内容可删本节，不硬填）
-- <What to reuse; what must not be touched>
+## 约束（微改动可删本节）
+- <What to reuse; what must stay untouched>
 
 ## 影响面
 - 模块：<one of the vocabulary entries; see .agents/config/workflow-modules.txt>
-- 数据库：none / <table name> (schema changes → L3; runtime / pipeline structural surfaces without schema are also L3; for criteria see `.agents/commands/new-task.md` §level determination)
-- 前端页面：<route or component; delete this line if none>
+- 数据库：none / <table name> (schema or runtime structure changes → L3)
+- 前端页面：<route or component; delete if none>
 
-## 触达红线（对照 AGENTS.md，勾选仅标记触及范围；具体如何满足在同名 spec 中说明）
-- [ ] Cross-caller contract changes (shared contracts / interface signatures / existing parameter semantics / global cross-cutting semantics) → level at least L2
+## 触达红线（对照 AGENTS.md，仅勾选实际触及项）
+- [ ] Cross-caller contract changes (shared contracts / interface signatures / existing parameter semantics / global cross-cutting policy) → level at least L2
 - [ ] schema / migration SQL / DI chain → level L3
-- [ ] <Project-owned red lines come from the root AGENTS.md and .agents/hooks/architecture-redlines.json; fill in only when they exist, delete this section when there are none>
+- [ ] <Project-owned red lines from root AGENTS.md / `.agents/hooks/architecture-redlines.json`; delete if none>
 
-> Touching any red line makes it L2 / L3. You must create ../specs/YYYY-MM-DD-<topic>.md explaining how it is satisfied before drafting a plan.
+> Touching any red line makes it L2 / L3. Draft and confirm `../specs/YYYY-MM-DD-<topic>.md` before drafting a plan.
 
 ## 验收标准（可测试）
-<!-- Give each item a stable ID A1..An (anchor coverageSince 2026-10-22; the spec confirmation gate checks coverage by ID); add/remove using new numbers, never reuse old ones. -->
-- [ ] A1 <Each item must be testable; if you cannot write a testable criterion, it is not thought through yet>
-
-> **Closed-loop reconciliation**: closeout happens in the test stage (not dependent on deploy). Before setting intent to done, check and verify each item, and append evidence after each checked item — `- [x] <criterion>（证据：<commit SHA / test case name / smoke script output>）`.
-> A done intent with unchecked items is blocked by check-loop (new intents are hard-block since 2026-09-12; legacy intents only get a warning); checked items without "证据：" produce a warning.
+<!-- Assign stable IDs A1..An; check off with evidence before closeout: `- [x] <criterion>（证据：<commit SHA / test name>）`. -->
+- [ ] A1 <Testable acceptance criterion>
