@@ -175,6 +175,105 @@ test('prune output is localized in English', () => {
   assert.match(r.stdout, /Done: deleted 1/);
 });
 
+test('prune keeps orphans referenced by path unless --force is given', () => {
+  const dir = tmpRepo();
+  install(dir);
+  const abs = addOrphan(dir, 'legacy/old.md', 'old\n');
+  fs.appendFileSync(path.join(dir, 'AGENTS.md'), '\n参考 `legacy/old.md`。\n', 'utf8');
+
+  const r = run(['prune', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /跳过 legacy\/old\.md/);
+  assert.match(r.stdout, /AGENTS\.md:\d+/);
+  assert.match(r.stdout, /跳过 1/);
+  assert.equal(fs.existsSync(abs), true);
+  assert.equal('legacy/old.md' in readManifest(dir).files, true);
+
+  const forced = run(['prune', '--target', '.', '--force'], dir);
+  assert.equal(forced.status, 0, forced.stderr);
+  assert.match(forced.stdout, /删除 legacy\/old\.md/);
+  assert.match(forced.stdout, /已按 --force 删除/);
+  assert.equal(fs.existsSync(abs), false);
+  assert.equal('legacy/old.md' in readManifest(dir).files, false);
+});
+
+test('prune --dry-run reports referenced orphans as would-skip', () => {
+  const dir = tmpRepo();
+  install(dir);
+  const abs = addOrphan(dir, 'legacy/old.md', 'old\n');
+  fs.appendFileSync(path.join(dir, 'AGENTS.md'), '\n参考 `legacy/old.md`。\n', 'utf8');
+  const before = readManifest(dir);
+
+  const r = run(['prune', '--target', '.', '--dry-run'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /将跳过 legacy\/old\.md/);
+  assert.match(r.stdout, /AGENTS\.md:\d+/);
+  assert.equal(fs.existsSync(abs), true);
+  assert.deepEqual(readManifest(dir), before);
+});
+
+test('prune --json records referenced orphans as skip-referenced', () => {
+  const dir = tmpRepo();
+  install(dir);
+  addOrphan(dir, 'legacy/old.md', 'old\n');
+  fs.appendFileSync(path.join(dir, 'AGENTS.md'), '\n参考 `legacy/old.md`。\n', 'utf8');
+
+  const r = run(['prune', '--target', '.', '--json', '--strict'], dir);
+  assert.equal(r.status, EXIT.CONFLICT, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.skipped, 1);
+  const item = out.items.find((entry) => entry.path === 'legacy/old.md');
+  assert.equal(item.action, 'skip-referenced');
+  assert.ok(item.refs.some((ref) => /^AGENTS\.md:\d+$/.test(ref)));
+});
+
+test('prune treats backticked skill names as references but bare names as not', () => {
+  // 反引号包裹的裸技能名算引用。
+  const dir = tmpRepo();
+  install(dir);
+  const skillAbs = addOrphan(dir, '.agents/skills/foo-bar/SKILL.md', 'skill\n');
+  fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'docs/usage.md'), '调用 `foo-bar` 技能。\n', 'utf8');
+
+  const r = run(['prune', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /跳过 \.agents\/skills\/foo-bar\/SKILL\.md/);
+  assert.match(r.stdout, /docs\/usage\.md:\d+/);
+  assert.equal(fs.existsSync(skillAbs), true);
+
+  // 不带反引号的出现不算引用，照常删除。
+  const dir2 = tmpRepo();
+  install(dir2);
+  const skillAbs2 = addOrphan(dir2, '.agents/skills/foo-bar/SKILL.md', 'skill\n');
+  fs.mkdirSync(path.join(dir2, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(dir2, 'docs/usage.md'), '调用 foo-bar 技能。\n', 'utf8');
+
+  const r2 = run(['prune', '--target', '.'], dir2);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(r2.stdout, /删除 \.agents\/skills\/foo-bar\/SKILL\.md/);
+  assert.equal(fs.existsSync(skillAbs2), false);
+});
+
+test('prune ignores references found under node_modules', () => {
+  const dir = tmpRepo();
+  install(dir);
+  const abs = addOrphan(dir, 'legacy/old.md', 'old\n');
+  fs.mkdirSync(path.join(dir, 'node_modules/pkg'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'node_modules/pkg/ref.md'), 'see `legacy/old.md`\n', 'utf8');
+  // 确认 fixture 会被 ls-files 列出（未 ignore node_modules 的仓库），否则测不到过滤逻辑。
+  const listed = spawnSync(
+    'git',
+    ['-c', 'core.quotepath=off', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    { cwd: dir, encoding: 'utf8' },
+  );
+  assert.ok(listed.stdout.split('\0').includes('node_modules/pkg/ref.md'));
+
+  const r = run(['prune', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /删除 legacy\/old\.md/);
+  assert.equal(fs.existsSync(abs), false);
+});
+
 // 安装锁：prune 删孤儿文件并改写 manifest，必须与并发安装互斥。
 test('fresh install lock blocks prune and leaves the manifest untouched', () => {
   const dir = tmpRepo();

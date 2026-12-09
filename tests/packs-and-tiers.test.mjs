@@ -287,7 +287,13 @@ test('legacy upgrade without packs cleanly orphans removed views without mutatin
 
   const pr = run(['prune', '--target', '.', '--json'], dir);
   assert.equal(pr.status, 0, pr.stderr);
-  assert.equal(exists(dir, '.agents/config/mechanism-registry.md'), false);
+  const pruned = JSON.parse(pr.stdout).items;
+  // 存活的 policy.json / principles.md 仍引用 mechanism-registry.md，默认保留，避免留下死指针。
+  assert.equal(exists(dir, '.agents/config/mechanism-registry.md'), true);
+  const registry = pruned.find((it) => it.path === '.agents/config/mechanism-registry.md');
+  assert.equal(registry.action, 'skip-referenced');
+  assert.ok(registry.refs.some((ref) => ref.startsWith('.agents/config/policy.json')));
+  assert.ok(registry.refs.some((ref) => ref.startsWith('.agents/config/principles.md')));
   assert.equal(exists(dir, 'workflow/effective-policy.md'), false);
   assert.equal(exists(dir, 'wiki/INDEX.md'), true);
   assert.match(read(dir, 'wiki/INDEX.md'), /user custom note/);
