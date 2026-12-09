@@ -183,3 +183,34 @@ test('auto-detected product mode is announced unless --product is explicit', () 
   assert.doesNotMatch(upgrade.stdout, /自动探测/);
 });
 
+test('claude root memory shell stays a pointer: no port facts, AGENTS.md keeps them (zh + en)', () => {
+  const cases = [
+    {
+      lang: 'zh-CN',
+      pointer: /单事实源：项目根 `AGENTS\.md`/,
+      portNote: /前端 dev 5173 连 API http:\/\/localhost:\d+/,
+    },
+    {
+      lang: 'en',
+      pointer: /Single source of truth: root `AGENTS\.md`/,
+      portNote: /Frontend dev server 5173 → API http:\/\/localhost:\d+/,
+    },
+  ];
+
+  for (const { lang, pointer, portNote } of cases) {
+    const dir = tmpRepo();
+    const r = run(['install', '--agent', 'claude', '--stack', 'node', '--lang', lang, '--target', '.'], dir);
+    assert.equal(r.status, 0, r.stderr);
+
+    // 宿主记忆壳只留指针：端口事实由 AGENTS.md 单源承载，避免过期副本在会话入口喂给模型。
+    const shell = read(dir, 'CLAUDE.md');
+    assert.doesNotMatch(shell, /\{\{productNote\}\}/, `${lang}: CLAUDE.md must not keep the raw placeholder`);
+    assert.doesNotMatch(shell, /localhost:\d+/, `${lang}: CLAUDE.md must not carry port facts`);
+    assert.match(shell, pointer, `${lang}: CLAUDE.md must keep the AGENTS.md pointer`);
+
+    // 同一次安装里端口事实仍在权威源。
+    const agents = read(dir, 'AGENTS.md');
+    assert.match(agents, portNote, `${lang}: AGENTS.md must keep the port facts`);
+  }
+});
+

@@ -6,7 +6,6 @@
 单事实源：项目根 `AGENTS.md`（执行任何任务前完整阅读）。本文件是 Claude Code 宿主的记忆入口，不重复权威规则。
 
 ## 1. 运行时联通与本地准备 (Runtime / Setup)
-- {{productNote}}
 - 克隆后自检：`flow-kit run check-local-gates.mjs --fix`。
 - **禁令**：commit / merge / push 一律禁止 `--no-verify`。
 
