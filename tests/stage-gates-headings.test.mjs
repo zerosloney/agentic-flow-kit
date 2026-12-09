@@ -69,6 +69,28 @@ test('issue #67 回归：仅「验收判据」表证据列（第 2 列）不同 
   assert.equal(commitmentFingerprint(after), commitmentFingerprint(before));
 });
 
+test('issue #67 回归：仅「状态」列（未覆盖→已覆盖）不同 → 承诺面指纹相等（spec 模板关单动作）', () => {
+  const before = accTable(`| ${CRIT67} | ${EV67_A} | 未覆盖 | A1 |`);
+  const after = accTable(`| ${CRIT67} | ${EV67_A} | 已覆盖 | A1 |`);
+  assert.notEqual(before, after); // 原文确有差异
+  assert.equal(commitmentFingerprint(after), commitmentFingerprint(before));
+});
+
+test('证据列回填与「状态」列变更同时发生 → 承诺面指纹相等', () => {
+  const before = accTable(`| ${CRIT67} |  | 未覆盖 | A1 |`);
+  const after = accTable(`| ${CRIT67} | ${EV67_A} | 已覆盖 | A1 |`);
+  assert.notEqual(before, after);
+  assert.equal(commitmentFingerprint(after), commitmentFingerprint(before));
+});
+
+test('表头为「状态码」的列不归一：数据变化仍被指纹捕捉（精确相等而非包含）', () => {
+  const table = (code) => ['## 验收判据',
+    '| 判据（可观察行为） | 证据（命令） | 状态码 |',
+    '|---|---|---|',
+    `| ${CRIT67} | ${EV67_A} | ${code} |`, ''].join('\n');
+  assert.notEqual(commitmentFingerprint(table('E1001')), commitmentFingerprint(table('E1002')));
+});
+
 test('表内判据列（第 1 列）文本变化仍被指纹捕捉（承诺仍绑定）', () => {
   const base = commitmentFingerprint(accTable(row67(EV67_A)));
   const critChanged = commitmentFingerprint(accTable(row67(EV67_A, '现有 12 个消费方编译失败，`npm run build` 1 error。')));

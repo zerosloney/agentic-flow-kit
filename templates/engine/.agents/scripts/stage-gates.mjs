@@ -82,10 +82,12 @@ const stripEvidenceSegment = (l) => {
 
 // ⑤' 实现注（issue #67 根修，单源在此一处、confirm-doc / check-loop 全链路生效）：表格块 = 连续以
 //   `|` 起始（容行首空白）的行，块首行为表头、次行为 `---` 分隔行；按 `|` 分割计列（单元格 trim 后
-//   凡含「证据」即证据列，允许多列）。仅数据行把证据列单元格内容置空且保留全部分隔符与列数——
+//   凡含「证据」即证据列，允许多列；trim 后恰好等于「状态」的列同口径——spec 模板验收判据表自带该列，
+//   关单时「未覆盖→已覆盖」不改变承诺面。状态列用精确相等而非包含，避免误剥「状态码」这类承载承诺
+//   内容的列）。仅数据行把上述列单元格内容置空且保留全部分隔符与列数——
 //   列结构变化（增删列、数据行列数漂移）仍被指纹捕捉；表头 / 分隔行原样保留。表格行先做列置空，
 //   行内规则（⑤/⑥）其后照常，两者可叠加、互不干扰（tests/stage-gates-headings.test.mjs 钉住）。
-//   诚实边界（同 ⑤）：把承诺藏进证据列机器看不见——单元格是自由文本，本归一按列头信任，不做语义甄别。
+//   诚实边界（同 ⑤）：把承诺藏进证据列 / 状态列机器看不见——单元格是自由文本，本归一按列头信任，不做语义甄别。
 const isTableLine = (l) => /^\s*\|/.test(l);
 const isSepRow = (l) => {
   const cells = l.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
@@ -96,12 +98,12 @@ const stripEvidenceColumns = (lines) => {
   for (let i = 0; i < out.length - 1; i++) {
     if (!isTableLine(out[i]) || !isSepRow(out[i + 1])) continue;
     const header = out[i].replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
-    const evCols = header.map((c, idx) => (c.includes('证据') ? idx : -1)).filter((idx) => idx >= 0);
-    if (!evCols.length) continue;
+    const normCols = header.map((c, idx) => (c.includes('证据') || c === '状态' ? idx : -1)).filter((idx) => idx >= 0);
+    if (!normCols.length) continue;
     let j = i + 2;
     for (; j < out.length && isTableLine(out[j]); j++) {
       const cells = out[j].split('|'); // [首段空, 单元格…, 尾段]——只动单元格元素，管道符与列数原样保留
-      for (const c of evCols) if (c + 1 < cells.length) cells[c + 1] = '';
+      for (const c of normCols) if (c + 1 < cells.length) cells[c + 1] = '';
       out[j] = cells.join('|');
     }
     i = j - 1; // 跳过本块数据行（数据行不会是下一块的表头，勿重复扫描）
