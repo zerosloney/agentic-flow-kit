@@ -2,6 +2,15 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.17.2]
+
+### 修复
+
+- fix(doctor): 汇总行在仅告警时点名提示数，不再打印「全过」
+- fix(hosts): claude 根记忆壳去掉端口事实行，只留 AGENTS.md 指针
+- fix(prune): 删孤儿前扫入站引用，仍被引用的默认跳过并列出位置，--force 才删
+- fix(engine): 承诺面指纹归一补「状态」列，spec 验收表关单回填不再被判承诺面漂移
+
 ## [2.17.1]
 
 ### 修复
