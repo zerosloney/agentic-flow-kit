@@ -3,6 +3,7 @@ import path from 'node:path';
 import { flag } from '../cli/args.mjs';
 import { PACKAGED_DOCS } from '../install/packs.mjs';
 import { KIT_ROOT } from '../install/runtime-paths.mjs';
+import { parseDirectives } from '../render/tokens.mjs';
 
 function resolveDocPath(rel, lang) {
   if (lang && lang !== 'zh-CN') {
@@ -10,6 +11,18 @@ function resolveDocPath(rel, lang) {
     if (fs.existsSync(override)) return override;
   }
   return path.join(KIT_ROOT, 'templates', 'engine', rel);
+}
+
+// 文档是无安装语境的参考：只剥掉条件标记行、保留块内内容，不按档位/能力包裁剪。
+function stripDirectiveMarkers(text) {
+  const { ranges } = parseDirectives(text);
+  if (!ranges.length) return text;
+  const markerLines = new Set();
+  for (const range of ranges) {
+    markerLines.add(range.start - 1);
+    markerLines.add(range.end - 1);
+  }
+  return text.split('\n').filter((_, i) => !markerLines.has(i)).join('\n');
 }
 
 function findTopic(query) {
@@ -55,7 +68,7 @@ export async function docsCommand({ args, t, lang }) {
   }
 
   const abs = resolveDocPath(doc.rel, lang);
-  const content = fs.readFileSync(abs, 'utf8');
+  const content = stripDirectiveMarkers(fs.readFileSync(abs, 'utf8'));
   if (asJson) {
     console.log(JSON.stringify({
       topic: doc.id,
