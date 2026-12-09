@@ -87,6 +87,7 @@ export function gatherHudState(target, t, { cache = null, now = Date.now(), ttlM
     manifestVersion: manifest.version || 'unversioned',
     language: manifest.language || 'zh-CN',
     tier: manifest.tier || 'standard',
+    packs: Array.isArray(manifest.packs) ? manifest.packs : [],
     hardened: Boolean(manifest.hardened),
     hosts,
     models: modelRoles,
@@ -181,10 +182,11 @@ export function renderHudView(state, t) {
 
   // Panel 1: Engine Core & Model Roles
   const hostsStr = engine.hosts.length ? engine.hosts.map((h) => cyan(h)).join(', ') : dim('(none)');
+  const packsStr = engine.packs?.length ? engine.packs.map((p) => cyan(p)).join(', ') : dim('none');
   const modeStr = engine.hardened ? red('🔒 hardened') : green('standard');
   const engineLines = [
     `Project : ${bold(engine.projectName)} ${dim(`(${engine.target})`)}`,
-    `Engine  : Tier: ${bold(engine.tier)}  ${dim('│')}  Mode: ${modeStr}  ${dim('│')}  Hosts: ${hostsStr}`,
+    `Engine  : Tier: ${bold(engine.tier)}  ${dim('│')}  Packs: ${packsStr}  ${dim('│')}  Mode: ${modeStr}  ${dim('│')}  Hosts: ${hostsStr}`,
     `Models  : ${cyan('[primary]')} ${engine.models.primary || 'auto'}  ${dim('│')}  ${cyan('[worker]')} ${engine.models.worker || 'auto'}  ${dim('│')}  ${cyan('[fast]')} ${engine.models.fast || 'auto'}`,
   ];
   out.push(...box(bold('AI Engine & Model Mesh'), engineLines));

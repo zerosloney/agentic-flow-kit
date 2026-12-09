@@ -6,7 +6,7 @@ import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildInstallArgs, projectShapeFlow } from '../src/tui/flows.mjs';
+import { buildInstallArgs, projectShapeFlow, tierAndPacksFlow } from '../src/tui/flows.mjs';
 import { createScreen, runPrompt, createLineReader, QuitError } from '../src/tui/screen.mjs';
 import { createSelect, createMultiSelect } from '../src/tui/widgets.mjs';
 import { askText } from '../src/tui/prompts.mjs';
@@ -114,6 +114,35 @@ test('buildInstallArgs: custom shape choices map to argv-shaped keys and leave f
   assert.equal(web['web-port'], 15173);
   assert.equal('scaffold' in web, false, 'full is the default scaffold and must not be pinned');
   assert.equal(web.flags.size, 0);
+});
+
+test('buildInstallArgs: tier and packs omit defaults and pass explicit overrides', () => {
+  const plain = buildInstallArgs({ hosts: ['trae'], lang: 'zh-CN', stack: 'node' });
+  const defaults = buildInstallArgs({ hosts: ['trae'], lang: 'zh-CN', stack: 'node', tier: 'standard', packs: [] });
+  assert.deepEqual(defaults, plain);
+  assert.equal('tier' in defaults, false);
+  assert.equal('packs' in defaults, false);
+
+  const solo = buildInstallArgs({ hosts: ['trae'], lang: 'zh-CN', stack: 'node', tier: 'lean', packs: ['wiki'] });
+  assert.equal(solo.tier, 'lean');
+  assert.deepEqual(solo.packs, ['wiki']);
+
+  const entNone = buildInstallArgs({ hosts: ['trae'], lang: 'zh-CN', stack: 'node', tier: 'enterprise', packs: [] });
+  assert.equal(entNone.tier, 'enterprise');
+  assert.deepEqual(entNone.packs, ['none']);
+});
+
+test('tierAndPacksFlow degraded: lean clears packs, enterprise pre-checks all, EOF returns null', async () => {
+  assert.deepEqual(
+    await tierAndPacksFlow(degradedCtx(['1', '']).ctx),
+    { tier: 'lean', packs: [] },
+  );
+  assert.deepEqual(
+    await tierAndPacksFlow(degradedCtx(['3', '']).ctx),
+    { tier: 'enterprise', packs: ['wiki', 'pr-review', 'audit', 'evolution'] },
+  );
+  assert.equal(await tierAndPacksFlow(degradedCtx([]).ctx), null);
+  assert.equal(await tierAndPacksFlow(degradedCtx(['1']).ctx), null);
 });
 
 // 降级路径假件：reader 依次吐出答案行；'' = 直接回车；undefined（队列走完）= EOF。
@@ -309,14 +338,14 @@ test('degraded wizard e2e: menu 4 doctor normal check prints doctor output witho
   assert.equal(result.stderr.trim(), '', 'no stack traces expected');
 });
 
-// 降级向导安装 e2e：按安装流完整答案序列（含新增的形态 / 端口 / 脚手架三问）跑到写盘，
-// 断言计划框落了选择结果，且 manifest 只记显式值（api 形态的 web 端口不被钉死）。
+// 降级向导安装 e2e：按安装流完整答案序列（含形态 / 端口 / 脚手架 / 档位 / 能力包）跑到写盘，
+// 断言计划框落了选择结果，且 manifest 记下 tier / packs 与显式形态值（api 形态的 web 端口不被钉死）。
 test('degraded wizard e2e: install flow asks shape/ports/scaffold and installs with them', () => {
   const dir = makeTmp('flow-kit-wizard-install-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
   // 菜单 install → trae 勾选+确认 → 语言 zh-CN → 栈 node → 形态 api → 端口自定义 → 9999 →
-  // 脚手架 minimal → 无切面 → 默认开关 → 确认安装 → 不体检 → 返回菜单 n
-  const answers = ['1', '1', '', '1', '2', '2', '2', '9999', '2', '', '', 'y', 'n', 'n'].join('\n') + '\n';
+  // 脚手架 minimal → 无切面 → 档位 standard → 能力包勾选 wiki+确认 → 默认开关 → 确认安装 → 不体检 → 返回菜单 n
+  const answers = ['1', '1', '', '1', '2', '2', '2', '9999', '2', '', '2', '1', '', '', 'y', 'n', 'n'].join('\n') + '\n';
   const r = spawnSync(process.execPath, [FIXTURE], {
     cwd: dir,
     encoding: 'utf8',
@@ -329,15 +358,21 @@ test('degraded wizard e2e: install flow asks shape/ports/scaffold and installs w
   assert.ok(r.stdout.includes('选择项目形态'), 'shape question should be asked');
   assert.ok(r.stdout.includes('选择端口配置'), 'ports question should be asked');
   assert.ok(r.stdout.includes('选择脚手架档位'), 'scaffold question should be asked');
+  assert.ok(r.stdout.includes('选择安装档位'), 'tier question should be asked');
+  assert.ok(r.stdout.includes('选择可选能力包'), 'packs question should be asked');
   assert.ok(!r.stdout.includes('Web 端口'), 'api shape must not ask for a Web port');
   assert.ok(r.stdout.includes('形态：仅 API 服务'), 'plan box should show the chosen shape');
   assert.ok(r.stdout.includes('端口：API 9999（自定义）'), 'plan box should mark the custom port');
   assert.ok(r.stdout.includes('脚手架：精简脚手架'), 'plan box should show the non-default scaffold');
+  assert.ok(r.stdout.includes('档位：standard'), 'plan box should show the chosen tier');
+  assert.ok(r.stdout.includes('扩展包：wiki'), 'plan box should show the chosen packs');
 
   const mf = JSON.parse(fs.readFileSync(path.join(dir, '.agents', 'install-manifest.json'), 'utf8'));
   assert.equal(mf.product, 'api');
   assert.deepEqual(mf.ports, { api: 9999 });
   assert.equal(mf.scaffold, 'minimal');
+  assert.equal(mf.tier, 'standard');
+  assert.deepEqual(mf.packs, ['wiki']);
 });
 
 test('screen.render: cursor bookkeeping across grow, shrink and equal redraws', async () => {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { allowProbeQuestion, projectShapeFlow, stackItems } from '../src/tui/flows.mjs';
+import { allowProbeQuestion, projectShapeFlow, stackItems, tierAndPacksFlow } from '../src/tui/flows.mjs';
 import { makeT } from '../src/i18n.mjs';
 import { BASELINE_DIR } from '../src/install/baseline.mjs';
 import { runGateChecks } from '../src/ci/gate.mjs';
@@ -42,6 +42,19 @@ test('en shape / ports / scaffold questions render in English', async () => {
   assert.ok(out.includes('Choose the scaffold tier'), 'scaffold question label should be English');
 });
 
+test('en tier / packs questions render in English', async () => {
+  const chunks = [];
+  const screen = { interactive: false, output: { write: (s) => chunks.push(s) } };
+  const answers = ['1', ''];
+  const ctx = { screen, t: makeT('en'), lang: 'en', reader: async () => answers.shift() ?? null };
+  assert.deepEqual(await tierAndPacksFlow(ctx), { tier: 'lean', packs: [] });
+  const out = chunks.join('');
+  assert.ok(out.includes('Select install tier'), 'tier question label should be English');
+  assert.ok(out.includes('Solo / Lean (lean)'), 'lean option label should be English');
+  assert.ok(out.includes('Optional capability packs'), 'packs question label should be English');
+  assert.ok(out.includes('In-repo wiki/ knowledge tree'), 'pack hint should be English');
+});
+
 test('en stack menu names the matched file in English', () => {
   const rust = stackItems({
     detected: { stack: 'rust', file: 'Cargo.toml' },
@@ -69,7 +82,7 @@ test('en stack menu names the matched file in English', () => {
 
 test('en install uses English command, memory, host and scaffold overrides', () => {
   const dir = tmpRepo();
-  const r = run(['install', '--agent', 'trae', '--lang', 'en', '--stack', 'node', '--target', '.'], dir);
+  const r = run(['install', '--agent', 'trae', '--lang', 'en', '--stack', 'node', '--pack', 'wiki,evolution', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
 
   const cmd = read(dir, '.agents/commands/new-task.md');
@@ -123,7 +136,7 @@ test('en install lock conflict reports in English', () => {
 
 test('en claude install writes English skill pointer and English descriptions', () => {
   const dir = tmpRepo();
-  const r = run(['install', '--agent', 'claude', '--agent', 'trae', '--stack', 'node', '--lang', 'en', '--target', '.'], dir);
+  const r = run(['install', '--agent', 'claude', '--agent', 'trae', '--stack', 'node', '--lang', 'en', '--pack', 'evolution', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
 
   const skill = read(dir, '.claude/skills/verify-ui/SKILL.md');
@@ -181,7 +194,7 @@ test('en rust stack renders the English stack description', () => {
 
 test('en codebuddy native skill pointer overrides the static fallback', () => {
   const dir = tmpRepo();
-  const r = run(['install', '--agent', 'codebuddy', '--stack', 'node', '--lang', 'en', '--target', '.'], dir);
+  const r = run(['install', '--agent', 'codebuddy', '--stack', 'node', '--lang', 'en', '--pack', 'pr-review', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
 
   const skill = read(dir, '.codebuddy/skills/tfs-pr/SKILL.md');
@@ -215,7 +228,7 @@ test('en doctor suggests install --baseline-only when the baseline is missing', 
 
 test('en doctor reports old-named wiki directories in English', () => {
   const dir = tmpRepo();
-  assert.equal(run(['install', '--agent', 'trae', '--stack', 'node', '--lang', 'en', '--target', '.'], dir).status, 0);
+  assert.equal(run(['install', '--agent', 'trae', '--stack', 'node', '--lang', 'en', '--pack', 'wiki', '--target', '.'], dir).status, 0);
   fs.mkdirSync(path.join(dir, 'wiki/产品需求'), { recursive: true });
 
   const r = run(['doctor', '--target', '.', '--lang', 'en'], dir);
@@ -227,7 +240,7 @@ test('en doctor reports old-named wiki directories in English', () => {
 // issue #86：英文覆盖模板自身没有锚点（生成器首次运行时才在整份模板后追加生成区），检测不得漏报。
 test('en diff and doctor name an overwritten hand-written header outside the anchor', () => {
   const dir = tmpRepo();
-  const r = run(['install', '--agent', 'claude', '--stack', 'node', '--lang', 'en', '--target', '.'], dir);
+  const r = run(['install', '--agent', 'claude', '--stack', 'node', '--lang', 'en', '--pack', 'audit', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
   const rel = 'workflow/INDEX.md';
   const full = read(dir, rel);

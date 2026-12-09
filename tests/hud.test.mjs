@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { makeT } from '../src/i18n.mjs';
 import { gatherHudState, renderHudView, hudWatchLoop, createHud } from '../src/tui/hud.mjs';
+import { stripAnsi } from '../src/tui/ansi.mjs';
 import { createBudgetState, recordNodeBudgetUsage } from '../src/workflow/dag/budget.mjs';
 import { createHandoffEnvelope, writeHandoffFile } from '../src/install/handoff.mjs';
 import { generateKeyPair } from '../src/install/notary.mjs';
@@ -67,6 +68,7 @@ test('gatherHudState collects 5-panel comprehensive data', () => {
 
   // 1. Engine
   assert.ok(state.engine);
+  assert.deepEqual(state.engine.packs, []);
   assert.equal(state.engine.models.primary, 'claude-3-7-sonnet');
   assert.equal(state.engine.models.worker, 'deepseek-r1');
   assert.equal(state.engine.models.fast, 'gpt-4o-mini');
@@ -95,11 +97,26 @@ test('renderHudView formats ANSI boxed panels without errors', () => {
   const view = renderHudView(state, t);
 
   assert.match(view, /LIVE MULTI-AGENT & SHIELD HUD/);
+  assert.match(view, /Packs:/);
   assert.match(view, /AI Engine & Model Mesh/);
   assert.match(view, /Zero-Trust Guard Rails/);
   assert.match(view, /Multi-Agent Task Mesh & Handoffs/);
   assert.match(view, /Skills Benchmark & Eval Suite/);
   assert.match(view, /AI-DORA Telemetry & Resilience/);
+});
+
+test('gatherHudState and renderHudView reflect manifest packs', () => {
+  const dir = makeTmp('flow-kit-hud-packs-');
+  fs.mkdirSync(path.join(dir, '.agents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.agents', 'install-manifest.json'),
+    JSON.stringify({ tier: 'standard', packs: ['wiki', 'pr-review'], hosts: ['claude'] }),
+    'utf8',
+  );
+  const state = gatherHudState(dir, t);
+  assert.deepEqual(state.engine.packs, ['wiki', 'pr-review']);
+  const view = renderHudView(state, t);
+  assert.match(stripAnsi(view), /Packs: wiki, pr-review/);
 });
 
 test('hudWatchLoop degrades gracefully in non-TTY mode', async () => {

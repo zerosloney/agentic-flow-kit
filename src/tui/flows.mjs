@@ -11,6 +11,7 @@ import { detectStackDetail, STACKS, stackMarkerLabel, formatInstallLog, installL
 import { STACK_REGISTRY } from '../install/stack-registry.mjs';
 import { stackDescription } from '../render/tokens.mjs';
 import { SURFACES, surfaceDescription } from '../install/profiles.mjs';
+import { TIERS, PACKS, defaultPacksForTier, packDescription } from '../install/packs.mjs';
 import { LANGUAGES } from '../i18n.mjs';
 import { doctorCommand } from '../commands/doctor.mjs';
 import { addHostCommand } from '../commands/add-host.mjs';
@@ -24,7 +25,7 @@ export const baseArgs = () => ({ _: [], agents: [], flags: new Set() });
 // git 配置 CLI 侧默认开，--no-git-config 关闭
 export function buildInstallArgs({
   hosts, lang, stack, surfaces = [], gitConfig = true, dryRun = false, force = false, models = null,
-  product = null, ports = null, scaffold = null,
+  product = null, ports = null, scaffold = null, tier = null, packs = null,
 }) {
   const args = {
     ...baseArgs(),
@@ -46,7 +47,47 @@ export function buildInstallArgs({
   if (ports?.api !== undefined) args['api-port'] = ports.api;
   if (ports?.web !== undefined) args['web-port'] = ports.web;
   if (scaffold && scaffold !== 'full') args.scaffold = scaffold;
+  if (tier && tier !== 'standard') args.tier = tier;
+  if (Array.isArray(packs)) {
+    if (packs.length) args.packs = packs;
+    else if (tier === 'enterprise') args.packs = ['none'];
+  }
   return args;
+}
+
+// 向导的「安装档位 → 可选能力包」两问；任一步 EOF / 退出返回 null。
+export async function tierAndPacksFlow(ctx, { currentTier = 'standard', currentPacks = null } = {}) {
+  const { t } = ctx;
+  const uiLang = ctx.lang || 'zh-CN';
+  const tier = await pickOne(ctx, {
+    question: t('tui.tierQuestion'),
+    hint: t('tui.hint.moveEnter'),
+    cursor: Math.max(0, TIERS.indexOf(currentTier)),
+    items: TIERS.map((value) => ({
+      value,
+      label: t(`tui.tier.${value}`),
+      hint: t(`tui.tier.${value}.hint`),
+    })),
+  });
+  if (tier === null) return null;
+
+  const defaultChecked = Array.isArray(currentPacks) && tier === currentTier
+    ? currentPacks
+    : defaultPacksForTier(tier);
+  const packs = await pickMany(ctx, {
+    question: t('tui.packsQuestion'),
+    hint: t('tui.hint.toggle'),
+    min: 0,
+    items: PACKS.map((pack) => ({
+      value: pack,
+      label: t(`tui.pack.${pack}`),
+      hint: packDescription(pack, uiLang),
+      checked: defaultChecked.includes(pack),
+    })),
+  });
+  if (packs === null) return null;
+
+  return { tier, packs };
 }
 
 // 向导的「项目形态 → 端口 → 脚手架档位」三问。端口只在 web / api 形态下问，
@@ -319,6 +360,12 @@ async function installFlow(ctx) {
   });
   if (surfaces === null) return;
 
+  const tierChoice = await tierAndPacksFlow(ctx, {
+    currentTier: prev?.tier || 'standard',
+    currentPacks: Array.isArray(prev?.packs) ? prev.packs : null,
+  });
+  if (tierChoice === null) return;
+
   const modelResult = await modelFlow(ctx, hosts);
   if (modelResult === null) return;
 
@@ -347,6 +394,8 @@ async function installFlow(ctx) {
     product: shape.product,
     ports: shape.ports,
     scaffold: shape.scaffold,
+    tier: tierChoice.tier,
+    packs: tierChoice.packs,
   });
 
   const planLines = [
@@ -368,6 +417,10 @@ async function installFlow(ctx) {
   }
   if (shape.scaffold !== 'full') planLines.push(t('tui.plan.scaffold', { scaffold: t(`tui.scaffold.${shape.scaffold}`) }));
   if (surfaces.length) planLines.push(t('tui.plan.surfaces', { surfaces: surfaces.join(', ') }));
+  planLines.push(t('tui.plan.tier', { tier: tierChoice.tier }));
+  planLines.push(t('tui.plan.packs', {
+    packs: tierChoice.packs.length ? tierChoice.packs.join(', ') : t('tui.plan.packsNone'),
+  }));
   if (modelResult.models && Object.keys(modelResult.models).length) {
     planLines.push(t('tui.plan.models', { models: summarizeModels({ hosts: modelResult.models }) }));
   }
@@ -406,13 +459,22 @@ async function upgradeFlow(ctx) {
     items: stackItems({ detected, current: recorded, lang, t }),
   });
   if (stack === null) return;
+  const currentTier = manifest.tier || 'standard';
+  const currentPacks = Array.isArray(manifest.packs) ? manifest.packs : defaultPacksForTier(currentTier);
+  const tierChoice = await tierAndPacksFlow(ctx, { currentTier, currentPacks });
+  if (tierChoice === null) return;
   showLines(ctx, box(t('tui.planTitle'), [
     t('tui.plan.hosts', { hosts: (manifest.hosts || []).join(', ') }),
     t('tui.plan.lang', { lang: manifest.language || lang }),
     t('tui.plan.stack', { stack }),
+    t('tui.plan.tier', { tier: tierChoice.tier }),
+    t('tui.plan.packs', {
+      packs: tierChoice.packs.length ? tierChoice.packs.join(', ') : t('tui.plan.packsNone'),
+    }),
   ]));
   if (!(await confirmYes(ctx, t('tui.confirmUpgrade')))) return;
-  return upgradeCommand({ args: { ...baseArgs(), stack }, t, lang });
+  const packsArg = tierChoice.packs.length ? tierChoice.packs : ['none'];
+  return upgradeCommand({ args: { ...baseArgs(), stack, tier: tierChoice.tier, packs: packsArg }, t, lang });
 }
 
 async function addHostFlow(ctx) {
