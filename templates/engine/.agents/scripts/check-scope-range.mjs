@@ -19,6 +19,11 @@
 //     → 该提交的产品路径不进越界集。缺失此通道时「plan 提交 + L0 提交」合推会把 L0 产品件判越界，
 //     --strict 直接拦推（L0 本就合法无 plan）。合并提交不给豁免（提交时刻 isMergeLike 同样跳过 L0 判定）。
 //     豁免按文件计且须独占：文件另被非 L0 提交（含合并提交）碰过即失豁免，防越界件搭 L0 便车。
+//   - 合并提交的机械合并产物豁免（2026-12-09，issue #109）：combined diff 的「与所有父都不同」会把双侧都改过、
+//     无冲突自动合并出来的件一并算作本范围改动——两侧改动在各自分支已对账，不是这笔合并的人工改动，入集即被
+//     误判越界（feature 合入 develop 后推送被 --strict 拦推实证）。改判：与 git merge-tree 重放的机械合并结果
+//     逐字节相同的件不入集；有差异的件（冲突解决 / 合并时顺手改动）照常入集，不给豁免。
+//     须 git ≥ 2.38（merge-tree --write-tree）；更老 git 与章鱼合并（≥3 父）不豁免，沿旧口径全入集。
 //   - plan 在工作区不可读 → exit 2（fail-loud，不静默放行；推送范围内改过的 plan 应已在工作区）。
 //     例外：范围内 plan 被后续提交删除/更名（HEAD 不存在）→ 按「删除的 plan 不构成承诺来源」跳过并出账，
 //     不判 exit 2（否则含 `git mv` plan 的分支永远推不上去；2026-11-16 实证）。
@@ -37,8 +42,9 @@ import { L0_MAX, isProductPath, l0JudgementFromText } from '../hooks/check-confi
 
 // 范围变更集采集（推送面 / 关单面共用单源，issue #104 抽出）：oldSha..newSha 首父链逐提交取改动并集
 // + L0 豁免集。两次 git log 取代逐提交 rev-list / diff-tree（N=200 实测 12870ms → 139ms，逐文件等价）：
-// 普通提交取全量改动；合并提交取 combined diff（--diff-merges=combined，只出「与所有父都不同」的冲突
-// 解决件），被合入分支带来的文件天然不入集。返回 { changed, l0Exempt, error }；error 非空 = git 失败
+// 普通提交取全量改动；合并提交取 combined diff（--diff-merges=combined，只出「与所有父都不同」的件），
+// 被合入分支带来的文件天然不入集，再扣掉与机械三方合并结果相同的件（issue #109，见文件头口径）——只留
+// 冲突解决 / 合并时顺手改动。返回 { changed, l0Exempt, error }；error 非空 = git 失败
 // stderr（调用方 fail-loud exit 2）。
 export function rangeChanges(root, oldSha, newSha) {
   const norm = (p) => p.replace(/\\/g, '/');
@@ -59,7 +65,21 @@ export function rangeChanges(root, oldSha, newSha) {
   for (const block of log.stdout.split('\x1e').filter((r) => r.trim())) {
     const lines = block.split(/\r?\n/);
     const [sha, ...parentShas] = lines[0].trim().split(/\s+/);
-    const files = lines.slice(1).map((l) => l.trim()).filter(Boolean).map(norm);
+    let files = lines.slice(1).map((l) => l.trim()).filter(Boolean).map(norm);
+    // 合并提交只留人工改动件（口径见文件头「机械合并产物豁免」，issue #109）：merge-tree 重放机械合并，
+    // 与合并提交的树 diff-tree 出「有差异的路径」；git < 2.38 不支持 merge-tree --write-tree（退出码非 0/1、
+    // 首行非树 OID）→ 不豁免，全入集，不报错。
+    if (parentShas.length === 2 && files.length) {
+      const auto = gitOut(['merge-tree', '--write-tree', ...parentShas]);
+      const autoTree = auto.stdout.split(/\r?\n/, 1)[0].trim();
+      if ((auto.status === 0 || auto.status === 1) && /^[0-9a-f]{40,64}$/.test(autoTree)) {
+        const manual = gitOut(['diff-tree', '-r', '--name-only', '--no-renames', autoTree, sha]);
+        if (manual.status === 0) {
+          const authored = new Set(manual.stdout.split(/\r?\n/).filter(Boolean).map(norm));
+          files = files.filter((f) => authored.has(f));
+        }
+      }
+    }
     for (const f of files) changedSet.add(f);
     // 合并提交不适用 L0（提交时刻 isMergeLike 会让 check-confirm-order 整条跳过，豁免本就未被授予）
     let granted = false;

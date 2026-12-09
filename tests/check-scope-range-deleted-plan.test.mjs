@@ -599,3 +599,103 @@ test('rangeChanges：重命名 / 删除 / 非 ASCII 与带空格路径口径不�
   assert.deepEqual([...changed].sort(), ['docs/x y/z.md', 'src/a.cs', 'src/计划.cs', 'src/计划2.cs']);
   assert.equal(l0Exempt.size, 0);
 });
+
+// issue #109：合并提交的机械合并产物不入集——combined diff 的「与所有父都不同」会带出双侧都改过、无冲突
+// 自动合并出来的件（两侧改动在各自分支已对账），入集即被推送面 / 关单面误判越界；与机械合并结果有差异的件
+// （冲突解决 / 合并时顺手改动）照常入集。夹具对应实证场景：本侧的双侧改动在范围之前（old 已含），
+// 合并提交是该范围里唯一带出这些件的提交。
+// 布局：src/clean.cs 双侧各改一行（无冲突）；old/big.cs 另一侧改名、本侧改末行（改名 + 修改的机械合并件）；
+// src/clash.cs conflict=false 时仅另一侧改过，conflict=true 时双侧改同一行（合并必冲突）。
+function twoSidedRepo(prefix, { conflict = false } = {}) {
+  const dir = makeTmp(prefix);
+  const lines = (word, n) => Array.from({ length: n }, (_, i) => `${word} ${i + 1}`).join('\n') + '\n';
+  const swap = (text, n, repl) => text.split('\n').map((l, i) => (i === n - 1 ? repl : l)).join('\n');
+  const clean = lines('line', 10);
+  git(dir, 'init', '-q');
+  write(dir, 'src/clean.cs', clean);
+  write(dir, 'src/clash.cs', conflict ? 'base\n' : 'untouched\n');
+  write(dir, 'old/big.cs', lines('big', 200));
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'b0 base');
+  const mainBranch = git(dir, 'rev-parse', '--abbrev-ref', 'HEAD');
+  // 另一侧（第二父）：clean.cs 改首行、old/big.cs 改名、clash.cs 改内容
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  write(dir, 'src/clean.cs', swap(clean, 1, 'line theirs'));
+  fs.mkdirSync(path.join(dir, 'new'));
+  git(dir, 'mv', 'old/big.cs', 'new/big.cs');
+  write(dir, 'src/clash.cs', 'theirs\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'feature edits');
+  // 本侧（第一父）：clean.cs 改末行、old/big.cs 改末行；conflict 时 clash.cs 同改一行
+  git(dir, 'checkout', '-q', mainBranch);
+  write(dir, 'src/clean.cs', swap(clean, 10, 'line ours'));
+  write(dir, 'old/big.cs', swap(lines('big', 200), 200, 'big ours'));
+  if (conflict) write(dir, 'src/clash.cs', 'ours\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'c0 ours edits');
+  return { dir, c0: git(dir, 'rev-parse', 'HEAD') };
+}
+
+// 合并 feature：无冲突直接成提交；有冲突时调 resolve 解决后提交
+function mergeFeature(dir, resolve) {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'merge', '--no-ff', '-m', 'merge feature', 'feature'], { cwd: dir, encoding: 'utf8' });
+  if (r.status === 0) return;
+  assert.equal(r.status, 1, `git merge 应因冲突 exit 1，实际 ${r.status}: ${r.stdout}${r.stderr}`);
+  resolve();
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'merge feature (resolved)');
+}
+
+test('rangeChanges：合并提交的机械合并产物不入集（issue #109）', async () => {
+  const { dir, c0 } = twoSidedRepo('flow-kit-rangechanges-automerge-');
+  write(dir, 'src/own.cs', 'class Own {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'c1 own edit');
+  mergeFeature(dir);
+  const { rangeChanges } = await import(`file:///${SCRIPT.replace(/\\/g, '/')}`);
+  const { changed, l0Exempt, error } = rangeChanges(dir, c0, git(dir, 'rev-parse', 'HEAD'));
+  assert.equal(error, '');
+  // src/clean.cs（双侧无冲突）与 new/big.cs（一侧改名、另一侧修改）都是机械合并产物；src/clash.cs 仅另一侧改过
+  assert.deepEqual([...changed].sort(), ['src/own.cs']);
+  assert.equal(l0Exempt.size, 0);
+});
+
+test('rangeChanges：合并提交的冲突解决件与合并时顺手改动仍入集', async () => {
+  const { dir, c0 } = twoSidedRepo('flow-kit-rangechanges-manual-', { conflict: true });
+  mergeFeature(dir, () => {
+    write(dir, 'src/clash.cs', 'resolved\n');
+    fs.appendFileSync(path.join(dir, 'src/clean.cs'), 'extra line\n');
+  });
+  const { rangeChanges } = await import(`file:///${SCRIPT.replace(/\\/g, '/')}`);
+  const { changed, error } = rangeChanges(dir, c0, git(dir, 'rev-parse', 'HEAD'));
+  assert.equal(error, '');
+  // src/clash.cs 手工解决冲突、src/clean.cs 合并时被顺手加行 → 入集；new/big.cs 仍是纯机械合并件 → 不入集
+  assert.deepEqual([...changed].sort(), ['src/clash.cs', 'src/clean.cs']);
+});
+
+test('check-scope-range：合并提交的机械合并产物不再判越界（--strict exit 0）', () => {
+  const { dir, c0 } = twoSidedRepo('flow-kit-range-cli-automerge-');
+  write(dir, 'workflow/plans/2026-01-01-demo.md', PLAN_BODY);
+  write(dir, 'src/a.cs', 'class A {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'c1 plan + code');
+  mergeFeature(dir);
+  const r = run(dir, c0, git(dir, 'rev-parse', 'HEAD'), ['--strict']);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.equal(r.status, 0, `机械合并产物不应判越界，实际 exit ${r.status}:\n${out}`);
+  assert.match(out, /双向对齐/);
+});
+
+test('check-scope-range：合并提交的冲突解决件未声明仍 --strict 拦截（exit 1）', () => {
+  const { dir, c0 } = twoSidedRepo('flow-kit-range-cli-manual-', { conflict: true });
+  write(dir, 'workflow/plans/2026-01-01-demo.md', PLAN_BODY);
+  write(dir, 'src/a.cs', 'class A {}\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'c1 plan + code');
+  mergeFeature(dir, () => write(dir, 'src/clash.cs', 'resolved\n'));
+  const r = run(dir, c0, git(dir, 'rev-parse', 'HEAD'), ['--strict']);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.equal(r.status, 1, `冲突解决件未声明应 --strict 拦截，实际 exit ${r.status}:\n${out}`);
+  assert.match(out, /越界件[\s\S]*-\s+src\/clash\.cs/);
+  assert.doesNotMatch(out, /new\/big\.cs|src\/clean\.cs/);
+});
