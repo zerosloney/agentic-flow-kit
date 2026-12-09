@@ -23,6 +23,7 @@
   "doctor.fileMissing": "file registered in manifest is missing",
   "doctor.unknownHost": "host template not found",
   "doctor.ok": "doctor passed ({{total}} checks)",
+  "doctor.okWarn": "doctor passed ({{total}} checks, {{warn}} with warnings; see the ! lines above)",
   "doctor.fail": "doctor failed: {{failed}}/{{total}} checks",
   "doctor.attestation": "attestation root {{root}}",
   "doctor.attestationFailed": "attestation verification failed: {{problems}}",

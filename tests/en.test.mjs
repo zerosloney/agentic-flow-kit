@@ -226,6 +226,19 @@ test('en doctor suggests install --baseline-only when the baseline is missing', 
   assert.match(`${r.stdout}${r.stderr}`, /install --baseline-only/);
 });
 
+test('en doctor summary names the warning count when only warnings remain', () => {
+  const dir = tmpRepo();
+  assert.equal(run(['install', '--agent', 'trae', '--stack', 'node', '--lang', 'en', '--target', '.'], dir).status, 0);
+
+  const r = run(['doctor', '--target', '.', '--lang', 'en'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trimEnd().split(/\r?\n/);
+  const warn = lines.filter((line) => line.startsWith('! ')).length;
+  assert.ok(warn > 0, r.stdout);
+  const total = lines.filter((line) => /^[✓!✗] /.test(line)).length;
+  assert.equal(lines.at(-1), `doctor passed (${total} checks, ${warn} with warnings; see the ! lines above)`);
+});
+
 test('en doctor reports old-named wiki directories in English', () => {
   const dir = tmpRepo();
   assert.equal(run(['install', '--agent', 'trae', '--stack', 'node', '--lang', 'en', '--pack', 'wiki', '--target', '.'], dir).status, 0);

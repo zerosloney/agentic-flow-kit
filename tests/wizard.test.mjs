@@ -315,7 +315,7 @@ test('degraded wizard e2e: menu 4 doctor normal check prints doctor output witho
       if (!sentRun && stdout.includes('普通体检')) {
         sentRun = true;
         child.stdin.write('1\n');
-      } else if (sentRun && !sentQuit && /doctor (失败|全过)|Cannot read properties/.test(stdout)) {
+      } else if (sentRun && !sentQuit && /doctor (失败|全过|通过)|Cannot read properties/.test(stdout)) {
         sentQuit = true;
         child.stdin.write('n\n');
       }
@@ -333,7 +333,7 @@ test('degraded wizard e2e: menu 4 doctor normal check prints doctor output witho
   });
   assert.equal(result.code, 0, result.stderr);
   assert.ok(result.stdout.includes('install-manifest'), 'doctor check rows should print');
-  assert.ok(/doctor (失败|全过)/.test(result.stdout), 'doctor summary should print');
+  assert.ok(/doctor (失败|全过|通过)/.test(result.stdout), 'doctor summary should print');
   assert.ok(!result.stdout.includes('Cannot read properties'), 'TypeError must not leak into the wizard doctor flow');
   assert.equal(result.stderr.trim(), '', 'no stack traces expected');
 });

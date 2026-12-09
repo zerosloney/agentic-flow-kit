@@ -77,6 +77,13 @@ export function flowKitVersionDrift(cliOutput, manifestVersion) {
   return drift ? { cli: drift.cli, manifest: drift.manifest } : null;
 }
 
+// 汇总行：有失败优先报失败；仅告警时点名提示数，避免把「全过」误读成无事可留意。
+export function doctorSummaryLine(t, { failed, warn, total }) {
+  if (failed) return t('doctor.fail', { failed, total });
+  if (warn) return t('doctor.okWarn', { total, warn });
+  return t('doctor.ok', { total });
+}
+
 export function doctorCommand({ args, t }) {
   const target = resolveTarget(args);
   const asJson = flag(args, 'json');
@@ -849,7 +856,8 @@ export function doctorCommand({ args, t }) {
     }
   }
   if (!asJson) {
-    console.log(failed ? t('doctor.fail', { failed, total: checks.length }) : t('doctor.ok', { total: checks.length }));
+    const warn = checks.filter((c) => c.warn).length;
+    console.log(doctorSummaryLine(t, { failed, warn, total: checks.length }));
   }
 
   if (flag(args, 'deep')) {

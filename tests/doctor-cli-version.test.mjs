@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { doctorCommand, flowKitVersionDrift } from '../src/commands/doctor.mjs';
+import { doctorCommand, doctorSummaryLine, flowKitVersionDrift } from '../src/commands/doctor.mjs';
 import { kitVersionDrift } from '../src/install/version.mjs';
 import { parseArgs } from '../src/cli/args.mjs';
 import { makeT } from '../src/i18n.mjs';
@@ -75,6 +75,67 @@ test('flowKitVersionDrift parses cli output and compares against the manifest ve
   assert.equal(flowKitVersionDrift('2.12.3', ''), null, 'an unparseable manifest version must skip the comparison');
   assert.equal(flowKitVersionDrift('2.12.3', '2.12.3'), null, 'equal versions must not drift');
   assert.deepEqual(flowKitVersionDrift('2.12.1', '2.12.3'), { cli: '2.12.1', manifest: '2.12.3' });
+});
+
+// 汇总行三态：仅告警不是「全过」；有失败仍走 doctor.fail；无告警保持旧文案。
+test('doctor summary line counts warnings only when there are no failures', () => {
+  const zh = makeT('zh-CN');
+  const en = makeT('en');
+  assert.equal(doctorSummaryLine(zh, { failed: 0, warn: 0, total: 40 }), 'doctor 全过（40 项）');
+  assert.equal(
+    doctorSummaryLine(zh, { failed: 0, warn: 3, total: 40 }),
+    'doctor 通过（40 项，其中 3 项提示需留意，见上方 ! 行）',
+  );
+  assert.equal(doctorSummaryLine(zh, { failed: 2, warn: 3, total: 40 }), 'doctor 失败：2/40 项');
+  assert.equal(
+    doctorSummaryLine(en, { failed: 0, warn: 3, total: 40 }),
+    'doctor passed (40 checks, 3 with warnings; see the ! lines above)',
+  );
+  assert.equal(doctorSummaryLine(en, { failed: 2, warn: 3, total: 40 }), 'doctor failed: 2/40 checks');
+});
+
+// 汇总行端到端：无告警保持旧文案；仅告警点名提示数；有失败保持旧失败文案。
+test('doctor keeps the plain pass line when no check warns', () => {
+  const dir = tmpRepo();
+  const installed = runIn(
+    ['install', '--agent', 'claude', '--stack', 'node', '--ci', 'github', '--tier', 'lean', '--target', '.'],
+    dir,
+  );
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.equal(runIn(['rules', 'init'], dir).status, 0);
+  fs.mkdirSync(path.join(dir, '.agents/evals'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents/evals/eval-log.json'), '{"entries":[{}]}\n', 'utf8');
+
+  const binDir = makeTmp('flow-kit-doctor-cli-bin-');
+  writeFakeFlowKit(binDir, PKG_VERSION);
+  const r = runIn(['doctor', '--target', '.'], dir, { PATH: `${binDir}${path.delimiter}${process.env.PATH}` });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /^! /m);
+  assert.match(r.stdout.trimEnd().split(/\r?\n/).at(-1), /^doctor 全过（\d+ 项）$/);
+});
+
+test('doctor summary names the warning count when checks pass with warnings', () => {
+  const dir = tmpRepo();
+  assert.equal(install(dir).status, 0);
+
+  const r = runIn(['doctor', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trimEnd().split(/\r?\n/);
+  const warn = lines.filter((line) => line.startsWith('! ')).length;
+  assert.ok(warn > 0, r.stdout);
+  const total = lines.filter((line) => /^[✓!✗] /.test(line)).length;
+  assert.equal(lines.at(-1), `doctor 通过（${total} 项，其中 ${warn} 项提示需留意，见上方 ! 行）`);
+});
+
+test('doctor keeps the failure summary when checks fail', () => {
+  const dir = tmpRepo();
+  const r = runIn(['doctor', '--target', '.'], dir);
+  assert.equal(r.status, 1, r.stderr);
+  const lines = r.stdout.trimEnd().split(/\r?\n/);
+  const failed = lines.filter((line) => line.startsWith('✗ ')).length;
+  assert.ok(failed > 0);
+  const total = lines.filter((line) => /^[✓!✗] /.test(line)).length;
+  assert.equal(lines.at(-1), `doctor 失败：${failed}/${total} 项`);
 });
 
 test('doctor warns but stays green when the flow-kit on PATH differs from the manifest version', () => {

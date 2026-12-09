@@ -23,6 +23,7 @@
   "doctor.fileMissing": "manifest 登记的文件缺失",
   "doctor.unknownHost": "宿主模板不存在",
   "doctor.ok": "doctor 全过（{{total}} 项）",
+  "doctor.okWarn": "doctor 通过（{{total}} 项，其中 {{warn}} 项提示需留意，见上方 ! 行）",
   "doctor.fail": "doctor 失败：{{failed}}/{{total}} 项",
   "doctor.attestation": "证明链 root {{root}}",
   "doctor.attestationFailed": "证明链校验失败：{{problems}}",
