@@ -227,7 +227,7 @@ const LEAN_EXCLUDED_SKILLS = [
 
 const LEAN_TEAM_WORKFLOW_PREFIXES = [
   'workflow/intents/',
-  'workflow/specs/',
+  'workflow/specs/_TEMPLATE/',
   'workflow/incidents/',
   'workflow/adr/',
 ];

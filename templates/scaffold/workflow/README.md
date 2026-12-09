@@ -1,7 +1,7 @@
 # workflow — AI 驱动闭环流程
 
 本目录是工作流任务文档的承载区：
-- **单人模式（`lean` / `solo`）**：默认仅需 `plans/`，小改动直提，较大改动用一份单页 `plan` 对齐边界与验收即可。
+- **单人模式（`lean` / `solo`）**：默认保留 `plans/` 与单文件 `specs/`：日常 L0/L1 改动用轻量 `plan`，涉及核心行为、契约或数据结构的 L2/L3 改动先立 `spec` 沉淀规格再起 `plan`。
 - **团队模式（`standard` / `team`）**：按需启用 `intents/`、`specs/`、`plans/`、`incidents/`，重要变更由 `CI` 门禁把关；已有 Jira / GitHub Issues / 飞书需求时，可在 `intent` 中直接挂外链，不必在仓库内重复抄写正文。
 - **审计扩展包（`--pack audit` / `enterprise`）**：额外启用派生索引（`INDEX.md`、`effective-policy.md`）、月度分片台账与完整溯源链。
 

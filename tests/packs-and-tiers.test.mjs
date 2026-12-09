@@ -55,12 +55,15 @@ test('lean (solo) install minimizes project surface, omits packs, derived views,
   const out = JSON.parse(r.stdout);
   assert.ok(out.plan.count < 100, `expected lean plan count < 100, got ${out.plan.count}`);
 
-  // Solo workflow keeps README + plans/_TEMPLATE only
+  // Solo workflow keeps README + plans/_TEMPLATE.md + single-file specs/_TEMPLATE.md
   assert.ok(exists(dir, 'workflow/README.md'));
   assert.ok(exists(dir, 'workflow/plans/_TEMPLATE.md'));
+  assert.ok(exists(dir, 'workflow/specs/_TEMPLATE.md'));
   for (const omitted of [
     'workflow/intents/_TEMPLATE.md',
-    'workflow/specs/_TEMPLATE.md',
+    'workflow/specs/_TEMPLATE/spec.md',
+    'workflow/specs/_TEMPLATE/tasks.md',
+    'workflow/specs/_TEMPLATE/verify-report.md',
     'workflow/incidents/_TEMPLATE.md',
     'workflow/adr/_TEMPLATE.md',
     'workflow/glossary.md',
