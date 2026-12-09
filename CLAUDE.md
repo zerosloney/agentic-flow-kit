@@ -216,14 +216,15 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 
 安装器自身的提示文案在 `locales/<lang>/installer.json`，通过 `makeT(lang)` 读取；`zh-CN` 是回退语言。
 
-## 安装档位与加固
+## 安装档位、能力包与随包文档
 
-`install` / `add-host` / `upgrade` 接受 `--tier lean|standard|enterprise` 与 `--hardened`：
+`src/install/packs.mjs` 是档位别名、可选能力包与随包文档过滤的单一来源；`install` / `add-host` / `upgrade` 接受 `--tier lean|standard|enterprise`（支持别名 `solo -> lean`、`team -> standard`）、`--pack <list|all|none>` 与 `--hardened`：
 
-- `lean`：不生成 CI（`azure-pipelines.yml` / `.github/workflows/ci.yml`），其余引擎面不变。
-- `standard`（默认）：生成 CI，CI 在 `verify --full` 后跑 advisory 的 agent-eval / memory-tier / pipeline-state。
-- `enterprise` / `--hardened`：按 registry `hardening.level` 分级加固——`managed`（claude）替换 `settings.hardened.json`（sandbox、MCP/权限 managed-only 键，权限数组由 `gates.json` 基线 + `hardened` 追加项编译覆盖，该文件**不**作为独立文件安装）；`permissions`（qwen / qoder / commandcode）编译 hardened 权限项；`hooks`（codebuddy / trae / zcode）只有命令门禁；`none`（opencode / pi / cline）无可配置面。`hardening.settings` 声明的文件作为宿主主配置替换源，不独立安装。
-- 档位与 `hardened` 写入 manifest；hardened 时额外写 `manifest.enterprise`（`posture`、每宿主级别、`gaps`、`proofChain`、`policyChecks`，默认档不写该字段）。`doctor` 显示档位、实际姿态、宿主矩阵与缺口（advisory），核对证明链（agent-eval / outcome-metrics / pipeline-state）与策略面（`.githooks` / CI / permissions），并继续报告 CI 缺失、宿主能力缺口（无 hooks / 无 modelField）、模型漂移和 manifest 漂移。
+- 产物三层切分：包内参考手册（`PACKAGED_DOCS` / `PACKAGED_ONLY_RELS`）不再写入任何档位的目标项目，用户通过 `src/commands/docs.mjs`（`flow-kit docs [topic]`）按项目或 CLI 语言阅读。
+- `lean`（别名 `solo`）：默认 `packs: []`，不生成 CI，省略团队协作角色/命令/扩展技能与派生审计视图（`workflow/INDEX.md`、`workflow/effective-policy.md`、`.agents/notes/engine-map.md`）。
+- `standard`（默认，别名 `team`）：默认 `packs: []`，省略派生视图与可选能力包，生成 CI，CI 在 `verify --full` 后跑 advisory 的 agent-eval / memory-tier / pipeline-state。
+- `enterprise` / `--hardened`：默认开启全部 4 个能力包（`wiki` / `pr-review` / `audit` / `evolution`，可用 `--pack none` 显式清空），并按 registry `hardening.level` 分级加固——`managed`（claude）替换 `settings.hardened.json`（sandbox、MCP/权限 managed-only 键，权限数组由 `gates.json` 基线 + `hardened` 追加项编译覆盖，该文件**不**作为独立文件安装）；`permissions`（qwen / qoder / commandcode）编译 hardened 权限项；`hooks`（codebuddy / trae / zcode）只有命令门禁；`none`（opencode / pi / cline）无可配置面。`hardening.settings` 声明的文件作为宿主主配置替换源，不独立安装。
+- `tier`、`packs` 与 `hardened` 写入 manifest 并经 `replay.mjs` 重放；`isHostTemplateIncluded` 由 `plan.mjs` 与 `doctor.mjs` 共用，避免宿主壳体检口径漂移。hardened 时额外写 `manifest.enterprise`（`posture`、每宿主级别、`gaps`、`proofChain`、`policyChecks`，默认档不写该字段）。`doctor` 显示档位、能力包、实际姿态、宿主矩阵与缺口（advisory），核对证明链（agent-eval / outcome-metrics / pipeline-state）与策略面（`.githooks` / CI / permissions），并继续报告 CI 缺失、宿主能力缺口（无 hooks / 无 modelField）、模型漂移和 manifest 漂移。
 
 ## AI-Native 治理面（引擎模板）
 
@@ -270,12 +271,12 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 
 - **栈注册单源**：`src/install/stack-registry.mjs`（菜单顺序 / 探测标记 / 默认端口描述 / 宿主权限命令 / devcontainer 映射）；`profiles.mjs`、`tokens.mjs`、`install.mjs`、`devcontainer.mjs` 全部由它派生。加栈 = 改注册表 + 加 `templates/profiles/<stack>/`；`tests/stack-registry.test.mjs` 守护注册表 ↔ STACKS ↔ schema 枚举一致（schema 枚举缺项会红）。
 - **产品面单源**：`templates/engine/.agents/scripts/faces.mjs` 读 `.agents/config/project-faces.json`（ui / code / tests / data 前缀）。未配置 = 保守全触发；配置错误 = fail-closed。消费者：`.githooks/pre-commit`、`.githooks/commit-msg`、`hooks/pre-write-check.cjs`、`hooks/check-confirm-order.mjs`、`scripts/verify.mjs` 与 `confirm-doc.mjs` 脏路径、`verify-scope.mjs`、`check-regression-consistency.mjs`。dotnet 画像带默认面，其余画像留空。
-- **门禁配置可见性**：`src/install/gate-summary.mjs` 在 install/upgrade 结束输出「门禁配置：未配置 N 项（=SKIP）」；doctor 有 `gate *` 与 `faces coverage` 检查；10 份项目级配置的字段与未配置语义见 `templates/engine/.agents/notes/project-configs.md`。
+- **门禁配置可见性**：`src/install/gate-summary.mjs` 在 install/upgrade 结束输出「门禁配置：未配置 N 项（=SKIP）」；doctor 有 `gate *` 与 `faces coverage` 检查；10 份项目级配置的字段与未配置语义见 `flow-kit docs configs`（源码 `templates/engine/.agents/notes/project-configs.md`）。
 - **运行时双语**：`templates/engine/.agents/scripts/lang.mjs`（`runtimeLang` / `t()`，读 `engine.json` 的 `options.language`）；门禁脚本 SKIP/BLOCK 与 verify 内建门名已接入，zh 默认输出逐字节不变。
 - **选测与证据机制**：`test-impact-map.json` 的 `runner`（kind/project/list/listNamePattern/filter）决定选测语义，generic 无 filter 模板回退全量；`regr-evidence-vocab.mjs` 与 `s23-convergence-audit.mjs` 的证据/命令白名单由 engine.json 栈 + product-gates + commit-check 命令生成。
 - **升级路径**：升级/装户输出门禁配置报告；升级汇总单列「已安装后被修改、跳过」（不写冲突标记）。母仓升级预演与迁移清单在 `tmp/origin-migration/`（git 忽略，不入库）。
 - **项目形态 / 端口 / 脚手架档位**：`--product web|api|library|cli|monorepo`（缺省自动探测，探测不出回退 web）经 `{{productNote}}` 渲染到根 AGENTS.md 与宿主 CLAUDE.md（非 web 形态替换「前端 dev 连 API」句，UI 实测阶段声明不适用）；`--api-port/--web-port` 写 manifest `ports` 与 engine.json `options.ports`（未显式指定不落字段，缺省继续跟随栈注册表）；`--scaffold full|minimal|none`（minimal 仅留 `wiki/INDEX.md`，none 不装脚手架）。三者均随 upgrade / add-host 重放。TUI 向导在「技术栈」之后依次问项目形态 / 端口 / 脚手架档位（`src/tui/flows.mjs` 的 `projectShapeFlow`）：端口只对 web、api 问，先选「栈默认」或「自定义」，留空沿用默认——选默认时端口不进 argv，manifest 不钉死；合法取值与端口规则同 CLI 共用（`install.mjs` 导出的 `PRODUCT_MODES` / `SCAFFOLD_MODES` / `parsePortNumber`）。
 - **安装清单回放（单源）**：`src/commands/replay.mjs` 把安装清单变成 `buildPlan` / `buildVars` 的入参——diff / explain / doctor 漂移、remove-host、uninstall 重建「当初装出来的样子」都走它。安装命令新增「影响计划或渲染」的选项时：写进 manifest，并在这里回放。漏掉的后果有两种，都出过：非默认安装的假漂移（没装的文件被报「缺失」、渲染差异被报「模板更新」），以及 remove-host 收敛时把项目形态 / 端口改回默认值（`tests/diff.test.mjs` 有回归）。
 - **wiki 名字随安装语言**：单源 `src/install/wiki-names.mjs`（`WIKI_NAMES`）与运行时副本 `templates/engine/.agents/scripts/wiki-names.mjs`（测试对拍，无键 = 中文缺省）。zh-CN 是模板物理路径；en 安装经 `localizePath` 翻译目标路径并在 `engine.json` 写 `options.wiki`。语言切换后旧命名文件成为孤儿（`prune` 只清未改动），用户内容不搬，doctor `wiki dir names` 提示手动迁移。
-- **规则包（rules v1，实验性）**：`flow-kit rules validate|explain|check|init`；层序 legacy → stack.* → project → local，同 id 后者整条覆盖（`{id, enabled:false}` 禁用）。原语闭集、扫描面 / 门序 / 适配器口径 / 超时等参数参考见 `templates/engine/.agents/notes/project-configs.md`「.agents/rules/ 与插件（rules v1）」；装配单源 `src/rules/load.mjs`，CLI 与 doctor 共用。
+- **规则包（rules v1，实验性）**：`flow-kit rules validate|explain|check|init`；层序 legacy → stack.* → project → local，同 id 后者整条覆盖（`{id, enabled:false}` 禁用）。原语闭集、扫描面 / 门序 / 适配器口径 / 超时等参数参考见 `flow-kit docs configs`（源码 `templates/engine/.agents/notes/project-configs.md`「.agents/rules/ 与插件（rules v1）」）；装配单源 `src/rules/load.mjs`，CLI 与 doctor 共用。
 

@@ -42,7 +42,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。
 - **模型按角色**：code / judgment / review 三角色，安装时探测推荐或手填，按宿主注入或继承。
 - **门禁与体检**：`doctor`（含 `--attest` 安装证明链）、`check-local-gates` 墙钟预算门、`diff` 漂移比对。
-- **布局治理**：栈 profile（dotnet / node / typescript / rust / go / java / python / cpp / empty）、tier（lean / standard / enterprise）、项目形态 / 端口 / 脚手架档位（`--product` / `--api-port` / `--web-port` / `--scaffold`）、devcontainer 校验 / 构建、CI 按远端择一（GitHub 或 Azure；GitLab 可识别但不注入 CI 模板）、多仓 workspace 聚合。
+- **布局治理**：栈 profile（dotnet / node / typescript / rust / go / java / python / cpp / empty）、档位 tier（`lean`/`solo`、`standard`/`team`、`enterprise`）、可选能力包 `--pack`（`wiki` / `pr-review` / `audit` / `evolution` / `all` / `none`）、项目形态 / 端口 / 脚手架档位（`--product` / `--api-port` / `--web-port` / `--scaffold`）、devcontainer 校验 / 构建、CI 按远端择一（GitHub 或 Azure；GitLab 可识别但不注入 CI 模板）、多仓 workspace 聚合。引擎参考手册保留在包内，按需通过 `flow-kit docs [topic]` 查阅。
 
 ## 引擎图表
 
@@ -92,31 +92,47 @@ agentic-flow-kit
 │  ├─→ 权限编译        allow / deny / ask → 宿主权限配置
 │  ├─→ MCP 编译        servers.json → 宿主 MCP 配置
 │  └─→ 模型注入        code / judgment / review → 宿主 agent 模型
+├─ src/install/packs.mjs     档位分化与 --pack 能力包单源（参考手册留包内，`flow-kit docs` 查阅）
 ├─ doctor · check-local-gates    体检 · 安装证明链 · 墙钟预算门
-└─ bin/flow-kit.mjs              命令入口（install · upgrade · run · hook · TUI · 演进命令）
+└─ bin/flow-kit.mjs              命令入口（install · upgrade · docs · run · hook · TUI · 演进命令）
 ```
 
 ## 快速开始
 
 ```bash
-# 免安装：npx 直接跑（首次使用推荐）
-npx agentic-flow-kit install --agent claude --agent codebuddy --lang zh-CN --stack dotnet --target .
+# 免安装：单人精简模式（最小文档面、无 CI、无团队扩展包）
+npx agentic-flow-kit install --agent claude --tier solo --lang zh-CN --stack node --target .
+
+# 团队协作模式（默认 standard/team 档；按需叠加可选能力包）
+npx agentic-flow-kit install --agent claude --tier team --pack wiki,pr-review --lang zh-CN --stack dotnet --target .
 
 # 或全局安装（包名 agentic-flow-kit，命令名 flow-kit）
 npm install -g agentic-flow-kit@latest     # 需钉版本用 @<version>
 flow-kit install --agent claude --lang zh-CN --stack dotnet --target .
 
+flow-kit docs                             # 列出包内引擎参考手册专题
+flow-kit docs configs                     # 查看项目级门禁配置与未配置语义
 npx agentic-flow-kit doctor --target .    # 装后体检
 npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 ```
+
+可选能力包（`--pack`，可重复或逗号分隔；`lean`/`standard` 默认关闭，`enterprise` 默认全开，支持 `all` / `none`）：
+
+| 能力包 | 启用内容 |
+|---|---|
+| `wiki` | 项目内 `wiki/` 知识库目录、HTML 总览看板与 `wiki-compiler` 角色 |
+| `pr-review` | 多角色 PR 评审面板（`pr-finder` / `pr-verifier` / `pr-adjudicator`）与 `tfs-pr` 技能 |
+| `audit` | 派生审计视图（`workflow/INDEX.md`、`workflow/effective-policy.md`、`.agents/notes/engine-map.md`）、分片台账与审计规范面 |
+| `evolution` | `dev-tour` 看板、evals、`optimize-skill`、`shadow-run`、`timeline` 与 `dream`/`arena` 演进资产 |
 
 脚本与 hook 随包运行时分发，目标项目内只落声明面（不复制 `.agents/scripts`）；执行统一走 `flow-kit run <script>` / `flow-kit hook <hook>`——需 `flow-kit` 在 PATH（全局安装即满足；CI 用 `npx --yes agentic-flow-kit`）。
 
 | 命令 | 作用 |
 |---|---|
-| `install` | 从零安装；`--agent` 可重复，`--auto-hosts` 探测现有宿主目录 |
+| `install` | 从零安装；`--agent` 可重复，`--auto-hosts` 探测现有宿主目录，`--tier solo\|team\|enterprise` 与 `--pack` 按需裁减能力面 |
 | `add-host` / `remove-host` | 追加 / 移除单个宿主的适配层与技能面（引擎、栈、其他宿主保留） |
-| `upgrade` | 按 manifest 重放模板升级；冲突默认跳过，`--force` 覆盖 |
+| `upgrade` | 按 manifest 重放模板升级；支持 `--tier` / `--pack` 调整档位与能力包，冲突默认跳过、`--force` 覆盖 |
+| `docs` | 阅读包内保留的引擎参考手册（`flow-kit docs [topic]`，支持 `configs`、`mechanisms`、`architecture` 等，无需写入目标项目） |
 | `adopt` | 接管已有或半安装目录并播种 manifest（`--dry-run` 零写入） |
 | `adopt-ci` | 接管已有 GitHub Actions / Azure Pipelines / GitLab CI：以托管块合并引擎门禁，保留用户 job 与配置；支持 `--dry-run`、幂等升级与卸载剥离 |
 | `delivery` | `attest` / `verify` 交付证明；`record` / `promote` / `rollback` 制品晋升与部署记录；`observe` / `status` 绑定部署记录与制品写入运行观察、聚合健康状态并输出 advisory 回滚建议；`observe --input` 可导入 CI/CD、APM、巡检指标 JSON，`--incident` 校验真实事故引用，失败观察可用 `--create-incident` 生成事故并在恢复后回填时间线；`check` 提供只读健康门禁，支持 degraded/insufficient-data 策略与观察新鲜度检查；Production 必须审批 |
