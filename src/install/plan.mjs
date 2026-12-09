@@ -1,6 +1,7 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { HOSTS, hostTargetRel, isAgentTemplate, modelRoleForAgent } from '../hosts/registry.mjs';
+import { HOSTS, HOST_NAMES, hostTargetRel, isAgentTemplate, modelRoleForAgent } from '../hosts/registry.mjs';
 import { makeT } from '../i18n.mjs';
 import { mergeMcpFile, mergeMcpInto, readMcpServers } from './mcp.mjs';
 import { readToolPolicy } from './tool-policy.mjs';
@@ -13,7 +14,7 @@ import {
 import { HOOKS_SPEC_REL, mergeHooksIntoRoot, parseHookSpec } from './hooks.mjs';
 import { compilePermissions, mergePermissionsIntoRoot, parsePermissionSpec } from './permissions.mjs';
 import { readPlanEntry, readPlanEntrySafe } from './apply.mjs';
-import { defaultPacksForTier, shouldIncludeTemplatePath } from './packs.mjs';
+import { defaultPacksForTier, PACKS, shouldIncludeTemplatePath } from './packs.mjs';
 import { parseFrontmatter, yamlScalar } from './frontmatter.mjs';
 import { SKILL_NAME_RE } from '../skills/lint.mjs';
 import { classifySkillTier, formatTieredSkillsIndex } from '../skills/tiers.mjs';
@@ -618,4 +619,29 @@ export function buildPlan({
   if (categories && categories.length) deduped = deduped.filter((e) => categories.includes(e.category));
 
   return { target, hosts, lang, stack, projectName, tier, packs: effectivePacks, entries: deduped };
+}
+
+// “全集”口径：在某个合法组合下可能安装的目标路径，供引用闭包检查与后续 doctor 复用。
+// 用 enterprise + 全部能力包的宽计划取 engine/scaffold 面；target 用空临时目录，避免本机状态污染。
+export function listAllInstallableTargets({ lang = 'zh-CN' } = {}) {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-all-targets-'));
+  try {
+    const plan = buildPlan({
+      target,
+      hosts: [HOST_NAMES[0]],
+      lang,
+      stack: 'node',
+      projectName: 'lint',
+      categories: null,
+      tier: 'enterprise',
+      packs: [...PACKS],
+    });
+    const rels = plan.entries
+      .filter((entry) => entry.category === 'engine' || entry.category === 'scaffold')
+      .map((entry) => String(entry.targetRel).replace(/\\/g, '/'))
+      .filter((rel) => !rel.endsWith('.gitkeep'));
+    return [...new Set(rels)].sort();
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
 }
