@@ -213,6 +213,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 - `templates/hosts/<host>/`：静态宿主适配文件（command / agent / hooks）。
 - `templates/host-meta/`：动态技能指针/索引模板。
 - `locales/<lang>/overrides/<targetRel>`：按目标路径镜像的覆盖，优先级高于模板；覆盖文件替换源文件（而不是合并）。
+- Markdown 模板可用 `<!-- flow-kit:if pack=X -->` … `<!-- flow-kit:endif -->` 按 pack/tier 条件保留内容（标记行渲染后不出现）；`tools/lint-templates.mjs` 的 `closure` 面保证安装产物不悬空引用未安装目标、`directives` 面校验标记语法；JSON / 钩子等非 Markdown 模板不得使用标记。
 
 安装器自身的提示文案在 `locales/<lang>/installer.json`，通过 `makeT(lang)` 读取；`zh-CN` 是回退语言。
 

@@ -16,6 +16,7 @@ This file provides guidance to the AI agent when working with code in this repos
 - manifest 哈希记录**最终文本**：模板渲染、语言覆盖、模型注入全部完成后才计算；模型注入发生在 `readPlanEntry` 内、渲染与覆盖之后。
 - `.agents/config/model-roles.local.json` 归用户所有：不进 manifest，升级默认不覆盖。
 - 语言覆盖（`locales/<lang>/overrides/`）是整文件替换而非合并；`zh-CN` 是回退语言。
+- Markdown 模板可用 `<!-- flow-kit:if pack=X -->` … `<!-- flow-kit:endif -->` 条件块按档位/能力包保留内容（标记行不渲染）；`closure` / `directives` 检查面分别保证安装产物无悬空引用与标记语法合法，JSON / 钩子等非 Markdown 模板禁用标记。
 - TUI：`src/tui/screen.mjs` 是唯一接触 stdin/stdout 的模块；新增交互原语须同时实现交互路径（`runPrompt` + widget）与降级路径（`askLine`）。
 
 ## 测试约定

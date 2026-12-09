@@ -125,6 +125,8 @@ npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 | `audit` | 派生审计视图（`workflow/INDEX.md`、`workflow/effective-policy.md`、`.agents/notes/engine-map.md`）、分片台账与审计规范面 |
 | `evolution` | `dev-tour` 看板、evals、`optimize-skill`、`shadow-run`、`timeline` 与 `dream`/`arena` 演进资产 |
 
+Markdown 模板可用 `<!-- flow-kit:if pack=... -->` … `<!-- flow-kit:endif -->` 条件块按档位/能力包保留内容，`npm run lint:templates` 的 closure / directives 面保证安装产物无悬空引用、标记语法合法（非 Markdown 模板不得使用标记）。
+
 脚本与 hook 随包运行时分发，目标项目内只落声明面（不复制 `.agents/scripts`）；执行统一走 `flow-kit run <script>` / `flow-kit hook <hook>`——需 `flow-kit` 在 PATH（全局安装即满足；CI 用 `npx --yes agentic-flow-kit`）。
 
 | 命令 | 作用 |
