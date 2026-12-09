@@ -159,13 +159,13 @@ export function collectDiff(root, { staged = false, range = null } = {}) {
   const args = ['-c', 'core.quotepath=off', 'diff', '--name-only'];
   if (staged) args.push('--cached');
   if (range) args.push(range);
-  const names = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
-  if (names.status !== 0) throw new RulesTargetError(`git diff 失败：${(names.stderr || '').trim()}`);
+  const names = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  if (names.status !== 0) throw new RulesTargetError(`git diff 失败：${(names.stderr || '').trim()}${names.error ? `（${names.error.message}）` : ''}`);
   const patchArgs = ['-c', 'core.quotepath=off', 'diff', '-U0'];
   if (staged) patchArgs.push('--cached');
   if (range) patchArgs.push(range);
-  const patch = spawnSync('git', patchArgs, { cwd: root, encoding: 'utf8' });
-  if (patch.status !== 0) throw new RulesTargetError(`git diff -U0 失败：${(patch.stderr || '').trim()}`);
+  const patch = spawnSync('git', patchArgs, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  if (patch.status !== 0) throw new RulesTargetError(`git diff -U0 失败：${(patch.stderr || '').trim()}${patch.error ? `（${patch.error.message}）` : ''}`);
   const added = new Map();
   let file = '';
   for (const line of patch.stdout.split('\n')) {
