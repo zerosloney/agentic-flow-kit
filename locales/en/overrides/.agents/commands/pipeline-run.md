@@ -41,9 +41,13 @@ The stage machine is aligned with the commands manual. Mutually exclusive with m
 | Work-order type | Execution requirement | Load on entry (coupled, see new-task §1c) |
 |---|---|---|
 | **triage** | Backfill `next --triage "kind=… level=… module=… topic=<English kebab>"`. A closed-set term requires that level. Too low stops. | Do not load a skill. |
-| **draft** | Draft the specified document | Follow `new-task.md` §1c: intent→Plan, spec→Design, plan→Build; `wayfinder` only for cross-session open surfaces. |
+| **draft** | Draft the specified document | Follow `new-task.md` §1c: intent→Plan, spec→Design, plan→Build. |
 | **implement / fix** | Edit only paths listed in the plan change section. `--files` must match git status. Paths outside the plan stop at `await-confirm`. Do not self-approve. | Load the same `new-task.md` §1c row: implement→Build, fix→Maintain. |
 | **review / closeout** | Produce per the order and write to the specified location (after review-only reporting, finish with `--done`) | Load the same `new-task.md` §1c row: review→Review, closeout→Test. |
+
+<!-- flow-kit:if pack=evolution -->
+> `draft` work order: `wayfinder` only for cross-session open surfaces.
+<!-- flow-kit:endif -->
 
 3. **Abort**: the user explicitly declines $\rightarrow$ `abort --run <id> --to superseded|cancelled --delegated "<verbatim words>"` (approved documents go through confirm-doc --to one by one)
 4. **Observe** (optional): `status [--run <id>] [--json]` / `watch` (`dashboard`) TUI / `inspect [target]`

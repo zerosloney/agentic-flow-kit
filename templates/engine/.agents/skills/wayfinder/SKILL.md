@@ -25,19 +25,27 @@ description: 探索态决策地图——跨会话工作先把待决问题投影�
 | 工件 | 位置 | 写什么 |
 |---|---|---|
 | 决策地图 | `workflow/decision-maps/<YYYY-MM-DD>-<主题>.md` | 节点表（问题 / 为什么决不了 / 依赖 / 分型 / 答案形状或探针 / 状态 / 去向）+ frontier + 收图行 |
+<!-- flow-kit:if tier=standard,enterprise -->
 | 不可逆取舍的答案 | `workflow/adr/` | 走 `domain-modeling`，地图只引用 ADR 路径 |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 | 术语口径的答案 | `workflow/glossary.md` | 走 `domain-modeling`，地图只引用术语行 |
+<!-- flow-kit:endif -->
 | 需求与验收的答案 | `workflow/intents/`、`workflow/specs/` | 走 `new-task.md` / `stages.md` 主线起草与确认 |
 
+<!-- flow-kit:if pack=audit -->
 - 真相源登记在 `workflow/artifact-sources.md`；地图**不复制**决策正文（单源纪律）。
 - 地图不是四类文档：不走 `状态` 状态机、不经 `confirm-doc` 迁移、不进 `workflow/INDEX.md`。
   frontmatter `状态` 是地图本地枚举（open = 仍有未决节点 / closed = 全部已决或已弃）；节点状态 open / decided / dropped 同为本地枚举。
+<!-- flow-kit:endif -->
 - 命名一律英文 kebab-case（沿 `workflow/README.md` 文档命名约定）。
 
 ## 步骤
 
+<!-- flow-kit:if tier=standard,enterprise -->
 1. **先检索**：`flow-kit run kb-search.mjs "<主题>" --scope workflow`（四类文档语料）+ 直接读 `workflow/decision-maps/`、`workflow/adr/`、`workflow/glossary.md`。
    命中同主题地图即修订原图，禁建第二份；跨会话续作先按 `session-resume` 重建当前态再读 frontier。
+<!-- flow-kit:endif -->
 2. **列节点**：一行一个待决问题，写出「为什么现在决不了」（缺哪个事实 / 缺谁的裁定）、依赖节点号、答案形状（可判定的选项集）。
    节点多到一份上下文装不下 → 按 initiative 拆图（上下文预算口径同 `stages.md` Build §3 切片判据），不在一张图里堆两个 initiative。
 3. **分型**：每个节点标 `实验`（能跑出来 / 查出来：行为、时序、存量、输出、eval 可区分）/ `裁定`（产品或偏好判断）/ `比选`（两个方案争不出高下）。
@@ -59,8 +67,12 @@ description: 探索态决策地图——跨会话工作先把待决问题投影�
 ## 边界
 
 - 不做实现、不写代码；地图节点不得是交付物或任务清单（任务拆解在 plan，判据见 `stages.md` Build §3）。
+<!-- flow-kit:if tier=standard,enterprise -->
 - 不复制 `grilling`（问法）/ `arena`（比选）/ `domain-modeling`（术语与 ADR）正文，只给指针。
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=audit -->
 - 不替代 `show-me-your-work`（那条记已做决策的轨迹）与 `pause-safely`（那条留可续现场）：本技能投影**还没做**的决定。
+<!-- flow-kit:endif -->
 - 未决面清零就收图，不留「长期开放」的僵尸地图；口径变了就地修订节点，历史留 git。
 
 > 思想来源：`mattpocock/skills` 的 wayfinder（决策地图 / 一次解一个待决问题）与 pstack `figure-it-out`（假设循环 + 决策留痕）、`principle-foundational-thinking`。本文件是本仓改写，不复制上游正文。

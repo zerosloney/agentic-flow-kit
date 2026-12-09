@@ -43,7 +43,9 @@ next: while P0/P1 are uncleared, L1 → .agents/commands/new-task.md §L1 Fast T
 | **Pagination and state semantics** | Pagination parameter range validation + service-layer clamping | Separate illegal state from non-existent (400/404) |
 | **Spec commitment landing** | spec §test cases must actually land in tests or verification scripts | Persistent assertions must not be written as row-count constants that grow over time |
 | **Thin-adapter drift** | Host `agents/`, `commands/` remain pointer shells; the body lives only in `.agents/roles/` and `.agents/commands/` | Manually verify shells reference the authoritative paths and the body is not too thick |
+<!-- flow-kit:if tier=standard,enterprise -->
 | **Impact-surface proof** | For a small diff, "safe because X" must be proven by running code, not by assertion | Follow `.agents/skills/blast-radius/SKILL.md`; proof scripts ship with the PR or land in `tmp/` |
+<!-- flow-kit:endif -->
 
 ## P2 Advisory (Advisory)
 
@@ -61,7 +63,9 @@ next: while P0/P1 are uncleared, L1 → .agents/commands/new-task.md §L1 Fast T
    - **Method**: `.agents/skills/review-spec/SKILL.md`
    - **False-positive prevention**: every finding goes through `review-verification-protocol`
    - **Model selection**: take `model-roles.json` (local override `.local.json` takes precedence; both empty = host default); cross-model ladder and downgrade follow `.agents/roles/independent-reviewer.md` Constraints. Before switching models, run 3 already-classified bug regressions per `delegations.md`
+<!-- flow-kit:if tier=standard,enterprise -->
    - **High-risk diff**: additionally apply `.agents/skills/interrogate/SKILL.md` (does not replace the single independent review above)
+<!-- flow-kit:endif -->
    - **Principle receipt**: when a finding or trade-off cites a short name from `.agents/config/principles.md`, state which concrete decision it changed (a bare citation without a changed decision does not count)
 3. **User decision**: issue classification (reject as false positive / P0 must-fix / P1,P2 discretionary) + merge timing
 **Output**: graded issue list + fix suggestions $\rightarrow$ user confirms merge
@@ -69,7 +73,9 @@ next: while P0/P1 are uncleared, L1 → .agents/commands/new-task.md §L1 Fast T
 
 ## PR Panel Review (pr-review, created 2026-11-06; automated gate retired 2026-11-09)
 
+<!-- flow-kit:if pack=pr-review -->
 > The panel is retired as a **manual tool** (owner instruction): pre-push / CI / pr-create no longer enforce a review ledger; the trigger policy follows `.agents/commands/pr-review.md`. The tiers Important/Nit/Pre-existing and the discard-purely-stylistic policy are unchanged.
+<!-- flow-kit:endif -->
 
 ## PR Body Trio (Merge Narrative Convention)
 
@@ -85,7 +91,9 @@ If size exceeds budget (pre-push advisory; override requires `PR_SIZE_OK=1` and 
 
 If you cannot write "Door=none + local", this triggers one grading re-check.
 
+<!-- flow-kit:if pack=pr-review -->
 > Distribution skills (e.g. `tfs-pr`) come with an identical template; that is their **default for hosts without this convention**; this repository follows this section.
+<!-- flow-kit:endif -->
 
 ## 🚫 Prohibitions
 | Operation | Consequence / machine behavior | Exception |

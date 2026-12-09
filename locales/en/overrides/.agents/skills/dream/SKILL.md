@@ -47,8 +47,10 @@ Read the latest `tmp/dream-report-*.md`, focusing on:
 
 ## 4. Write back
 
+<!-- flow-kit:if pack=audit -->
 - Error-class candidates: handle via the recurring-error loop in `.agents/skills/papercut-fix/SKILL.md` (≥3 occurrences → establish a rule; placement ladder: type→gate→test→smoke→prompt).
 - Verification findings: correction notes / record in `workflow/papercuts.md`.
+<!-- flow-kit:endif -->
 - Skill-review candidates (H2): for idle ones first decide whether the skill should have loaded at all (zero mentions ≠ never loaded); check linked ones against their evidence pointers. Any skill body change must first pass the dual arm in `.agents/skills/eval/SKILL.md` plus `agent-eval record`; body drift belongs to B and `skills lint`.
 
 ## 5. Dispose of cold-data candidates

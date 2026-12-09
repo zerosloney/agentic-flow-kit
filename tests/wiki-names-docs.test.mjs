@@ -35,7 +35,7 @@ function tmpRepo(prefix) {
 function install(dir, stack, lang) {
   const r = spawnSync(
     process.execPath,
-    [BIN, 'install', '--agent', 'trae', '--stack', stack, '--lang', lang, '--target', '.'],
+    [BIN, 'install', '--agent', 'trae', '--stack', stack, '--lang', lang, '--pack', 'wiki', '--target', '.'],
     { cwd: dir, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' } },
   );
   assert.equal(r.status, 0, r.stderr);

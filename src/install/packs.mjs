@@ -253,8 +253,7 @@ export function packForPath(rel) {
     return 'pr-review';
   }
   if (
-    p === '.agents/config/mechanism-registry.md'
-    || p === '.agents/notes/engine-map.md'
+    p === '.agents/notes/engine-map.md'
     || p === '.agents/notes/process-order-rule.md'
     || p.startsWith('.agents/skills/number-vetting/')
     || p.startsWith('.agents/skills/show-me-your-work/')

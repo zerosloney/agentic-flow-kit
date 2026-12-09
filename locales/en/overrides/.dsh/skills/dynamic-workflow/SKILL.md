@@ -23,7 +23,7 @@ flow-kit workflow compile .agents/pipelines/<topic>.json --host dsh --dry-run
 flow-kit workflow compile .agents/pipelines/<topic>.json --host dsh --force
 ```
 
-5. Read `.dsh/workflows/<name>.json` and pass its `meta` and `script` fields to the DSH `workflow` tool. Never use `eval` or concatenate arbitrary script text.
+5. Read `.dsh/workflows/<name>.json` and pass its `meta` and `script` fields to the DSH `workflow` tool. Never use `eval()` or concatenate arbitrary script text.
 6. On `WORKFLOW_CAPABILITY_MISMATCH`, use the portable engine:
 
 ```bash

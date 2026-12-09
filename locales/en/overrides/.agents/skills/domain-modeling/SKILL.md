@@ -23,13 +23,17 @@ description: Domain modeling — turn terminology and irreversible trade-offs in
 | Term table | `workflow/glossary.md` | One row per term: decidable definition + name in code + counter-example (what it is not) + basis |
 | Decision record | `workflow/adr/<YYYY-MM-DD>-<topic>.md` | Context / decision / alternatives and trade-offs / consequences / status (proposed → accepted → superseded) |
 
+<!-- flow-kit:if pack=audit -->
 - Sources of truth are registered in `workflow/artifact-sources.md`; `wiki/` and specs hold links or references, never a copied definition.
+<!-- flow-kit:endif -->
 - A superseded ADR is not deleted: set status to `superseded`, point at the new ADR, and keep the trade-off basis of the time (the `why` skill reads it).
 - File names are English kebab-case (following the document naming convention in `workflow/README.md`).
 
 ## Steps
 
+<!-- flow-kit:if pack=wiki -->
 1. **Search first**: `flow-kit run kb-search.mjs "<term>" --scope workflow` plus `workflow/glossary.md` and `wiki/INDEX.md`. On a hit, revise the existing row; never create a synonymous row.
+<!-- flow-kit:endif -->
 2. **Name it**: pick one name per concept, write a decidable definition and a counter-example, and register the class / field / endpoint names in code. A naming mismatch is logged as a papercut (do not invent a second naming set inside the term table).
 3. **Challenge the premise**: if the definition carries interpretive risk (e.g. "display semantics vs storage semantics"), go through the spec "premise challenge" table, answer each against the opposite reading, and record the basis for the choice; `confirm-doc` rejects empty tables and placeholders.
 4. **Record the decision**: irreversible trade-offs get an ADR with at least one alternative and a pointable reason it was not chosen. "We decided to use X" alone is not a decision record.

@@ -25,13 +25,18 @@ L1 已在 `.agents/commands/new-task.md` §L1 快速道关单，不打开本文�
 **Output**: 闭环审计通过证据
 
 ## 3. 回归与数据库 (Regression & DB)
+<!-- flow-kit:if pack=audit -->
 1. **路径验证**: `workflow/regression-checklist.md` 涉及模块关键路径全过
+<!-- flow-kit:endif -->
 2. **自动化验证**: 项目测试用例全过 (禁跳过失败用例)；历史同类 incident 防复发条目逐条过
 3. **DB 变更 (L3 专项)**: 迁移 SQL $\leftrightarrow$ 实体映射一致；记录 [备份点] + [回滚 SQL 路径]；**回滚 SQL 必须在 dev 演练执行过** (未演练 $\rightarrow$ 视为无预案 $\rightarrow$ **HALT**)
 
 ## 4. 合入授权与 PR (Authorization & PR)
 1. **用户授权**: 仅接受用户本人在对话内一句 "上" 或同义确认
-2. **PR 创建**: 面板评审触发口径以 `.agents/commands/pr-review.md` 为准（满足其触发规则才跑），再 `flow-kit run pr-create.mjs create --source <分支> --target <目标> --title "<Conventional Commits 中文>" --body-file <file>`——描述带 Test 三件证据（Summary / Evidence / Merge Danger，形态见 `review.md`）；自动评审门已退役（2026-11-09）。pr-create 按 origin 分路：GitHub 走 gh，GitLab 走 glab，Azure 走 tfs-pr，认不出即停。手动面板跑过时在 Evidence 追加一行 `面板评审：<runId>（Important n / Nit n / Pre-existing n）`
+2. **PR 创建**: `flow-kit run pr-create.mjs create --source <分支> --target <目标> --title "<Conventional Commits 中文>" --body-file <file>`——描述带 Test 三件证据（Summary / Evidence / Merge Danger，形态见 `review.md`）；自动评审门已退役（2026-11-09）。pr-create 按 origin 分路：GitHub 走 gh，GitLab 走 glab，Azure 走 tfs-pr，认不出即停。手动面板跑过时在 Evidence 追加一行 `面板评审：<runId>（Important n / Nit n / Pre-existing n）`
+<!-- flow-kit:if pack=pr-review -->
+   - 面板评审触发口径以 `.agents/commands/pr-review.md` 为准（满足其触发规则才跑），在 PR 创建前执行。
+<!-- flow-kit:endif -->
 3. **审查**: 按 `.agents/commands/review.md` 分级评审（逻辑 → 安全 → 对照 spec/plan）——审查不通过不合并
 4. **合并留痕**: 记录 PR 号 + 合并 commit SHA；发布流水线执行（若有）由用户在平台人工审批
 **Output**: PR 审查记录 + 合并 SHA

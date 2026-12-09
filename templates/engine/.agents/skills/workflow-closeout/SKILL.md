@@ -16,7 +16,9 @@ description: 关单序列：verify --scope、验收勾验、closeout.mjs 落终�
 
 **L1 快速道关单（两笔提交；2026-12-05 订正，口径单源 `new-task.md` 快速道第 6 步）**：先提交 approved plan + 代码——done 前置门要求 git 历史里留有 approved 态，这一笔**不走本技能与 closeout.mjs**（其候选路径清单不含产品代码，外来路径护栏会拒），直接 git 提交；随后 approved→done，plan(done) + 确认分片 + verify 凭证再提交一笔，这一笔可走本技能。同一份文档两跳可用同一次放行原话；跨文档禁复用——同一句原话覆盖几份 L1 文档的，首次确认就用 `--batch` 一次代录，之后不能再用到别的文档。本技能用于 L1 的第二笔、「plan 独立关单」（代码已在前笔入库）与 L2/L3 / incident 场景。
 
+<!-- flow-kit:if pack=audit -->
 状态行只由 `confirm-doc.mjs` 改。代录使用用户对话里的原话。提交不用 `--no-verify`。自做 L1 不往 `workflow/delegations.md` 写结果行；委派任务和 L2/L3 自做仍按 `stages.md` Test §5 留痕。**承诺面被改写时的出路**：`confirm-doc.mjs <doc> --reconfirm --delegated "<用户原话>"`——重录指纹与承诺面指纹，状态仍为 approved（状态行仍由脚本写，不手改 frontmatter）。
+<!-- flow-kit:endif -->
 
 ## 执行序列
 
@@ -38,7 +40,9 @@ description: 关单序列：verify --scope、验收勾验、closeout.mjs 落终�
 ### 1. 验证
 跑 `flow-kit run verify.mjs --scope`。快速道第 5 步刚刚跑过可沿用，判据不再靠记忆：全绿行落账时记 `dirty`（当时 `backend/` `frontend/` 脏路径快照），关单时 confirm-doc 比对当前业务脏路径——verify 之后新出现的业务改动即判凭证过期（24h 窗口照旧）。存量绿行（无 dirty 字段）维持原口径。
 
+<!-- flow-kit:if pack=audit -->
 完成标准：有一次退出码 0，且关单时未被判「凭证过期」（被判则重跑 verify 刷新快照）。scope 判定要全量时脚本自己回落，不手改 `workflow/verify-evidence.md`。时序：verify 绿行须**先于** done 跳转产生（dirty 快照记录当时业务脏路径；L1 第一笔同批的代码在 verify 时已在工作区、属绿行已见路径，不判过期）。
+<!-- flow-kit:endif -->
 
 范围对账（advisory，2026-11-11 dev-tour 接线）：跑 `flow-kit run gen-dev-tour.mjs workflow/plans/<name>.md --scope-report`——「文档外实际改动」非空时先解释或回填 plan 再关单（口径同 dev-tour 触发条件；与 `check-scope.mjs` 越界硬门互补，此处只提示不拦，恒 exit 0）。
 
@@ -61,10 +65,14 @@ incident 从 `fixed` 到 `closed` 再跑一次。spec 标 `done` 时，第 1 步
 ### 4. 索引
 跑 `flow-kit workflow build`（或底层的 `flow-kit run gen-workflow-index.mjs`）。
 
+<!-- flow-kit:if pack=audit -->
 完成标准：`workflow/INDEX.md` 已按磁盘重生成。
+<!-- flow-kit:endif -->
 
 ### 5. 提交
+<!-- flow-kit:if pack=audit -->
 `git add` 这些路径：`.agents/confirmations.d/<文档基名>.jsonl`、`workflow/INDEX.md`、`workflow/verify-evidence.md`，以及被关的文档。`.agents/confirmations.jsonl` 只有这次 diff 碰到它才加入。
+<!-- flow-kit:endif -->
 
 提交前看该分片的 `git diff`，只保留这次会话的确认行。`closeout.mjs` 已按此清单自动 add 并核对暂存区只有候选路径（夹带其它在途改动即拒），提交不用 `--no-verify`。
 
@@ -97,7 +105,9 @@ incident 从 `fixed` 到 `closed` 再跑一次。spec 标 `done` 时，第 1 步
 |---|---|
 | 用户可见交互 / 路径 | `.agents/skills/verify-ui/features/<feature>.md` |
 | 契约 / 规则 / 数据口径 | 原 spec 原地修订（`workflow/README.md` spec 生命周期） |
+<!-- flow-kit:if pack=audit -->
 | 防复发断言 | `workflow/regression-checklist.md` 对应模块节 |
+<!-- flow-kit:endif -->
 | 架构 / 方案 | `{{wikiDesigns}}/` |
 
 只追加变化事实与证据指针，不复制整篇；回填随关单提交。没有对应文档时新建一个，topic 带特性键。
@@ -106,7 +116,9 @@ incident 从 `fixed` 到 `closed` 再跑一次。spec 标 `done` 时，第 1 步
 
 判据（任一）：同一动作在本次会话重复 $\ge 2$ 次；同一处返工 $\ge 2$ 次；为定位入口或环境试探 $\ge 2$ 轮。
 
+<!-- flow-kit:if pack=audit -->
 动作：把配方写回权威文件一处——优先改现有命令 / 技能 / 角色正文，不新立技能。落点层级按 `.agents/skills/papercut-fix/SKILL.md` §0 阶梯，本回路通常落第 5 层（文本）。
+<!-- flow-kit:endif -->
 
 写法：一句触发条件 + 一步动作 + 一个可指认的验证；引用本次卡点，禁写泛泛建议。
 

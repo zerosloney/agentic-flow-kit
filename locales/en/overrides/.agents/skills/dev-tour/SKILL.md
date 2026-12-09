@@ -69,7 +69,9 @@ The live page pulls `/api/tour` every 5s; document save / working-tree changes r
 - **Data flow**: statically identify cross-file data objects (Dto/entity/table) from diff added lines and document body, show layers and files the object flows through by architecture-layer swimlanes, and list "definition step → usage step" transfer edges; clicking an object links steps/files (data from model dataflow, schema 2; view hidden when no recognized result).
 - **Flow**: plan → steps → verification gate → close-out; verification gate reads `## 验证计划`. When model `deps.edges` is non-empty, the main chain's left thin rail draws side arcs for declared dependencies (transitively reduced; adjacent main-chain edges not drawn twice; pointing to a prior row = anomalous reverse dashed line); hovering a step highlights its upstream/downstream arcs and counterpart steps.
 - **Requirements**: follow "corresponding entry/spec：…" links to read upstream documents (one level, no recursion, at most 3 documents), render this document's goal + upstream intent/spec/incident goals and behavior/acceptance points (model `doc.upstream`); view hidden when no upstream docs, requirement narrative then only this document's purpose.
+<!-- flow-kit:if pack=audit -->
 - **Verification**: left plan checklist (`## 验证计划`), right actual evidence — local `.agents/verifications.jsonl` preferred, repo `workflow/verify-evidence.md` fallback merged (dedup by ts+head), take the latest 10 within the document date time window (model `evidence`). The association semantics is "verification evidence within the task time window", not per-item binding; the flow verification gate also shows the latest evidence within the window; view hidden when none.
+<!-- flow-kit:endif -->
 - **Interlink**: clicking a station/file/step card/timeline message syncs the left tree and right notes; `←/→` switch steps, `Esc` clears; "Follow the flow" auto-plays.
 
 ## Applicable scale (verified 2026-11-11)

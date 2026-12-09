@@ -7,7 +7,9 @@ description: Decision trail for long/unattended runs — append-only TSV, one ro
 
 ## Triggers
 
+<!-- flow-kit:if pack=evolution -->
 - Unattended / overnight / multi-stage long runs (`autonomous-run`, `pipeline-run`).
+<!-- flow-kit:endif -->
 - The user says "I'm leaving / I'll trust it when I'm back / show me when it's done".
 - Changes span multiple units and afterwards need a reviewable decision chain.
 
@@ -51,7 +53,9 @@ Before handing back, have a subagent on a **different model tier** read the trai
 
 ## Where it lives in this repo
 
+<!-- flow-kit:if pack=evolution -->
 - `autonomous-run`: add a "decision trail" clause when establishing the contract.
+<!-- flow-kit:endif -->
 - `pipeline-run`: record one row per work-order sign-off.
 - `workflow/delegations.md`: delegation results still go in the ledger; this TSV is the per-run decision chain and does not replace the ledger.
 - Append a row: `node .agents/skills/show-me-your-work/scripts/decision-log.mjs <logfile> <phase> <decision> <why> <evidence> <result>` (auto ts, header on first use, sanitize tabs/newlines, escape a leading `=+-@`).

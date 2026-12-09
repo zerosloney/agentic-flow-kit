@@ -34,8 +34,12 @@
 | **上线 / 发布** | `.agents/commands/deploy.md` | 静态门 → 回归检查（含 DB 验证）→ 授权 → PR 审查合并 |
 | **合入评审** | `.agents/commands/review.md` | P0/P1/P2 分级评审 → 结论定性 |
 | **自动化驱动** | `.agents/commands/pipeline-run.md` | 2026-11-18 已端到端实战验证；首跑误报待修，见 pipeline-run.md 自述 |
+<!-- flow-kit:if pack=evolution -->
 | **无人值守 / 过夜** | `.agents/skills/autonomous-run/SKILL.md` | 长跑合同：逐单元签收 + 停机条件；门禁与确认门不豁免 |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 | **性能 / 视觉对齐** | `.agents/skills/perf/SKILL.md` · `.agents/skills/visual-parity/SKILL.md` | 先基线后单变量；像素对齐只改样式 |
+<!-- flow-kit:endif -->
 
 > **纠偏短名**：任务中途报短名即可，索引 `.agents/config/principles.md`。
 
@@ -44,7 +48,9 @@
 ## 5. 目录级规则 (Directory-level Rules)
 **禁止回填本文档**。具体实现细节请查阅对应目录的 `AGENTS.md`：
 - **子模块/子目录**: 涉及独立模块或子目录（如 `backend/`、`frontend/`、`packages/*` 等）变更时，遵守其目录下的 `AGENTS.md`（存在才读；没有则跳过）
+<!-- flow-kit:if pack=wiki -->
 - **成对文档同步**：按 `wiki/INDEX.md` 登记的成对文档，修改任一份须同步另一份，并同步更新 `wiki/INDEX.md` 与 `{{wikiBoard}}`。
+<!-- flow-kit:endif -->
 
 ## 6. 项目适配区 (Project Adaptations)
 - **构建/测试/类型检查**: 命令清单单源 `.agents/hooks/commit-check.config.json`。

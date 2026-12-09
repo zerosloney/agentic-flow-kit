@@ -81,11 +81,18 @@ L1 任务直接在 `.agents/commands/new-task.md` §L1 快速道完成；本文�
 
 ## 1. 准入与级别专项
 - **L1 禁入**：遇到 L1 退回 `.agents/commands/new-task.md` §L1 快速道。
+<!-- flow-kit:if tier=standard,enterprise -->
 - **L2 专项**：涉公共契约变动装载 `.agents/skills/api-contract-guard/SKILL.md`。
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 - **L3 专项**：涉 Schema/迁移变动装载 `.agents/skills/db-migration-guard/SKILL.md`。
+<!-- flow-kit:endif -->
 
 ## 2. 起草 spec
-**必读输入**：存在时读取根 `AGENTS.md` 与触及子目录 `AGENTS.md`（如有 `wiki/INDEX.md` 则检索相关主题）。
+**必读输入**：存在时读取根 `AGENTS.md` 与触及子目录 `AGENTS.md`。
+<!-- flow-kit:if pack=wiki -->
+**补充输入（wiki 包）**：如有 `wiki/INDEX.md` 则检索相关主题。
+<!-- flow-kit:endif -->
 1. **先查后建**：同功能已有 spec 时原地修订，不重复新建。
 2. **生成草稿**：`flow-kit run fill-spec.mjs --level <L2|L3> --topic <主题> --output workflow/specs/<date>-<主题>.md`。
 3. **填实核心节**：功能行为 / 数据流 / 系统改动清单 / 约束遵守映射 / 验收判据（关联 `A1..An`）/ 风险评估。
@@ -108,13 +115,20 @@ L1 任务直接在 `.agents/commands/new-task.md` §L1 快速道完成；本文�
 
 ## 2. 列改动清单与全景核对
 1. **检索历史坑点**：`flow-kit run kb-search.mjs --scope workflow --module <token> "<关键词>"`。
+<!-- flow-kit:if pack=evolution -->
 2. **全景预览（启用 evolution 包时）**：按 `.agents/skills/dev-tour/SKILL.md` 运行 `gen-dev-tour.mjs --strict` 与 `auto-tour.mjs` 核对改动面。
+<!-- flow-kit:endif -->
 3. **HALT 确认**：确认最终改动文件清单并回填 plan 落盘。
 
 ## 3. 实现与自验
 1. **会话重入**：对照 plan 勾选态与 `git status` / `git diff` 对齐进度。
 2. **推进实现**：按依赖 frontier 推进，每完成一项立即勾选并回填留痕；边界清晰时委派 `.agents/roles/implementer.md`。**切片预算（advisory）**：单个任务默认 ≤5 个产品面文件、diff ≤400 行，超限拆分子任务或于「风险」说明。
+<!-- flow-kit:if tier=standard,enterprise -->
 3. **规范与变更管控**：遵循 `.agents/skills/tdd-cycle/SKILL.md`、`.agents/skills/api-contract-guard/SKILL.md` 与 `.agents/skills/db-migration-guard/SKILL.md`；偏离 plan（改公共接口 / 动未列文件 / 引新依赖）须先 HALT 确认。
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+3. **规范与变更管控**：遵循 `.agents/skills/tdd-cycle/SKILL.md`；偏离 plan（改公共接口 / 动未列文件 / 引新依赖）须先 HALT 确认。
+<!-- flow-kit:endif -->
 4. **范围与脚本化改写**：运行 `flow-kit run check-scope.mjs workflow/plans/{name}.md --strict` 对账改动范围；改 workflow 文档用 `flow-kit run rewrite-file.mjs`。
 
 # Test · 静态门 + 实测 + 关单
@@ -124,7 +138,10 @@ L1 任务直接在 `.agents/commands/new-task.md` §L1 快速道完成；本文�
 ## 1. 静态门 (Static Gates)
 1. **执行门禁**：`flow-kit run verify.mjs`（构建与测试单源在 `.agents/hooks/commit-check.config.json`；跨面或发版前加 `--full`）。
 2. **故障处置**：失败立即 HALT 回 Build 修复；排障可用 `diagnose-and-heal` 或 `diagnosing-bugs`。首跑红、隔离重跑转绿不算通过，需按 flaky 处理。
-3. **行为评测**：改动 `.agents/skills|commands|roles` 或模型配置时运行 `flow-kit run agent-eval.mjs check`（无凭证按 `.agents/skills/eval/SKILL.md` 补跑）。修复类任务开工前 `fix-task.mjs start`、关单后 `stop`。
+3. **行为评测**：改动 `.agents/skills|commands|roles` 或模型配置时运行 `flow-kit run agent-eval.mjs check`。修复类任务开工前 `fix-task.mjs start`、关单后 `stop`。
+<!-- flow-kit:if pack=evolution -->
+   - 无凭证时按 `.agents/skills/eval/SKILL.md` 补跑。
+<!-- flow-kit:endif -->
 
 ## 2. 切库冒烟与 UI 实测
 - **数据库冒烟**：改了数据库连接或新增目标库时校验 Schema 与接口探活（环境配置见 `.agents/notes/runtime-env.md`）。
@@ -136,7 +153,9 @@ L1 任务直接在 `.agents/commands/new-task.md` §L1 快速道完成；本文�
 ## 4. 确认后关单 (Closure)
 1. 按 `.agents/skills/workflow-closeout/SKILL.md` 执行关单对账。
 2. 逐条勾验 `intent` 验收标准并回填证据，`intent` 与同名 `plan` 置 `done`；修复类 `incident` 走 `open → fixed → closed`。
+<!-- flow-kit:if pack=audit -->
 3. 如启用审计台账，记录 `workflow/delegations.md` 与 `workflow/papercuts.md` 后运行 `flow-kit run agg-delegations.mjs --write`。
+<!-- flow-kit:endif -->
 4. L2/L3 合入后如需上线清单，继续 `.agents/commands/deploy.md`。
 
 ## 🚫 禁止项

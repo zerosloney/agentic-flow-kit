@@ -7,8 +7,18 @@
 | 泳道 | 级别 | 判据 | 确认与审计口径 |
 |---|---|---|---|
 | **协作道** | **L1** 实现级 | 未命中 L2/L3 的实现级改动 | 一份 plan 即入口（目标 / 红线 / 改动 / 验证 / 验收），不另立 intent；`--batch` 仅限 L1 |
+<!-- flow-kit:if tier=standard,enterprise -->
 | **防御道** | **L2** 规则/契约 | 见 §L2 触达面闭集（含公共 API/接口契约变动） | spec 确认 $\rightarrow$ plan 确认 $\rightarrow$ 动手；装载 `api-contract-guard` |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+| **防御道** | **L2** 规则/契约 | 见 §L2 触达面闭集（含公共 API/接口契约变动） | spec 确认 $\rightarrow$ plan 确认 $\rightarrow$ 动手 |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 | | **L3** 数据/运行时结构 | schema / 迁移 SQL / DI 链 / 认证与中间件管线 | 同 L2 + spec 独立复核后放行；装载 `db-migration-guard` |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+| | **L3** 数据/运行时结构 | schema / 迁移 SQL / DI 链 / 认证与中间件管线 | 同 L2 + spec 独立复核后放行 |
+<!-- flow-kit:endif -->
 
 > **两问定级**：结构面（schema / 迁移 SQL / DI / 认证管线）→ L3；契约或共享口径 → L2；两者都没有 → L1。
 > **提问分型**：能通过实验/查代码/跑评测验证的问题先实测，仅产品与偏好判断升级向用户确认。
@@ -33,13 +43,33 @@
 
 | 阶段 | 进入即装载 |
 |---|---|
-| Plan（intent） | `grilling`（追问压实目标与边界）；跨会话未决面按需用 `wayfinder` |
-| Design（spec） | `grilling`；契约改动用 `api-contract-guard`；Schema 改动用 `db-migration-guard`；按需 `codebase-design` / `domain-modeling` / `arena` |
-| Build | 根因不明读 `why` / `diagnosing-bugs`；修复用 `tdd-cycle`；专项用 `perf` / `visual-parity` / `api-contract-guard` / `db-migration-guard`；按需生成 `dev-tour`；边界清晰委派 `implementer` |
+| Plan（intent） | `grilling`（追问压实目标与边界） |
+<!-- flow-kit:if pack=evolution -->
+| Plan（intent）· 未决面 | 跨会话未决面按需用 `wayfinder` |
+<!-- flow-kit:endif -->
+| Design（spec） | `grilling` |
+<!-- flow-kit:if tier=standard,enterprise -->
+| Design（spec）· 契约/Schema/设计 | 契约改动用 `api-contract-guard`；Schema 改动用 `db-migration-guard`；按需 `codebase-design` / `domain-modeling` |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=evolution -->
+| Design（spec）· 演进 | 按需 `arena` |
+<!-- flow-kit:endif -->
+| Build | 根因不明读 `why` / `diagnosing-bugs`；修复用 `tdd-cycle`；边界清晰委派 `implementer` |
+<!-- flow-kit:if tier=standard,enterprise -->
+| Build · 专项 | 专项用 `perf` / `visual-parity` / `api-contract-guard` / `db-migration-guard` |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=evolution -->
+| Build · 演进 | 按需生成 `dev-tour` |
+<!-- flow-kit:endif -->
 | Test | 前端改动 `verify-ui`；L2/L3 独立复核 `review-spec`；门禁排障 `diagnose-and-heal` |
 | Deploy | 无（走清单与上线授权门） |
 | Maintain | `why`；疑难故障用 `diagnosing-bugs` |
+<!-- flow-kit:if tier=standard,enterprise -->
 | Review（横切） | `review-spec`；高风险 diff `interrogate`；影响面 `blast-radius` |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+| Review（横切） | `review-spec` |
+<!-- flow-kit:endif -->
 
 - **自动衔接**：阶段确认并留痕后自动进入 `next` 指向的下一阶段；**人件门不自动越过**，到确认点即停等用户放行。
 

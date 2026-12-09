@@ -53,8 +53,10 @@ flow-kit run dream-run.mjs --execute    # 执行安全修复（仅终态件归�
 
 ## 4. 回写
 
+<!-- flow-kit:if pack=audit -->
 - 错类候选：按 `.agents/skills/papercut-fix/SKILL.md` 错题回路处置（≥3 次立规则，落点阶梯 类型→门禁→测试→冒烟→prompt）。
 - 核验发现：修正笔记 / 登记 `workflow/papercuts.md`。
+<!-- flow-kit:endif -->
 - 技能复盘候选（H2）：失用先判「是否真该装载」（零提及 ≠ 未装载），关联候选按证据指针核对原文；改技能正文须先按 `.agents/skills/eval/SKILL.md` 跑双臂 + `agent-eval record` 落凭证，正文漂移归 B 与 `skills lint`。
 
 ## 5. 处置冷数据候选

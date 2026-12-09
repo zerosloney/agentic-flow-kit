@@ -13,7 +13,9 @@ Used for long runs (overnight / user away). **Advancement mode**: per-unit sign-
 2. **Forbidden list**: remote push, deploy, delete data, directly change workflow status, `--no-verify` — still require explicit user instruction.
 3. **Budget**: fix loop keeps the 3-attempt cap (same criteria as pipeline-run); no new budget.
 4. **Stop contact**: stop when the user returns, report current state.
+<!-- flow-kit:if pack=audit -->
 5. **Decision trace**: long runs/overnight record `decisions.tsv` per `.agents/skills/show-me-your-work/SKILL.md` (append-only, evidence is pointers); commit or not by stakes.
+<!-- flow-kit:endif -->
 
 ## Per-unit sign-off (each implement / fix ticket)
 

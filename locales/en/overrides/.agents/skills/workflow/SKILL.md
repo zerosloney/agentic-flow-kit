@@ -38,7 +38,9 @@ flow-kit workflow check [--target <dir>] [--strict] [--json]
 - **Check scope**:
   1. **Orchestration specifications**: Scans `.agents/pipelines/*.md`, validating frontmatter fields (name, stage, triggers, approval_required, next), stage validity, and instruction reachability.
   2. **State machine closure contract**: Verifies that pipelines have explicit terminal states and error branches, with no deadlocks, dangling jumps, or undefined stages.
+<!-- flow-kit:if pack=audit -->
   3. **INDEX consistency**: Validates that `workflow/INDEX.md` is strictly consistent with on-disk active documents without state drift.
+<!-- flow-kit:endif -->
 - **Options**: `--strict` upgrades advisory warnings (W1-W4) to failure (exit 1), suitable for CI quality gates; `--json` outputs machine-readable JSON results.
 
 ### 3. Index and task projection build (`flow-kit workflow build`)
@@ -47,7 +49,9 @@ flow-kit workflow check [--target <dir>] [--strict] [--json]
 flow-kit workflow build [--target <dir>] [--dry-run] [--json]
 ```
 
+<!-- flow-kit:if pack=audit -->
 - **Action**: Aggregates `workflow/` documents, confirmation shards (`.agents/confirmations.d/`), and task states to regenerate the active layer index and board task projections in `workflow/INDEX.md`.
+<!-- flow-kit:endif -->
 - **Options**: `--dry-run` previews diffs in memory without writing to disk; `--json` outputs build statistics.
 
 ### 4. Live board dashboard (`flow-kit workflow board`)
@@ -56,7 +60,9 @@ flow-kit workflow build [--target <dir>] [--dry-run] [--json]
 flow-kit workflow board [--port <n>] [--no-open] [--json]
 ```
 
+<!-- flow-kit:if pack=evolution -->
 - **Action**: Probes or starts the local read-only live task dashboard server (HTTP + SSE), serving `.agents/board/index.html`.
+<!-- flow-kit:endif -->
 - **Features**: Idempotent reuse if already running; auto-restart if board assets changed; graceful fallback if port is occupied.
 - **Options**: `--port <n>` sets port (default: 8933); `--no-open` suppresses browser auto-open; `--json` outputs status, URL, and PID.
 

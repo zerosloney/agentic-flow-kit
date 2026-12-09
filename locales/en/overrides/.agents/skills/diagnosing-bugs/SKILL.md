@@ -73,7 +73,9 @@ Map each probe to one prediction and change one variable at a time. Prefer:
 2. Targeted logs at boundaries that distinguish hypotheses.
 3. Avoid "log everything and grep".
 
+<!-- flow-kit:if tier=standard,enterprise -->
 Tag debug logs with a unique prefix such as `[DEBUG-a4f2]` so cleanup is one grep. For performance regressions, establish a baseline first with a timing harness, `performance.now()`, profiler, query plan, or differential benchmark; measure before fixing and retest one variable at a time per the `perf` skill.
+<!-- flow-kit:endif -->
 
 **Completion criterion**: at least one hypothesis is confirmed or rejected, with evidence pointing to a concrete code path, data item, or environment condition.
 

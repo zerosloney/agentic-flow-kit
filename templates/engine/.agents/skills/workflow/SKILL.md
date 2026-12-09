@@ -38,7 +38,9 @@ flow-kit workflow check [--target <dir>] [--strict] [--json]
 - **检查范围**：
   1. **编排脚本规范**：扫描 `.agents/pipelines/*.md`，验证 frontmatter 字段（name、stage、triggers、approval_required、next）、阶段合法性与阶段内指令可达性。
   2. **状态机闭包契约**：验证流水线有明确终止态与异常分支，不存在死循环、悬挂跳转或计划外未定义阶段。
+<!-- flow-kit:if pack=audit -->
   3. **INDEX 一致性**：校验 `workflow/INDEX.md` 与磁盘实际活跃文档是否严格一致、无状态漂移。
+<!-- flow-kit:endif -->
 - **选项**：`--strict` 在发现告警（如 advisory W1-W4）时直接判红退出（exit 1），适合 CI 门禁集成；`--json` 输出结构化机器判读结果。
 
 ### 3. 索引与任务投影构建 (`flow-kit workflow build`)
@@ -47,7 +49,9 @@ flow-kit workflow check [--target <dir>] [--strict] [--json]
 flow-kit workflow build [--target <dir>] [--dry-run] [--json]
 ```
 
+<!-- flow-kit:if pack=audit -->
 - **执行动作**：重新聚合 `workflow/` 各类型文档、确认分片（`.agents/confirmations.d/`）与任务状态，更新 `workflow/INDEX.md` 的活跃层索引与看板任务投影。
+<!-- flow-kit:endif -->
 - **选项**：`--dry-run` 仅在内存中比对并打印差异，不写盘；`--json` 输出构建统计。
 
 ### 4. 实时看板服务 (`flow-kit workflow board`)
@@ -56,7 +60,9 @@ flow-kit workflow build [--target <dir>] [--dry-run] [--json]
 flow-kit workflow board [--port <n>] [--no-open] [--json]
 ```
 
+<!-- flow-kit:if pack=evolution -->
 - **执行动作**：探活或启动本地只读实时任务看板服务（HTTP + SSE），加载 `.agents/board/index.html`。
+<!-- flow-kit:endif -->
 - **特性**：若服务已在运行且代码未变更则直接复用；若代码更新则自动平滑重启；若端口冲突则安全探活并顺延重试。
 - **选项**：`--port <n>` 指定端口（缺省 8933）；`--no-open` 启动后不自动唤起系统浏览器；`--json` 输出运行状态与服务 URL / PID。
 

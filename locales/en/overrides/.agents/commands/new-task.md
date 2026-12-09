@@ -7,8 +7,18 @@
 | Lane | Level | Criterion | Confirmation & audit policy |
 |---|---|---|---|
 | **Coordination lane** | **L1** implementation | Implementation change missing L2/L3 | Single `plan` is the entry (goals / red lines / changes / verification / acceptance). No separate `intent`; `--batch` is L1-only |
+<!-- flow-kit:if tier=standard,enterprise -->
 | **Defense lane** | **L2** rule/contract | See §L2 closed set (public API / shared contracts) | Synchronous gates: confirm spec $\rightarrow$ confirm plan $\rightarrow$ code; load `api-contract-guard` |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+| **Defense lane** | **L2** rule/contract | See §L2 closed set (public API / shared contracts) | Synchronous gates: confirm spec $\rightarrow$ confirm plan $\rightarrow$ code |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 | | **L3** data/runtime structure | schema / migration SQL / DI chain / auth & middleware | Same as L2 + mandatory independent spec review; load `db-migration-guard` |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+| | **L3** data/runtime structure | schema / migration SQL / DI chain / auth & middleware | Same as L2 + mandatory independent spec review |
+<!-- flow-kit:endif -->
 
 > **Two-question grading**: structural surface (schema / migration SQL / DI / auth pipeline) → L3; contract or shared policy → L2; neither → L1.
 > **Question typing**: if verifiable by experiment, code search, or eval, run it first; escalate to the user only for product or preference decisions.
@@ -33,13 +43,33 @@ After grading and before coding, copy the step titles of the chosen command into
 
 | Stage | Load on entry |
 |---|---|
-| Plan (intent) | `grilling` (solidify goals/non-goals); `wayfinder` for cross-session open decisions |
-| Design (spec) | `grilling`; `api-contract-guard` for contracts; `db-migration-guard` for schema; `codebase-design` / `domain-modeling` / `arena` as needed |
-| Build | `why` / `diagnosing-bugs` for root-cause analysis; `tdd-cycle` for fixes; `perf` / `visual-parity` / `api-contract-guard` / `db-migration-guard` as needed; `dev-tour` on demand; delegate to `implementer` |
+| Plan (intent) | `grilling` (solidify goals/non-goals) |
+<!-- flow-kit:if pack=evolution -->
+| Plan (intent) · open decisions | `wayfinder` for cross-session open decisions |
+<!-- flow-kit:endif -->
+| Design (spec) | `grilling` |
+<!-- flow-kit:if tier=standard,enterprise -->
+| Design (spec) · contracts/schema/design | `api-contract-guard` for contracts; `db-migration-guard` for schema; `codebase-design` / `domain-modeling` as needed |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=evolution -->
+| Design (spec) · evolution | `arena` as needed |
+<!-- flow-kit:endif -->
+| Build | `why` / `diagnosing-bugs` for root-cause analysis; `tdd-cycle` for fixes; delegate to `implementer` |
+<!-- flow-kit:if tier=standard,enterprise -->
+| Build · special cases | `perf` / `visual-parity` / `api-contract-guard` / `db-migration-guard` as needed |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=evolution -->
+| Build · evolution | `dev-tour` on demand |
+<!-- flow-kit:endif -->
 | Test | `verify-ui` for UI changes; `review-spec` for L2/L3 independent review; `diagnose-and-heal` for gate stalls |
 | Deploy | None (checklist + go-live authorization gate) |
 | Maintain | `why`; `diagnosing-bugs` for complex faults |
+<!-- flow-kit:if tier=standard,enterprise -->
 | Review (cross-cutting) | `review-spec`; `interrogate` for high-risk diffs; `blast-radius` for impact scope |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+| Review (cross-cutting) | `review-spec` |
+<!-- flow-kit:endif -->
 
 - **Auto-chaining**: after a stage passes confirmation and lands its trace commit, proceed automatically to `next`; **human confirmation gates are never bypassed**.
 

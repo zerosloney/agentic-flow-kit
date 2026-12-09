@@ -4,7 +4,9 @@
 主题: <English kebab-case, identical to the file name>
 ---
 # Decision map — <initiative title>
+<!-- flow-kit:if pack=evolution -->
 <!-- Copy this template to workflow/decision-maps/YYYY-MM-DD-<topic>.md, then fill it in. Writing rules and triggers are single-sourced in .agents/skills/wayfinder/SKILL.md -->
+<!-- flow-kit:endif -->
 <!-- Map status ∈ open/closed (open = still has unresolved nodes, closed = all decided/dropped); node status ∈ open/decided/dropped. Both are local enums, not the workflow document state machine: no confirm-doc migration, no entry in workflow/INDEX.md -->
 <!-- A node is an open question, not a deliverable: "implement X" fails, "does X follow semantics A or B" passes. Answer bodies go to their source of truth (ADR / glossary / intent / spec); this table keeps pointers only -->
 

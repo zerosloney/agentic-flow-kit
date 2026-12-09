@@ -25,19 +25,27 @@ Exploration is not a work stoppage: a node that can be run or looked up gets a p
 | Artifact | Location | What goes in |
 |---|---|---|
 | Decision map | `workflow/decision-maps/<YYYY-MM-DD>-<topic>.md` | Node table (question / why it cannot be settled yet / dependencies / type / answer shape or probe / status / destination) + frontier + closeout line |
+<!-- flow-kit:if tier=standard,enterprise -->
 | Answer to an irreversible trade-off | `workflow/adr/` | Via `domain-modeling`; the map only cites the ADR path |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 | Answer about terminology | `workflow/glossary.md` | Via `domain-modeling`; the map only cites the term row |
+<!-- flow-kit:endif -->
 | Answer about requirements and acceptance | `workflow/intents/`, `workflow/specs/` | Draft and confirm through the `new-task.md` / `stages.md` main line |
 
+<!-- flow-kit:if pack=audit -->
 - Sources of truth are registered in `workflow/artifact-sources.md`; the map **never copies** decision bodies (single-source discipline).
 - A map is not one of the four document types: it does not use the `状态` state machine, does not migrate through `confirm-doc`, and does not enter `workflow/INDEX.md`.
   The frontmatter `状态` is a local map enum (open = still has unresolved nodes / closed = all resolved or dropped); node statuses open / decided / dropped are local enums too.
+<!-- flow-kit:endif -->
 - File names are English kebab-case (following the document naming convention in `workflow/README.md`).
 
 ## Steps
 
+<!-- flow-kit:if tier=standard,enterprise -->
 1. **Search first**: `flow-kit run kb-search.mjs "<topic>" --scope workflow` (the four-type corpus) plus direct reads of `workflow/decision-maps/`, `workflow/adr/`, and `workflow/glossary.md`.
    On a hit for the same topic, revise the existing map; never create a second one. When resuming across sessions, rebuild current state via `session-resume` before reading the frontier.
+<!-- flow-kit:endif -->
 2. **List nodes**: one open question per row, with "why it cannot be settled yet" (which fact is missing / whose ruling is missing), dependency node numbers, and the answer shape (a decidable option set).
    If the nodes no longer fit in one context, split the map per initiative (the context budget is the slice criterion in `stages.md` Build §3); never stack two initiatives in one map.
 3. **Type each node**: `experiment` (runnable or lookable: behavior, timing, existing data, output, eval-distinguishable) / `ruling` (product or preference judgment) / `bakeoff` (two options neither wins).
@@ -59,8 +67,12 @@ Exploration is not a work stoppage: a node that can be run or looked up gets a p
 ## Boundaries
 
 - No implementation, no code; a map node must never be a deliverable or a task list (task breakdown lives in the plan, criteria in `stages.md` Build §3).
+<!-- flow-kit:if tier=standard,enterprise -->
 - Do not copy the bodies of `grilling` (questioning) / `arena` (bakeoff) / `domain-modeling` (terms and ADRs) — point at them.
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=audit -->
 - This does not replace `show-me-your-work` (the trail of decisions already made) or `pause-safely` (the resumable scene): this skill projects the decisions **not yet made**.
+<!-- flow-kit:endif -->
 - Close the map when the open surface reaches zero; never keep a zombie map "open forever". Revise nodes in place when semantics change; history stays in git.
 
 > Idea source: wayfinder from `mattpocock/skills` (decision map / one open question at a time), plus pstack `figure-it-out` (hypothesis loop + decision trail) and `principle-foundational-thinking`. This file is a rewrite for this repo, not a copy of upstream text.

@@ -30,7 +30,9 @@ Change one place at a time; do not change criteria, do not swap data, do not adj
 
 ## 4. Retest and accept
 
+<!-- flow-kit:if pack=audit -->
 - Rerun the same scenario $\ge 3$ times; improvement must exceed the noise band (number credibility single source `.agents/skills/number-vetting/SKILL.md`).
+<!-- flow-kit:endif -->
 - Not past the noise band → roll back or record "unproven", do not put it in conclusions.
 
 ## 5. Record

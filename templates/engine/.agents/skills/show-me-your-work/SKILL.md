@@ -7,7 +7,9 @@ description: 长跑/无人值守的决策轨迹——append-only TSV，一行一
 
 ## 触发
 
+<!-- flow-kit:if pack=evolution -->
 - 无人值守 / 过夜 / 多阶段长跑（`autonomous-run`、`pipeline-run`）。
+<!-- flow-kit:endif -->
 - 用户说「我走了 / 回来再信你 / 跑完给我看」。
 - 改动跨多个单元，事后需要一条可复核的决策链。
 
@@ -65,7 +67,9 @@ flow-kit run session-log.mjs append --type correction --text "测试必须先在
 
 ## 本仓落点
 
+<!-- flow-kit:if pack=evolution -->
 - `autonomous-run`：立约时加一条「决策留痕」。
+<!-- flow-kit:endif -->
 - `pipeline-run`：每个工单签收记一行。
 - `workflow/delegations.md`：委派结果仍记台账；本 TSV 是 per-run 的决策链，不替代台账。
 - 追加一行：`node .agents/skills/show-me-your-work/scripts/decision-log.mjs <logfile> <phase> <decision> <why> <evidence> <result>`（自动 ts、首用表头、清洗 tab/换行、转义 `=+-@` 开头）。

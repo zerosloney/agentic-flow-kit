@@ -67,7 +67,7 @@ test('fresh install creates engine, host, scaffold and manifest', () => {
   }
   assert.equal(exists(dir, 'wiki/INDEX.md'), false, 'standard tier omits wiki pack by default');
   assert.equal(exists(dir, 'workflow/INDEX.md'), false, 'standard tier omits derived workflow/INDEX.md by default');
-  assert.equal(exists(dir, '.agents/config/mechanism-registry.md'), false, 'packaged registry is not copied into standard project');
+  assert.equal(exists(dir, '.agents/config/mechanism-registry.md'), true, 'core mechanism registry is copied into standard project');
   assert.equal(exists(dir, '.agents/skills/tfs-pr'), false, 'standard tier omits pr-review pack by default');
   assert.equal(exists(dir, '.agents/scripts'), false);
   assert.equal(exists(dir, '.agents/hooks/pre-write-check.cjs'), false);

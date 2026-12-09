@@ -46,7 +46,9 @@ description: 时序排障追溯与处方自愈沉淀 — 指导当门禁失败�
 | 归因分类 | 典型表现 | 排障切入点 |
 |---|---|---|
 | **`touch-set`** | 触碰未授权文件、超出计划范围 | 检查 plan 声明的修改文件列表，是否误伤了上游公共依赖 |
+<!-- flow-kit:if tier=standard,enterprise -->
 | **`semantic-sandbox`** | 跨模块调用违规、私有变量穿透 | 检查模块导出边界与分层约束（参考 `codebase-design`） |
+<!-- flow-kit:endif -->
 | **`arch`** | 循环依赖、越层调用、分层规则被破 | 运行 `flow-kit arch check` 检查架构分层图 |
 | **`test-failure`** | 单元测试或集成断言红灯 | 配合 `tdd-cycle` 检查断言逻辑与生产逻辑差异 |
 | **`policy-drift`** | 派生工件漂移、锚点覆盖被拒 | 检查是否在生成工件锚点外进行非法手改 |

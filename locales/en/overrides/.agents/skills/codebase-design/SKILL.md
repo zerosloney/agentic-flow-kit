@@ -41,7 +41,9 @@ description: Deep-module design vocabulary and tests — judge interface shape w
 2. **Mark shallow modules**: use tests 1 and 2 to find pass-through layers and wide interfaces; write down "what happens if it is deleted".
 3. **Give two candidate shapes**: interface signatures + who hides what + where the seam is. Never present one option and call it "obviously better".
 4. **Score and compare**: conclusion plus evidence for each of the four tests, written into the spec "option comparison table (trade-offs + recommendation)".
+<!-- flow-kit:if pack=evolution -->
 5. **When reasoning cannot decide**: the fork is real (contract shape / data flow / performance trade-off) → run `arena` (capped at 2 arms, read-only on the repo, artifacts in chat or `tmp/`).
+<!-- flow-kit:endif -->
 6. **Record the change surface**: the chosen shape goes into the spec "system changes" and the plan change surface; seam positions go into the dependency rows of the task breakdown.
 
 ## Placement in this repo

@@ -16,7 +16,9 @@
 | `plans/` | L1 任务入口 / L2/L3 实施计划：改动方案、任务拆解、验证与验收 | `YYYY-MM-DD-<topic>.md` |
 | `incidents/` | 事故复盘：时间线、根因、防复发验证与改进项 | `YYYY-MM-DD-<topic>.md` |
 
+<!-- flow-kit:if pack=evolution -->
 文件名统一使用英文 `kebab-case`（如 `2026-12-01-user-profile-cache.md`），避免中文文件名。启用 `audit` 包时另含探索态决策地图 `decision-maps/`（用法见 `.agents/skills/wayfinder/SKILL.md`）。
+<!-- flow-kit:endif -->
 
 ## 文档协议
 
@@ -45,5 +47,7 @@
 - **L0 极简道**：小范围确定性改动直接实现、验证并通过单笔 commit 附 `L0: <判据>` 落库。
 - **L1 快速道**：一份 `plan` 起步，完成实现与 `verify` 后关单（L1 普通需求：先提交 approved plan + 代码，再提交 plan(done) + 确认分片 + verify 凭证，共两笔）。
 - **L2 / L3 阶段流**：`intent` → `spec`（含独立复核）→ `plan` → 实现与验证 → 关单（详见 `.agents/commands/stages.md`）。
+<!-- flow-kit:if pack=audit -->
 - 委派与自做记录使用 `workflow/delegations.md` 时，被委派方按 `<子智能体/角色>@<模型族>` 记录（存量行不回补）。
+<!-- flow-kit:endif -->
 - 独立复核不可降级为主智能体自查；子智能体不得越过用户确认门，也不得自行提交或发布。

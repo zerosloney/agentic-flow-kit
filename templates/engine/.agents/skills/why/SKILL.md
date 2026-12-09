@@ -20,12 +20,16 @@ description: 追溯「为什么长这样」——并行查源码历史、流程�
 | 类别 | 本仓入口 |
 |---|---|
 | 源码与历史 | `git log -S<term>`（pickaxe）、`git log --follow -- <path>`、`git blame`、`xd://lsp` references |
+<!-- flow-kit:if pack=audit -->
 | 流程留痕 | `workflow/{intents,specs,plans,incidents}`、`workflow/archive/`、`workflow/delegations.md`、`workflow/papercuts.md`、`workflow/regression-checklist.md` |
+<!-- flow-kit:endif -->
 | 领域知识 | `wiki/`、`flow-kit run kb-search.mjs <term>` |
 | 会话记录 | `history://`、`archive`（eval 全局）、`.agents/skills/session-resume/SKILL.md` |
 | Issue / PR | `issue://<N>`、`pr://<N>`（有 GitHub 远端时） |
 | 外部文档 | `microsoft_docs_search`、`web_search`、`read <url>` |
+<!-- flow-kit:if pack=audit -->
 | 运行时 / 监控 | 可用的 MCP（chrome-devtools、context-mode 等）、日志、`workflow/metrics.md` |
+<!-- flow-kit:endif -->
 
 ## 步骤
 
@@ -47,10 +51,14 @@ description: 追溯「为什么长这样」——并行查源码历史、流程�
 
 - 接手/续作：`session-resume` 重建当前态后，用本技能补「为什么」。
 - 修 bug：`diagnosing-bugs` 找根因前，先确认这段为什么存在。
+<!-- flow-kit:if tier=standard,enterprise -->
 - 复核：`review.md` 的「影响面证明」用 `blast-radius`；本技能补「历史意图」。
+<!-- flow-kit:endif -->
 - 证据收集器：`.agents/skills/why/scripts/why-evidence.mjs`（只收集，不下结论）。
 
 ## 边界
 
+<!-- flow-kit:if tier=standard,enterprise -->
 - 本技能回答「为什么长这样」；`blast-radius` 回答「会碰坏什么」；`how` 回答「怎么运作」。三者不互相替代。
+<!-- flow-kit:endif -->
 - 不把推测写成事实；没有证据就写「无记录」。

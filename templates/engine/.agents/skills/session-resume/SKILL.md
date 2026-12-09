@@ -33,7 +33,9 @@ description: 会话重入与中断落盘——接手、切换 worktree、压缩/
 
 ### 1.5 梦境报告装载（若存在）
 
+<!-- flow-kit:if pack=evolution -->
 若 `tmp/dream-report-*.md` 或 `tmp/dream-judge-brief-*.md` 存在（gitignore 运行态，删除可从 git + 台账重建），按 `.agents/skills/dream/SKILL.md` 装载：
+<!-- flow-kit:endif -->
 
 1. 读最新报告与 AI Judge 简报；
 2. 委托 independent-reviewer 核验 AI Judge 抽样；

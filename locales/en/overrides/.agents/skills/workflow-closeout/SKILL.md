@@ -16,7 +16,9 @@ Bring approved workflow documents to terminal state and leave auditable verifica
 
 **L1 fast-lane closeout (two commits; corrected 2026-12-05, policy single source `new-task.md` fast lane step 6)**: first commit the approved plan together with the code — the done precondition gate requires the approved state to be in git history, and this commit does **not use this skill or closeout.mjs** (its candidate path list does not include product code, and the foreign-path guard rejects it), so commit directly with git; then move approved→done and make a second commit with plan(done) + confirmation shard + verify evidence, which may use this skill. Two hops for the same document may use the same release utterance; reuse across documents is forbidden — when one sentence covers several L1 documents, record them together with `--batch` at the first confirmation, and do not use it on another document afterwards. This skill covers the second L1 commit, "plan independent close-out" (code already committed in a previous commit), and L2/L3 / incident scenarios.
 
+<!-- flow-kit:if pack=audit -->
 The status line is changed only by `confirm-doc.mjs`. Proxy recording uses the user's original utterance in the conversation. Commits do not use `--no-verify`. Self-done L1 does not write result lines into `workflow/delegations.md`; delegated tasks and self-done L2/L3 still leave traces per `stages.md` Test §5. **Way out when the commitment surface is rewritten**: `confirm-doc.mjs <doc> --reconfirm --delegated "<user's original utterance>"` — re-records the fingerprint and commitment-surface fingerprint, status remains approved (the status line is still written by the script, do not hand-edit frontmatter).
+<!-- flow-kit:endif -->
 
 ## Execution sequence
 
@@ -38,7 +40,9 @@ Completion criteria: four items pass; machine gates per confirm-doc rejection me
 ### 1. Verification
 Run `flow-kit run verify.mjs --scope`. If just run in fast lane step 5 it can be reused; criteria no longer rely on memory: when the all-green line is persisted record `dirty` (snapshot of dirty paths under `backend/` `frontend/` at that time); at close-out confirm-doc compares current business dirty paths — business changes appearing after verify are judged stale evidence (24h window as before). Legacy green lines (without a dirty field) keep the original criteria.
 
+<!-- flow-kit:if pack=audit -->
 Completion criteria: one exit code 0, and not judged "evidence stale" at close-out (if judged, rerun verify to refresh the snapshot). When scope judgment needs full coverage the script falls back itself; do not hand-edit `workflow/verify-evidence.md`. Ordering: the verify green line must be produced **before** the done transition (the dirty snapshot records current business dirty paths; code from the first L1 commit is already in the working tree at verify time, a path the green line has seen, so it is not judged stale).
+<!-- flow-kit:endif -->
 
 Scope reconciliation (advisory, 2026-11-11 dev-tour wiring): run `flow-kit run gen-dev-tour.mjs workflow/plans/<name>.md --scope-report` — when "actual changes outside the document" is non-empty, explain or backfill the plan before closing (same criteria as dev-tour trigger conditions; complements the `check-scope.mjs` out-of-scope hard gate, here only prompts and never blocks, always exit 0).
 
@@ -61,10 +65,14 @@ Completion criteria: target document status is `done` or `closed`, body remains 
 ### 4. Index
 Run `flow-kit workflow build` (or the underlying `flow-kit run gen-workflow-index.mjs`).
 
+<!-- flow-kit:if pack=audit -->
 Completion criteria: `workflow/INDEX.md` regenerated from disk.
+<!-- flow-kit:endif -->
 
 ### 5. Commit
+<!-- flow-kit:if pack=audit -->
 `git add` these paths: `.agents/confirmations.d/<document basename>.jsonl`, `workflow/INDEX.md`, `workflow/verify-evidence.md`, and the closed documents. Add `.agents/confirmations.jsonl` only if this diff touched it.
+<!-- flow-kit:endif -->
 
 Before commit inspect that shard's `git diff`, keep only this session's confirmation lines. `closeout.mjs` has automatically added per this list and checks that the staging area contains only candidate paths (any other in-flight change = reject); commits do not use `--no-verify`.
 
@@ -97,7 +105,9 @@ Write this behavior change into the corresponding living doc, and leave a pointe
 |---|---|
 | User-visible interaction / path | `.agents/skills/verify-ui/features/<feature>.md` |
 | Contract / rule / data criteria | Amend the original spec in place (`workflow/README.md` spec lifecycle) |
+<!-- flow-kit:if pack=audit -->
 | Anti-recurrence assertion | Corresponding module section of `workflow/regression-checklist.md` |
+<!-- flow-kit:endif -->
 | Architecture / approach | `{{wikiDesigns}}/` |
 
 Append only change facts and evidence pointers, do not copy the whole doc; backfill goes with the close-out commit. If no corresponding doc exists, create one with the feature key in the topic.
@@ -106,7 +116,9 @@ Append only change facts and evidence pointers, do not copy the whole doc; backf
 
 Criteria (any): the same action repeated $\ge 2$ times in this session; the same spot reworked $\ge 2$ times; $\ge 2$ rounds probing to locate an entry or environment.
 
+<!-- flow-kit:if pack=audit -->
 Action: write the recipe back to one authoritative file — prefer editing existing command / skill / role text, do not create a new skill. Placement level per `.agents/skills/papercut-fix/SKILL.md` §0 ladder; this loop usually lands at level 5 (text).
+<!-- flow-kit:endif -->
 
 Wording: one trigger condition + one action step + one identifiable verification; cite this session's blocker, generic advice forbidden.
 

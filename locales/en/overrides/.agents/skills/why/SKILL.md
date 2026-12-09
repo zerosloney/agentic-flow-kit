@@ -20,12 +20,16 @@ description: Trace "why it looks like this" — search source history, process t
 | Category | Entry point in this repo |
 |---|---|
 | Source and history | `git log -S<term>` (pickaxe), `git log --follow -- <path>`, `git blame`, `xd://lsp` references |
+<!-- flow-kit:if pack=audit -->
 | Process trail | `workflow/{intents,specs,plans,incidents}`, `workflow/archive/`, `workflow/delegations.md`, `workflow/papercuts.md`, `workflow/regression-checklist.md` |
+<!-- flow-kit:endif -->
 | Domain knowledge | `wiki/`, `flow-kit run kb-search.mjs <term>` |
 | Session records | `history://`, `archive` (eval global), `.agents/skills/session-resume/SKILL.md` |
 | Issue / PR | `issue://<N>`, `pr://<N>` (when a GitHub remote exists) |
 | External docs | `microsoft_docs_search`, `web_search`, `read <url>` |
+<!-- flow-kit:if pack=audit -->
 | Runtime / monitoring | available MCPs (chrome-devtools, context-mode, etc.), logs, `workflow/metrics.md` |
+<!-- flow-kit:endif -->
 
 ## Steps
 
@@ -47,10 +51,14 @@ description: Trace "why it looks like this" — search source history, process t
 
 - Takeover/continuation: after `session-resume` rebuilds the current state, use this skill to fill in "why".
 - Bug fixing: before `diagnosing-bugs` finds the root cause, confirm why this code exists.
+<!-- flow-kit:if tier=standard,enterprise -->
 - Review: "Impact proof" in `review.md` uses `blast-radius`; this skill adds "historical intent".
+<!-- flow-kit:endif -->
 - Evidence collector: `.agents/skills/why/scripts/why-evidence.mjs` (collects only, does not conclude).
 
 ## Boundaries
 
+<!-- flow-kit:if tier=standard,enterprise -->
 - This skill answers "why it looks like this"; `blast-radius` answers "what it will break"; `how` answers "how it works". The three do not replace each other.
+<!-- flow-kit:endif -->
 - Do not write speculation as fact; without evidence, write "no record".

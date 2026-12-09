@@ -16,7 +16,9 @@ This directory holds workflow task records:
 | `plans/` | L1 entry / L2/L3 implementation plan: change plan, task breakdown, verification & acceptance | `YYYY-MM-DD-<topic>.md` |
 | `incidents/` | Incident retrospective: timeline, root cause, prevention verification, follow-up items | `YYYY-MM-DD-<topic>.md` |
 
+<!-- flow-kit:if pack=evolution -->
 Use English `kebab-case` filenames (e.g., `2026-12-01-user-profile-cache.md`). Exploration-state artifact `decision-maps/` is also available when the `audit` pack is enabled (see `.agents/skills/wayfinder/SKILL.md`).
+<!-- flow-kit:endif -->
 
 ## Document Protocol
 
@@ -45,5 +47,7 @@ All four document types start with a restricted YAML frontmatter (`key: value` p
 - **L0 minimal path**: small deterministic edits go straight to code, verify, and single commit with `L0: <criterion>`.
 - **L1 fast track**: start with one `plan`, implement, verify, and close (ordinary L1 requirements: first commit the approved plan with the code, then commit plan(done) + confirmation shard + verify evidence, for two commits total).
 - **L2 / L3 staged flow**: `intent` → `spec` (with independent review) → `plan` → implement & verify → close (see `.agents/commands/stages.md`).
+<!-- flow-kit:if pack=audit -->
 - When recording delegations in `workflow/delegations.md`, format assignees as `<subagent/role>@<model family>` (existing rows are not backfilled).
+<!-- flow-kit:endif -->
 - Independent review has no self-check fallback; subagents never bypass user confirmation gates or commit/deploy autonomously.

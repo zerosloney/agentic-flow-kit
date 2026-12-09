@@ -4,7 +4,9 @@
 主题: <英文 kebab-case，与文件名一致>
 ---
 # 决策地图 — <initiative 标题>
+<!-- flow-kit:if pack=evolution -->
 <!-- 复制本模板为 workflow/decision-maps/YYYY-MM-DD-<主题>.md 后填写。写法与触发条件单源 = .agents/skills/wayfinder/SKILL.md -->
+<!-- flow-kit:endif -->
 <!-- 地图状态∈open/closed（open=仍有未决节点，closed=全部 decided/dropped）；节点状态∈open/decided/dropped。两者都是本地枚举，不是 workflow 文档状态机，不经 confirm-doc 迁移、不进 workflow/INDEX.md -->
 <!-- 节点是待决问题不是交付物：「实现 X」不合格，「X 的口径按 A 还是 B」才合格。答案正文送真相源（ADR / glossary / intent / spec），本表只留指针 -->
 

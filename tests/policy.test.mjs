@@ -359,9 +359,9 @@ test('kit template registry parses every human-readable body row and matches pol
   for (const name of required) assert.ok(names.has(name), `机制台账缺 required 机制: ${name}`);
 });
 
-test('policy check passes on default standard install using packaged registry fallback', () => {
+test('policy check passes on default standard install with core registry', () => {
   const dir = installTarget([]);
-  assert.equal(fs.existsSync(path.join(dir, '.agents/config/mechanism-registry.md')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.agents/config/mechanism-registry.md')), true);
   assert.equal(fs.existsSync(path.join(dir, '.agents/config/pr-review.json')), false);
   const r = policy(dir, ['check', '--json']);
   assert.equal(r.status, 0, r.stderr);

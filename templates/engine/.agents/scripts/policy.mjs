@@ -357,6 +357,57 @@ function kitTemplateRow(name) {
   return null;
 }
 
+// kit 模板机制行所在的条件块（与 render/tokens.mjs 的 flow-kit:if 同口径）：
+// 行被 pack/tier 条件块包住时，当前安装若未命中条件，则该行按设计裁剪、不算「required 缺行」。
+function kitTemplateGate(name) {
+  let text;
+  try {
+    text = fs.readFileSync(KIT_TEMPLATE_REGISTRY, 'utf8');
+  } catch {
+    return null;
+  }
+  let gate = null;
+  for (const line of text.split(/\r?\n/)) {
+    const open = /^\s*<!--\s*flow-kit:if\s+(.*?)\s*-->\s*$/.exec(line);
+    if (open) {
+      const packs = [];
+      const tiers = [];
+      for (const token of open[1].trim().split(/\s+/)) {
+        const eq = token.indexOf('=');
+        const kind = eq > 0 ? token.slice(0, eq) : token;
+        const value = eq > 0 ? token.slice(eq + 1) : '';
+        if (kind === 'pack') packs.push(value);
+        else if (kind === 'tier') tiers.push(...value.split(',').map((v) => v.trim()));
+      }
+      gate = { packs, tiers };
+      continue;
+    }
+    if (/^\s*<!--\s*flow-kit:endif\s*-->\s*$/.test(line)) {
+      gate = null;
+      continue;
+    }
+    if (!line.startsWith('|')) continue;
+    const cells = registryCells(line);
+    if (cells.length !== 7 || cells[0] === '机制') continue;
+    if (cells[0] === name) return gate;
+  }
+  return null;
+}
+
+function installedCapabilities(root) {
+  const raw = readText(root, '.agents/install-manifest.json');
+  if (raw === null) return null;
+  try {
+    const manifest = JSON.parse(raw);
+    return {
+      packs: new Set(Array.isArray(manifest.packs) ? manifest.packs : []),
+      tier: typeof manifest.tier === 'string' ? manifest.tier : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isPositiveInt = (value) => Number.isInteger(value) && value > 0;
 const isString = (value) => typeof value === 'string' && value.trim() !== '';
@@ -470,8 +521,14 @@ function checkMechanisms(root, cfg, problems, summary) {
     }
   }
   const requiredSet = new Set(required);
+  const installed = installedCapabilities(root);
   for (const name of requiredSet) {
     if (names.has(name)) continue;
+    const gate = kitTemplateGate(name);
+    const gatedOut = gate !== null && installed !== null
+      && !(gate.packs.every((pack) => installed.packs.has(pack))
+        && (gate.tiers.length === 0 || gate.tiers.includes(installed.tier)));
+    if (gatedOut) continue;
     const templateRow = kitTemplateRow(name);
     const hint = templateRow !== null
       ? `\n    可粘贴行（取自 kit 模板，门禁位置/CI 描述按本仓改写）: ${templateRow}`

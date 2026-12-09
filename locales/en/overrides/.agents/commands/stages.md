@@ -81,11 +81,18 @@ Load `new-task.md` §1c Design skills.
 
 ## 1. Admission & Guards
 - **No L1**: return L1 tasks to `.agents/commands/new-task.md` §L1 Fast Track.
+<!-- flow-kit:if tier=standard,enterprise -->
 - **L2**: load `.agents/skills/api-contract-guard/SKILL.md` for public contract changes.
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 - **L3**: load `.agents/skills/db-migration-guard/SKILL.md` for schema/migration changes.
+<!-- flow-kit:endif -->
 
 ## 2. Draft Spec
-**Required inputs**: read root `AGENTS.md` and touched subdirectory `AGENTS.md` files (and search `wiki/INDEX.md` if present).
+**Required inputs**: read root `AGENTS.md` and touched subdirectory `AGENTS.md` files.
+<!-- flow-kit:if pack=wiki -->
+**Supplementary input (wiki pack)**: also search `wiki/INDEX.md` for related topics when present.
+<!-- flow-kit:endif -->
 1. **Check before create**: revise any existing spec covering the same feature in place.
 2. **Generate draft**: `flow-kit run fill-spec.mjs --level <L2|L3> --topic <topic> --output workflow/specs/<date>-<topic>.md`.
 3. **Fill core sections**: behavior, data flow, system changes, constraint compliance mapping, acceptance criteria (linked to `A1..An`), and risk assessment.
@@ -108,13 +115,20 @@ Load `new-task.md` §1c Build skills.
 
 ## 2. Change List & Overview
 1. **Pitfall search**: `flow-kit run kb-search.mjs --scope workflow --module <module> "<keyword>"`.
+<!-- flow-kit:if pack=evolution -->
 2. **Overview (when `evolution` pack is enabled)**: run `gen-dev-tour.mjs --strict` and `auto-tour.mjs` per `.agents/skills/dev-tour/SKILL.md`.
+<!-- flow-kit:endif -->
 3. **HALT**: confirm the concrete file change list and backfill it into the plan.
 
 ## 3. Implement & Self-Verify
 1. **Session re-entry**: reconcile plan checkboxes with `git status` / `git diff` before coding.
 2. **Drive tasks**: advance along dependency frontier, checking off tasks with traces immediately; delegate bounded slices to `.agents/roles/implementer.md`. **Slice criterion (advisory)**: default ≤5 product files and ≤400 diff lines per task; split or justify under "风险".
+<!-- flow-kit:if tier=standard,enterprise -->
 3. **Discipline & change control**: follow `.agents/skills/tdd-cycle/SKILL.md`, `.agents/skills/api-contract-guard/SKILL.md`, and `.agents/skills/db-migration-guard/SKILL.md`; HALT before deviating from approved scope.
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=lean -->
+3. **Discipline & change control**: follow `.agents/skills/tdd-cycle/SKILL.md`; HALT before deviating from approved scope.
+<!-- flow-kit:endif -->
 4. **Scope & safe edits**: verify with `flow-kit run check-scope.mjs workflow/plans/{name}.md --strict`; update workflow docs with `flow-kit run rewrite-file.mjs`.
 
 # Test · Static Gates + Verification + Closeout
@@ -124,7 +138,10 @@ Load `new-task.md` §1c Test skills.
 ## 1. Static Gates
 1. **Run verify**: `flow-kit run verify.mjs` (commands sourced from `.agents/hooks/commit-check.config.json`; pass `--full` for cross-surface or release checks).
 2. **Failures**: HALT and return to Build on any failure; diagnose via `diagnose-and-heal` or `diagnosing-bugs`. Flaky tests that fail on full run and pass only in isolation must be fixed before closeout.
-3. **Behavior eval**: run `flow-kit run agent-eval.mjs check` when modifying `.agents/skills|commands|roles` or model configs (score via `.agents/skills/eval/SKILL.md` if needed). Wrap bug-fix windows with `fix-task.mjs start` / `stop`.
+3. **Behavior eval**: run `flow-kit run agent-eval.mjs check` when modifying `.agents/skills|commands|roles` or model configs. Wrap bug-fix windows with `fix-task.mjs start` / `stop`.
+<!-- flow-kit:if pack=evolution -->
+   - Score via `.agents/skills/eval/SKILL.md` if needed.
+<!-- flow-kit:endif -->
 
 ## 2. DB Smoke & UI Verification
 - **DB smoke**: verify schema and liveness endpoints when DB configuration changes (details in `.agents/notes/runtime-env.md`).
@@ -136,7 +153,9 @@ Load `new-task.md` §1c Test skills.
 ## 4. Closeout
 1. Follow `.agents/skills/workflow-closeout/SKILL.md`.
 2. Check off `intent` criteria with evidence and transition both `intent` and `plan` to `done` (or `incident` `open → fixed → closed`).
+<!-- flow-kit:if pack=audit -->
 3. If audit ledgers are enabled, update `workflow/delegations.md` and `workflow/papercuts.md` and run `flow-kit run agg-delegations.mjs --write`.
+<!-- flow-kit:endif -->
 4. Proceed to `.agents/commands/deploy.md` for release/merge checklist if applicable.
 
 ## 🚫 Prohibitions

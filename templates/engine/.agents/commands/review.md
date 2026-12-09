@@ -43,7 +43,9 @@ next: P0/P1 未清时 L1 → .agents/commands/new-task.md §L1 快速道改代�
 | **分页与状态语义** | 分页参数范围校验 + 服务层钳制 | 非法状态与不存在分离 (400/404) |
 | **spec 承诺落地** | spec §测试用例须真落到测试或验证脚本 | 常驻断言禁写成随时间增长的行数常量 |
 | **薄适配漂移** | 宿主 `agents/`、`commands/` 保持指针壳，正文只在 `.agents/roles/` 与 `.agents/commands/` | 人工核对壳引用权威路径且正文不过厚 |
+<!-- flow-kit:if tier=standard,enterprise -->
 | **影响面证明** | 小 diff 的「安全因为 X」须跑代码证明，不靠口头 | 按 `.agents/skills/blast-radius/SKILL.md` 走；证明脚本随 PR 或落 `tmp/` |
+<!-- flow-kit:endif -->
 
 ## P2 建议 (Advisory)
 
@@ -61,7 +63,9 @@ next: P0/P1 未清时 L1 → .agents/commands/new-task.md §L1 快速道改代�
    - **方法**: `.agents/skills/review-spec/SKILL.md`
    - **防误报**: 每条 finding 过 `review-verification-protocol`
    - **模型选择**: 取 `model-roles.json`（本地覆盖 `.local.json` 优先，皆空 = 宿主默认）；跨模型阶梯与降级以 `.agents/roles/independent-reviewer.md` Constraints 为准。换模型前按 `delegations.md` 跑 3 个已定性 bug 回归
+<!-- flow-kit:if tier=standard,enterprise -->
    - **高风险 diff**: 叠加 `.agents/skills/interrogate/SKILL.md`（不替代上面的单一独立复核）
+<!-- flow-kit:endif -->
    - **原则回执**: 复核结论或取舍若引用 `.agents/config/principles.md` 短名，须同时写明「改变了哪个具体决定」（无对应决策变更的引用不计入依据）
 3. **用户决策**: 问题定性 (误报驳回 / P0 必修 / P1,P2 裁量) + 合入时机
 **Output**: 分级问题清单 + 修复建议 $\rightarrow$ 用户确认合入
@@ -69,7 +73,9 @@ next: P0/P1 未清时 L1 → .agents/commands/new-task.md §L1 快速道改代�
 
 ## PR 面板评审（pr-review，2026-11-06 建；2026-11-09 自动门退役）
 
+<!-- flow-kit:if pack=pr-review -->
 > 面板退役为**手动工具**（owner 指令）：pre-push / CI / pr-create 不再强制评审台账；触发口径以 `.agents/commands/pr-review.md` 为准。分档 Important/Nit/Pre-existing、纯样式丢弃的口径不变。
+<!-- flow-kit:endif -->
 
 ## PR 体三件套（合入叙事约定）
 
@@ -85,7 +91,9 @@ next: P0/P1 未清时 L1 → .agents/commands/new-task.md §L1 快速道改代�
 
 写不出「Door=无 + 局部」时即触发一次定级复核。
 
+<!-- flow-kit:if pack=pr-review -->
 > 分发型技能（如 `tfs-pr`）自带同款模板，那是其**无约定宿主的缺省值**；本仓以本节为准。
+<!-- flow-kit:endif -->
 
 ## 🚫 禁止项
 | 操作 | 后果 / 机器行为 | 例外 |

@@ -59,6 +59,7 @@ test('lean (solo) install minimizes project surface, omits packs, derived views,
   assert.ok(exists(dir, 'workflow/README.md'));
   assert.ok(exists(dir, 'workflow/plans/_TEMPLATE.md'));
   assert.ok(exists(dir, 'workflow/specs/_TEMPLATE.md'));
+  assert.ok(exists(dir, '.agents/config/mechanism-registry.md'));
   for (const omitted of [
     'workflow/intents/_TEMPLATE.md',
     'workflow/specs/_TEMPLATE/spec.md',
@@ -76,7 +77,6 @@ test('lean (solo) install minimizes project surface, omits packs, derived views,
     '.agents/notes/pipeline-run-reference.md',
     '.agents/notes/pr-review-cost-discipline.md',
     '.agents/notes/steering-tiers.md',
-    '.agents/config/mechanism-registry.md',
     '.agents/skills/tfs-pr/SKILL.md',
     '.agents/roles/pr-finder.md',
     '.agents/roles/wiki-compiler.md',
@@ -114,6 +114,7 @@ test('standard (team) install omits optional packs, derived views, packaged docs
     'workflow/incidents/_TEMPLATE.md',
     'workflow/adr/_TEMPLATE.md',
     'workflow/glossary.md',
+    '.agents/config/mechanism-registry.md',
   ]) {
     assert.ok(exists(dir, included), `standard install must include ${included}`);
   }
@@ -126,7 +127,6 @@ test('standard (team) install omits optional packs, derived views, packaged docs
     'workflow/papercuts.md',
     '.agents/notes/engine-map.md',
     '.agents/notes/gate-diet.md',
-    '.agents/config/mechanism-registry.md',
     '.agents/skills/tfs-pr/SKILL.md',
     '.agents/commands/pr-review.md',
     '.agents/commands/optimize-skill.md',
@@ -253,6 +253,19 @@ test('flow-kit docs lists topics, prints packaged docs in zh-CN/en, and rejects 
   assert.equal(bad.status, EXIT.USAGE);
 });
 
+test('flow-kit docs strips conditional markers but keeps their content', () => {
+  const doc = run(['docs', 'mechanisms']);
+  assert.equal(doc.status, 0, doc.stderr);
+  assert.doesNotMatch(doc.stdout, /flow-kit:if|flow-kit:endif/);
+  assert.match(doc.stdout, /Dreaming 持续运行链路/);
+
+  const docJson = run(['docs', 'mechanisms', '--json']);
+  assert.equal(docJson.status, 0, docJson.stderr);
+  const content = JSON.parse(docJson.stdout).content;
+  assert.doesNotMatch(content, /flow-kit:if|flow-kit:endif/);
+  assert.match(content, /Dreaming 持续运行链路/);
+});
+
 test('legacy upgrade without packs cleanly orphans removed views without mutating them and supports pack/tier switches', () => {
   const dir = tmpRepo('fk-legacy-upgrade-');
   // Seed from enterprise so mechanism-registry.md, workflow/effective-policy.md, and wiki/INDEX.md exist with valid hashes.
@@ -281,19 +294,16 @@ test('legacy upgrade without packs cleanly orphans removed views without mutatin
   const diff = run(['diff', '--target', '.', '--json'], dir);
   assert.equal(diff.status, 0, diff.stderr);
   const orphans = new Set(JSON.parse(diff.stdout).items.filter((it) => it.kind === 'orphan').map((it) => it.targetRel));
-  assert.ok(orphans.has('.agents/config/mechanism-registry.md'));
+  assert.equal(orphans.has('.agents/config/mechanism-registry.md'), false);
   assert.ok(orphans.has('workflow/effective-policy.md'));
   assert.ok(orphans.has('wiki/INDEX.md'));
 
   const pr = run(['prune', '--target', '.', '--json'], dir);
   assert.equal(pr.status, 0, pr.stderr);
   const pruned = JSON.parse(pr.stdout).items;
-  // 存活的 policy.json / principles.md 仍引用 mechanism-registry.md，默认保留，避免留下死指针。
+  // 机制台账已升核心：升级后仍是受管核心文件，不再作为 audit 孤儿进入 prune 候选。
   assert.equal(exists(dir, '.agents/config/mechanism-registry.md'), true);
-  const registry = pruned.find((it) => it.path === '.agents/config/mechanism-registry.md');
-  assert.equal(registry.action, 'skip-referenced');
-  assert.ok(registry.refs.some((ref) => ref.startsWith('.agents/config/policy.json')));
-  assert.ok(registry.refs.some((ref) => ref.startsWith('.agents/config/principles.md')));
+  assert.equal(pruned.some((it) => it.path === '.agents/config/mechanism-registry.md'), false);
   assert.equal(exists(dir, 'workflow/effective-policy.md'), false);
   assert.equal(exists(dir, 'wiki/INDEX.md'), true);
   assert.match(read(dir, 'wiki/INDEX.md'), /user custom note/);

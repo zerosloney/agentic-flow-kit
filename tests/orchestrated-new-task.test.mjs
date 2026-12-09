@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { applyDirectives } from '../src/render/tokens.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -58,14 +59,18 @@ test('最小档不含任何指令性探索协议', () => {
   );
 });
 
-test('安装面不受影响：完整协议原样安装，最小档不进目标仓', () => {
+test('完整协议按条件解析后原样安装，最小档不进目标仓', () => {
   const dir = tmpRepo();
   const r = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
 
-  // 完整协议原样安装，未被新档影响（逐字节一致）
+  // 完整协议按本次安装档位/能力包（无 --tier/--pack，即 standard + 零能力包）解析条件块后原样安装。
   const installed = fs.readFileSync(path.join(dir, '.agents', 'commands', 'new-task.md'));
-  assert.ok(installed.equals(fs.readFileSync(FULL)), '安装的 new-task.md 必须与完整协议模板逐字节一致');
+  const expected = applyDirectives(fs.readFileSync(FULL, 'utf8'), { tier: 'standard', packs: [] });
+  assert.ok(
+    installed.equals(Buffer.from(expected, 'utf8')),
+    '安装的 new-task.md 必须等于完整协议模板按条件解析后的文本',
+  );
 
   // 最小档没有被安装：无 orchestrated/ 目录，.agents/**/new-task*.md 之外无 new-task 副本
   assert.equal(fs.existsSync(path.join(dir, 'orchestrated')), false);

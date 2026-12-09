@@ -4,7 +4,9 @@
 主题: <英文 kebab-case，与文件名一致>
 ---
 # ADR — <决策标题>
+<!-- flow-kit:if tier=standard,enterprise -->
 <!-- 复制本模板为 workflow/adr/YYYY-MM-DD-<主题>.md 后填写。写法与触发条件见 .agents/skills/domain-modeling/SKILL.md -->
+<!-- flow-kit:endif -->
 <!-- 状态∈proposed/accepted/superseded（ADR 本地枚举，不是 workflow 文档状态机，不经 confirm-doc 迁移）；被取代不删除，改状态并在「取代关系」指向新 ADR -->
 
 ## 背景

@@ -41,7 +41,9 @@
 2. 防复发验证（必须落到自动化用例或回归清单条目，禁止只写「已人工验证」）
    - Automated test: tests/<test file> (<case name / count>)
    - Or test step: .agents/commands/stages.md Test chapter + <specific operation>
+<!-- flow-kit:if pack=audit -->
    - Or regression-checklist entry: workflow/regression-checklist.md (append one line under the recurrence-prevention verification section)
+<!-- flow-kit:endif -->
 
 3. 规范条目（必须有可追溯的落点）
    - Landing point (multiple allowed): AGENTS.md <section> / package runtime script (`flow-kit run`, upstream kit) / .agents/skills/<skill> / .agents/commands/<cmd> / regression checklist §<section>

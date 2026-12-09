@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import { applyDirectives } from '../src/render/tokens.mjs';
 import { runLint } from '../tools/lint-templates.mjs';
 import { buildDocList } from '../templates/engine/.agents/scripts/archive-sweep.mjs';
 import { projectTasks } from '../templates/engine/.agents/scripts/gen-workflow-index.mjs';
@@ -137,7 +138,7 @@ test('zh install lands the wayfinder skill, map template and single-source regis
   assert.ok(sources[0].includes('.agents/skills/wayfinder/SKILL.md'));
   assert.ok(read(dir, 'workflow/README.md').includes('`decision-maps/`'));
   assert.match(read(dir, '.agents/commands/new-task.md'), /Plan（intent）.*`wayfinder`/);
-  assert.match(read(dir, '.agents/commands/pipeline-run.md'), /\*\*draft\*\*.*`wayfinder`/);
+  assert.match(read(dir, '.agents/commands/pipeline-run.md'), /`draft`[^\n]*`wayfinder`/);
 });
 
 test('en install overrides the wayfinder skill and map template without zh fallback', () => {
@@ -159,7 +160,7 @@ test('en install overrides the wayfinder skill and map template without zh fallb
   assert.ok(readme.includes('Exploration-state artifact'));
   assert.ok(!readme.includes('探索态工件'));
   assert.match(read(dir, '.agents/commands/new-task.md'), /Plan \(intent\).*`wayfinder`/);
-  assert.match(read(dir, '.agents/commands/pipeline-run.md'), /\*\*draft\*\*.*`wayfinder`/);
+  assert.match(read(dir, '.agents/commands/pipeline-run.md'), /`draft`[^\n]*`wayfinder`/);
 });
 
 test('a filled decision map is inert to the existing workflow gates', () => {
@@ -214,6 +215,19 @@ test('stage loading table resolves wayfinder and turns red when the skill is rem
   copy('templates/engine/.agents/roles');
   copy('templates/engine/.agents/commands/new-task.md');
   copy('locales/en/overrides/.agents/commands/new-task.md');
+
+  // wayfinder 行在 pack=evolution 条件块内；按本文件的安装上下文（standard + evolution）解析掉标记行，
+  // 让 stage-skills 校验到条件块内的装载行。
+  for (const rel of [
+    'templates/engine/.agents/commands/new-task.md',
+    'locales/en/overrides/.agents/commands/new-task.md',
+  ]) {
+    const abs = path.join(root, rel);
+    fs.writeFileSync(abs, applyDirectives(fs.readFileSync(abs, 'utf8'), {
+      tier: 'standard',
+      packs: ['evolution'],
+    }));
+  }
 
   const green = runLint({ root, checks: ['stage-skills'] });
   assert.deepEqual(green.sections[0].errors, []);

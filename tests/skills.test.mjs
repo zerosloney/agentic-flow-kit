@@ -10,6 +10,8 @@ import { sha256Text } from '../src/install/manifest.mjs';
 import { lintSkillDir, DESCRIPTION_BUDGET } from '../src/skills/lint.mjs';
 import { quoteWinArg } from '../src/skills/source.mjs';
 import { EXIT } from '../src/cli/exit.mjs';
+import { applyDirectives } from '../src/render/tokens.mjs';
+import { PACKS } from '../src/install/packs.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KIT = path.join(HERE, '..');
@@ -440,10 +442,13 @@ test('engine ships guard and execution skills to target project with host pointe
 test('stage loading table keeps Build and Maintain diagnostics aligned', () => {
   const zh = fs.readFileSync(path.join(KIT, 'templates/engine/.agents/commands/new-task.md'), 'utf8');
   const en = fs.readFileSync(path.join(KIT, 'locales/en/overrides/.agents/commands/new-task.md'), 'utf8');
-  assert.match(zh, /\| Build \|[^\n]*`diagnosing-bugs`[^\n]*`dev-tour`/);
-  assert.match(zh, /\| Maintain \|[^\n]*`diagnosing-bugs`/);
-  assert.match(en, /\| Build \|[^\n]*`diagnosing-bugs`[^\n]*`dev-tour`/);
-  assert.match(en, /\| Maintain \|[^\n]*`diagnosing-bugs`/);
+  // dev-tour 属 evolution 包；先按 enterprise + 全能力包解析条件块，再核对装载表。
+  for (const [lang, text] of [['zh', zh], ['en', en]]) {
+    const rendered = applyDirectives(text, { tier: 'enterprise', packs: [...PACKS] });
+    assert.match(rendered, /\| Build \|[^\n]*`diagnosing-bugs`/, `${lang}: Build must load diagnosing-bugs`);
+    assert.match(rendered, /\| Build[^\n]*`dev-tour`/, `${lang}: dev-tour must stay on a Build-stage row`);
+    assert.match(rendered, /\| Maintain \|[^\n]*`diagnosing-bugs`/, `${lang}: Maintain must load diagnosing-bugs`);
+  }
 });
 
 test('new-task headline distinguishes per-hop confirmation from L1 batch confirmation', () => {

@@ -21,11 +21,15 @@ description: Requirement grilling — one question at a time until a vague ask b
 
 ## Steps
 
+<!-- flow-kit:if pack=wiki tier=standard,enterprise -->
 1. **Search for existing answers**: `flow-kit run kb-search.mjs "<keyword>" --scope workflow --type intents,specs,incidents` plus `wiki/INDEX.md` and `workflow/glossary.md`. Cite a hit instead of asking again.
+<!-- flow-kit:endif -->
 2. **List the open decisions**: turn the ask into decidable questions (answerable as yes/no or one concrete semantic), ordered by the priority above.
 3. **Ask one by one**: one question per round, with "why this is irreversible" and the evidence already known; after the answer, restate it as a decidable item and have the user confirm.
 4. **Write to documents, not to chat**: backfill the six intent sections / the spec "ambiguity checklist" (columns `dimension | conclusion | basis | status`); every basis must be pointable (section number / `path:line` / query result / experiment output).
+<!-- flow-kit:if tier=standard,enterprise -->
 5. **Route the sediment**: terminology disputes → `domain-modeling` records them in `workflow/glossary.md`; irreversible trade-offs → record an ADR under `workflow/adr/`; inferred conclusions → the spec "assumptions and inferences" section.
+<!-- flow-kit:endif -->
 6. **Close out**: enter the confirmation gate only when open clarifications reach zero. Bounds follow the spec convention: ≤2 lines per dimension, ≤12 total, ≤5 questions per round (`.agents/commands/stages.md` Design §2).
 
 ## Output format
@@ -44,6 +48,8 @@ description: Requirement grilling — one question at a time until a vague ask b
 
 - Read-only search + conversation + document backfill; no code changes, no deciding for the user, no status transitions.
 - If the user answers "you decide", record it as an authorized inference under "assumptions and inferences", never as confirmed.
+<!-- flow-kit:if pack=evolution tier=standard,enterprise -->
 - No solution bake-off (`arena`), no interface-shape assessment (`codebase-design`), no implementation (`implementer` role).
+<!-- flow-kit:endif -->
 
 > Idea source: grill-with-docs from `mattpocock/skills` (one-question interview loop plus in-place domain documentation). This file is a rewrite for this repo, not a copy of upstream text.

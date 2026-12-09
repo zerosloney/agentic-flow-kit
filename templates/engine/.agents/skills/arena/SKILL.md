@@ -25,8 +25,12 @@ description: 设计选型 bakeoff——同一 brief 给 N 个独立臂（不同�
 2. **选臂**：2–3 个，差异轴要真实——不同模型 / 不同架构 / 不同数据形状。不要跑 N 个同构臂。
 3. **并行派发**：一个 `task` 批次；每个臂返回：方案、取舍、风险、最小证明（能跑的原型/测试/伪代码）。
 4. **裁判**：按验收判据逐项打分；选**一个底座**；列出从其他臂**嫁接**的具体部分；被拒方案写一句为什么。
+<!-- flow-kit:if tier=standard,enterprise -->
 5. **落地**：实现底座 + 嫁接；对选定设计跑 `.agents/skills/blast-radius/SKILL.md`；再 `verify --scope`。
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=audit -->
 6. **落账**：`workflow/delegations.md` 每个臂一行 + 裁判结论；长跑加 `decisions.tsv` 一行。
+<!-- flow-kit:endif -->
 
 ## 输出
 
@@ -44,9 +48,13 @@ description: 设计选型 bakeoff——同一 brief 给 N 个独立臂（不同�
 
 - 派发：`task` 的 `tasks[]` 批次；`model-roles.json` 的 `judgment` 角色。
 - 物理打擂执行器：使用 `flow-kit run arena-run.mjs`（`init` 开辟 git worktree 隔离沙盒 → 各臂独立实现 → `eval` 机器跑分比测 → `report` 生成对质矩阵 → `adopt` 采纳获胜底座并 clean 收擂）。
+<!-- flow-kit:if tier=standard,enterprise -->
 - 复核：选定设计后按 `.agents/skills/interrogate/SKILL.md` 多镜拆。
 - 证明：`.agents/skills/blast-radius/SKILL.md`（安全因为 X 要跑代码）。
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=audit -->
 - 落账：`workflow/delegations.md`；聚合 `flow-kit run agg-delegations.mjs`。
+<!-- flow-kit:endif -->
 
 ## 边界
 

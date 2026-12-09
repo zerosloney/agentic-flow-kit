@@ -40,7 +40,9 @@
 2. 防复发验证（必须落到自动化用例或回归清单条目，禁止只写「已人工验证」）
    - 自动化用例：tests/<测试文件>（<用例名 / 数量>）
    - 或 test 步骤：.agents/commands/stages.md Test 章 + <具体操作>
+<!-- flow-kit:if pack=audit -->
    - 或回归清单条目：workflow/regression-checklist.md（防复发验证节追加一行）
+<!-- flow-kit:endif -->
 
 3. 规范条目（必须有可追溯的落点）
    - 落点（多选）：AGENTS.md <章节> / 包内运行时脚本（`flow-kit run`，上游工程包）/ .agents/skills/<skill> / .agents/commands/<cmd> / 回归清单 §<章节>

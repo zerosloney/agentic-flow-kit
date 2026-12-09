@@ -23,13 +23,17 @@ description: 领域建模——把术语与不可逆取舍落成单源工件（w
 | 术语表 | `workflow/glossary.md` | 一行一术语：定义（可判定）+ 代码里的名字 + 反例（不是什么）+ 依据 |
 | 决策记录 | `workflow/adr/<YYYY-MM-DD>-<主题>.md` | 背景 / 决策 / 备选与取舍 / 后果 / 状态（proposed → accepted → superseded） |
 
+<!-- flow-kit:if pack=audit -->
 - 真相源登记在 `workflow/artifact-sources.md`；`wiki/` 与 spec 只放链接或引用，不复制定义正文。
+<!-- flow-kit:endif -->
 - ADR 被取代不删除：改状态为 `superseded` 并指向新 ADR，保留当时的取舍依据（`why` 技能要读它）。
 - 命名一律英文 kebab-case（沿 `workflow/README.md` 文档命名约定）。
 
 ## 步骤
 
+<!-- flow-kit:if pack=wiki -->
 1. **先检索**：`flow-kit run kb-search.mjs "<术语>" --scope workflow` + `workflow/glossary.md` + `wiki/INDEX.md`。命中即修订原行，禁新建同义行。
+<!-- flow-kit:endif -->
 2. **定名**：一个概念选一个名字，写出可判定定义与反例；代码里的类 / 字段 / 端点名一并登记，命名不一致按 papercut 登记（不在术语表里造第二套名字）。
 3. **质询前提**：定义有解读风险（如「展示口径 vs 存储口径」）→ 走 spec「前提质询」表，逐条反问对立解读并写选定依据；`confirm-doc` 会拦空表与占位。
 4. **记决策**：不可逆取舍写 ADR，备选至少一个且写清为什么没选；只写「决定用 X」不算决策记录。

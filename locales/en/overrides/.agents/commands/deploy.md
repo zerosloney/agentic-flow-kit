@@ -25,13 +25,18 @@ L1 is already closed out in `.agents/commands/new-task.md` §L1 Fast Track; this
 **Output**: evidence that the closed-loop audit passed
 
 ## 3. Regression & DB
+<!-- flow-kit:if pack=audit -->
 1. **Path verification**: all key paths of the affected modules in `workflow/regression-checklist.md` pass
+<!-- flow-kit:endif -->
 2. **Automated verification**: all project test cases pass (do not skip failing cases); recurrence-prevention entries for historical incidents of the same kind pass one by one
 3. **DB change (L3 special case)**: migration SQL $\leftrightarrow$ entity mapping consistent; record [backup point] + [rollback SQL path]; **the rollback SQL must have been executed in a dev rehearsal** (not rehearsed $\rightarrow$ treated as having no contingency plan $\rightarrow$ **HALT**)
 
 ## 4. Authorization & PR
 1. **User authorization**: only accept the user themself saying "上" (go) or an equivalent confirmation in the conversation
-2. **PR creation**: the panel-review trigger policy follows `.agents/commands/pr-review.md` (run it only when its trigger rules are met), then `flow-kit run pr-create.mjs create --source <branch> --target <target> --title "<Conventional Commits in Chinese>" --body-file <file>` — the description carries the three Test evidence items (Summary / Evidence / Merge Danger, format in `review.md`); the automated review gate is retired (2026-11-09). pr-create routes by origin: GitHub uses gh, GitLab uses glab, Azure uses tfs-pr, anything else stops. if a manual panel review was run, append one line to Evidence: `面板评审：<runId>（Important n / Nit n / Pre-existing n）`
+2. **PR creation**: `flow-kit run pr-create.mjs create --source <branch> --target <target> --title "<Conventional Commits in Chinese>" --body-file <file>` — the description carries the three Test evidence items (Summary / Evidence / Merge Danger, format in `review.md`); the automated review gate is retired (2026-11-09). pr-create routes by origin: GitHub uses gh, GitLab uses glab, Azure uses tfs-pr, anything else stops. if a manual panel review was run, append one line to Evidence: `面板评审：<runId>（Important n / Nit n / Pre-existing n）`
+<!-- flow-kit:if pack=pr-review -->
+   - The panel-review trigger policy follows `.agents/commands/pr-review.md` (run it only when its trigger rules are met), before PR creation.
+<!-- flow-kit:endif -->
 3. **Review**: graded review per `.agents/commands/review.md` (logic $\rightarrow$ security $\rightarrow$ against spec/plan) — do not merge if the review fails
 4. **Merge record**: record the PR number + merge commit SHA; release pipeline execution (if any) is manually approved by the user on the platform
 **Output**: PR review record + merge SHA

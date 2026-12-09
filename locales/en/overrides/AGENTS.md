@@ -34,8 +34,12 @@ Jump to the corresponding command file by task type:
 | **Deploy / release** | `.agents/commands/deploy.md` | Static gates → regression checks (including DB verification) → authorization → PR review/merge |
 | **Merge review** | `.agents/commands/review.md` | P0/P1/P2 graded review → verdict |
 | **Automation driver** | `.agents/commands/pipeline-run.md` | Experimental, reserved: the state machine is unverified and has zero runs; add state-machine tests before enabling |
+<!-- flow-kit:if pack=evolution -->
 | **Unattended / overnight** | `.agents/skills/autonomous-run/SKILL.md` | Long-run contract: per-unit sign-off + stop conditions; gates and confirmation doors are not waived |
+<!-- flow-kit:endif -->
+<!-- flow-kit:if tier=standard,enterprise -->
 | **Performance / visual parity** | `.agents/skills/perf/SKILL.md` · `.agents/skills/visual-parity/SKILL.md` | Baseline first, then one variable at a time; claim parity only after the diff table is zero |
+<!-- flow-kit:endif -->
 
 > **Short-name corrections**: report the short name mid-task; the index is `.agents/config/principles.md`.
 
@@ -44,7 +48,9 @@ Jump to the corresponding command file by task type:
 ## 5. Directory-level Rules
 **Do not backfill this document.** Implementation details live in each directory's `AGENTS.md`:
 - **Submodules / Subdirectories**: when modifying independent modules or subdirectories (e.g. `backend/`, `frontend/`, `packages/*`), follow the `AGENTS.md` in that directory (read only if present)
+<!-- flow-kit:if pack=wiki -->
 - **Paired documents**: keep paired documents registered in `wiki/INDEX.md` in sync, and update `wiki/INDEX.md` and `{{wikiBoard}}` together.
+<!-- flow-kit:endif -->
 
 ## 6. Project Adaptations
 - **Build/test/typecheck**: the command list is single-sourced in `.agents/hooks/commit-check.config.json`.

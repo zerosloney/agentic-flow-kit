@@ -30,7 +30,9 @@ description: 性能问题排查 playbook——先基线后单变量，复测过�
 
 ## 4. 复测与接受
 
+<!-- flow-kit:if pack=audit -->
 - 同场景复跑 $\ge 3$ 次；改善必须超过噪声带（数字可信性单源 `.agents/skills/number-vetting/SKILL.md`）。
+<!-- flow-kit:endif -->
 - 未过噪声带 → 回滚或记「未证实」，不写进结论。
 
 ## 5. 落账

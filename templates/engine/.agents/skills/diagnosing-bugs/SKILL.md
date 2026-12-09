@@ -73,7 +73,9 @@ description: 疑难 bug 与性能回归的诊断循环——先建立可复现�
 2. 在能区分假设的边界打靶向日志。
 3. 避免「全量打日志再 grep」。
 
+<!-- flow-kit:if tier=standard,enterprise -->
 调试日志统一加唯一前缀，例如 `[DEBUG-a4f2]`，收尾用一个 grep 清理。性能回归先建基线：计时 harness、`performance.now()`、profiler、query plan 或差分基准；先测量再修复，并按 `perf` 技能做单变量复测。
+<!-- flow-kit:endif -->
 
 **完成判据**：至少一个假设被证实或证伪；证据指向具体代码路径、数据或环境条件。
 

@@ -44,9 +44,13 @@ next: 按 run 停机点循环推进至 done
 | 工单类型 | 执行要求 | 进入即装载（联动，见 new-task §1c） |
 |---|---|---|
 | **triage** | 回填 `next --triage "kind=… level=… module=… topic=<英文kebab>"`。闭集词命中则级别写到该档。不足即停。 | 不装技能。 |
-| **draft** | 起草指定文档 | 按 `new-task.md` §1c：intent→Plan，spec→Design，plan→Build；`wayfinder` 仅用于跨会话未决面。 |
+| **draft** | 起草指定文档 | 按 `new-task.md` §1c：intent→Plan，spec→Design，plan→Build。 |
 | **implement / fix** | 只改 plan「改动方案」内的路径。`--files` 与 git status 一致。计划外路径停 `await-confirm`。禁止自行放行。 | 装载同 `new-task.md` §1c：implement→Build，fix→Maintain。 |
 | **review / closeout** | 按单产出并写入指定位 (review-only 汇报后 `--done` 收尾) | 装载同 `new-task.md` §1c：review→Review，closeout→Test。 |
+
+<!-- flow-kit:if pack=evolution -->
+> `draft` 工单：`wayfinder` 仅用于跨会话未决面。
+<!-- flow-kit:endif -->
 
 3. **放弃**: 用户明确不做 $\rightarrow$ `abort --run <id> --to superseded|cancelled --delegated "<原话>"` (approved 文档逐份走 confirm-doc --to)
 4. **观测与检视** (可选): `status [--run <id>] [--json]` / `watch` (`dashboard`) TUI / `inspect [target]`；**并行写同一页**须先 `flow-kit run path-lease.mjs acquire --path <page> --owner <arm>` 后 `release`。

@@ -23,7 +23,7 @@ flow-kit workflow compile .agents/pipelines/<topic>.json --host dsh --dry-run
 flow-kit workflow compile .agents/pipelines/<topic>.json --host dsh --force
 ```
 
-5. 读取 `.dsh/workflows/<name>.json`，把其中的 `meta` 与 `script` 作为 DSH `workflow` 工具参数提交；不要执行 `eval` 或任意拼接脚本。
+5. 读取 `.dsh/workflows/<name>.json`，把其中的 `meta` 与 `script` 作为 DSH `workflow` 工具参数提交；不要执行 `eval()` 或任意拼接脚本。
 6. 若编译返回 `WORKFLOW_CAPABILITY_MISMATCH`，改用便携引擎：
 
 ```bash

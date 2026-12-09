@@ -21,8 +21,12 @@ description: Design-selection bakeoff — give N independent arms the same brief
 2. **Choose arms**: 2–3, with genuinely different axes—different models / architectures / data shapes. Do not run N homogeneous arms.
 3. **Dispatch in parallel**: one `task` batch; each arm returns: approach, trade-offs, risks, minimal proof (runnable prototype/test/pseudocode).
 4. **Judge**: score item by item against the acceptance criteria; choose **one base**; list the concrete parts to **graft** from the other arms; write one sentence on why each rejected option lost.
+<!-- flow-kit:if tier=standard,enterprise -->
 5. **Land it**: implement the base + grafts; run `.agents/skills/blast-radius/SKILL.md` on the chosen design; then `verify --scope`.
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=audit -->
 6. **Record it**: one row per arm in `workflow/delegations.md` plus the judge's conclusion; for long runs add one row to `decisions.tsv`.
+<!-- flow-kit:endif -->
 
 ## Output
 
@@ -40,9 +44,13 @@ description: Design-selection bakeoff — give N independent arms the same brief
 
 - Dispatch: the `tasks[]` batch of `task`; the `judgment` role in `model-roles.json`.
 - Physical arena runner: use `flow-kit run arena-run.mjs` (`init` creates git worktree isolated sandboxes → arms implement → `eval` collects benchmarks and diff metrics → `report` generates the decision matrix → `adopt` applies the winning base and cleans up).
+<!-- flow-kit:if tier=standard,enterprise -->
 - Review: after choosing the design, take it apart with multiple lenses per `.agents/skills/interrogate/SKILL.md`.
 - Proof: `.agents/skills/blast-radius/SKILL.md` (the reason it is safe is X, so run code to prove it).
+<!-- flow-kit:endif -->
+<!-- flow-kit:if pack=audit -->
 - Record: `workflow/delegations.md`; aggregate with `flow-kit run agg-delegations.mjs`.
+<!-- flow-kit:endif -->
 
 ## Boundaries
 

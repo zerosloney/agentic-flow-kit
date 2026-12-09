@@ -46,7 +46,9 @@ Map failure symptoms to standardized attribution dimensions (aligned with `failu
 | Category | Typical Symptom | Investigation Angle |
 |---|---|---|
 | **`touch-set`** | Unauthorized file modification outside plan | Verify declared files in plan; check if upstream dependencies were touched |
+<!-- flow-kit:if tier=standard,enterprise -->
 | **`semantic-sandbox`** | Boundary violation, private symbol leak | Inspect module export boundaries and layering rules (see `codebase-design`) |
+<!-- flow-kit:endif -->
 | **`arch`** | Circular dependency, layer bypass | Run `flow-kit arch check` to inspect dependency graph |
 | **`test-failure`** | Assertion or integration failure | Use `tdd-cycle` to isolate differences between assertions and implementation |
 | **`policy-drift`** | Derivative artifact drift, anchor tamper | Check if files outside generated anchor markers were manually edited |

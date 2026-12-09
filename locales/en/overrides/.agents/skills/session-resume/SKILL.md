@@ -26,7 +26,9 @@ Run in order, all read-only:
 
 ### 1.5 Dream report loading (if present)
 
+<!-- flow-kit:if pack=evolution -->
 If `tmp/dream-report-*.md` or `tmp/dream-judge-brief-*.md` exists (gitignored runtime state; if deleted it can be rebuilt from git + the ledger), load it per `.agents/skills/dream/SKILL.md`:
+<!-- flow-kit:endif -->
 
 1. Read the latest report and AI Judge brief;
 2. Delegate independent-reviewer to verify the AI Judge samples;
