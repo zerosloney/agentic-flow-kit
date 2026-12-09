@@ -2,6 +2,26 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.17.0]
+
+### 新增
+
+- feat(tui): 安装/升级向导支持档位与能力包选择，HUD 展示已启用 Packs
+- feat(install): 落地三层产物切分、档位分化（solo/team）、--pack 能力包与 flow-kit docs 命令
+
+### 修复
+
+- fix(tests): owner-digest 夹具评审月份改用动态当月，修复跨月窗口边界失败
+
+### 文档
+
+- docs: 同步 README 与 CLAUDE.md 的档位、--pack 能力包与 flow-kit docs 说明
+- docs: 同步 2.16.2 现状（关单改动面对账门、policy 符号校验、落地页升 v2.16.2）
+
+### 其他
+
+- refactor(templates): 精简用户侧工作流模板去考古化并移除通用 .gitattributes 栈残留
+
 ## [2.16.2]
 
 ### 新增
