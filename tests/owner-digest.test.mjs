@@ -40,10 +40,11 @@ function richFixture(root) {
   ].join('\n') + '\n');
   write(root, 'workflow/incidents/2026-11-01-outage.md', '---\n状态: open\n级别: L1\n---\n# outage\n');
   write(root, 'workflow/incidents/2026-11-02-noise.md', '---\n状态: closed\n---\n# noise\n');
-  write(root, 'workflow/reviews.d/2026-11.md', [
+  const reviewMonth = localMonthOf(now);
+  write(root, `workflow/reviews.d/${reviewMonth}.md`, [
     '| 日期 | 评审对象 | 复核人 | 意见数 | 采纳 | 拒绝 | 误报 | 备注 |',
     '|---|---|---|---|---|---|---|---|',
-    '| 2026-11-10 | spec-x.md | rev | 3 | 2 | 1 | 0 |  |',
+    `| ${reviewMonth}-01 | spec-x.md | rev | 3 | 2 | 1 | 0 |  |`,
   ].join('\n') + '\n');
   write(root, '.agents/judgments.jsonl', JSON.stringify({
     ts: iso(now), mode: 'hard',
