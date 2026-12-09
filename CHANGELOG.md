@@ -2,6 +2,13 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.17.3]
+
+### 修复
+
+- fix(engine): check-scope-range 对合并提交只留人工改动件，机械合并产物不再误判越界（issue #109）
+- fix(rules): collectDiff 补 maxBuffer，大 diff 不再报空原因的 git diff 失败（issue #108）
+
 ## [2.17.2]
 
 ### 修复
