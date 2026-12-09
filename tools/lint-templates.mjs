@@ -7,9 +7,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseFrontmatter } from '../src/install/frontmatter.mjs';
-import { buildPlan, isRuntimeEnginePath } from '../src/install/plan.mjs';
+import { buildPlan, isRuntimeEnginePath, listAllInstallableTargets } from '../src/install/plan.mjs';
+import { PACKS, packForPath } from '../src/install/packs.mjs';
+import { referenceNeedle, scanReferences } from '../src/install/references.mjs';
 import { readPlanEntry } from '../src/install/apply.mjs';
-import { buildVars } from '../src/render/tokens.mjs';
+import { buildVars, parseDirectives } from '../src/render/tokens.mjs';
 import { HOSTS, HOST_NAMES } from '../src/hosts/registry.mjs';
 import { HOST_DEFINITION_KEYS, HOOK_FORMS, validateHostDefinition } from '../src/hosts/external.mjs';
 import { RUNTIME_SCRIPTS, RUNTIME_HOOKS } from '../src/install/runtime-paths.mjs';
@@ -242,6 +244,8 @@ function stageLoadTokens(text) {
     const tokens = new Set();
     for (let j = i + 1; j < lines.length; j += 1) {
       const line = lines[j].trim();
+      // 条件块标记行对装载表透明：跳过后继续扫表，标记之后的装载行不丢覆盖。
+      if (/^<!--\s*flow-kit:(?:if|endif)\b/.test(line)) continue;
       if (!line.startsWith('|')) break;
       const cols = line.split('|').slice(1, -1).map((cell) => cell.trim());
       if (cols.length < 2 || /^[-:\s]+$/.test(cols[0])) continue;
@@ -391,13 +395,125 @@ function checkRender(root, result) {
   return sec;
 }
 
-export function runLint({ root = DEFAULT_ROOT, external = true, checks = ['definitions', 'frontmatter', 'stage-skills', 'i18n', 'render'] } = {}) {
+// 引用闭包纯逻辑：Markdown 源里指向“本组合未安装目标”的引用记一条错误。
+// needles 为全集中不在本组合计划内的目标（字符串或 { rel, skillName }）；非 .md 源不查。
+export function checkReferenceClosure({ sources, needles, label }) {
+  const wanted = [...needles].map((item) => (typeof item === 'string' ? referenceNeedle(item) : item));
+  const mdSources = [...sources].filter((source) => source.rel.endsWith('.md'));
+  const refsByTarget = scanReferences(mdSources, wanted);
+  const errors = [];
+  for (const [targetRel, refs] of refsByTarget) {
+    const linesBySource = new Map();
+    for (const ref of refs) {
+      const cut = ref.lastIndexOf(':');
+      const sourceRel = ref.slice(0, cut);
+      if (!linesBySource.has(sourceRel)) linesBySource.set(sourceRel, []);
+      linesBySource.get(sourceRel).push(ref.slice(cut + 1));
+    }
+    const pack = packForPath(targetRel);
+    const reason = pack || 'lean 裁剪';
+    for (const [sourceRel, lines] of linesBySource) {
+      errors.push(`[${label}] ${sourceRel} → ${targetRel}（未安装：${reason}）@ ${lines.join(',')}`);
+    }
+  }
+  return errors;
+}
+
+// 组合矩阵：enterprise 全包/无包；standard/lean 无包与每个单包。
+function closurePackSets(tier) {
+  if (tier === 'enterprise') return [[...PACKS], []];
+  return [[], ...PACKS.map((pack) => [pack])];
+}
+
+function checkClosure(root, result) {
+  const sec = section('closure');
+  result.sections.push(sec);
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-lint-'));
+  const kitVersion = readKitVersion();
+  const installedAt = '2026-01-01T00:00:00.000Z';
+  try {
+    for (const lang of LANGUAGES) {
+      const allTargets = listAllInstallableTargets({ lang });
+      for (const tier of TIERS) {
+        for (const packs of closurePackSets(tier)) {
+          const label = `${lang}/${tier}/${packs.length ? packs.join(',') : 'none'}`;
+          let plan;
+          try {
+            plan = buildPlan({
+              target,
+              hosts: HOST_NAMES,
+              lang,
+              stack: 'node',
+              projectName: 'lint',
+              categories: null,
+              tier,
+              packs,
+              hardened: tier === 'enterprise',
+            });
+          } catch (err) {
+            sec.errors.push(`[${label}] buildPlan failed: ${err.message}`);
+            continue;
+          }
+          const vars = buildVars({
+            target, projectName: 'lint', stack: 'node', language: lang,
+            hosts: HOST_NAMES, kitVersion, installedAt, tier, packs,
+          });
+          const installed = new Set(plan.entries.map((entry) => String(entry.targetRel).replace(/\\/g, '/')));
+          const needles = allTargets.filter((rel) => !installed.has(rel));
+          const sources = [];
+          for (const entry of plan.entries) {
+            if (!entry.targetRel.endsWith('.md')) continue;
+            let text;
+            try {
+              text = readPlanEntry(entry, vars);
+            } catch (err) {
+              sec.errors.push(`[${label}] ${entry.targetRel}: render failed: ${err.message}`);
+              continue;
+            }
+            if (text == null) continue;
+            sources.push({ rel: String(entry.targetRel).replace(/\\/g, '/'), text });
+          }
+          sec.errors.push(...checkReferenceClosure({ sources, needles, label }));
+        }
+      }
+    }
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+  return sec;
+}
+
+// 条件标记只允许出现在 `.md` 模板里：`.md` 校验语法，其他文本出现标记行即报错。
+const DIRECTIVE_MARKER_RE = /<!--\s*flow-kit:(?:if|endif)\b/;
+
+function checkDirectives(root, result) {
+  const sec = section('directives');
+  result.sections.push(sec);
+  for (const base of ['templates', 'locales/en/overrides']) {
+    const dir = path.join(root, base);
+    for (const rel of walk(dir)) {
+      const label = `${base}/${rel}`;
+      const text = fs.readFileSync(path.join(dir, rel), 'utf8');
+      if (!rel.endsWith('.md')) {
+        const lineNo = text.split('\n').findIndex((line) => DIRECTIVE_MARKER_RE.test(line));
+        if (lineNo >= 0) sec.errors.push(`${label}: 条件标记只允许出现在 .md 文件中（第 ${lineNo + 1} 行）`);
+        continue;
+      }
+      for (const error of parseDirectives(text).errors) sec.errors.push(`${label}: ${error}`);
+    }
+  }
+  return sec;
+}
+
+export function runLint({ root = DEFAULT_ROOT, external = true, checks = ['definitions', 'frontmatter', 'stage-skills', 'i18n', 'render', 'closure', 'directives'] } = {}) {
   const result = { root, ok: false, sections: [] };
   if (checks.includes('definitions')) checkDefinitions(root, result);
   if (checks.includes('frontmatter')) checkFrontmatter(root, result);
   if (checks.includes('stage-skills')) checkStageSkills(root, result);
   if (checks.includes('i18n')) checkI18n(root, result, { external });
   if (checks.includes('render')) checkRender(root, result);
+  if (checks.includes('closure')) checkClosure(root, result);
+  if (checks.includes('directives')) checkDirectives(root, result);
   result.ok = result.sections.every((sec) => sec.errors.length === 0);
   return result;
 }
@@ -414,7 +530,15 @@ function printReport(result) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
-  const result = runLint({ external: !argv.includes('--no-overrides') });
+  // --check <a,b>：只跑指定检查面；缺省跑默认检查面。
+  const checkIdx = argv.indexOf('--check');
+  const checks = checkIdx === -1
+    ? null
+    : (argv[checkIdx + 1] || '').split(',').map((name) => name.trim()).filter(Boolean);
+  const result = runLint({
+    external: !argv.includes('--no-overrides'),
+    ...(checks && checks.length ? { checks } : {}),
+  });
   if (argv.includes('--json')) {
     console.log(JSON.stringify(result, null, 2));
   } else {

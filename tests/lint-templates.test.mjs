@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runLint } from '../tools/lint-templates.mjs';
+import { checkReferenceClosure, runLint } from '../tools/lint-templates.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -61,6 +61,26 @@ test('lint fails when installer locales drift', () => {
   assert.match(errors, /missing key "b\.c"/);
 });
 
+test('directives check validates markdown markers and rejects them outside .md', () => {
+  const root = fixture();
+  write(root, 'templates/engine/.agents/notes/unclosed.md', '# Doc\n\n<!-- flow-kit:if pack=wiki -->\nkept\n');
+  write(root, 'templates/engine/.agents/config/directives.json', '{"note": "<!-- flow-kit:if pack=wiki -->"}\n');
+  write(root, 'templates/engine/.agents/notes/ok.md', [
+    '# Doc',
+    '',
+    '<!-- flow-kit:if pack=evolution -->',
+    'Dreaming row',
+    '<!-- flow-kit:endif -->',
+    '',
+  ].join('\n'));
+  const result = runLint({ root, checks: ['directives'], external: false });
+  assert.equal(result.ok, false);
+  const errors = result.sections[0].errors.join('\n');
+  assert.match(errors, /unclosed\.md: 第 3 行：条件块未闭合/);
+  assert.match(errors, /directives\.json: 条件标记只允许出现在 \.md 文件中/);
+  assert.doesNotMatch(errors, /ok\.md/);
+});
+
 test('lint fails when the stage loading table loads an undistributed skill', () => {
   const root = fixture();
   write(root, 'templates/engine/.agents/commands/new-task.md', [
@@ -99,4 +119,41 @@ test('frontmatter lint covers skills that live only in a stack profile', () => {
   const result = runLint({ root, checks: ['frontmatter'] });
   assert.equal(result.ok, false);
   assert.match(result.sections[0].errors.join('\n'), /broken\/SKILL\.md: frontmatter description is required/);
+});
+
+test('closure check reports uninstalled references in markdown sources only', () => {
+  const label = 'zh-CN/standard/none';
+  const errors = checkReferenceClosure({
+    sources: [
+      { rel: 'docs/guide.md', text: 'see .agents/commands/pr-review.md\nuse `wiki`\nplain pr-review.md\n' },
+      { rel: '.agents/config/gates.json', text: '.agents/commands/pr-review.md\n' },
+      { rel: 'docs/ok.md', text: 'see .agents/notes/installed.md\n' },
+    ],
+    needles: ['.agents/commands/pr-review.md', '.agents/skills/wiki/SKILL.md'],
+    label,
+  });
+  assert.deepEqual(errors, [
+    `[${label}] docs/guide.md → .agents/commands/pr-review.md（未安装：pr-review）@ 1`,
+    `[${label}] docs/guide.md → .agents/skills/wiki/SKILL.md（未安装：wiki）@ 2`,
+  ]);
+});
+
+test('closure check ignores non-skill bare names without backticks', () => {
+  const errors = checkReferenceClosure({
+    sources: [{ rel: 'docs/plain.md', text: 'pr-review.md without backticks or the full path\n' }],
+    needles: ['.agents/commands/pr-review.md'],
+    label: 'x',
+  });
+  assert.deepEqual(errors, []);
+});
+
+test('closure check labels tier-pruned paths as lean 裁剪', () => {
+  const errors = checkReferenceClosure({
+    sources: [{ rel: 'docs/skill.md', text: '`formal-verify`\n' }],
+    needles: ['.agents/skills/formal-verify/SKILL.md'],
+    label: 'en/lean/none',
+  });
+  assert.deepEqual(errors, [
+    '[en/lean/none] docs/skill.md → .agents/skills/formal-verify/SKILL.md（未安装：lean 裁剪）@ 1',
+  ]);
 });
