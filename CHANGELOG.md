@@ -2,6 +2,12 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.17.1]
+
+### 修复
+
+- fix(install): solo/lean 档保留单文件 workflow/specs/_TEMPLATE.md，打通 L2/L3 规格闭环
+
 ## [2.17.0]
 
 ### 新增
