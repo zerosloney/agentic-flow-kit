@@ -1,0 +1,70 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { flag } from '../cli/args.mjs';
+import { PACKAGED_DOCS } from '../install/packs.mjs';
+import { KIT_ROOT } from '../install/runtime-paths.mjs';
+
+function resolveDocPath(rel, lang) {
+  if (lang && lang !== 'zh-CN') {
+    const override = path.join(KIT_ROOT, 'locales', lang, 'overrides', rel);
+    if (fs.existsSync(override)) return override;
+  }
+  return path.join(KIT_ROOT, 'templates', 'engine', rel);
+}
+
+function findTopic(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  return PACKAGED_DOCS.find((doc) => {
+    const base = path.basename(doc.rel, '.md').toLowerCase();
+    return doc.id.toLowerCase() === q || base === q || doc.rel.toLowerCase() === q;
+  }) || null;
+}
+
+export async function docsCommand({ args, t, lang }) {
+  const asJson = flag(args, 'json');
+  const sub = args._[1] || 'list';
+
+  if (sub === 'list' || sub === '--list') {
+    const items = PACKAGED_DOCS.map((doc) => ({
+      id: doc.id,
+      path: doc.rel,
+      description: lang === 'en' ? doc.en : doc.zh,
+    }));
+    if (asJson) {
+      console.log(JSON.stringify({ docs: items }, null, 2));
+      return 0;
+    }
+    console.log(t('docs.header'));
+    for (const item of items) {
+      console.log(`  ${item.id.padEnd(16)} ${item.description} (${item.path})`);
+    }
+    console.log('');
+    console.log(t('docs.hint'));
+    return 0;
+  }
+
+  const doc = findTopic(sub);
+  if (!doc) {
+    const err = new Error(t('docs.unknownTopic', {
+      topic: sub,
+      topics: PACKAGED_DOCS.map((d) => d.id).join(', '),
+    }));
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
+
+  const abs = resolveDocPath(doc.rel, lang);
+  const content = fs.readFileSync(abs, 'utf8');
+  if (asJson) {
+    console.log(JSON.stringify({
+      topic: doc.id,
+      path: doc.rel,
+      description: lang === 'en' ? doc.en : doc.zh,
+      content,
+    }, null, 2));
+  } else {
+    process.stdout.write(content.endsWith('\n') ? content : `${content}\n`);
+  }
+  return 0;
+}

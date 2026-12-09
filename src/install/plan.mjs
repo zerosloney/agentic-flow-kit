@@ -13,6 +13,7 @@ import {
 import { HOOKS_SPEC_REL, mergeHooksIntoRoot, parseHookSpec } from './hooks.mjs';
 import { compilePermissions, mergePermissionsIntoRoot, parsePermissionSpec } from './permissions.mjs';
 import { readPlanEntry, readPlanEntrySafe } from './apply.mjs';
+import { defaultPacksForTier, shouldIncludeTemplatePath } from './packs.mjs';
 import { parseFrontmatter, yamlScalar } from './frontmatter.mjs';
 import { SKILL_NAME_RE } from '../skills/lint.mjs';
 import { classifySkillTier, formatTieredSkillsIndex } from '../skills/tiers.mjs';
@@ -211,6 +212,38 @@ function addGeneratedSkillSurfaces({ plan, hosts, skillEntries, t, hostMetaDir =
   }
 }
 
+export function isHostTemplateIncluded(h, rel, { tier = 'standard', packs = null, templatesRoot = TEMPLATES } = {}) {
+  const effectivePacks = Array.isArray(packs) ? packs : defaultPacksForTier(tier);
+  const normRel = String(rel || '').replace(/\\/g, '/');
+  if (h?.commands && normRel.startsWith(`${h.commands.dir}/`) && normRel.endsWith(h.commands.ext)) {
+    const base = path.basename(normRel, h.commands.ext);
+    if (base.startsWith('wf-')) {
+      const cmdRel = `.agents/commands/${base.slice(3)}.md`;
+      if (fs.existsSync(path.join(templatesRoot, 'engine', cmdRel))
+        && !shouldIncludeTemplatePath(cmdRel, { tier, packs: effectivePacks })) {
+        return false;
+      }
+    }
+  }
+  if (h?.agents && normRel.startsWith(`${h.agents.dir}/`) && normRel.endsWith(h.agents.ext)) {
+    const roleName = path.basename(normRel, h.agents.ext);
+    const roleRel = `.agents/roles/${roleName}.md`;
+    if (fs.existsSync(path.join(templatesRoot, 'engine', roleRel))
+      && !shouldIncludeTemplatePath(roleRel, { tier, packs: effectivePacks })) {
+      return false;
+    }
+  }
+  const sm = normRel.match(/^skills\/([^/]+)\//);
+  if (sm) {
+    const skillRel = `.agents/skills/${sm[1]}/SKILL.md`;
+    if (fs.existsSync(path.join(templatesRoot, 'engine', skillRel))
+      && !shouldIncludeTemplatePath(skillRel, { tier, packs: effectivePacks })) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // 宿主 Hook / 权限接线的中性规格来自引擎模板的 gates.json（语言覆盖优先）。
 // 编译器按 registry 的 hooks.events / permissions 生成宿主 schema，并以静态宿主模板为底稿；
 // 没有相应能力的宿主继续使用静态模板，行为不变。
@@ -362,11 +395,12 @@ export function ciTemplateRels(mode) {
 // stacks: 多栈声明序列（首个为主栈）；按声明顺序叠加 profile，同名文件后者覆盖（优先级 20 + index）。
 // ci: 显式 CI 交付面选择（CI_MODES 之一），缺省按 tier 派生；写入 manifest 由 upgrade 重放。
 export function buildPlan({
-  target, hosts, lang, stack, stacks = null, projectName, categories, models = null, tier = 'standard', hardened = false, mcp = true,
+  target, hosts, lang, stack, stacks = null, projectName, categories, models = null, tier = 'standard', packs = null, hardened = false, mcp = true,
   surfaces = [], managedPermissions = {}, devcontainer = true, ci = null, scaffold = 'full',
   ciAdopted = {}, templatesRoot = TEMPLATES, localesRoot = LOCALES,
 }) {
   const t = makeT(lang);
+  const effectivePacks = Array.isArray(packs) ? packs : defaultPacksForTier(tier);
   const plan = [];
   const push = (srcAbs, targetRel, category, priority = 10, kind = 'file', extra = {}) => {
     // 脚手架模板用中文物理路径；按安装语言翻译目标路径（非中文 overrides 据此按目标路径命中）。
@@ -380,6 +414,7 @@ export function buildPlan({
     if (isRuntimeEnginePath(rel)) continue;
     // enterprise-only 可选资产按档裁剪：非 enterprise 档不进 plan（默认档体积零增长）。
     if (tier !== 'enterprise' && isEnterpriseOnlyPath(rel)) continue;
+    if (!shouldIncludeTemplatePath(rel, { tier, packs: effectivePacks })) continue;
     push(path.join(templatesRoot, 'engine', rel), rel, 'engine', 10);
   }
   push(path.join(KIT_ROOT, 'schemas', 'workflow.schema.json'), '.agents/config/workflow.schema.json', 'engine', 10);
@@ -488,6 +523,7 @@ export function buildPlan({
     for (const rel of listFiles(templatesDir)) {
       // 加固配置是宿主主配置的替换源，不作为独立文件安装。
       if (hardeningSource && rel === hardeningSource) continue;
+      if (!isHostTemplateIncluded(h, rel, { tier, packs: effectivePacks, templatesRoot })) continue;
       const srcAbs = (hardened && hardeningSource && rel === h.hooks?.file)
         ? path.join(templatesDir, hardeningSource)
         : path.join(templatesDir, rel);
@@ -512,6 +548,7 @@ export function buildPlan({
   if (scaffold !== 'none') {
     for (const rel of listFiles(path.join(templatesRoot, 'scaffold'))) {
       if (scaffold === 'minimal' && rel.startsWith('wiki/') && rel !== 'wiki/INDEX.md') continue;
+      if (!shouldIncludeTemplatePath(rel, { tier, packs: effectivePacks })) continue;
       push(path.join(templatesRoot, 'scaffold', rel), rel, 'scaffold', 40);
     }
   }
@@ -580,5 +617,5 @@ export function buildPlan({
 
   if (categories && categories.length) deduped = deduped.filter((e) => categories.includes(e.category));
 
-  return { target, hosts, lang, stack, projectName, entries: deduped };
+  return { target, hosts, lang, stack, projectName, tier, packs: effectivePacks, entries: deduped };
 }

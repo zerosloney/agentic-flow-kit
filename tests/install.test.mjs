@@ -54,21 +54,21 @@ test('fresh install creates engine, host, scaffold and manifest', () => {
     '.trae/commands/wf-new-task.md',
     '.trae/agents/implementer.md',
     'AGENTS.md',
-    'wiki/INDEX.md',
-    'wiki/知识沉淀总览.html',
-    'workflow/INDEX.md',
+    'workflow/README.md',
     'workflow/intents/_TEMPLATE.md',
+    'workflow/specs/_TEMPLATE.md',
+    'workflow/plans/_TEMPLATE.md',
     'workflow/glossary.md',
     'workflow/adr/_TEMPLATE.md',
     '.gitattributes',
     '.gitignore',
-    'wiki/产品需求/.gitkeep',
-    'wiki/项目规范/.gitkeep',
-    'workflow/evidence/.gitkeep',
-    'workflow/reviews.d/.gitkeep',
   ]) {
     assert.ok(exists(dir, rel), `missing ${rel}`);
   }
+  assert.equal(exists(dir, 'wiki/INDEX.md'), false, 'standard tier omits wiki pack by default');
+  assert.equal(exists(dir, 'workflow/INDEX.md'), false, 'standard tier omits derived workflow/INDEX.md by default');
+  assert.equal(exists(dir, '.agents/config/mechanism-registry.md'), false, 'packaged registry is not copied into standard project');
+  assert.equal(exists(dir, '.agents/skills/tfs-pr'), false, 'standard tier omits pr-review pack by default');
   assert.equal(exists(dir, '.agents/scripts'), false);
   assert.equal(exists(dir, '.agents/hooks/pre-write-check.cjs'), false);
   assert.equal(exists(dir, '.agents/hooks/gates.json'), true);
@@ -78,6 +78,7 @@ test('fresh install creates engine, host, scaffold and manifest', () => {
   assert.deepEqual(manifest.hosts, ['trae']);
   assert.equal(manifest.stack, 'node');
   assert.equal(manifest.language, 'zh-CN');
+  assert.deepEqual(manifest.packs, []);
   assert.ok(manifest.files['.agents/commands/new-task.md']);
 
   const engine = JSON.parse(read(dir, '.agents/config/engine.json'));
@@ -346,7 +347,7 @@ test('--track-hosts suppresses local host ignores', () => {
 test('claude install writes native skills and role models', () => {
   const dir = tmpRepo();
   const r = run([
-    'install', '--agent', 'claude', '--stack', 'node', '--target', '.',
+    'install', '--agent', 'claude', '--stack', 'node', '--pack', 'evolution', '--target', '.',
     '--model', 'claude:code=haiku', '--model', 'claude:review=opus',
   ], dir);
   assert.equal(r.status, 0, r.stderr);

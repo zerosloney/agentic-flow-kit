@@ -94,13 +94,13 @@ test('scaffold tiers: none drops scaffold, minimal keeps only wiki/INDEX.md', ()
   assert.equal(manifest(none).scaffold, 'none');
 
   const minimal = tmpRepo();
-  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--scaffold', 'minimal', '--target', '.'], minimal).status, 0);
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--pack', 'wiki', '--scaffold', 'minimal', '--target', '.'], minimal).status, 0);
   assert.ok(fs.existsSync(path.join(minimal, 'workflow')));
   assert.ok(fs.existsSync(path.join(minimal, 'wiki/INDEX.md')));
   assert.equal(fs.existsSync(path.join(minimal, 'wiki/产品需求')), false);
 
   const full = tmpRepo();
-  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--target', '.'], full).status, 0);
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--pack', 'wiki', '--target', '.'], full).status, 0);
   assert.ok(fs.existsSync(path.join(full, 'wiki/产品需求')));
   assert.equal('scaffold' in manifest(full), false);
 });

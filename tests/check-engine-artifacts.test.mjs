@@ -25,8 +25,8 @@ function run(args, cwd) {
   });
 }
 
-function install(dir) {
-  const r = run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
+function install(dir, extra = ['--pack', 'audit']) {
+  const r = run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--target', '.', ...extra], dir);
   assert.equal(r.status, 0, r.stderr);
   return r;
 }
@@ -45,6 +45,14 @@ test('干净项目：3 份生成物一致，exit 0', () => {
   const r = gate(dir);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /3 份生成物与单源一致/);
+});
+
+test('标准默认档未启用 audit 包：跳过派生视图校验，exit 0', () => {
+  const dir = tmpRepo();
+  install(dir, []);
+  const r = gate(dir);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stdout, /0 份派生视图启用/);
 });
 
 test('已提交的手工内容：自愈重生成并提示可用 git 找回', () => {

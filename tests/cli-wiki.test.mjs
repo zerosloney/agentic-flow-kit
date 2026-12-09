@@ -162,7 +162,7 @@ test('CLI wiki unknown subcommand fails with BAD_ARGS', () => {
 
 test('CLI wiki check and build in installed project', () => {
   const dir = tmpRepo();
-  const installRes = run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--target', dir]);
+  const installRes = run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--pack', 'wiki', '--target', dir]);
   assert.equal(installRes.status, 0, installRes.stderr);
 
   // 1. wiki check on newly installed repo
@@ -189,7 +189,7 @@ test('CLI wiki check and build in installed project', () => {
 
 test('CLI wiki check --strict fails on untracked wiki files in text mode', () => {
   const dir = tmpRepo();
-  const installRes = run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--target', dir]);
+  const installRes = run(['install', '--agent', 'claude', '--lang', 'zh-CN', '--stack', 'node', '--pack', 'wiki', '--target', dir]);
   assert.equal(installRes.status, 0, installRes.stderr);
 
   // 未提交的 wiki md：先 build 登记入库面（否则三方比对判红），check 才只剩「未入库」warning

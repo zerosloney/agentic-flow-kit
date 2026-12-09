@@ -3,6 +3,7 @@ import path from 'node:path';
 import { flag } from '../cli/args.mjs';
 import { makeT } from '../i18n.mjs';
 import { buildPlan, CI_MODES, ciModeFor, ciTemplateRels, TEMPLATES, LOCALES } from '../install/plan.mjs';
+import { normalizeTierName, parsePacksArgs } from '../install/packs.mjs';
 import { prepareBundleForInstall } from './bundle.mjs';
 import { forgeFromRemote, originUrl } from '../install/forge.mjs';
 import { parseProfileArgs, STACKS } from '../install/profiles.mjs';
@@ -173,7 +174,7 @@ function normalizeModelMode(value) {
   return ['recommend', 'detect', 'inherit'].includes(v) ? v : 'recommend';
 }
 
-const TIERS = ['lean', 'standard', 'enterprise'];
+// 档位常量与解析单源在 src/install/packs.mjs。
 
 // enterprise 证明链所需工件；脚本随包分发，目标侧只核对声明式配置。
 export const PROOF_CHAIN_FILES = [
@@ -209,13 +210,13 @@ export function computeEnterprise({ target, hosts, hardened, ci = null }) {
 }
 
 function normalizeTier(value, t) {
-  const v = String(value || 'standard').toLowerCase();
-  if (!TIERS.includes(v)) {
+  const mapped = normalizeTierName(value || 'standard');
+  if (!mapped) {
     const err = new Error(t('error.badTier', { value: value || '' }));
     err.code = 'BAD_TIER';
     throw err;
   }
-  return v;
+  return mapped;
 }
 
 function normalizeCi(value, t) {
@@ -289,6 +290,16 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     args.tier || (flag(args, 'hardened') ? 'enterprise' : null) || previous?.tier || 'standard',
     t,
   );
+  const tierChanged = Boolean(
+    (args.tier || flag(args, 'hardened')) && previous?.tier && tier !== previous.tier,
+  );
+  const packs = parsePacksArgs({
+    packArgs: args.packs || [],
+    tier,
+    tierChanged,
+    fallbackPacks: Array.isArray(previous?.packs) ? previous.packs : null,
+    t,
+  });
   const hardened = flag(args, 'hardened') || tier === 'enterprise' || Boolean(previous?.hardened && !args.tier);
   // 条目 38（ADR capability-guarantee-tiered-blocking，accepted·进·窄化）：enterprise 档承诺 hardened
   // 接线，宿主 `hardening.level === 'none'` 无法满足——拒装该宿主（阈值与 doctor 体检期 fail 一致；
@@ -432,7 +443,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     : (flag(args, 'devcontainer') ? true : previous?.devcontainer !== false);
 
   const plan = buildPlan({
-    target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, hardened,
+    target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, packs, hardened,
     mcp: mcpEnabled, surfaces,
     managedPermissions: previous?.managedPermissions || {},
     devcontainer: devcontainerEnabled,
@@ -471,7 +482,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     }
     // 语言重放与主流程同源（manifest 优先）；模板语言与磁盘不符会整盘 skipped。
     const rebuildPlan = buildPlan({
-      target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, hardened,
+      target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, packs, hardened,
       mcp: mcpEnabled, surfaces,
       managedPermissions: previous?.managedPermissions || {},
       devcontainer: devcontainerEnabled,
@@ -550,6 +561,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
   if (detected?.mode) emit(t('install.productDetected', { product, reason: detected.reason }));
   else if (detected) emit(t('install.productUndetected', { product }));
   emit(t('install.tier', { tier, hardened: t(hardened ? 'tui.yes' : 'tui.no') }));
+  emit(t('install.packs', { packs: packs.length ? packs.join(', ') : 'none' }));
   emit(t('install.ci', { mode: ciModeFor({ tier, ci: ciChoice }) }));
   if (migration?.changed) {
     const steps = `${migration.applied.join(', ')}${migration.dryRun ? ' (dry-run)' : ''}`;
@@ -594,7 +606,10 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
   if (!dryRun) {
     const beforeDerived = { ...result.files };
     const derived = new Set(previous?.derived || []);
-    generateDerivedArtifacts(target, { skip: new Set(result.protectedDerived || []) });
+    const derivedAllowed = categories
+      ? (packs.includes('audit') ? null : new Set())
+      : new Set(plan.entries.map((e) => e.targetRel));
+    generateDerivedArtifacts(target, { skip: new Set(result.protectedDerived || []), allowed: derivedAllowed });
     // 生成器运行后重算派生工件的哈希并登记 derived（细节见 rehashDerivedArtifacts）
     rehashDerivedArtifacts({
       target,
@@ -628,6 +643,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       ...(scaffoldMode !== 'full' ? { scaffold: scaffoldMode } : {}),
       derived: [...derived].filter((rel) => result.files[rel]).sort(),
       tier,
+      packs,
       hardened,
       mcp: mcpEnabled,
       mcpServers: result.mcp || {},
@@ -727,7 +743,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       emit(t('install.gateMissing', {
         count: gateSummary.missing.length,
         files: gateSummary.missing.join(', '),
-        doc: '.agents/notes/project-configs.md',
+        doc: 'flow-kit docs configs',
       }));
     } else {
       emit(t('install.gateConfigured'));
@@ -744,6 +760,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       stacks,
       surfaces,
       tier,
+      packs,
       hardened,
       ci: ciModeFor({ tier, ci: ciChoice }),
       ...(enterprise ? { enterprise } : {}),

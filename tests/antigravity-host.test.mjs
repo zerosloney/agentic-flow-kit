@@ -41,7 +41,7 @@ test('install --agent antigravity generates GEMINI.md, skills index, and mcp con
   // 2. Skills index (.gemini/SKILLS.md)
   const skillsIndex = read(dir, '.gemini/SKILLS.md');
   assert.match(skillsIndex, /# 技能索引/);
-  assert.match(skillsIndex, /tfs-pr/);
+  assert.match(skillsIndex, /review-spec/);
 
   // 3. MCP configuration (.gemini/mcp_config.json)
   const mcpConfig = JSON.parse(read(dir, '.gemini/mcp_config.json'));

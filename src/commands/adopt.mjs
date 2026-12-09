@@ -12,6 +12,7 @@ import { buildState } from './diff.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { resolveHosts, resolveStack, validateStacks } from './install.mjs';
 import { readKitVersion } from '../install/version.mjs';
+import { normalizeTierName, parsePacksArgs } from '../install/packs.mjs';
 
 const MERGE_KINDS = new Set(['merge-gitattributes', 'merge-gitignore']);
 // 生成脚本会按磁盘现状重写这三份派生工件（索引/生效策略/引擎地图），
@@ -64,7 +65,7 @@ function resolveSchemaVersion(existing) {
   return CURRENT_SCHEMA_VERSION;
 }
 
-function baseManifest({ target, existing, hosts, lang, stack, stacks = null, tier, hardened, projectName, trackHosts, installedAt, surfaces, ci = null }) {
+function baseManifest({ target, existing, hosts, lang, stack, stacks = null, tier, packs, hardened, projectName, trackHosts, installedAt, surfaces, ci = null }) {
   const next = {
     ...(existing || {}),
     kit: 'agentic-flow-kit',
@@ -78,6 +79,7 @@ function baseManifest({ target, existing, hosts, lang, stack, stacks = null, tie
     projectName,
     trackHosts,
     tier,
+    packs,
     hardened,
     mcp: existing?.mcp !== false,
     mcpServers: existing?.mcpServers || {},
@@ -216,7 +218,24 @@ function adoptUnlocked({ args, t }) {
     || (args.stack || args.profile
       ? resolveStack(args, target, t)
       : (existing?.stack || engineInfo?.stack || resolveStack(args, target, t)));
-  const tier = ['lean', 'standard', 'enterprise'].includes(args.tier) ? args.tier : (existing?.tier || 'standard');
+  let tier = existing?.tier || 'standard';
+  if (args.tier) {
+    const mapped = normalizeTierName(args.tier);
+    if (!mapped) {
+      const err = new Error(t('error.badTier', { value: args.tier }));
+      err.code = 'BAD_TIER';
+      throw err;
+    }
+    tier = mapped;
+  }
+  const tierChanged = Boolean(args.tier && existing?.tier && tier !== existing.tier);
+  const packs = parsePacksArgs({
+    packArgs: args.packs || [],
+    tier,
+    tierChanged,
+    fallbackPacks: Array.isArray(existing?.packs) ? existing.packs : null,
+    t,
+  });
   const hardened = flag(args, 'hardened') || tier === 'enterprise' || Boolean(existing?.hardened && !args.tier);
   const projectName = args.name || existing?.projectName || path.basename(target);
   const installedAt = existing?.installedAt || engineInfo?.createdAt || new Date().toISOString();
@@ -230,7 +249,7 @@ function adoptUnlocked({ args, t }) {
   let best = null;
   for (const language of candidates) {
     const manifest = baseManifest({
-      target, existing, hosts, lang: language, stack, stacks: declaredStacks, surfaces, tier, hardened, projectName, trackHosts, installedAt, ci,
+      target, existing, hosts, lang: language, stack, stacks: declaredStacks, surfaces, tier, packs, hardened, projectName, trackHosts, installedAt, ci,
     });
     const { plan, vars } = buildState({ target, manifest });
     const result = scan({ target, plan, vars, hosts, existing });
@@ -250,7 +269,7 @@ function adoptUnlocked({ args, t }) {
   const willWrite = result.adopted.length > 0 || Boolean(existing);
   if (!dryRun && willWrite) {
     const next = baseManifest({
-      target, existing, hosts, lang: language, stack, stacks: declaredStacks, surfaces, tier, hardened, projectName, trackHosts, installedAt, ci,
+      target, existing, hosts, lang: language, stack, stacks: declaredStacks, surfaces, tier, packs, hardened, projectName, trackHosts, installedAt, ci,
     });
     next.files = files;
     next.derived = derived;
@@ -267,6 +286,7 @@ function adoptUnlocked({ args, t }) {
     stack,
     surfaces,
     tier,
+    packs,
     hardened,
     hosts,
     detectedHosts,

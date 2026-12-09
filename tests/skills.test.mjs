@@ -25,7 +25,7 @@ function cli(cwd, args, input, env = {}) {
 function installedTarget() {
   const dir = makeTmp('flow-kit-skills-');
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
-  const r = cli(dir, ['install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--no-model-config']);
+  const r = cli(dir, ['install', '--agent', 'claude', '--stack', 'node', '--pack', 'evolution', '--target', '.', '--no-model-config']);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   return dir;
 }

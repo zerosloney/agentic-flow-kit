@@ -165,8 +165,9 @@ export function inspectWholeDerived(target, rel) {
 // 生成器若照跑会凭空造出 workflow/ 目录（破坏「无脚手架即无 workflow」契约）。
 // skip：安装器判定「用户改过、保留现状」的产物——整文件生成的产物被跳过时，
 // 生成器不得再覆盖用户的改动（issue #86 静默吃数据）。
-export function generateDerivedArtifacts(target, { skip = new Set() } = {}) {
+export function generateDerivedArtifacts(target, { skip = new Set(), allowed = null } = {}) {
   for (const { script, rel } of DERIVED_ARTIFACTS) {
+    if (allowed && !allowed.has(rel)) continue;
     if (!fs.existsSync(path.join(target, rel))) continue; // 未装该产物 → 不生成（保持脚手架档语义）
     if (skip.has(rel)) continue; // 用户改过且已保留现状 → 不重生成
     const abs = path.join(RUNTIME_SCRIPTS, script);

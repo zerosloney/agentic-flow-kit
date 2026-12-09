@@ -14,7 +14,7 @@ const SUPPORTED_LANGS = new Set(LANGUAGES);
 const COMMANDS = [
   'install', 'add-host', 'upgrade', 'adopt', 'prune', 'remove-host', 'uninstall',
   'doctor', 'delivery', 'adopt-ci', 'diff', 'status', 'workspace', 'platform', 'devcontainer', 'add-skill', 'remove-skill',
-  'skills', 'new-host', 'explain', 'list-hosts', 'policy', 'bundle', 'sbom',
+  'skills', 'new-host', 'explain', 'docs', 'list-hosts', 'policy', 'bundle', 'sbom',
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
   'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
 ];
@@ -44,6 +44,7 @@ const COMMAND_TABLE = {
   skills: ['skills', 'skillsCommand', true],
   'new-host': ['new-host', 'newHostCommand', false],
   explain: ['explain', 'explainCommand', false],
+  docs: ['docs', 'docsCommand', true],
   'list-hosts': ['list-hosts', 'listHostsCommand', true],
   policy: ['policy', 'policyCommand', false],
   bundle: ['bundle', 'bundleCommand', false],
@@ -90,6 +91,7 @@ const MODULE_LOADERS = {
   'skills': () => import('../commands/skills.mjs'),
   'new-host': () => import('../commands/new-host.mjs'),
   'explain': () => import('../commands/explain.mjs'),
+  'docs': () => import('../commands/docs.mjs'),
   'list-hosts': () => import('../commands/list-hosts.mjs'),
   'policy': () => import('../commands/policy.mjs'),
   'bundle': () => import('../commands/bundle.mjs'),

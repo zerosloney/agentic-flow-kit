@@ -31,7 +31,7 @@ const exists = (dir, rel) => fs.existsSync(path.join(dir, rel));
 const read = (dir, rel) => fs.readFileSync(path.join(dir, rel), 'utf8');
 
 function install(dir, stack, lang) {
-  const r = run(['install', '--agent', 'trae', '--stack', stack, '--lang', lang, '--target', '.'], dir);
+  const r = run(['install', '--agent', 'trae', '--stack', stack, '--lang', lang, '--pack', 'wiki', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
 }
 

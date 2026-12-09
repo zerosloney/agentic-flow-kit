@@ -5,7 +5,7 @@ import { flag } from '../cli/args.mjs';
 import { readManifest } from '../install/manifest.mjs';
 import { doctorGit, readLocalGitFacts } from '../git/config.mjs';
 import { HOSTS, hostTargetRel, hostSource } from '../hosts/registry.mjs';
-import { ciModeFor, ciTemplateRels, listFiles, readGatesSpecs, TEMPLATES } from '../install/plan.mjs';
+import { ciModeFor, ciTemplateRels, isHostTemplateIncluded, listFiles, readGatesSpecs, TEMPLATES } from '../install/plan.mjs';
 import { readMcpServers, containerKey } from '../install/mcp.mjs';
 import { readToolPolicy } from '../install/tool-policy.mjs';
 import { checkDevcontainer } from '../install/devcontainer.mjs';
@@ -29,6 +29,7 @@ import { runGovernanceProbes } from '../governance/probes.mjs';
 import { RUNTIME_SCRIPTS, RUNTIME_HOOKS, KIT_ROOT } from '../install/runtime-paths.mjs';
 import { buildDiff } from './diff.mjs';
 import { WIKI_NAMES, WIKI_TOPIC_KEYS } from '../install/wiki-names.mjs';
+import { defaultPacksForTier } from '../install/packs.mjs';
 import { loadFaces, isProductPath } from '../install/faces.mjs';
 
 const HOOK_FILES = ['pre-commit', 'commit-msg', 'post-commit', 'pre-merge-commit', 'pre-push'];
@@ -215,8 +216,11 @@ export function doctorCommand({ args, t }) {
     }
     const source = hostSource(host);
     add(true, `host ${host} source`, t('doctor.hostSource', { host, source }));
+    const hostTier = manifest?.tier || 'standard';
+    const hostPacks = Array.isArray(manifest?.packs) ? manifest.packs : defaultPacksForTier(hostTier);
     for (const rel of listFiles(h.templates || path.join(TEMPLATES, 'hosts', host))) {
       if (h.hardening?.settings && rel === h.hardening.settings) continue; // 替换源，不独立安装
+      if (!isHostTemplateIncluded(h, rel, { tier: hostTier, packs: hostPacks, templatesRoot: TEMPLATES })) continue;
       const targetRel = hostTargetRel(host, rel);
       if (!fs.existsSync(path.join(target, targetRel))) add(false, `host ${host}: ${targetRel}`, t('doctor.fileMissing'));
     }
@@ -423,6 +427,8 @@ export function doctorCommand({ args, t }) {
   // 安装档位与交付面：CI 按 manifest 选择比对；--ci none（含 lean 缺省）只是没有这个交付面，advisory 呈现。
   const tier = manifest?.tier || 'standard';
   add(true, 'tier', t('doctor.tier', { tier }));
+  const packs = Array.isArray(manifest?.packs) ? manifest.packs : defaultPacksForTier(tier);
+  add(true, 'packs', t('doctor.packs', { packs: packs.length ? packs.join(', ') : 'none' }));
   const ciMode = ciModeFor({ tier, ci: manifest?.ci || null });
   const ciRels = ciTemplateRels(ciMode);
   if (ciRels.length) {

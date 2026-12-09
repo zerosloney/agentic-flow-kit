@@ -35,7 +35,7 @@ function run(args, cwd) {
 }
 
 function install(lang, agent = 'claude', dir = tmpRepo()) {
-  const r = run(['install', '--agent', agent, '--lang', lang, '--stack', 'node', '--target', '.'], dir);
+  const r = run(['install', '--agent', agent, '--lang', lang, '--stack', 'node', '--pack', 'audit,evolution', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
   return dir;
 }

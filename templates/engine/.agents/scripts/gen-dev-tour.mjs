@@ -17,7 +17,9 @@ import { buildTour, DEFAULT_ROOT } from './dev-tour-model.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = DEFAULT_ROOT;
-const TEMPLATE = path.join(ROOT, '.agents', 'board', 'dev-tour.html');
+const TEMPLATE = fs.existsSync(path.join(ROOT, '.agents', 'board', 'dev-tour.html'))
+  ? path.join(ROOT, '.agents', 'board', 'dev-tour.html')
+  : path.resolve(SCRIPT_DIR, '..', 'board', 'dev-tour.html');
 
 const USAGE = `用法：flow-kit run gen-dev-tour.mjs <workflow 文档.md> [选项]
 

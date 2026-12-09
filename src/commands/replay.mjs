@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { defaultPacksForTier } from '../install/packs.mjs';
 
 // 安装清单 → buildPlan / buildVars 入参的唯一重放点：diff / explain / doctor 漂移 /
 // remove-host / uninstall 等一切「重建已安装内容」的路径都走这里。
@@ -29,6 +30,7 @@ export function planInputsFromManifest({ target, manifest, hosts, lang, models =
     categories,
     models,
     tier: manifest.tier || 'standard',
+    packs: Array.isArray(manifest.packs) ? manifest.packs : defaultPacksForTier(manifest.tier || 'standard'),
     hardened: Boolean(manifest.hardened),
     // 与 installer 重放旧清单的口径一致（previous?.mcp !== false）：显式 false 才算关闭。
     mcp: manifest.mcp !== false,

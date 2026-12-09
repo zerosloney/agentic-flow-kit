@@ -403,7 +403,7 @@ test('scaffold entries use priority 40 alongside the git layer', () => {
     projectName: 'prio',
     mcp: false,
   });
-  const scaffold = plan.entries.find((entry) => entry.category === 'scaffold' && entry.targetRel === 'wiki/INDEX.md');
+  const scaffold = plan.entries.find((entry) => entry.category === 'scaffold' && entry.targetRel === 'workflow/README.md');
   assert.equal(scaffold?.priority, 40);
   const git = plan.entries.find((entry) => entry.category === 'git' && entry.targetRel === '.gitignore');
   assert.equal(git?.priority, 40);

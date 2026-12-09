@@ -392,7 +392,7 @@ test('checks surfaces a 401 html response as an auth error with the Build scope 
 test('the installed skill ships checks and the guide, and both languages document the authorization rule', () => {
   const dir = makeTmp('flow-kit-tfs-pr-install-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
-  const install = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', '.'], {
+  const install = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--pack', 'pr-review', '--target', '.'], {
     cwd: dir, encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' },
   });
   assert.equal(install.status, 0, install.stderr);

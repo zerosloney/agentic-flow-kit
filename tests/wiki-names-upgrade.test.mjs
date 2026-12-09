@@ -61,7 +61,7 @@ function writeJson(dir, rel, value) {
 // 模拟旧版英文安装：中文脚手架落盘后，把 manifest 的 language 改成 en（旧 kit 的真实记录），
 // 再走新 kit 的 upgrade —— 新 kit 按 en 渲染英文路径，旧中文文件留在磁盘上成为孤儿。
 function simulateOldEnglishInstall(dir) {
-  const r = run(['install', '--agent', 'trae', '--stack', 'node', '--lang', 'zh-CN', '--target', '.'], dir);
+  const r = run(['install', '--agent', 'trae', '--stack', 'node', '--lang', 'zh-CN', '--pack', 'wiki', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
   fs.writeFileSync(path.join(dir, USER_DOC), '# REQ-1\n', 'utf8');
   const manifest = readJson(dir, '.agents/install-manifest.json');
@@ -141,7 +141,7 @@ test('prune of pristine old kit files leaves only the directory holding the user
 test('fresh installs in either language have no wiki dir names row', () => {
   for (const lang of ['en', 'zh-CN']) {
     const dir = tmpRepo();
-    const install = run(['install', '--agent', 'trae', '--stack', 'node', '--lang', lang, '--target', '.'], dir);
+    const install = run(['install', '--agent', 'trae', '--stack', 'node', '--lang', lang, '--pack', 'wiki', '--target', '.'], dir);
     assert.equal(install.status, 0, install.stderr);
     const doctor = run(['doctor', '--target', '.', '--json', '--lang', lang], dir);
     assert.equal(doctor.status, 0, doctor.stderr);

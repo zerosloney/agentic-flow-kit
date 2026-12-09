@@ -63,7 +63,11 @@ const ROOT = process.env.FLOW_KIT_PROJECT_ROOT
   || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SCRIPTS_DIR = process.env.FLOW_KIT_RUNTIME_SCRIPTS || path.join(ROOT, '.agents', 'scripts');
 const WORKFLOW = path.join(ROOT, 'workflow');
-const BOARD_DIR = path.join(ROOT, '.agents', 'board');
+const __filename = fileURLToPath(import.meta.url);
+const PKG_BOARD_DIR = path.resolve(path.dirname(__filename), '..', 'board');
+const BOARD_DIR = fs.existsSync(path.join(ROOT, '.agents', 'board', 'index.html'))
+  ? path.join(ROOT, '.agents', 'board')
+  : PKG_BOARD_DIR;
 const DOC_TYPES = ['intents', 'incidents', 'plans', 'specs'];
 const PIPELINE_RUNS = path.join(ROOT, '.agents', 'cache', 'pipeline-runs');
 const DAG_RUNS = path.join(ROOT, DAG_RUNS_REL);

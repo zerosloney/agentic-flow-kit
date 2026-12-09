@@ -62,8 +62,27 @@ const isInstalledOutput = (artifact) => {
   }
 };
 
+const isArtifactEnabled = (artifact) => {
+  if (fs.existsSync(path.join(ROOT, artifact))) return true;
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, MANIFEST_REL), 'utf8'));
+    if (manifest?.files && typeof manifest.files === 'object' && !(artifact in manifest.files)) {
+      return false;
+    }
+  } catch {
+    return true;
+  }
+  return true;
+};
+
 let red = 0;
+let checked = 0;
 for (const [id, script, artifact, whole] of ITEMS) {
+  if (!isArtifactEnabled(artifact)) {
+    console.log(`[artifacts] ⏭️ ${id}（未启用该派生视图）`);
+    continue;
+  }
+  checked++;
   const r = run(script, true);
   if (r.status === 0) {
     console.log(`[artifacts] ✅ ${id}`);
@@ -106,8 +125,8 @@ for (const [id, script, artifact, whole] of ITEMS) {
   console.error(`[artifacts]    ${artifact} 手动重生成：flow-kit run ${script}`);
 }
 if (red) {
-  console.error(`[artifacts] ${red}/${ITEMS.length} 份生成物自愈失败——单源与磁盘不可自动收敛，人工介入`);
+  console.error(`[artifacts] ${red}/${checked} 份生成物自愈失败——单源与磁盘不可自动收敛，人工介入`);
   process.exit(1);
 }
-console.log(`[artifacts] ✅ ${ITEMS.length} 份生成物与单源一致`);
+console.log(checked ? `[artifacts] ✅ ${checked} 份生成物与单源一致` : '[artifacts] ✅ 0 份派生视图启用，跳过');
 process.exit(0);

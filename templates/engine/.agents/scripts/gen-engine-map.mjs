@@ -58,8 +58,14 @@ function loopSections() {
 }
 
 function registrySummary() {
-  const text = readText(path.join('.agents', 'config', 'mechanism-registry.md'));
-  if (text === null) return null;
+  let text = readText(path.join('.agents', 'config', 'mechanism-registry.md'));
+  if (text === null) {
+    try {
+      text = fs.readFileSync(path.join(SCRIPT_DIR, '..', 'config', 'mechanism-registry.md'), 'utf8');
+    } catch {
+      return null;
+    }
+  }
   const rows = parseRegistry(text);
   const by = (s) => rows.filter((r) => r.status === s);
   const revisits = rows.filter((r) => /复评\s*\d{4}-\d{2}-\d{2}/.test(r.deadline))

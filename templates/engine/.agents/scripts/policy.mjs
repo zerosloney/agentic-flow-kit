@@ -407,7 +407,18 @@ function sameSet(actual, expected) {
 
 function checkMechanisms(root, cfg, problems, summary) {
   const rel = cfg.registry;
-  const text = readText(root, rel);
+  let text = readText(root, rel);
+  if (text === null && rel === '.agents/config/mechanism-registry.md' && fs.existsSync(KIT_TEMPLATE_REGISTRY)) {
+    const manifestRaw = readText(root, '.agents/install-manifest.json');
+    if (manifestRaw !== null) {
+      try {
+        const manifest = JSON.parse(manifestRaw);
+        if (manifest?.files && !(rel in manifest.files)) {
+          text = fs.readFileSync(KIT_TEMPLATE_REGISTRY, 'utf8');
+        }
+      } catch { /* 损坏的 manifest 不回退，按缺失处理 */ }
+    }
+  }
   if (text === null) {
     problems.push({ code: 'POLICY_MECHANISM', message: `缺少机制台账: ${rel}` });
     return [];
@@ -689,8 +700,14 @@ function checkRoles(root, cfg, problems, summary) {
     }
   }
 
+  const optional = Array.isArray(cfg.optionalSurfaces) ? cfg.optionalSurfaces : [];
   const prRel = surfaces.prReview;
-  const prCfg = isString(prRel) ? readJson(root, prRel, problems, 'POLICY_ROLE') : null;
+  const skipOptionalPrReview = isString(prRel)
+    && !fs.existsSync(path.join(root, prRel))
+    && optional.includes('prReview');
+  const prCfg = isString(prRel) && !skipOptionalPrReview
+    ? readJson(root, prRel, problems, 'POLICY_ROLE')
+    : null;
   const prExpected = Array.isArray(cfg.roles?.prReviewRoles) ? cfg.roles.prReviewRoles : [];
   if (prCfg) {
     if (!isObject(prCfg.modelRoles)) {

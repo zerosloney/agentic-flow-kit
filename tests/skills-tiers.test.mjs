@@ -145,7 +145,7 @@ test('CLI skills audit & installed tiered skill indices work end-to-end', () => 
   const dir = makeTmp('skills-tier-cli-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
 
-  const inst = run(['install', '--agent', 'antigravity', '--agent', 'trae', '--stack', 'node', '--target', '.'], dir);
+  const inst = run(['install', '--agent', 'antigravity', '--agent', 'trae', '--stack', 'node', '--pack', 'all', '--target', '.'], dir);
   assert.equal(inst.status, 0, inst.stderr);
 
   const geminiIndex = fs.readFileSync(path.join(dir, '.gemini', 'SKILLS.md'), 'utf8');

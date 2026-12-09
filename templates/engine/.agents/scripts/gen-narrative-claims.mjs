@@ -44,9 +44,13 @@ function gateTableCounts(verifySrc) {
 // ---- 单源取数：collectSources(root) → { ... } | 抛错（缺单源文件 = fail-loud，门与生成器同口径）----
 export function collectSources(root, scriptsDir = process.env.FLOW_KIT_RUNTIME_SCRIPTS || path.join(root, '.agents', 'scripts')) {
   const rd = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+  const rdOptional = (p) => {
+    const abs = path.join(root, p);
+    return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
+  };
   const cl = fs.readFileSync(path.join(scriptsDir, 'check-loop.mjs'), 'utf8');
   const lanes = [...cl.matchAll(/lane:\s*'(hard|hygiene)'/g)];
-  const ep = rd(path.join('workflow', 'effective-policy.md'));
+  const ep = rdOptional(path.join('workflow', 'effective-policy.md'));
   const vm = ep.match(/policyVersion (\d+)/);
   let anchors = 0, epHard = 0, epAdvisory = 0;
   for (const row of ep.matchAll(/^\| `[A-Za-z][\w.]*` \|[^|]*\|[^|]*\|[^|]*\| (hard|advisory) \|/gm)) {
@@ -59,7 +63,7 @@ export function collectSources(root, scriptsDir = process.env.FLOW_KIT_RUNTIME_S
   const tm = idx.match(/合计：\*\*(\d+) 份\*\*知识文档，\*\*(\d+) 个主题\*\*/);
   // workflow 索引两行（2026-11-11 P0 补）：总览 s8「现状数字」原手抄 活跃 10 / 档案 833，
   // 实测 INDEX 头部为 活跃 111 / 档案 707——同类手抄漂移，改为现场取数。
-  const wfIdx = rd(path.join('workflow', 'INDEX.md'));
+  const wfIdx = rdOptional(path.join('workflow', 'INDEX.md'));
   const wfActive = wfIdx.match(/^## 活跃（(\d+)）/m);
   const wfArchive = wfIdx.match(/^## 档案计数（(\d+)/m);
   let hooks = null;

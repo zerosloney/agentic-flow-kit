@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
 
-function installTarget() {
+function installTarget(extra = []) {
   const dir = makeTmp('flow-kit-attest-');
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
-  const r = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--json'], {
+  const r = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--json', ...extra], {
     cwd: dir,
     encoding: 'utf8',
     env: { ...process.env, FLOW_KIT_TEST: '1' },
@@ -45,7 +45,7 @@ test('doctor --attest writes a deterministic proof file and reports the chain', 
   assert.equal(out.attestation.schema, 'flow-kit-attest/v1');
   assert.equal(out.attestation.policy.version, 1);
   assert.match(out.attestation.chain.root, /^[0-9a-f]{64}$/);
-  assert.ok(out.attestation.manifest.files > 100);
+  assert.ok(out.attestation.manifest.files > 50);
 
   const written = JSON.parse(fs.readFileSync(proof, 'utf8'));
   assert.deepEqual(written, out.attestation);
@@ -75,7 +75,7 @@ test('attestation output is deterministic and binds eval digests when present', 
 });
 
 test('installation attestation ignores workflow runtime data and injected memory', () => {
-  const dir = installTarget();
+  const dir = installTarget(['--pack', 'wiki,audit']);
   for (const rel of ['workflow/verify-evidence.md', 'wiki/INDEX.md', '.agents/notes/injected-memory.md']) {
     fs.appendFileSync(path.join(dir, rel), '\nruntime-change\n', 'utf8');
   }

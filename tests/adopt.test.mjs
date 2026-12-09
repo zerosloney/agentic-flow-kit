@@ -51,10 +51,10 @@ function seedLock(dir, info) {
 
 test('adopt reconstructs the manifest and leaves no drift', () => {
   const dir = tmpRepo();
-  install(dir, ['claude', 'trae']);
+  install(dir, ['claude', 'trae'], ['--pack', 'audit']);
   fs.rmSync(path.join(dir, '.agents/install-manifest.json'));
 
-  const r = run(['adopt', '--target', '.', '--json'], dir);
+  const r = run(['adopt', '--pack', 'audit', '--target', '.', '--json'], dir);
   assert.equal(r.status, 0, r.stderr);
   const out = json(r);
   assert.deepEqual(out.hosts, ['claude', 'trae']);
@@ -83,7 +83,7 @@ test('adopt reconstructs the manifest and leaves no drift', () => {
 
 test('派生工件随装：引擎地图/生效策略/索引落盘即派生件，adopt 不漂移；--scaffold none 不造 workflow 面', () => {
   const full = tmpRepo();
-  install(full, ['claude']);
+  install(full, ['claude'], ['--pack', 'audit']);
   const mf = manifestOf(full);
   // 三份派生工件随装落盘，并按磁盘现状登记为 derived（静态模板不作预期值）
   for (const rel of ['.agents/notes/engine-map.md', 'workflow/INDEX.md', 'workflow/effective-policy.md']) {
@@ -96,14 +96,14 @@ test('派生工件随装：引擎地图/生效策略/索引落盘即派生件，
 
   // adopt：派生件按现状收录，不拿静态模板比对 → 不报漂移
   fs.rmSync(path.join(full, '.agents/install-manifest.json'));
-  const out = json(run(['adopt', '--target', '.', '--json'], full));
+  const out = json(run(['adopt', '--pack', 'audit', '--target', '.', '--json'], full));
   assert.deepEqual(out.modified, []);
   assert.ok(out.derived.includes('.agents/notes/engine-map.md'));
   assert.ok(out.derived.includes('workflow/effective-policy.md'));
 
   // --scaffold none：无脚手架即无 workflow 面，但引擎地图属声明面仍随装
   const none = tmpRepo();
-  install(none, ['claude'], ['--scaffold', 'none']);
+  install(none, ['claude'], ['--pack', 'audit', '--scaffold', 'none']);
   assert.equal(fs.existsSync(path.join(none, 'workflow')), false, 'scaffold none 不应造出 workflow/ 目录');
   assert.ok(fs.existsSync(path.join(none, '.agents/notes/engine-map.md')), '引擎地图仍随装');
   const noneMf = manifestOf(none);
@@ -113,7 +113,7 @@ test('派生工件随装：引擎地图/生效策略/索引落盘即派生件，
 
 test('旧版装户升级：装期生成的引擎地图被认领，不再永久假漂移', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = '.agents/notes/engine-map.md';
   // 模拟旧版 Kit 装户：该文件由旧版装期生成，不进 manifest（files/derived 均无记录），内容与当前静态模板不同。
   const mf = manifestOf(dir);
@@ -144,7 +144,7 @@ test('旧版装户升级：装期生成的引擎地图被认领，不再永久�
 
 test('旧版装户升级：workflow/INDEX.md 锚点外用户文本不得被占位模板覆盖', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/INDEX.md';
   // 模拟旧版装户：该 rel 不在 manifest（files/derived 均无），磁盘上是生成器写过的真实数据。
   const mf = manifestOf(dir);
@@ -183,7 +183,7 @@ test('旧版装户升级：workflow/INDEX.md 锚点外用户文本不得被占�
 
 test('已入账的 workflow/INDEX.md 改过锚点外说明后升级：不报冲突、锚点内刷新、手改保留', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/INDEX.md';
   assert.ok(rel in manifestOf(dir).files, '前提：INDEX.md 已入账，不是首次认领');
 
@@ -216,7 +216,7 @@ test('已入账的 workflow/INDEX.md 改过锚点外说明后升级：不报冲�
 
 test('健康新装户（生成区已有真实数据）：不得误报「锚点外原文被覆盖」', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/INDEX.md';
   // 提交一次：git HEAD 里就是新装户样板（健康态的典型现场）。
   spawnSync('git', ['add', '-A'], { cwd: dir });
@@ -250,7 +250,7 @@ test('健康新装户（生成区已有真实数据）：不得误报「锚点�
 
 test('锚点外原文被旧版安装覆盖：有 git 证据时 diff 与 doctor 必须点名（issue #86）', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/INDEX.md';
   const full = read(dir, rel);
   const anchor = full.indexOf('<!-- GENERATED:BEGIN');
@@ -290,7 +290,7 @@ test('锚点外原文被旧版安装覆盖：有 git 证据时 diff 与 doctor �
 
 test('--force 覆盖派生工件：显式丢弃锚点外用户文本并报出行数', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/INDEX.md';
   const full = read(dir, rel);
   const anchor = full.indexOf('<!-- GENERATED:BEGIN');
@@ -306,7 +306,7 @@ test('--force 覆盖派生工件：显式丢弃锚点外用户文本并报出行
 
 test('整文件生成的派生工件：用户改过就保留原文并跳过重生成（不静默吃数据）', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/effective-policy.md';
   assert.ok(fs.existsSync(path.join(dir, rel)), '派生工件必须已装进目标');
   // 现场是「未提交」：install 产出的文件在 git init 的临时仓里全是未跟踪 → 覆盖后找不回。
@@ -320,7 +320,7 @@ test('整文件生成的派生工件：用户改过就保留原文并跳过重�
 
 test('--force 覆盖整文件生成的派生工件：报出整文件行数（不得谎报 0 行）', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/effective-policy.md';
   fs.appendFileSync(path.join(dir, rel), '\n<!-- MANUAL: 手工策略说明，勿删 -->\n', 'utf8');
   const lines = read(dir, rel).split(/\r?\n/).filter((line) => line.trim()).length;
@@ -467,7 +467,7 @@ test('fresh install lock blocks adopt and leaves the manifest untouched', () => 
 
 test('整文件派生工件被生成器合法重生成后升级：正常重生成、不报冲突', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   fs.mkdirSync(path.join(dir, '.agents/commands'), { recursive: true });
   fs.mkdirSync(path.join(dir, '.agents/roles'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.agents/commands/zz-demo.md'), '---\ndescription: demo\n---\n\n# zz-demo\n', 'utf8');
@@ -488,7 +488,7 @@ test('整文件派生工件被生成器合法重生成后升级：正常重生�
 
 test('整文件派生工件只因行尾转换而变化：升级不报冲突', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   for (const rel of ['workflow/effective-policy.md', '.agents/notes/engine-map.md']) {
     const abs = path.join(dir, rel);
     fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
@@ -504,7 +504,7 @@ test('整文件派生工件只因行尾转换而变化：升级不报冲突', ()
 
 test('整文件派生工件含已提交的手工内容：升级照常重生成并提示可用 git 找回', () => {
   const dir = tmpRepo();
-  install(dir, ['claude']);
+  install(dir, ['claude'], ['--pack', 'audit']);
   const rel = 'workflow/effective-policy.md';
   fs.appendFileSync(path.join(dir, rel), '\n<!-- MANUAL: 手工策略说明 -->\n', 'utf8');
   spawnSync('git', ['add', '-A'], { cwd: dir });

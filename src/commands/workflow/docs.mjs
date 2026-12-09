@@ -83,24 +83,36 @@ export async function checkCommand(ctx) {
 
   // 3. Check workflow/INDEX.md consistency if workflow/ exists
   if (hasWf) {
-    const script = path.join(RUNTIME_SCRIPTS, 'gen-workflow-index.mjs');
-    if (fs.existsSync(script)) {
-      const res = await runWorkflowScript({ scriptFile: script, target, args: ['--check'] });
-      if (isJson) {
-        indexResult = {
-          ok: res.status === 0,
-          summary: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim(),
-        };
-        if (res.status !== 0) ok = false;
+    const indexPath = path.join(target, 'workflow', 'INDEX.md');
+    let skipIndexCheck = false;
+    if (!fs.existsSync(indexPath)) {
+      try {
+        const mf = JSON.parse(fs.readFileSync(path.join(target, '.agents', 'install-manifest.json'), 'utf8'));
+        if (mf?.files && typeof mf.files === 'object' && !('workflow/INDEX.md' in mf.files)) {
+          skipIndexCheck = true;
+        }
+      } catch { /* no manifest or corrupt manifest -> run check as before */ }
+    }
+    if (!skipIndexCheck) {
+      const script = path.join(RUNTIME_SCRIPTS, 'gen-workflow-index.mjs');
+      if (fs.existsSync(script)) {
+        const res = await runWorkflowScript({ scriptFile: script, target, args: ['--check'] });
+        if (isJson) {
+          indexResult = {
+            ok: res.status === 0,
+            summary: (res.stdout + (res.stderr ? '\n' + res.stderr : '')).trim(),
+          };
+          if (res.status !== 0) ok = false;
+        } else {
+          if (res.stdout) process.stdout.write(res.stdout);
+          if (res.stderr) process.stderr.write(res.stderr);
+          if (res.status !== 0) ok = false;
+        }
       } else {
-        if (res.stdout) process.stdout.write(res.stdout);
-        if (res.stderr) process.stderr.write(res.stderr);
-        if (res.status !== 0) ok = false;
+        const err = new Error(`workflow script not found: ${script}`);
+        err.code = 'UNKNOWN_SCRIPT';
+        throw err;
       }
-    } else {
-      const err = new Error(`workflow script not found: ${script}`);
-      err.code = 'UNKNOWN_SCRIPT';
-      throw err;
     }
   }
 

@@ -14,7 +14,8 @@
     "prReview": ".agents/config/pr-review.json"
   },
   "optionalSurfaces": [
-    "ruleBudgets"
+    "ruleBudgets",
+    "prReview"
   ],
   "mechanisms": {
     "statuses": [

@@ -60,7 +60,7 @@ function isBooleanFlag(key, args) {
 
 // 带值旗标缺值是用法错误，不能降级为布尔旗标（否则 --target 会把引擎装进当前目录）。
 export const VALUE_FLAGS = new Set([
-  'agent', 'agents', 'model', 'host-manifest', 'surface', 'stack', 'repos',
+  'agent', 'agents', 'model', 'host-manifest', 'surface', 'stack', 'pack', 'repos',
   'target', 'lang', 'tier', 'ci', 'product', 'scaffold', 'profile', 'preset', 'bundle',
   'host', 'model-mode', 'api-port', 'web-port', 'name', 'out', 'output', 'format', 'days', 'months', 'gap',
   'since', 'algorithm', 'sbom', 'file', 'key', 'pubkey', 'sig', 'root',
@@ -84,7 +84,7 @@ export const VALUE_FLAGS = new Set([
 ]);
 // 解析结果不得覆盖解析器自身字段：--flags=x 会让 flag() 在字符串上调用 .has 抛 TypeError。
 // agents / repos 是文档化旗标（解析时另行处理），其余内部数组字段不接受同名旗标。
-const RESERVED_KEYS = new Set(['_', 'flags', 'models', 'hostManifests', 'surfaces', 'stacks']);
+const RESERVED_KEYS = new Set(['_', 'flags', 'models', 'hostManifests', 'surfaces', 'stacks', 'packs']);
 
 function argError(code, message) {
   const err = new Error(message);
@@ -110,7 +110,7 @@ const KNOWN_FLAGS = new Set([
 ]);
 
 export function parseArgs(argv) {
-  const args = { _: [], agents: [], models: [], hostManifests: [], surfaces: [], stacks: [], repos: [], flags: new Set(), unknown: [] };
+  const args = { _: [], agents: [], models: [], hostManifests: [], surfaces: [], stacks: [], packs: [], repos: [], flags: new Set(), unknown: [] };
   const takeValue = (i, key) => {
     const next = argv[i + 1];
     if (next == null || (next.startsWith('--') && next !== '-')) {
@@ -138,6 +138,7 @@ export function parseArgs(argv) {
       else if (key === 'host-manifest') args.hostManifests.push(value);
       else if (key === 'surface') args.surfaces.push(value);
       else if (key === 'stack') args.stacks.push(value);
+      else if (key === 'pack') args.packs.push(value);
       else if (key === 'repos') args.repos.push(value);
       else args[key] = value;
       continue;
@@ -164,6 +165,7 @@ export function parseArgs(argv) {
       else if (key === 'host-manifest') args.hostManifests.push(value);
       else if (key === 'surface') args.surfaces.push(value);
       else if (key === 'stack') args.stacks.push(value);
+      else if (key === 'pack') args.packs.push(value);
       else if (key === 'repos') args.repos.push(value);
       else args[key] = value;
       i += 1;
@@ -183,6 +185,8 @@ export function parseArgs(argv) {
   args.agents = args.agents.flatMap((a) => String(a).split(',')).map((a) => a.trim()).filter(Boolean);
   args.surfaces = (Array.isArray(args.surfaces) ? args.surfaces : [])
     .flatMap((s) => String(s).split(',')).map((s) => s.trim()).filter(Boolean);
+  args.packs = (Array.isArray(args.packs) ? args.packs : [])
+    .flatMap((p) => String(p).split(',')).map((p) => p.trim()).filter(Boolean);
   // --stack a,b / --stack a --stack b：收集为保序数组；主栈 = 首个声明值（旧消费点 args.stack 继续可用）
   args.stacks = (Array.isArray(args.stacks) ? args.stacks : [args.stacks].filter(Boolean))
     .flatMap((s) => String(s).split(',')).map((s) => s.trim()).filter(Boolean);

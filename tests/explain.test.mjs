@@ -77,7 +77,7 @@ test('explain reports model injection field, role and values', () => {
 test('explain reports generated host skill surfaces', () => {
   const dir = tmpRepo();
   install(dir, { host: 'claude' });
-  const r = run(['explain', '.claude/skills/arena/SKILL.md', '--target', '.'], dir);
+  const r = run(['explain', '.claude/skills/verify-ui/SKILL.md', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /类别：host/);
   assert.match(r.stdout, /模板：templates\/host-meta\/claude\/skill-pointer\.md/);

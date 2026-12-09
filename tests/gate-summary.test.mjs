@@ -108,7 +108,7 @@ test('fresh install reports unconfigured gates (node stack ships commit-check + 
   assert.match(out, /门禁配置：未配置 6 项[^\n]*commit-check/);
   assert.doesNotMatch(out, /门禁配置：未配置[^\n]*product-gates/);
   assert.match(out, /architecture-redlines/);
-  assert.match(out, /配置指引：\.agents\/notes\/project-configs\.md/);
+  assert.match(out, /配置指引：flow-kit docs configs/);
 });
 
 test('规则层有生效 product.* 命令门时 product-gates 算已配置', () => {

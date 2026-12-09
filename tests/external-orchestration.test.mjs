@@ -94,7 +94,7 @@ test('bare host repo: verify --face prunes asset gates and writes no credentials
 test('kit-installed project: gates really run and bare --list stays unpruned', () => {
   const dir = makeTmp('flow-kit-installed-');
   spawnSync('git', ['init', '-q'], { cwd: dir });
-  const inst = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--target', '.'], dir);
+  const inst = run(['install', '--agent', 'trae', '--lang', 'zh-CN', '--stack', 'node', '--pack', 'wiki', '--target', '.'], dir);
   assert.equal(inst.status, 0, inst.stderr);
   assert.ok(fs.existsSync(path.join(dir, '.agents', 'config', 'engine.json')), 'engine.json must exist after install');
 

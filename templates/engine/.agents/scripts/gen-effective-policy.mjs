@@ -111,7 +111,17 @@ function renderGateChecklistSection(root) {
   try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'policy.json'), 'utf8')); } catch { return []; }
   if (!cfg || typeof cfg !== 'object' || typeof cfg.registry !== 'string') return [];
   let registryText = '';
-  try { registryText = fs.readFileSync(path.join(root, cfg.registry), 'utf8'); } catch { return []; }
+  try {
+    registryText = fs.readFileSync(path.join(root, cfg.registry), 'utf8');
+  } catch {
+    if (cfg.registry === '.agents/config/mechanism-registry.md') {
+      try {
+        registryText = fs.readFileSync(path.join(SCRIPT_DIR, '..', 'config', 'mechanism-registry.md'), 'utf8');
+      } catch { return []; }
+    } else {
+      return [];
+    }
+  }
   const rows = parseMechanismRegistry(registryText);
   const activeAll = rows.filter((r) => r.status === '现役');
   const gates = activeAll.filter((r) => r.tag !== '数据面');

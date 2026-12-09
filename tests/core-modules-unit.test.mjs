@@ -113,6 +113,7 @@ describe('commands/replay', () => {
         categories: null,
         models: null,
         tier: 'standard',
+        packs: [],
         hardened: false,
         mcp: true,
         surfaces: [],

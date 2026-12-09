@@ -19,11 +19,15 @@ import { resolveBoardPort } from './board-port.mjs';
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.env.FLOW_KIT_PROJECT_ROOT || path.join(SCRIPT_DIR, '../..')); // 与 server 的 ROOT 同口径
 const SERVER = path.join(SCRIPT_DIR, 'workflow-board-server.mjs');
+const PKG_BOARD_DIR = path.resolve(SCRIPT_DIR, '..', 'board');
+const BOARD_DIR = fs.existsSync(path.join(ROOT, '.agents', 'board', 'index.html'))
+  ? path.join(ROOT, '.agents', 'board')
+  : PKG_BOARD_DIR;
 const CODE_FILES = [
-  path.join(ROOT, '.agents', 'board', 'index.html'),
+  path.join(BOARD_DIR, 'index.html'),
   SERVER,
   path.join(SCRIPT_DIR, 'workflow-enums.mjs'),   // server import 即加载（p2-batch2：枚举更新不触发重启的盲区）
-  path.join(ROOT, '.agents', 'board', 'marked.min.js'), // 前端运行时依赖（同盲区）
+  path.join(BOARD_DIR, 'marked.min.js'), // 前端运行时依赖（同盲区）
   path.join(SCRIPT_DIR, 'dev-tour-model.mjs'),   // server import 即加载（dev-tour 模型）
 ]; // 任一更新都算「旧代码」
 const WINDOW = 1; // strict（2026-10-22 board-slot-strict）：只试槽位端口一口；旧上探窗口 10 会漂进相邻槽位服务口（如 8942=槽位1 API）

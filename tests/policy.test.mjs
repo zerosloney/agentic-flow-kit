@@ -10,10 +10,10 @@ import { parseMechanismRegistry } from '../templates/engine/.agents/scripts/poli
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
 
-function installTarget() {
+function installTarget(extra = ['--pack', 'audit,pr-review']) {
   const dir = makeTmp('flow-kit-policy-');
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
-  const r = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--json'], {
+  const r = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--json', ...extra], {
     cwd: dir,
     encoding: 'utf8',
     env: { ...process.env, FLOW_KIT_TEST: '1' },
@@ -357,4 +357,13 @@ test('kit template registry parses every human-readable body row and matches pol
   assert.equal(names.size, required.size);
   for (const name of names) assert.ok(required.has(name), `policy.json required 缺机制: ${name}`);
   for (const name of required) assert.ok(names.has(name), `机制台账缺 required 机制: ${name}`);
+});
+
+test('policy check passes on default standard install using packaged registry fallback', () => {
+  const dir = installTarget([]);
+  assert.equal(fs.existsSync(path.join(dir, '.agents/config/mechanism-registry.md')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.agents/config/pr-review.json')), false);
+  const r = policy(dir, ['check', '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(json(r).ok, true);
 });
