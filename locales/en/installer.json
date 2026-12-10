@@ -100,6 +100,7 @@
   "runtime.missingName": "Missing script or hook name; use --list to see available entries",
   "error.badTier": "Invalid --tier: {{value}} (expected lean / standard / enterprise, or aliases solo / team)",
   "error.badPack": "Invalid --pack: {{pack}} (expected {{packs}} / all / none)",
+  "error.addHostGlobalConfig": "add-host only adds hosts and does not accept global configuration flags (--tier / --pack / --hardened); use install or upgrade to change them.",
   "error.enterpriseHostBlocked": "The enterprise tier requires a hardened control surface, which these hosts cannot provide (hardening:none): {{hosts}} — pick a managed / permissions / hooks host, or lower the tier (lean / standard)",
   "error.badCi": "Invalid --ci: {{value}} (expected azure / github / none / both)",
   "error.badProduct": "Invalid --product: {{value}} (expected {{modes}})",

@@ -204,6 +204,23 @@ test('--pack installs requested capability packs, replays cleanly across diff/up
   assert.equal(bad.status, EXIT.USAGE);
 });
 
+test('add-host rejects global configuration flags instead of recording packs it cannot install', () => {
+  const dir = tmpRepo('fk-addhost-global-');
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--target', '.', '--json'], dir).status, 0);
+
+  const pack = run(['add-host', 'trae', '--pack', 'wiki', '--target', '.', '--json'], dir);
+  assert.equal(pack.status, EXIT.USAGE);
+  assert.match(pack.stderr, /--pack/);
+  const mf = JSON.parse(read(dir, '.agents/install-manifest.json'));
+  assert.deepEqual(mf.packs, []);
+  assert.deepEqual(mf.hosts, ['claude']);
+  assert.equal(exists(dir, '.trae/agents/wiki-compiler.md'), false);
+
+  const tier = run(['add-host', 'trae', '--tier', 'enterprise', '--target', '.', '--json'], dir);
+  assert.equal(tier.status, EXIT.USAGE);
+  assert.deepEqual(JSON.parse(read(dir, '.agents/install-manifest.json')).hosts, ['claude']);
+});
+
 test('enterprise tier defaults to empty packs, enables hardening, and supports --pack all while excluding packaged-only docs', () => {
   const dir = tmpRepo('fk-ent-');
   const r = run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--ci', 'github', '--target', '.', '--json'], dir);

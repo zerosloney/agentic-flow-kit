@@ -219,7 +219,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 
 ## 安装档位、能力包与随包文档
 
-`src/install/packs.mjs` 是档位别名、可选能力包与随包文档过滤的单一来源；`install` / `add-host` / `upgrade` 接受 `--tier lean|standard|enterprise`（支持别名 `solo -> lean`、`team -> standard`）、`--pack <list|all|none>` 与 `--hardened`。`--tier` 只区分工程治理与交付姿态，三档均安装同一套核心工作流文件（含 `.agents/skills/formal-verify/`；lean 档精简治理仪式内容），且三档默认均为 `packs: []`：
+`src/install/packs.mjs` 是档位别名、可选能力包与随包文档过滤的单一来源；`install` / `upgrade` 接受 `--tier lean|standard|enterprise`（支持别名 `solo -> lean`、`team -> standard`）、`--pack <list|all|none>` 与 `--hardened`；`add-host` 只追加宿主，拒绝这三类全局配置旗标并提示改用 `install` / `upgrade`。`--tier` 只区分工程治理与交付姿态，三档均安装同一套核心工作流文件（含 `.agents/skills/formal-verify/`；lean 档精简治理仪式内容），且三档默认均为 `packs: []`：
 
 - 产物三层切分：包内参考手册（`PACKAGED_DOCS` / `PACKAGED_ONLY_RELS`）不再写入任何档位的目标项目，用户通过 `src/commands/docs.mjs`（`flow-kit docs [topic]`）按项目或 CLI 语言阅读。
 - `lean`（别名 `solo`）：默认 `packs: []`，不生成 CI，仅保留本地引擎核心门禁。

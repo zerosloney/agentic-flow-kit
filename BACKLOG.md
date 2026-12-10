@@ -390,6 +390,7 @@
   enterprise zh 树 `skills lint` exit 0 且发现 formal-verify；enterprise en 树错误全部为既有 description 存量、无 formal-verify 新增。
   `npm test` **516/516 全绿**（基线 510 + 新增 6）；`lint:templates` 5 面全绿、`policy:check` 机制 36 行不变（不进门禁面，registry 未动）、
   `check:i18n` 143 文件不变（技能 en 覆盖不属宿主覆盖面，无 +1）。
+- 后续（2026-12-10）：档位语义收敛，`formal-verify` 改为三档统一安装；上述 `ENTERPRISE_ONLY_PREFIXES` / `isEnterpriseOnlyPath` 与 tier-only 门控已随提交 021d46e 移除，本条落点与 ROADMAP R6-7 仅作历史记录。
 - 条目 26（description 预算单源）：`src/skills/lint.mjs` 的 `DESCRIPTION_BUDGET = 300` 本已 export（HEAD 即有，本条未动该文件），
   `tools/lint-templates.mjs` 删除自写 1024 改为 import 引用——预算两处口径并为一处，值 300 不变，
   lint-templates 的 frontmatter 面此后按 300 执行。

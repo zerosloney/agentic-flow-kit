@@ -25,7 +25,7 @@ export const baseArgs = () => ({ _: [], agents: [], flags: new Set() });
 // git 配置 CLI 侧默认开，--no-git-config 关闭
 export function buildInstallArgs({
   hosts, lang, stack, surfaces = [], gitConfig = true, dryRun = false, force = false, models = null,
-  product = null, ports = null, scaffold = null, tier = null, packs = null, previousPacks = null,
+  product = null, ports = null, scaffold = null, tier = null, packs = null, previousPacks = null, previousTier = null,
 }) {
   const args = {
     ...baseArgs(),
@@ -47,7 +47,9 @@ export function buildInstallArgs({
   if (ports?.api !== undefined) args['api-port'] = ports.api;
   if (ports?.web !== undefined) args['web-port'] = ports.web;
   if (scaffold && scaffold !== 'full') args.scaffold = scaffold;
-  if (tier && tier !== 'standard') args.tier = tier;
+  // 显式切档：全新安装维持 argv 最小；已有安装选回 standard 也必须落 --tier，
+  // 否则 install 回退 previous.tier，enterprise 降不回 standard。
+  if (tier && (tier !== 'standard' || (previousTier && previousTier !== tier))) args.tier = tier;
   // 空选择在既有安装上即显式清空；全新安装不落 --pack，交由档位默认（[]）处理。
   if (Array.isArray(packs) && packs.length) {
     args.packs = packs;
@@ -399,6 +401,7 @@ async function installFlow(ctx) {
     tier: tierChoice.tier,
     packs: tierChoice.packs,
     previousPacks: prev?.packs,
+    previousTier: prev?.tier,
   });
 
   const planLines = [

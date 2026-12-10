@@ -71,6 +71,45 @@ test('buildInstallArgs: empty pack selection clears packs only on an existing in
   }
 });
 
+test('buildInstallArgs: standard selection downgrades an existing enterprise install', () => {
+  const dir = makeTmp('flow-kit-tier-downgrade-');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  const run = (args) => spawnSync(process.execPath, [BIN, ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  const manifest = () => JSON.parse(fs.readFileSync(path.join(dir, '.agents', 'install-manifest.json'), 'utf8'));
+
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--target', '.']).status, 0);
+  assert.equal(manifest().tier, 'enterprise');
+  assert.equal(manifest().hardened, true);
+
+  const args = buildInstallArgs({
+    hosts: ['claude'], lang: 'zh-CN', stack: 'node', surfaces: [], gitConfig: true, dryRun: false, force: false,
+    models: {}, tier: 'standard', packs: [], previousPacks: manifest().packs, previousTier: manifest().tier,
+  });
+  assert.equal(args.tier, 'standard');
+  const argv = [
+    'install', '--agent', 'claude', '--stack', 'node', '--target', '.',
+    ...(args.tier ? ['--tier', args.tier] : []),
+    ...(args.packs ? ['--pack', args.packs.join(',')] : []),
+  ];
+  assert.equal(run(argv).status, 0);
+  assert.equal(manifest().tier, 'standard');
+  assert.equal(Boolean(manifest().hardened), false);
+});
+
+test('buildInstallArgs: fresh and same-tier standard selections still emit no --tier', () => {
+  assert.equal(buildInstallArgs({ hosts: [], lang: 'zh-CN', stack: 'node', tier: 'standard' }).tier, undefined);
+  assert.equal(buildInstallArgs({
+    hosts: [], lang: 'zh-CN', stack: 'node', tier: 'standard', previousTier: 'standard',
+  }).tier, undefined);
+  assert.equal(buildInstallArgs({
+    hosts: [], lang: 'zh-CN', stack: 'node', tier: 'lean', previousTier: 'enterprise',
+  }).tier, 'lean');
+});
+
 // installFlow 产参锁定：flows.mjs 调用点以 opts.includes(...) 直接映射为 gitConfig/dryRun/force
 // （git-config 在 pickMany 里默认勾选）。installFlow 是交互流，降级 e2e 触达需按每个组合跑完整
 // 问答脚本，故按调用点的真实映射表达式做表驱动断言；argv 对 installCommand 的效果由 CLI 侧安装测试覆盖。

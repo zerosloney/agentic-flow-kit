@@ -100,6 +100,7 @@
   "runtime.missingName": "缺少脚本或 hook 名称；用 --list 查看可用项",
   "error.badTier": "无效的 --tier：{{value}}（可选 lean / standard / enterprise，或别名 solo / team）",
   "error.badPack": "无效的 --pack：{{pack}}（可选 {{packs}} / all / none）",
+  "error.addHostGlobalConfig": "add-host 只追加宿主，不接受全局配置旗标（--tier / --pack / --hardened）；请用 install 或 upgrade 调整。",
   "error.enterpriseHostBlocked": "enterprise 档要求 hardened 接线，以下宿主无法满足（hardening:none）：{{hosts}}——请换用 managed / permissions / hooks 级宿主，或降档（lean / standard）",
   "error.badCi": "无效的 --ci：{{value}}（可选 azure / github / none / both）",
   "error.badProduct": "无效的 --product：{{value}}（可选 {{modes}}）",

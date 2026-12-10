@@ -53,7 +53,7 @@
 | R6-4 | 探索态决策地图（wayfinder） | 6 | S | `skills/wayfinder/` + `workflow/decision-maps/` + `new-task`/`pipeline-run` 装载指针 | DONE · BACKLOG #20 |
 | R6-5 | PR 协作面易审化 + CI 红定位 | 6 | S | `skills/tfs-pr/` guide/checks + `commands/pr-review.md` 衔接 + `pipeline-run` 停机点 | DONE · BACKLOG #22 |
 | R6-6 | owner 视角摘要出口 | 6 | S | `owner-digest.mjs`（已完成 / 等我拍板 / 风险 三段，只读幂等，`--json`）+ `non-engineer-intent.md` 出口节（zh + en） | DONE · BACKLOG #23 |
-| R6-7 | 形式化验证资产（enterprise 可选技能） | 6 | S | `skills/formal-verify/`（zh + en）+ `plan.mjs` enterprise-only 裁剪（tier-only 门控，advisory 不进门） | DONE · BACKLOG #25 |
+| R6-7 | 形式化验证资产（enterprise 可选技能） | 6 | S | `skills/formal-verify/`（zh + en）+ `plan.mjs` enterprise-only 裁剪（tier-only 门控，advisory 不进门） | DONE · BACKLOG #25；2026-12-10 起三档统一安装，enterprise 裁剪已移除（021d46e） |
 | R7-1 | 知识处方自愈飞轮 | 7 | M | `self-healing-prescriptions.mjs`、`pipeline-run.mjs`、`healing-recipes.json` | DONE |
 | R7-2 | 动态测试影响图（TIA）与增量选测 | 7 | M | `dynamic-test-impact.mjs`、`pipeline-run.mjs` verify 选测联动 | DONE |
 | R7-3 | 语义沙箱与符号级授权门 | 7 | M | `pipeline-run.mjs` checkAuthorized、`sandbox-capabilities.json` | DONE |
@@ -404,6 +404,7 @@
 - **落地（2026-11-17）**：新增引擎技能 `formal-verify`（zh 正文 + en 整文件覆盖，本仓改写并标注思想来源），正文六节：触发 / 定位与边界 / 适用面判定（状态机工件、锁事务并发、分布式一致性 3 类可核对线索，命中 ≥1 才开工）/ 资产创建（`.agents/formal/invariants.md` FV-x 清单、`.agents/formal/<name>.md` 状态机模型、工具无关接入 + 按栈举例：TLA+ / fast-check / proptest / Kani / go test）/ 维护腿（高危面改动复核 + 漂移候选只出不改）/ loud-skip 纪律。安装门控：`src/install/plan.mjs` 新增 `ENTERPRISE_ONLY_PREFIXES` / `isEnterpriseOnlyPath` 单源清单，引擎模板循环按 `tier !== 'enterprise'` 裁剪（复用第 5 步 CI 交付面按档 continue 的既有先例，不发明第二套机制）；宿主指针壳与派生 engine-map 以 plan 中的技能为源，自动纳管，无登记索引要补。
 - **验收**：仅 `--tier enterprise`（含 `--hardened` 等价路径）安装，默认档（lean/standard）安装体积零增长（技能目录 / manifest 前缀键 / 宿主指针壳三重不存在，默认档 zh/en 新装树签名实测逐字不变）；技能内自含「高危面判定」——按栈 profile 既有载体（`templates/profiles/<stack>/`）只承载 AGENTS.md、无按栈装技能机制，按既定取舍退化为 tier-only 门控，不新建机制；不做探测脚本（YAGNI，判定指令单源在技能正文）。
 - **测试**：`tests/formal-verify.test.mjs` 新增 6 例（standard/lean 两档三重不存在 + tier 记录 / enterprise zh 落盘 + manifest 纳管 + claude 指针壳 / enterprise en 整文件覆盖不回退中文 / enterprise zh 树 `skills lint` exit 0 / enterprise en 树无 formal-verify 新增错误）；`npm test` 516/516 全绿（基线 510 + 新增 6）；`lint:templates` 5 面全绿、`policy:check` 机制 36 行不变、`check:i18n` 143 文件不变。
+- **后续（2026-12-10）**：档位语义收敛为只区分工程治理，`formal-verify` 改为 lean / standard / enterprise 三档统一安装；上述 `ENTERPRISE_ONLY_PREFIXES` / `isEnterpriseOnlyPath` 与 tier-only 门控已随提交 021d46e 移除。本节其余内容为当时落地记录。
 
 ## 9. Wave 7 — 自动化进化与前沿闭环（v2.13.0）
 
