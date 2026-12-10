@@ -2,6 +2,12 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.17.6]
+
+### 修复
+
+- fix(install): 向导可降回 standard 档，add-host 拒绝全局配置旗标
+
 ## [2.17.5]
 
 ### 修复
