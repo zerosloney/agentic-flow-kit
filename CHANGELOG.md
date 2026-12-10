@@ -2,6 +2,16 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.17.5]
+
+### 修复
+
+- fix(install): 既有安装清空 packs 生效，并校正档位 CI 分层遗留文案
+
+### 其他
+
+- refactor(tiers): 档位仅区分工程治理，team CI 收窄为纯业务门禁
+
 ## [2.17.4]
 
 ### 新增
