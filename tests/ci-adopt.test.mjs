@@ -81,7 +81,7 @@ test('adopt-ci merges Azure root steps while preserving user steps', () => {
   const adopted = fs.readFileSync(path.join(dir, rel), 'utf8');
   assert.match(adopted, /echo user-azure/);
   assert.match(adopted, /# >>> agentic-flow-kit CI/);
-  assert.match(adopted, /Static gates \(verify --full\)/);
+  assert.match(adopted, /Static gates \(verify --product\)/);
   assert.equal(manifest(dir).ciAdopted[rel].platform, 'azure');
 });
 

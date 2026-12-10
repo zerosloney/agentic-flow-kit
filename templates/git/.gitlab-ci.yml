@@ -1,5 +1,5 @@
 # GitLab CI/CD — AI-native 门禁流水线
-# 生成的默认档：main/develop push 与 MR 时触发。tier=lean 时安装器不写本文件。
+# standard 档只跑纯业务 CI；enterprise 档含全量引擎/安全门禁与证据链；tier=lean 时安装器不写本文件。
 # 镜像必须自带 Node（CLI 走 npx）与本项目的技术栈工具链；go / dotnet / java / rust / cpp 项目
 # 请在项目 CI/CD 变量里把 FLOW_KIT_IMAGE 覆盖成带对应工具链的镜像。
 stages:
@@ -19,7 +19,7 @@ ai-native-gates:
     - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop"
   before_script:
     # 依赖安装前先确认工具链存在：缺少时点名提示，避免只看到 command not found。
-    # 注意：verify --full 的产品门在缺工具链时仍会失败（预期），提示只负责让失败原因可读。
+    # 注意：产品门在缺工具链时仍会失败（预期），提示只负责让失败原因可读。
     # 锁定安装：npm ci 失败即失败（不回退 npm install；显式 exit，不依赖 shell 默认 errexit）。
     - if [ -f package.json ]; then npm ci || exit $?; fi
     - |
@@ -40,36 +40,4 @@ ai-native-gates:
         fi
       fi
   script:
-    - npx --yes agentic-flow-kit@{{kitVersion}} run verify --full
-    - npx --yes agentic-flow-kit@{{kitVersion}} run policy check
-    - npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates{{ciLocalGatesGitlab}}
-    - npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check{{ciBehaviorEvalArgs}}
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
-    - npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs{{ciDevcontainerGitlab}}
-    - npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state{{ciPipelineStateGitlab}}
-    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit{{ciMemoryBudgetGitlab}}
-    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check{{ciMemoryLifecycleGitlab}}
-    # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
-    - mkdir -p evidence-src
-    - npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json || true
-    - |
-      ARGS=""
-      [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
-      [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
-      npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform gitlab --ref "$CI_COMMIT_REF_NAME" --commit "$CI_COMMIT_SHA" --run-id "$CI_PIPELINE_ID" --event "$CI_PIPELINE_SOURCE" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS || true
-    - node -e "const fs=require('node:fs');fs.mkdirSync('evidence',{recursive:true});fs.writeFileSync('evidence/ci-artifact.json',JSON.stringify({platform:'gitlab',ref:process.env.CI_COMMIT_REF_NAME,commit:process.env.CI_COMMIT_SHA,runId:process.env.CI_PIPELINE_ID,event:process.env.CI_PIPELINE_SOURCE},null,2)+'\n')"
-    - npx --yes agentic-flow-kit@{{kitVersion}} delivery attest --evidence evidence --out evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --platform gitlab --ref "$CI_COMMIT_REF_NAME" --commit "$CI_COMMIT_SHA" --run-id "$CI_PIPELINE_ID" --event "$CI_PIPELINE_SOURCE" --install-attest evidence-src/attest.json || true
-    - npx --yes agentic-flow-kit@{{kitVersion}} delivery verify --proof evidence/delivery-attestation.json --evidence evidence --artifact evidence/ci-artifact.json --install-attest evidence-src/attest.json || true
-  after_script:
-    - STATUS=failed
-    - if [ "$CI_JOB_STATUS" = "success" ]; then STATUS=succeeded; fi
-    - npx --yes agentic-flow-kit@{{kitVersion}} delivery record --proof evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --env test --status "$STATUS" --deployment-id "$CI_PIPELINE_ID" --actor ci --out evidence/deployment-record.json || true
-  artifacts:
-    name: "flow-kit-evidence-$CI_PIPELINE_ID"
-    paths:
-      - evidence/
-    when: always
-    expire_in: 30 days
+    - npx --yes agentic-flow-kit@{{kitVersion}} run verify {{ciVerifyMode}}{{ciEnterpriseGitlab}}

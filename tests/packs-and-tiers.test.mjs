@@ -48,26 +48,33 @@ test('tier aliases solo->lean and team->standard normalize cleanly in manifest',
   assert.deepEqual(teamMf.packs, []);
 });
 
-test('lean (solo) install minimizes project surface, omits packs, derived views, packaged docs and team host shells', () => {
+test('lean (solo) install keeps full core workflow, omits CI, optional packs, derived views and packaged docs', () => {
   const dir = tmpRepo('fk-lean-');
   const r = run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'lean', '--target', '.', '--json'], dir);
   assert.equal(r.status, 0, r.stderr);
-  const out = JSON.parse(r.stdout);
-  assert.ok(out.plan.count < 100, `expected lean plan count < 100, got ${out.plan.count}`);
 
-  // Solo workflow keeps README + plans/_TEMPLATE.md + single-file specs/_TEMPLATE.md
-  assert.ok(exists(dir, 'workflow/README.md'));
-  assert.ok(exists(dir, 'workflow/plans/_TEMPLATE.md'));
-  assert.ok(exists(dir, 'workflow/specs/_TEMPLATE.md'));
-  assert.ok(exists(dir, '.agents/config/mechanism-registry.md'));
-  for (const omitted of [
+  for (const included of [
+    'workflow/README.md',
     'workflow/intents/_TEMPLATE.md',
+    'workflow/plans/_TEMPLATE.md',
+    'workflow/specs/_TEMPLATE.md',
     'workflow/specs/_TEMPLATE/spec.md',
     'workflow/specs/_TEMPLATE/tasks.md',
     'workflow/specs/_TEMPLATE/verify-report.md',
     'workflow/incidents/_TEMPLATE.md',
     'workflow/adr/_TEMPLATE.md',
     'workflow/glossary.md',
+    '.agents/config/mechanism-registry.md',
+    '.agents/skills/formal-verify/SKILL.md',
+    '.agents/skills/perf/SKILL.md',
+    '.agents/skills/domain-modeling/SKILL.md',
+  ]) {
+    assert.ok(exists(dir, included), `lean install must include ${included}`);
+  }
+  for (const omitted of [
+    'azure-pipelines.yml',
+    '.github/workflows/ci.yml',
+    '.gitlab-ci.yml',
     'workflow/INDEX.md',
     'workflow/effective-policy.md',
     '.agents/notes/engine-map.md',
@@ -78,6 +85,7 @@ test('lean (solo) install minimizes project surface, omits packs, derived views,
     '.agents/notes/pr-review-cost-discipline.md',
     '.agents/notes/steering-tiers.md',
     '.agents/skills/tfs-pr/SKILL.md',
+    '.agents/commands/optimize-skill.md',
     '.agents/roles/pr-finder.md',
     '.agents/roles/wiki-compiler.md',
     '.claude/agents/pr-finder.md',
@@ -115,6 +123,7 @@ test('standard (team) install omits optional packs, derived views, packaged docs
     'workflow/adr/_TEMPLATE.md',
     'workflow/glossary.md',
     '.agents/config/mechanism-registry.md',
+    '.agents/skills/formal-verify/SKILL.md',
   ]) {
     assert.ok(exists(dir, included), `standard install must include ${included}`);
   }
@@ -195,15 +204,35 @@ test('--pack installs requested capability packs, replays cleanly across diff/up
   assert.equal(bad.status, EXIT.USAGE);
 });
 
-test('enterprise tier defaults all 4 packs (with --pack none override) and still excludes packaged-only docs', () => {
+test('enterprise tier defaults to empty packs, enables hardening, and supports --pack all while excluding packaged-only docs', () => {
   const dir = tmpRepo('fk-ent-');
   const r = run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--ci', 'github', '--target', '.', '--json'], dir);
   assert.equal(r.status, 0, r.stderr);
 
   const mf = JSON.parse(read(dir, '.agents/install-manifest.json'));
   assert.equal(mf.tier, 'enterprise');
-  assert.deepEqual(mf.packs, ['wiki', 'pr-review', 'audit', 'evolution']);
+  assert.equal(mf.hardened, true);
+  assert.deepEqual(mf.packs, []);
+  assert.ok(exists(dir, '.agents/skills/formal-verify/SKILL.md'));
+  assert.ok(exists(dir, '.agents/config/mechanism-registry.md'));
+  for (const omittedPack of [
+    'wiki/INDEX.md',
+    'workflow/INDEX.md',
+    'workflow/effective-policy.md',
+    '.agents/notes/engine-map.md',
+    '.agents/skills/tfs-pr/SKILL.md',
+    '.agents/commands/optimize-skill.md',
+  ]) {
+    assert.equal(exists(dir, omittedPack), false, `default enterprise install must omit opt-in pack asset ${omittedPack}`);
+  }
 
+  const entAll = tmpRepo('fk-ent-all-');
+  const rAll = run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--pack', 'all', '--ci', 'github', '--target', '.', '--json'], entAll);
+  assert.equal(rAll.status, 0, rAll.stderr);
+
+  const mfAll = JSON.parse(read(entAll, '.agents/install-manifest.json'));
+  assert.equal(mfAll.tier, 'enterprise');
+  assert.deepEqual(mfAll.packs, ['wiki', 'pr-review', 'audit', 'evolution']);
   for (const present of [
     'wiki/INDEX.md',
     'workflow/INDEX.md',
@@ -214,7 +243,7 @@ test('enterprise tier defaults all 4 packs (with --pack none override) and still
     '.agents/skills/formal-verify/SKILL.md',
     '.agents/commands/optimize-skill.md',
   ]) {
-    assert.ok(exists(dir, present), `enterprise must include ${present}`);
+    assert.ok(exists(entAll, present), `enterprise --pack all must include ${present}`);
   }
   for (const packagedOnly of [
     '.agents/notes/project-configs.md',
@@ -222,16 +251,33 @@ test('enterprise tier defaults all 4 packs (with --pack none override) and still
     '.agents/notes/gate-diet.md',
     '.agents/notes/pipeline-run-reference.md',
   ]) {
-    assert.equal(exists(dir, packagedOnly), false, `enterprise must keep packaged-only doc ${packagedOnly} inside package`);
+    assert.equal(exists(entAll, packagedOnly), false, `enterprise must keep packaged-only doc ${packagedOnly} inside package`);
   }
+});
 
-  // --pack none overrides enterprise default packs
-  const entNone = tmpRepo('fk-ent-none-');
-  const rNone = run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--pack', 'none', '--ci', 'github', '--target', '.', '--json'], entNone);
-  assert.equal(rNone.status, 0, rNone.stderr);
-  assert.deepEqual(JSON.parse(read(entNone, '.agents/install-manifest.json')).packs, []);
-  assert.equal(exists(entNone, 'wiki/INDEX.md'), false);
-  assert.equal(exists(entNone, 'workflow/INDEX.md'), false);
+test('solo, team, and enterprise install the exact same core workflow paths when packs match', () => {
+  const workflowKeys = (dir) => {
+    const mf = JSON.parse(read(dir, '.agents/install-manifest.json'));
+    return Object.keys(mf.files)
+      .filter((rel) => (
+        rel.startsWith('.agents/skills/')
+        || rel.startsWith('.agents/commands/')
+        || rel.startsWith('.agents/roles/')
+        || rel.startsWith('.agents/pipelines/')
+        || rel.startsWith('workflow/')
+      ))
+      .sort();
+  };
+  const soloDir = tmpRepo('fk-parity-solo-');
+  const teamDir = tmpRepo('fk-parity-team-');
+  const entDir = tmpRepo('fk-parity-ent-');
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'solo', '--target', '.', '--json'], soloDir).status, 0);
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'team', '--target', '.', '--json'], teamDir).status, 0);
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--target', '.', '--json'], entDir).status, 0);
+
+  const soloPaths = workflowKeys(soloDir);
+  assert.deepEqual(soloPaths, workflowKeys(teamDir));
+  assert.deepEqual(soloPaths, workflowKeys(entDir));
 });
 
 test('flow-kit docs lists topics, prints packaged docs in zh-CN/en, and rejects unknown topic', () => {
@@ -268,8 +314,8 @@ test('flow-kit docs strips conditional markers but keeps their content', () => {
 
 test('legacy upgrade without packs cleanly orphans removed views without mutating them and supports pack/tier switches', () => {
   const dir = tmpRepo('fk-legacy-upgrade-');
-  // Seed from enterprise so mechanism-registry.md, workflow/effective-policy.md, and wiki/INDEX.md exist with valid hashes.
-  const seed = run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--ci', 'github', '--target', '.', '--json'], dir);
+  // Seed from enterprise + --pack all so mechanism-registry.md, workflow/effective-policy.md, and wiki/INDEX.md exist with valid hashes.
+  const seed = run(['install', '--agent', 'claude', '--stack', 'node', '--tier', 'enterprise', '--pack', 'all', '--ci', 'github', '--target', '.', '--json'], dir);
   assert.equal(seed.status, 0, seed.stderr);
 
   // Convert manifest in-place to simulate a pre-split standard install (no packs field).
@@ -308,7 +354,7 @@ test('legacy upgrade without packs cleanly orphans removed views without mutatin
   assert.equal(exists(dir, 'wiki/INDEX.md'), true);
   assert.match(read(dir, 'wiki/INDEX.md'), /user custom note/);
 
-  // Explicit upgrade --pack and --tier solo transitions
+  // Explicit upgrade --pack and --tier solo transitions (tier switch preserves packs; --pack none clears them)
   const upPack = run(['upgrade', '--pack', 'pr-review', '--target', '.', '--json'], dir);
   assert.equal(upPack.status, 0, upPack.stderr);
   assert.deepEqual(JSON.parse(read(dir, '.agents/install-manifest.json')).packs, ['pr-review']);
@@ -318,5 +364,10 @@ test('legacy upgrade without packs cleanly orphans removed views without mutatin
   assert.equal(upSolo.status, 0, upSolo.stderr);
   const mfSolo = JSON.parse(read(dir, '.agents/install-manifest.json'));
   assert.equal(mfSolo.tier, 'lean');
-  assert.deepEqual(mfSolo.packs, []);
+  assert.deepEqual(mfSolo.packs, ['pr-review']);
+  assert.ok(exists(dir, '.claude/commands/wf-pr-review.md'));
+
+  const upNone = run(['upgrade', '--pack', 'none', '--target', '.', '--json'], dir);
+  assert.equal(upNone.status, 0, upNone.stderr);
+  assert.deepEqual(JSON.parse(read(dir, '.agents/install-manifest.json')).packs, []);
 });

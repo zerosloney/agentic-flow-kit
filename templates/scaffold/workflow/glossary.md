@@ -1,8 +1,6 @@
 # 术语表（Glossary）— 领域口径唯一真相源
 
-<!-- flow-kit:if tier=standard,enterprise -->
 > 一个概念一个名字一个定义。何时写、怎么写见 `.agents/skills/domain-modeling/SKILL.md`（正文单源在技能侧，本文件只放数据行）。
-<!-- flow-kit:endif -->
 <!-- flow-kit:if pack=audit -->
 > 真相源登记：`workflow/artifact-sources.md`。`wiki/`、spec、代码注释只引用本表，不另写定义。
 <!-- flow-kit:endif -->

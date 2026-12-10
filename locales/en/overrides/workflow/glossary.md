@@ -1,8 +1,6 @@
 # Glossary — single source of truth for domain semantics
 
-<!-- flow-kit:if tier=standard,enterprise -->
 > One concept, one name, one definition. When and how to write entries: `.agents/skills/domain-modeling/SKILL.md` (the body lives single-source on the skill side; this file holds data rows only).
-<!-- flow-kit:endif -->
 <!-- flow-kit:if pack=audit -->
 > Source-of-truth registration: `workflow/artifact-sources.md`. `wiki/`, specs, and code comments reference this table; they never restate a definition.
 <!-- flow-kit:endif -->

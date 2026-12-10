@@ -148,16 +148,16 @@ function detectGate(platform, text, token) {
   if (!token) return "缺失";
   if (platform === "GitHub Actions") {
     const block = githubStep(text, token);
-    if (!block) return "缺失";
+    if (!block) return "未启用";
     return /^\s*continue-on-error:\s*true\s*$/m.test(block) ? "告警" : "阻断";
   }
   if (platform === "Azure Pipelines") {
     const block = azureStep(text, token);
-    if (!block) return "缺失";
+    if (!block) return "未启用";
     return /^\s*continueOnError:\s*true\s*$/m.test(block) ? "告警" : "阻断";
   }
   const line = lines(text).find((entry) => entry.includes(token));
-  if (!line) return "缺失";
+  if (!line) return "未启用";
   return line.trimEnd().endsWith("|| true") ? "告警" : "阻断";
 }
 
@@ -208,14 +208,14 @@ function gitlabArtifactsBlock(text) {
 function detectEvidenceArchive(platform, text) {
   if (platform === "GitHub Actions") {
     const block = githubStep(text, "actions/upload-artifact");
-    return block && /^\s*path:\s*.*\bevidence\b/m.test(block) ? "具备" : "缺失";
+    return block && /^\s*path:\s*.*\bevidence\b/m.test(block) ? "具备" : "未启用";
   }
   if (platform === "Azure Pipelines") {
     const block = azureStep(text, "PublishPipelineArtifact@1");
-    return block && /^\s*targetPath:\s*.*\bevidence\b/m.test(block) ? "具备" : "缺失";
+    return block && /^\s*targetPath:\s*.*\bevidence\b/m.test(block) ? "具备" : "未启用";
   }
   const block = gitlabArtifactsBlock(text);
-  return block && /^\s*-\s*evidence\/\s*$/m.test(block) ? "具备" : "缺失";
+  return block && /^\s*-\s*evidence\/\s*$/m.test(block) ? "具备" : "未启用";
 }
 
 function detectLeastPrivilege(text) {
@@ -237,16 +237,23 @@ function detectBehaviorEval(platform, text) {
   return command && command.includes("--block-on-drift") ? "漂移阻断" : status;
 }
 
-function detect(row, platform, text) {
+function detect(row, platform, text, tier) {
+  if (row.id === "static-gates") {
+    if (tier === "standard") {
+      if (text.includes("run verify --full")) return "缺失";
+      return detectGate(platform, text, "run verify --product");
+    }
+    return detectGate(platform, text, "run verify --full");
+  }
   if (row.id === "behavior-eval") return detectBehaviorEval(platform, text);
   if (row.id === "locked-install") return detectLockedInstall(platform, text);
   if (row.id === "kit-version-lock") return detectKitVersionLock(text);
   if (row.id === "action-pin") return platform === "GitHub Actions" ? detectActionPin(text) : "不适用";
   if (row.id === "least-privilege") return platform === "GitHub Actions" ? detectLeastPrivilege(text) : "平台侧";
   if (row.id === "evidence-archive") return detectEvidenceArchive(platform, text);
-  if (row.id === "delivery-attestation") return text.includes("delivery attest") && text.includes("delivery verify") ? "具备" : "缺失";
+  if (row.id === "delivery-attestation") return text.includes("delivery attest") && text.includes("delivery verify") ? "具备" : "未启用";
   if (row.id === "deployment-record") {
-    return text.includes("delivery record") && text.includes("ci-artifact.json") && text.includes("--status") ? "具备" : "缺失";
+    return text.includes("delivery record") && text.includes("ci-artifact.json") && text.includes("--status") ? "具备" : "未启用";
   }
   return detectGate(platform, text, GATE_TOKENS[row.id]);
 }
@@ -264,8 +271,8 @@ for (const tier of ["standard", "enterprise"]) {
   test(`${tier} 矩阵状态词汇与能力性质一致`, () => {
     for (const row of ROWS[tier]) {
       const allowed = row.nature === "门禁"
-        ? ["阻断", "漂移阻断", "告警", "缺失"]
-        : ["具备", "缺失", "平台侧", "不适用"];
+        ? ["阻断", "漂移阻断", "告警", "未启用", "缺失"]
+        : ["具备", "未启用", "缺失", "平台侧", "不适用"];
       for (const platform of PLATFORMS) {
         assert.ok(allowed.includes(row[platform]),
           `${tier} ${row.id} × ${platform}: 状态 "${row[platform]}" 不属于 ${row.nature} 的词汇`);
@@ -276,7 +283,7 @@ for (const tier of ["standard", "enterprise"]) {
   for (const row of ROWS[tier]) {
     for (const platform of PLATFORMS) {
       test(`${tier} ${row.id} × ${platform} 与渲染模板一致`, () => {
-        const detected = detect(row, platform, RENDERED[tier][platform]);
+        const detected = detect(row, platform, RENDERED[tier][platform], tier);
         assert.equal(detected, row[platform],
           `${tier} ${row.id} × ${platform}: 文档为 "${row[platform]}"，模板检测为 "${detected}"`);
       });
@@ -287,6 +294,9 @@ for (const tier of ["standard", "enterprise"]) {
     for (const row of ROWS[tier]) {
       for (const platform of PLATFORMS) {
         assert.notEqual(row[platform], "缺失", `${tier} ${row.id} × ${platform}: 矩阵仍标记为缺失`);
+        if (tier === "enterprise") {
+          assert.notEqual(row[platform], "未启用", `${tier} ${row.id} × ${platform}: enterprise 不得标记为未启用`);
+        }
       }
     }
   });

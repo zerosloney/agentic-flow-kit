@@ -129,17 +129,21 @@ test('buildInstallArgs: tier and packs omit defaults and pass explicit overrides
 
   const entNone = buildInstallArgs({ hosts: ['trae'], lang: 'zh-CN', stack: 'node', tier: 'enterprise', packs: [] });
   assert.equal(entNone.tier, 'enterprise');
-  assert.deepEqual(entNone.packs, ['none']);
+  assert.equal('packs' in entNone, false);
 });
 
-test('tierAndPacksFlow degraded: lean clears packs, enterprise pre-checks all, EOF returns null', async () => {
+test('tierAndPacksFlow degraded: defaults to empty packs across tiers, preserves currentPacks on tier switch, EOF returns null', async () => {
   assert.deepEqual(
     await tierAndPacksFlow(degradedCtx(['1', '']).ctx),
     { tier: 'lean', packs: [] },
   );
   assert.deepEqual(
     await tierAndPacksFlow(degradedCtx(['3', '']).ctx),
-    { tier: 'enterprise', packs: ['wiki', 'pr-review', 'audit', 'evolution'] },
+    { tier: 'enterprise', packs: [] },
+  );
+  assert.deepEqual(
+    await tierAndPacksFlow(degradedCtx(['3', '']).ctx, { currentTier: 'standard', currentPacks: ['wiki'] }),
+    { tier: 'enterprise', packs: ['wiki'] },
   );
   assert.equal(await tierAndPacksFlow(degradedCtx([]).ctx), null);
   assert.equal(await tierAndPacksFlow(degradedCtx(['1']).ctx), null);

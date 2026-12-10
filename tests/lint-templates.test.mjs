@@ -147,13 +147,13 @@ test('closure check ignores non-skill bare names without backticks', () => {
   assert.deepEqual(errors, []);
 });
 
-test('closure check labels tier-pruned paths as lean 裁剪', () => {
+test('closure check labels non-pack uninstalled paths as 未纳入计划', () => {
   const errors = checkReferenceClosure({
     sources: [{ rel: 'docs/skill.md', text: '`formal-verify`\n' }],
     needles: ['.agents/skills/formal-verify/SKILL.md'],
     label: 'en/lean/none',
   });
   assert.deepEqual(errors, [
-    '[en/lean/none] docs/skill.md → .agents/skills/formal-verify/SKILL.md（未安装：lean 裁剪）@ 1',
+    '[en/lean/none] docs/skill.md → .agents/skills/formal-verify/SKILL.md（未安装：未纳入计划）@ 1',
   ]);
 });

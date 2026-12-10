@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { render } from "../src/render/tokens.mjs";
+import { buildVars, render } from "../src/render/tokens.mjs";
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TEMPLATE = path.join(KIT, "templates", "git", ".github", "workflows", "ci.yml");
@@ -59,7 +59,32 @@ test("安装到项目的 CI 模板最小权限并锁定 kit 版本", () => {
     assert.equal(call, "npx --yes agentic-flow-kit@{{kitVersion}}", `未锁定 kit 版本：${call}`);
   }
 
-  const rendered = render(text, { kitVersion: "9.9.9" });
-  assert.doesNotMatch(rendered, /\{\{kitVersion\}\}/);
-  assert.match(rendered, /npx --yes agentic-flow-kit@9\.9\.9 run verify --full/);
+  const varsFor = (tier) => buildVars({
+    target: "demo",
+    projectName: "demo",
+    stack: "node",
+    language: "zh-CN",
+    hosts: ["claude"],
+    kitVersion: "9.9.9",
+    installedAt: "2026-01-01T00:00:00.000Z",
+    tier,
+    hardened: tier === "enterprise",
+  });
+
+  const standardRendered = render(text, varsFor("standard"));
+  assert.doesNotMatch(standardRendered, /\{\{\w+\}\}/);
+  assert.match(standardRendered, /npx --yes agentic-flow-kit@9\.9\.9 run verify --product/);
+  for (const omitted of ["verify --full", "policy check", "check-secrets", "sbom-license", "evidence.mjs", "delivery attest"]) {
+    assert.equal(standardRendered.includes(omitted), false, `standard CI must omit ${omitted}`);
+  }
+
+  const enterpriseRendered = render(text, varsFor("enterprise"));
+  assert.doesNotMatch(enterpriseRendered, /\{\{\w+\}\}/);
+  assert.match(enterpriseRendered, /npx --yes agentic-flow-kit@9\.9\.9 run verify --full/);
+  const entNpx = enterpriseRendered.match(/npx --yes agentic-flow-kit[^\s]*/g) || [];
+  assert.ok(entNpx.length > 0);
+  for (const call of entNpx) {
+    assert.equal(call, "npx --yes agentic-flow-kit@9.9.9", `enterprise 未锁定 kit 版本：${call}`);
+  }
+  assertPinned(enterpriseRendered, "rendered enterprise ci.yml");
 });

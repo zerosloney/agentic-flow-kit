@@ -1,5 +1,5 @@
 // 单源：安装档位别名、可选能力包（packs）、以及随包保留的引擎参考文档目录。
-// 与 profiles.mjs（stack + surface）同构，控制文档面、治理仪式与可选能力按需落盘。
+// 档位只控制工程治理与交付姿态（本地门禁 / CI 阻断 / 加固）；工作流与可选能力包三档同源，--pack 默认关闭按需开启。
 
 export const TIERS = Object.freeze(['lean', 'standard', 'enterprise']);
 export const TIER_ALIASES = Object.freeze({
@@ -22,12 +22,12 @@ export function normalizeTierName(value) {
 }
 
 /**
- * 各档位默认启用的扩展包：lean/standard 零扩展包，enterprise 默认全开保持全量兼容。
+ * 各档位默认启用的扩展包：所有档位默认零扩展包，均通过 --pack 显式开启。
  * @param {'lean'|'standard'|'enterprise'} tier
  * @returns {string[]}
  */
-export function defaultPacksForTier(tier) {
-  return tier === 'enterprise' ? [...PACKS] : [];
+export function defaultPacksForTier(_tier) {
+  return [];
 }
 
 /**
@@ -57,7 +57,7 @@ export function packDescription(pack, lang = 'zh-CN') {
  * @param {object} opts
  * @returns {string[]}
  */
-export function parsePacksArgs({ packArgs = [], tier = 'standard', tierChanged = false, fallbackPacks = null, t }) {
+export function parsePacksArgs({ packArgs = [], tier = 'standard', fallbackPacks = null, t }) {
   const tokens = (Array.isArray(packArgs) ? packArgs : [packArgs])
     .flatMap((v) => String(v || '').split(','))
     .map((v) => v.trim().toLowerCase())
@@ -88,7 +88,6 @@ export function parsePacksArgs({ packArgs = [], tier = 'standard', tierChanged =
     return [...new Set(expanded)];
   }
 
-  if (tierChanged) return defaultPacksForTier(tier);
   if (Array.isArray(fallbackPacks)) {
     return [...new Set(fallbackPacks.filter((p) => PACKS.includes(p)))];
   }
@@ -214,24 +213,6 @@ const EVOLUTION_ENGINE_EXACT = new Set([
   '.agents/commands/dag-run.md',
 ]);
 
-const LEAN_EXCLUDED_SKILLS = [
-  '.agents/skills/api-contract-guard/',
-  '.agents/skills/db-migration-guard/',
-  '.agents/skills/codebase-design/',
-  '.agents/skills/domain-modeling/',
-  '.agents/skills/blast-radius/',
-  '.agents/skills/interrogate/',
-  '.agents/skills/perf/',
-  '.agents/skills/visual-parity/',
-];
-
-const LEAN_TEAM_WORKFLOW_PREFIXES = [
-  'workflow/intents/',
-  'workflow/specs/_TEMPLATE/',
-  'workflow/incidents/',
-  'workflow/adr/',
-];
-
 /**
  * 判断模板相对路径所属的可选扩展包；不属于任何扩展包则返回 null（核心面）。
  * @param {string} rel
@@ -274,39 +255,16 @@ export function packForPath(rel) {
 }
 
 /**
- * 判断模板路径在 lean（solo）精简档下是否被裁剪。
- * @param {string} rel
- * @param {Set<string>} activePacks
- * @returns {boolean}
- */
-export function isExcludedInLeanTier(rel, activePacks) {
-  const p = normRel(rel);
-  if (!activePacks.has('audit')) {
-    if (p === 'workflow/glossary.md' || LEAN_TEAM_WORKFLOW_PREFIXES.some((prefix) => p.startsWith(prefix))) {
-      return true;
-    }
-  }
-  if (!activePacks.has('evolution') && p.startsWith('.agents/pipelines/')) {
-    return true;
-  }
-  if (LEAN_EXCLUDED_SKILLS.some((prefix) => p.startsWith(prefix))) {
-    return true;
-  }
-  return false;
-}
-
-/**
- * 统一判定某个模板路径在给定 tier 与 packs 下是否应纳入安装计划。
+ * 统一判定某个模板路径在给定 packs 下是否应纳入安装计划（核心工作流三档一致）。
  * @param {string} rel
  * @param {{ tier?: string, packs?: string[]|Set<string> }} opts
  * @returns {boolean}
  */
-export function shouldIncludeTemplatePath(rel, { tier = 'standard', packs = [] } = {}) {
+export function shouldIncludeTemplatePath(rel, { packs = [] } = {}) {
   const p = normRel(rel);
   if (isPackagedOnlyDoc(p)) return false;
   const activePacks = packs instanceof Set ? packs : new Set(packs || []);
   const requiredPack = packForPath(p);
   if (requiredPack && !activePacks.has(requiredPack)) return false;
-  if (tier === 'lean' && isExcludedInLeanTier(p, activePacks)) return false;
   return true;
 }

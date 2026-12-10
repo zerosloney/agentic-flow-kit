@@ -228,11 +228,9 @@ function adoptUnlocked({ args, t }) {
     }
     tier = mapped;
   }
-  const tierChanged = Boolean(args.tier && existing?.tier && tier !== existing.tier);
   const packs = parsePacksArgs({
     packArgs: args.packs || [],
     tier,
-    tierChanged,
     fallbackPacks: Array.isArray(existing?.packs) ? existing.packs : null,
     t,
   });

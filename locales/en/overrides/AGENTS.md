@@ -37,9 +37,7 @@ Jump to the corresponding command file by task type:
 <!-- flow-kit:if pack=evolution -->
 | **Unattended / overnight** | `.agents/skills/autonomous-run/SKILL.md` | Long-run contract: per-unit sign-off + stop conditions; gates and confirmation doors are not waived |
 <!-- flow-kit:endif -->
-<!-- flow-kit:if tier=standard,enterprise -->
 | **Performance / visual parity** | `.agents/skills/perf/SKILL.md` · `.agents/skills/visual-parity/SKILL.md` | Baseline first, then one variable at a time; claim parity only after the diff table is zero |
-<!-- flow-kit:endif -->
 
 > **Short-name corrections**: report the short name mid-task; the index is `.agents/config/principles.md`.
 

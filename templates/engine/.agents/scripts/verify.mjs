@@ -35,7 +35,7 @@
 //   **--scope 环境态 loud-skip（2026-11-17 行为评测②）**：无 origin 远端（或取不到 origin/main
 //     merge-base）、仓库尚无任何提交时，增量基线不可得 → 输出原因与降级建议后 exit 0（不判红、不落账）；
 //     有 origin 的既有路径（含 diff 面为空的 fail-loud exit 2）零变化。
-//   --product = 业务面分档（cohort product + security），不落 all-gates 凭证。
+//   --product = 纯业务面（仅 cohort product，不含引擎段与安全段），不落 all-gates 凭证。
 //   --mid = CI 中档（PR→develop / develop 直推）：业务面同 --product，但 backend-test 仅跑单元测试
 //       （--unit-only，不碰集成测试库）；不落 all-gates 凭证。三档口径见 §6.5（本地轻 / PR 中 / main 重）。
 //   **产品门单边化 CI（2026-11-08 档 1 减重；2026-11-11 增代码四门）**：缺省档与 --scope / --face 增量档
@@ -616,7 +616,7 @@ function usageText() {
     '  --scope     diff 面增量（基线 = 最近全量绿行 headShort，回退 origin/main merge-base；',
     '              无 origin / 零提交的本地仓 loud-skip exit 0 并给降级建议，不判红）',
     '  --face <面> 显式面覆盖增量档（backend|frontend|tests|data|docs，逗号多值；与 --full/--scope 互斥；跳过 24h 兜底）',
-    '  --product   业务面（product + security）',
+    '  --product   纯业务面（仅 product，不含引擎段与安全段）',
     '  --mid       CI 中档（PR→develop / develop 直推）：业务面 + 后端只跑单测',
     '  --engine    仅引擎段自检',
     '',
@@ -641,7 +641,7 @@ function usageText() {
     '  --scope     diff-surface incremental (baseline = last full green headShort, falling back to origin/main merge-base;',
     '              local repo without origin / zero commits loud-skips with exit 0 and a degraded-mode hint, not red)',
     '  --face <f>  explicit face override for the incremental tier (backend|frontend|tests|data|docs, comma-separated; mutually exclusive with --full/--scope; skips the 24h fallback)',
-    '  --product   product surface (product + security)',
+    '  --product   business product surface only (product cohort; excludes engine and security)',
     '  --mid       CI mid tier (PR→develop / direct develop push): product surface + backend unit tests only',
     '  --engine    engine section only',
     '',
@@ -912,7 +912,7 @@ async function run() {
   let gates = testCmd ? fixtureGates(testCmd)
     : stubCmd ? [{ id: 'stub', cohort: 'engine', name: t('夹具单门', 'Fixture gate', ROOT), cmd: stubCmd, folder: '.', type: 'shell' }]
     : engineOnly ? GATES.filter((g) => g.cohort === 'engine')
-    : productOnly ? GATES.filter((g) => g.cohort !== 'engine') // 业务面：product + security（CI main）
+    : productOnly ? GATES.filter((g) => g.cohort === 'product') // 纯业务面：仅 product，不含引擎段与安全段（team CI）
     // 中档（--mid）：业务面同 --product，唯一差异 = backend-test 只跑单元测试（不碰集成测试库）。
     // 门 id/名称不变，deps 边（backend-test ← backend-build）照旧成立。
     : midOnly ? GATES.filter((g) => g.cohort !== 'engine')

@@ -1,9 +1,9 @@
 # workflow — AI-Driven Closed Loop
 
-This directory holds workflow task records:
-- **Solo mode (`lean` / `solo`)**: keeps `plans/` and single-file `specs/` by default: use a lightweight `plan` for everyday L0/L1 changes, and write a `spec` before `plan` for L2/L3 behavior, contract, or schema changes.
-- **Team mode (`standard` / `team`)**: enables `intents/`, `specs/`, `plans/`, and `incidents/`, with CI gates guarding merges; when requirements live in Jira / GitHub Issues / Linear, link the external issue inside the `intent` instead of duplicating prose.
-- **Audit pack (`--pack audit` / `enterprise`)**: adds derived indexes (`INDEX.md`, `effective-policy.md`), sharded ledgers, and full traceability artifacts.
+This directory holds workflow task records (all tiers — `solo`, `team`, and `enterprise` — share the same core workflow):
+- **Task flow**: provides `intents/`, `specs/`, `plans/`, and `incidents/` consistently — use a lightweight `plan` for everyday L0/L1 changes, and follow `intent` → `spec` → `plan` for L2/L3 behavior, contract, or schema changes; when requirements live in Jira / GitHub Issues / Linear, link the external issue inside the `intent` instead of duplicating prose.
+- **Governance tier (`--tier solo|team|enterprise`)**: differentiates engineering governance only (local gates, CI blocking posture, and `enterprise` host hardening / proof chain) without trimming the workflow.
+- **Audit pack (`--pack audit`)**: optionally adds derived indexes (`INDEX.md`, `effective-policy.md`), sharded ledgers, and full traceability artifacts.
 
 > Engine reference manuals ship inside the package; read them via `flow-kit docs` without polluting the project repository.
 

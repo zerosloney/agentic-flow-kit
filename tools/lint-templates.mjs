@@ -411,7 +411,7 @@ export function checkReferenceClosure({ sources, needles, label }) {
       linesBySource.get(sourceRel).push(ref.slice(cut + 1));
     }
     const pack = packForPath(targetRel);
-    const reason = pack || 'lean 裁剪';
+    const reason = pack || '未纳入计划';
     for (const [sourceRel, lines] of linesBySource) {
       errors.push(`[${label}] ${sourceRel} → ${targetRel}（未安装：${reason}）@ ${lines.join(',')}`);
     }
@@ -419,10 +419,10 @@ export function checkReferenceClosure({ sources, needles, label }) {
   return errors;
 }
 
-// 组合矩阵：enterprise 全包/无包；standard/lean 无包与每个单包。
+// 组合矩阵：standard 覆盖无包/全包及每个单包；lean/enterprise 覆盖无包与全包。
 function closurePackSets(tier) {
-  if (tier === 'enterprise') return [[...PACKS], []];
-  return [[], ...PACKS.map((pack) => [pack])];
+  if (tier === 'standard') return [[], [...PACKS], ...PACKS.map((pack) => [pack])];
+  return [[], [...PACKS]];
 }
 
 function checkClosure(root, result) {

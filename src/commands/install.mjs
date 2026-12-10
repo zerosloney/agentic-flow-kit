@@ -290,13 +290,9 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     args.tier || (flag(args, 'hardened') ? 'enterprise' : null) || previous?.tier || 'standard',
     t,
   );
-  const tierChanged = Boolean(
-    (args.tier || flag(args, 'hardened')) && previous?.tier && tier !== previous.tier,
-  );
   const packs = parsePacksArgs({
     packArgs: args.packs || [],
     tier,
-    tierChanged,
     fallbackPacks: Array.isArray(previous?.packs) ? previous.packs : null,
     t,
   });

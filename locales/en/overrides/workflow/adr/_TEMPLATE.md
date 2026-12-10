@@ -4,9 +4,7 @@
 主题: <English kebab-case, identical to the file name>
 ---
 # ADR — <decision title>
-<!-- flow-kit:if tier=standard,enterprise -->
 <!-- Copy this template to workflow/adr/YYYY-MM-DD-<topic>.md, then fill it in. Writing rules and triggers: .agents/skills/domain-modeling/SKILL.md -->
-<!-- flow-kit:endif -->
 <!-- Status ∈ proposed/accepted/superseded (a local ADR enum, not the workflow document state machine; it does not migrate through confirm-doc). A superseded ADR is not deleted: change its status and point at the new ADR under "Supersession". -->
 
 ## Context

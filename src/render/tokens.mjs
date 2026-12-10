@@ -49,6 +49,207 @@ function buildProductNote(product, language, apiPort, webPort) {
     : `前端 dev ${webPort} 连 API http://localhost:${apiPort}；API 须监听 ${apiPort} 才联通。`;
 }
 
+function buildEnterpriseGithubBlock(kitVersion) {
+  const block = `
+      - name: Policy and mechanism review
+        run: |
+          npx --yes agentic-flow-kit@{{kitVersion}} run policy check
+          npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
+      - name: Local gate wiring audit
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
+      - name: Behavior eval (tiered policy)
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --strict
+      - name: Secrets scan (gitleaks / lite fallback)
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
+      - name: SBOM & license policy
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
+      - name: Devcontainer declaration
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs
+      - name: Pipeline state closure
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state
+      - name: Injected memory budget
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit
+      - name: Memory lifecycle audit
+        run: npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
+
+      # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
+      - name: Evidence SBOM (flow-kit)
+        if: always()
+        run: npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json
+        continue-on-error: true
+      - name: Evidence install attestation (flow-kit)
+        if: always()
+        run: npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json
+        continue-on-error: true
+      - name: Pack evidence (flow-kit-evidence/v1)
+        if: always()
+        run: |
+          ARGS=""
+          [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
+          [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
+          npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform github --ref "$GITHUB_REF" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --event "$GITHUB_EVENT_NAME" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS
+        continue-on-error: true
+      - name: CI run artifact (flow-kit)
+        if: always()
+        run: |
+          node -e "const fs=require('node:fs');fs.mkdirSync('evidence',{recursive:true});fs.writeFileSync('evidence/ci-artifact.json',JSON.stringify({platform:'github',ref:process.env.GITHUB_REF,commit:process.env.GITHUB_SHA,runId:process.env.GITHUB_RUN_ID,event:process.env.GITHUB_EVENT_NAME},null,2)+'\\n')"
+        continue-on-error: true
+      - name: Delivery attestation (flow-kit)
+        if: always()
+        run: |
+          npx --yes agentic-flow-kit@{{kitVersion}} delivery attest --evidence evidence --out evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --platform github --ref "$GITHUB_REF" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --event "$GITHUB_EVENT_NAME" --install-attest evidence-src/attest.json
+          npx --yes agentic-flow-kit@{{kitVersion}} delivery verify --proof evidence/delivery-attestation.json --evidence evidence --artifact evidence/ci-artifact.json --install-attest evidence-src/attest.json
+        continue-on-error: true
+      - name: Deployment record (flow-kit)
+        if: always()
+        env:
+          DEPLOY_STATUS: \${{ job.status == 'success' && 'succeeded' || 'failed' }}
+        run: npx --yes agentic-flow-kit@{{kitVersion}} delivery record --proof evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --env test --status "$DEPLOY_STATUS" --deployment-id "$GITHUB_RUN_ID" --actor ci --out evidence/deployment-record.json
+        continue-on-error: true
+      - name: Upload evidence (flow-kit-evidence/v1)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flow-kit-evidence
+          path: evidence/
+          if-no-files-found: warn
+        continue-on-error: true
+
+  # 可选证据作业（R3-8 验收：生成的容器可构建）——默认关闭：拉基础镜像较重。
+  # 打开方式：仓库变量 FLOW_KIT_DEVCONTAINER_BUILD=true。
+  devcontainer-build:
+    if: \${{ vars.FLOW_KIT_DEVCONTAINER_BUILD == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Build the generated devcontainer
+        run: npx --yes agentic-flow-kit@{{kitVersion}} devcontainer build --target .`;
+  return block.replaceAll('{{kitVersion}}', String(kitVersion || ''));
+}
+
+function buildEnterpriseAzureBlock(kitVersion) {
+  const block = `
+
+  - script: |
+      npx --yes agentic-flow-kit@{{kitVersion}} run policy check
+      npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
+    displayName: 'Policy and mechanism review'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
+    displayName: 'Local gate wiring audit'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --strict
+    displayName: 'Behavior eval (tiered policy)'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
+    displayName: 'Secrets scan (gitleaks / lite fallback)'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state
+    displayName: 'Pipeline state closure'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
+    displayName: 'SBOM & license policy'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs
+    displayName: 'Devcontainer declaration'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit
+    displayName: 'Injected memory budget'
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
+    displayName: 'Memory lifecycle audit'
+
+  # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json
+    displayName: 'Evidence SBOM (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json
+    displayName: 'Evidence install attestation (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: |
+      ARGS=""
+      [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
+      [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
+      npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform azure --ref "$(Build.SourceBranch)" --commit "$(Build.SourceVersion)" --run-id "$(Build.BuildId)" --event "$(Build.Reason)" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS
+    displayName: 'Pack evidence (flow-kit-evidence/v1)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: |
+      node -e "const fs=require('node:fs');fs.mkdirSync('evidence',{recursive:true});fs.writeFileSync('evidence/ci-artifact.json',JSON.stringify({platform:'azure',ref:process.env.BUILD_SOURCEBRANCH,commit:process.env.BUILD_SOURCEVERSION,runId:process.env.BUILD_BUILDID,event:process.env.BUILD_REASON},null,2)+'\\n')"
+    displayName: 'CI run artifact (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: |
+      npx --yes agentic-flow-kit@{{kitVersion}} delivery attest --evidence evidence --out evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --platform azure --ref "$(Build.SourceBranch)" --commit "$(Build.SourceVersion)" --run-id "$(Build.BuildId)" --event "$(Build.Reason)" --install-attest evidence-src/attest.json
+      npx --yes agentic-flow-kit@{{kitVersion}} delivery verify --proof evidence/delivery-attestation.json --evidence evidence --artifact evidence/ci-artifact.json --install-attest evidence-src/attest.json
+    displayName: 'Delivery attestation (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - script: |
+      STATUS=failed
+      if [ "$(Agent.JobStatus)" = "Succeeded" ]; then STATUS=succeeded; fi
+      npx --yes agentic-flow-kit@{{kitVersion}} delivery record --proof evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --env test --status "$STATUS" --deployment-id "$(Build.BuildId)" --actor ci --out evidence/deployment-record.json
+    displayName: 'Deployment record (flow-kit)'
+    condition: succeededOrFailed()
+    continueOnError: true
+
+  - task: PublishPipelineArtifact@1
+    displayName: 'Upload evidence (flow-kit-evidence/v1)'
+    condition: succeededOrFailed()
+    continueOnError: true
+    inputs:
+      targetPath: evidence
+      artifact: flow-kit-evidence`;
+  return block.replaceAll('{{kitVersion}}', String(kitVersion || ''));
+}
+
+function buildEnterpriseGitlabBlock(kitVersion) {
+  const block = `
+    - npx --yes agentic-flow-kit@{{kitVersion}} run policy check
+    - npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
+    - npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check --strict
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
+    - npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs
+    - npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state
+    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit
+    - npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
+    # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
+    - mkdir -p evidence-src
+    - npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json || true
+    - |
+      ARGS=""
+      [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
+      [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
+      npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform gitlab --ref "$CI_COMMIT_REF_NAME" --commit "$CI_COMMIT_SHA" --run-id "$CI_PIPELINE_ID" --event "$CI_PIPELINE_SOURCE" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS || true
+    - node -e "const fs=require('node:fs');fs.mkdirSync('evidence',{recursive:true});fs.writeFileSync('evidence/ci-artifact.json',JSON.stringify({platform:'gitlab',ref:process.env.CI_COMMIT_REF_NAME,commit:process.env.CI_COMMIT_SHA,runId:process.env.CI_PIPELINE_ID,event:process.env.CI_PIPELINE_SOURCE},null,2)+'\\n')"
+    - npx --yes agentic-flow-kit@{{kitVersion}} delivery attest --evidence evidence --out evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --platform gitlab --ref "$CI_COMMIT_REF_NAME" --commit "$CI_COMMIT_SHA" --run-id "$CI_PIPELINE_ID" --event "$CI_PIPELINE_SOURCE" --install-attest evidence-src/attest.json || true
+    - npx --yes agentic-flow-kit@{{kitVersion}} delivery verify --proof evidence/delivery-attestation.json --evidence evidence --artifact evidence/ci-artifact.json --install-attest evidence-src/attest.json || true
+  after_script:
+    - STATUS=failed
+    - if [ "$CI_JOB_STATUS" = "success" ]; then STATUS=succeeded; fi
+    - npx --yes agentic-flow-kit@{{kitVersion}} delivery record --proof evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --env test --status "$STATUS" --deployment-id "$CI_PIPELINE_ID" --actor ci --out evidence/deployment-record.json || true
+  artifacts:
+    name: "flow-kit-evidence-$CI_PIPELINE_ID"
+    paths:
+      - evidence/
+    when: always
+    expire_in: 30 days`;
+  return block.replaceAll('{{kitVersion}}', String(kitVersion || ''));
+}
+
 export function buildVars({ target, projectName, stack, language, hosts, kitVersion, installedAt, trackHosts = false, stacks = null, ports = null, product = 'web', tier = 'standard', packs = [], hardened = false }) {
   const d = STACK_DEFAULTS[stack] || STACK_DEFAULTS.empty;
   const description = stackDescription(stack, language);
@@ -68,11 +269,6 @@ export function buildVars({ target, projectName, stack, language, hosts, kitVers
     ? ''
     : `,\n    "wiki": {\n      "board": ${JSON.stringify(wikiNames.board)},\n      "maintenance": ${JSON.stringify(wikiNames.maintenance)},\n      "schemaBatch": ${JSON.stringify(wikiNames.schemaBatch)},\n      "dataFixBatch": ${JSON.stringify(wikiNames.dataFixBatch)}\n    }`;
   const enterprise = tier === 'enterprise' || hardened;
-  const advisory = (name, github, azure, gitlab) => ({
-    [`ci${name}Github`]: enterprise ? '' : github,
-    [`ci${name}Azure`]: enterprise ? '' : azure,
-    [`ci${name}Gitlab`]: enterprise ? '' : gitlab,
-  });
   return {
     projectName: projectName || pathBase(target),
     stack,
@@ -97,12 +293,10 @@ export function buildVars({ target, projectName, stack, language, hosts, kitVers
     packs: [...new Set(Array.isArray(packs) ? packs : [])],
     hardened,
     ciEnterprise: enterprise,
-    ciBehaviorEvalArgs: enterprise ? ' --strict' : ' --advisory --block-on-drift',
-    ...advisory('LocalGates', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
-    ...advisory('Devcontainer', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
-    ...advisory('PipelineState', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
-    ...advisory('MemoryBudget', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
-    ...advisory('MemoryLifecycle', '        continue-on-error: true\n', '    continueOnError: true\n', ' || true'),
+    ciVerifyMode: enterprise ? '--full' : '--product',
+    ciEnterpriseGithub: enterprise ? buildEnterpriseGithubBlock(kitVersion) : '',
+    ciEnterpriseAzure: enterprise ? buildEnterpriseAzureBlock(kitVersion) : '',
+    ciEnterpriseGitlab: enterprise ? buildEnterpriseGitlabBlock(kitVersion) : '',
     ...wikiTokens(language),
     wikiNamesMember,
   };

@@ -48,9 +48,8 @@ export function buildInstallArgs({
   if (ports?.web !== undefined) args['web-port'] = ports.web;
   if (scaffold && scaffold !== 'full') args.scaffold = scaffold;
   if (tier && tier !== 'standard') args.tier = tier;
-  if (Array.isArray(packs)) {
-    if (packs.length) args.packs = packs;
-    else if (tier === 'enterprise') args.packs = ['none'];
+  if (Array.isArray(packs) && packs.length) {
+    args.packs = packs;
   }
   return args;
 }
@@ -71,7 +70,7 @@ export async function tierAndPacksFlow(ctx, { currentTier = 'standard', currentP
   });
   if (tier === null) return null;
 
-  const defaultChecked = Array.isArray(currentPacks) && tier === currentTier
+  const defaultChecked = Array.isArray(currentPacks)
     ? currentPacks
     : defaultPacksForTier(tier);
   const packs = await pickMany(ctx, {

@@ -383,7 +383,7 @@ test('doctor reports dangling references when a managed md keeps a removed skill
   const dir = tmpRepo();
   assert.equal(install(dir, ['--tier', 'lean']).status, 0, 'lean install must succeed');
   const keep = isolateDanglingSource(dir);
-  fs.appendFileSync(path.join(dir, keep), '参见 `perf` 技能。\n', 'utf8');
+  fs.appendFileSync(path.join(dir, keep), '参见 `tfs-pr` 技能。\n', 'utf8');
 
   const r = runIn(['doctor', '--target', '.'], dir);
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -392,7 +392,7 @@ test('doctor reports dangling references when a managed md keeps a removed skill
   const count = Number((line.match(/发现 (\d+) 处悬空引用/) || [])[1]);
   assert.ok(count >= 1, line);
   assert.ok(line.includes(`${keep}:2`), line);
-  assert.ok(line.includes('.agents/skills/perf/SKILL.md'), line);
+  assert.ok(line.includes('.agents/skills/tfs-pr/SKILL.md'), line);
 });
 
 test('doctor does not warn about dangling references when managed md carries no such reference', () => {

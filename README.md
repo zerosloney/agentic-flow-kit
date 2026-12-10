@@ -100,10 +100,10 @@ agentic-flow-kit
 ## 快速开始
 
 ```bash
-# 免安装：单人精简模式（最小文档面、无 CI、无团队扩展包）
+# 个人模式（完整核心工作流、仅本地门禁、不生成 CI）
 npx agentic-flow-kit install --agent claude --tier solo --lang zh-CN --stack node --target .
 
-# 团队协作模式（默认 standard/team 档；按需叠加可选能力包）
+# 团队协作模式（默认 standard/team 档：仅业务 CI；按需叠加可选能力包）
 npx agentic-flow-kit install --agent claude --tier team --pack wiki,pr-review --lang zh-CN --stack dotnet --target .
 
 # 或全局安装（包名 agentic-flow-kit，命令名 flow-kit）
@@ -116,7 +116,7 @@ npx agentic-flow-kit doctor --target .    # 装后体检
 npx agentic-flow-kit                      # 交互终端裸跑 = TUI 向导
 ```
 
-可选能力包（`--pack`，可重复或逗号分隔；`lean`/`standard` 默认关闭，`enterprise` 默认全开，支持 `all` / `none`）：
+可选能力包（`--pack`，可重复或逗号分隔；三档默认均为关闭，按需开启，支持 `all` / `none`）：
 
 | 能力包 | 启用内容 |
 |---|---|
@@ -131,7 +131,7 @@ Markdown 模板可用 `<!-- flow-kit:if pack=... -->` … `<!-- flow-kit:endif -
 
 | 命令 | 作用 |
 |---|---|
-| `install` | 从零安装；`--agent` 可重复，`--auto-hosts` 探测现有宿主目录，`--tier solo\|team\|enterprise` 与 `--pack` 按需裁减能力面 |
+| `install` | 从零安装；`--agent` 可重复，`--auto-hosts` 探测现有宿主目录，`--tier solo\|team\|enterprise` 分级工程治理、`--pack` 按需叠加扩展能力包 |
 | `add-host` / `remove-host` | 追加 / 移除单个宿主的适配层与技能面（引擎、栈、其他宿主保留） |
 | `upgrade` | 按 manifest 重放模板升级；支持 `--tier` / `--pack` 调整档位与能力包，冲突默认跳过、`--force` 覆盖 |
 | `docs` | 阅读包内保留的引擎参考手册（`flow-kit docs [topic]`，支持 `configs`、`mechanisms`、`architecture` 等，无需写入目标项目） |

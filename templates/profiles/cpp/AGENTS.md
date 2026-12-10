@@ -37,9 +37,7 @@
 <!-- flow-kit:if pack=evolution -->
 | **无人值守 / 过夜** | `.agents/skills/autonomous-run/SKILL.md` | 长跑合同：逐单元签收 + 停机条件；门禁与确认门不豁免 |
 <!-- flow-kit:endif -->
-<!-- flow-kit:if tier=standard,enterprise -->
 | **性能 / 视觉对齐** | `.agents/skills/perf/SKILL.md` · `.agents/skills/visual-parity/SKILL.md` | 先基线后单变量；像素对齐只改样式 |
-<!-- flow-kit:endif -->
 
 > **纠偏短名**：任务中途报短名即可，索引 `.agents/config/principles.md`。
 

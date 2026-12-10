@@ -7,8 +7,8 @@
 | 档位 | CI 阻断策略 |
 | --- | --- |
 | `lean` | 默认不生成 CI；显式 `--ci` 时按 standard 策略渲染 |
-| `standard` | 静态门、策略面/退役闭环、行为评测漂移、密钥扫描、SBOM/许可证阻断；本地门禁审计、devcontainer、pipeline 状态、记忆预算与生命周期告警 |
-| `enterprise` | 所有已配置且受支持的门禁失败或非 advisory 警告均阻断；行为评测使用 `--strict`；未配置/不适用项仍跳过 |
+| `standard` | 纯业务 CI：`verify --product` 阻断业务构建/单测与代码门 + 依赖锁定/版本锁定/action SHA 固定/最小权限；所有引擎策略、安全门（`secrets-scan` / `sbom-license` / `devcontainer-decl`）与证据/交付链仅 `enterprise` 启用 |
+| `enterprise` | 全量门禁：所有已配置且受支持的引擎/安全/产品门禁均阻断；行为评测使用 `--strict`；含统一证据包与交付证明链；未配置/不适用项仍跳过 |
 
 `evidence-archive` 始终是 best-effort 归档，不属于质量门禁判定。`policy-review` 复用 `policy.json` 中的常驻资产数量上限、`rule-budgets.txt` 的字节预算与 `mechanism-registry.md` 的处置期限；退役候选仍由月度对账裁决，脚本只把已进入「待退役」或复评到期的机制变成强制待办。
 
@@ -23,28 +23,29 @@
 | 缺失 | 应有而没有；一致性测试不允许出现 |
 | 平台侧 | YAML 模板无法表达，须在平台配置，见文末清单 |
 | 不适用 | 该平台没有对应物 |
+| 未启用 | 该档位不启用此项（仅 `enterprise` 档包含） |
 
 ## 能力矩阵（standard）
 
 | 能力 | 性质 | GitHub Actions | Azure Pipelines | GitLab CI/CD | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| `static-gates` 静态门禁（`verify --full`） | 门禁 | 阻断 | 阻断 | 阻断 | — |
-| `policy-review` 策略面与退役闭环（`policy check` + `policy review --check`） | 门禁 | 阻断 | 阻断 | 阻断 | 超预算、登记漂移、待退役或复评到期均阻断 |
-| `local-gates-audit` 本地门禁接线审计（`check-local-gates`） | 门禁 | 告警 | 告警 | 告警 | standard 先观察接线质量 |
-| `behavior-eval` 行为评测凭证检查（`agent-eval check`） | 门禁 | 漂移阻断 | 漂移阻断 | 漂移阻断 | `--advisory --block-on-drift` |
-| `secrets-scan` 密钥扫描（`check-secrets.mjs`） | 门禁 | 阻断 | 阻断 | 阻断 | 密钥泄露不允许仅告警 |
-| `sbom-license` SBOM 与许可证策略（`sbom-license.mjs --check`） | 门禁 | 阻断 | 阻断 | 阻断 | 许可证策略失败不允许仅告警 |
-| `devcontainer-decl` 开发容器声明检查（`check-devcontainer.mjs`） | 门禁 | 告警 | 告警 | 告警 | — |
-| `pipeline-state` 流水线状态闭合（`check-pipeline-state`） | 门禁 | 告警 | 告警 | 告警 | — |
-| `memory-budget` 注入记忆预算审计（`memory-tier audit`） | 门禁 | 告警 | 告警 | 告警 | — |
-| `memory-lifecycle` 记忆生命周期审计（`memory-lifecycle.mjs report --check`） | 门禁 | 告警 | 告警 | 告警 | — |
+| `static-gates` 静态门禁（`verify --product` 纯业务构建/单测与代码门） | 门禁 | 阻断 | 阻断 | 阻断 | — |
+| `policy-review` 策略面与退役闭环（`policy check` + `policy review --check`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `local-gates-audit` 本地门禁接线审计（`check-local-gates`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `behavior-eval` 行为评测凭证检查（`agent-eval check`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `secrets-scan` 密钥扫描（`check-secrets.mjs`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `sbom-license` SBOM 与许可证策略（`sbom-license.mjs --check`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `devcontainer-decl` 开发容器声明检查（`check-devcontainer.mjs`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `pipeline-state` 流水线状态闭合（`check-pipeline-state`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `memory-budget` 注入记忆预算审计（`memory-tier audit`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `memory-lifecycle` 记忆生命周期审计（`memory-lifecycle.mjs report --check`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
 | `locked-install` 锁定依赖安装（`npm ci` 失败即失败） | 供应链 | 具备 | 具备 | 具备 | 不得回退 `npm install`；显式 `exit`，不依赖 shell 默认 errexit |
 | `kit-version-lock` kit 版本锁定（`agentic-flow-kit@{{kitVersion}}`） | 供应链 | 具备 | 具备 | 具备 | 不跑浮动 latest |
 | `action-pin` 第三方 action 按完整 commit SHA 固定 | 供应链 | 具备 | 不适用 | 不适用 | Azure 用内置任务；GitLab 镜像由 `FLOW_KIT_IMAGE` 覆盖，摘要固定由项目侧决定 |
 | `least-privilege` 最小令牌权限 | 供应链 | 具备 | 平台侧 | 平台侧 | GitHub 声明 `permissions: contents: read` |
-| `evidence-archive` 统一证据包归档（评测 / SBOM / attestation；测试报告需 `--test-report` 额外传入） | 供应链 | 具备 | 具备 | 具备 | best-effort 归档；清单 `flow-kit-evidence/v1` 逐件带 sha256 |
-| `delivery-attestation` 交付证明（commit / runId / 证据包 / 制品摘要） | 供应链 | 具备 | 具备 | 具备 | best-effort 生成并校验 `flow-kit-delivery-attest/v1`，与安装证明分离 |
-| `deployment-record` 部署记录（test 环境结果） | 供应链 | 具备 | 具备 | 具备 | best-effort 生成 `flow-kit-delivery-record/v1`，不操作远端环境 |
+| `evidence-archive` 统一证据包归档（评测 / SBOM / attestation；测试报告需 `--test-report` 额外传入） | 供应链 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `delivery-attestation` 交付证明（commit / runId / 证据包 / 制品摘要） | 供应链 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `deployment-record` 部署记录（test 环境结果） | 供应链 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
 
 ## 能力矩阵（enterprise）
 

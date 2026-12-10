@@ -1,5 +1,5 @@
 # Azure Pipelines — AI-native 门禁
-# 生成的默认档：main 全量、develop/PR 中档。tier=lean 时安装器不写本文件。
+# standard 档只跑纯业务 CI；enterprise 档含全量引擎/安全门禁与证据链；tier=lean 时安装器不写本文件。
 trigger:
   branches:
     include:
@@ -28,88 +28,5 @@ steps:
       if [ -f go.mod ]; then go mod download; fi
     displayName: 'Install project dependencies'
 
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run verify --full
-    displayName: 'Static gates (verify --full)'
-
-  - script: |
-      npx --yes agentic-flow-kit@{{kitVersion}} run policy check
-      npx --yes agentic-flow-kit@{{kitVersion}} run policy review --check
-    displayName: 'Policy and mechanism review'
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-local-gates
-    displayName: 'Local gate wiring audit'
-{{ciLocalGatesAzure}}
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run agent-eval check{{ciBehaviorEvalArgs}}
-    displayName: 'Behavior eval (tiered policy)'
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-secrets.mjs
-    displayName: 'Secrets scan (gitleaks / lite fallback)'
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-pipeline-state
-    displayName: 'Pipeline state closure'
-{{ciPipelineStateAzure}}
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run sbom-license.mjs --check
-    displayName: 'SBOM & license policy'
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run check-devcontainer.mjs
-    displayName: 'Devcontainer declaration'
-{{ciDevcontainerAzure}}
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-tier audit
-    displayName: 'Injected memory budget'
-{{ciMemoryBudgetAzure}}
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} run memory-lifecycle.mjs report --check
-    displayName: 'Memory lifecycle audit'
-{{ciMemoryLifecycleAzure}}
-
-  # 统一证据包（flow-kit-evidence/v1）：best-effort 归档，证据生产失败不阻断流水线但保持可见。
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} sbom export --out evidence-src/sbom.json
-    displayName: 'Evidence SBOM (flow-kit)'
-    condition: succeededOrFailed()
-    continueOnError: true
-
-  - script: npx --yes agentic-flow-kit@{{kitVersion}} doctor --attest --out evidence-src/attest.json
-    displayName: 'Evidence install attestation (flow-kit)'
-    condition: succeededOrFailed()
-    continueOnError: true
-
-  - script: |
-      ARGS=""
-      [ -f .agents/evals/results.jsonl ] && ARGS="$ARGS --eval .agents/evals/results.jsonl"
-      [ -f .agents/evals/eval-log.json ] && ARGS="$ARGS --eval .agents/evals/eval-log.json"
-      npx --yes agentic-flow-kit@{{kitVersion}} run evidence.mjs pack --out evidence --platform azure --ref "$(Build.SourceBranch)" --commit "$(Build.SourceVersion)" --run-id "$(Build.BuildId)" --event "$(Build.Reason)" --sbom evidence-src/sbom.json --attestation evidence-src/attest.json $ARGS
-    displayName: 'Pack evidence (flow-kit-evidence/v1)'
-    condition: succeededOrFailed()
-    continueOnError: true
-
-  - script: |
-      node -e "const fs=require('node:fs');fs.mkdirSync('evidence',{recursive:true});fs.writeFileSync('evidence/ci-artifact.json',JSON.stringify({platform:'azure',ref:process.env.BUILD_SOURCEBRANCH,commit:process.env.BUILD_SOURCEVERSION,runId:process.env.BUILD_BUILDID,event:process.env.BUILD_REASON},null,2)+'\n')"
-    displayName: 'CI run artifact (flow-kit)'
-    condition: succeededOrFailed()
-    continueOnError: true
-
-  - script: |
-      npx --yes agentic-flow-kit@{{kitVersion}} delivery attest --evidence evidence --out evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --platform azure --ref "$(Build.SourceBranch)" --commit "$(Build.SourceVersion)" --run-id "$(Build.BuildId)" --event "$(Build.Reason)" --install-attest evidence-src/attest.json
-      npx --yes agentic-flow-kit@{{kitVersion}} delivery verify --proof evidence/delivery-attestation.json --evidence evidence --artifact evidence/ci-artifact.json --install-attest evidence-src/attest.json
-    displayName: 'Delivery attestation (flow-kit)'
-    condition: succeededOrFailed()
-    continueOnError: true
-
-  - script: |
-      STATUS=failed
-      if [ "$(Agent.JobStatus)" = "Succeeded" ]; then STATUS=succeeded; fi
-      npx --yes agentic-flow-kit@{{kitVersion}} delivery record --proof evidence/delivery-attestation.json --artifact evidence/ci-artifact.json --env test --status "$STATUS" --deployment-id "$(Build.BuildId)" --actor ci --out evidence/deployment-record.json
-    displayName: 'Deployment record (flow-kit)'
-    condition: succeededOrFailed()
-    continueOnError: true
-
-  - task: PublishPipelineArtifact@1
-    displayName: 'Upload evidence (flow-kit-evidence/v1)'
-    condition: succeededOrFailed()
-    continueOnError: true
-    inputs:
-      targetPath: evidence
-      artifact: flow-kit-evidence
+  - script: npx --yes agentic-flow-kit@{{kitVersion}} run verify {{ciVerifyMode}}
+    displayName: 'Static gates (verify {{ciVerifyMode}})'{{ciEnterpriseAzure}}
