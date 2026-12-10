@@ -996,7 +996,7 @@ flow-kit run check-local-gates.mjs --fix</code></pre>
 执行命令 → Pre-Shell Hook → deny/ask/危险命令检查
 提交 → pre-commit / commit-msg → 规则、构建、提交卫生
 推送 → pre-push → 测试与证据检查
-CI → 装户 CI 模板（run verify --full 等静态门）→ 质量与门禁接线裁决</code></pre>
+CI → 装户 CI 模板（standard：verify --product；enterprise：verify --full 等全量门）→ 质量与门禁接线裁决</code></pre>
 </div>
 
 <p>Hooks 不负责“下一步做什么”，工作流推进由命令 playbook 和状态机负责。</p>
@@ -1448,7 +1448,7 @@ Agent 推送 / 合并 → ④ CI 质量门</code></pre>
 <tr><td>写前门</td><td>宿主 PreToolUse(write)</td><td>路径边界、红线快照、台账保护、自保护</td></tr>
 <tr><td>命令门</td><td>宿主 PreToolUse(shell)</td><td>deny/ask、危险命令、hooksPath、凭据保护</td></tr>
 <tr><td>Git 门</td><td>pre-commit / commit-msg / pre-push</td><td>规则、构建、测试、提交卫生、证据</td></tr>
-<tr><td>CI 门</td><td>装户 CI 模板：<code>run verify --full</code>、<code>check-local-gates</code> 等</td><td>静态门、secrets/license/SBOM、行为评测漂移与门禁接线审计</td></tr>
+<tr><td>CI 门</td><td>装户 CI 模板：standard 为 <code>verify --product</code>；enterprise 为 <code>verify --full</code>、<code>check-local-gates</code> 等</td><td>standard：业务构建/单测与代码门；enterprise 另含 secrets/license/SBOM、行为评测与门禁接线审计</td></tr>
 </tbody></table></div>
 
 

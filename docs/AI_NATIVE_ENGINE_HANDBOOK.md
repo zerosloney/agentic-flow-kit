@@ -361,7 +361,7 @@ Hooks 在 Agent 工具活动时自动触发：
 执行命令 → Pre-Shell Hook → deny/ask/危险命令检查
 提交 → pre-commit / commit-msg → 规则、构建、提交卫生
 推送 → pre-push → 测试与证据检查
-CI → 装户 CI 模板（run verify --full 等静态门）→ 质量与门禁接线裁决
+CI → 装户 CI 模板（standard：verify --product；enterprise：verify --full 等全量门）→ 质量与门禁接线裁决
 ```
 
 Hooks 不负责“下一步做什么”，工作流推进由命令 playbook 和状态机负责。
@@ -699,7 +699,7 @@ Agent 推送 / 合并 → ④ CI 质量门
 | 写前门 | 宿主 PreToolUse(write) | 路径边界、红线快照、台账保护、自保护 |
 | 命令门 | 宿主 PreToolUse(shell) | deny/ask、危险命令、hooksPath、凭据保护 |
 | Git 门 | pre-commit / commit-msg / pre-push | 规则、构建、测试、提交卫生、证据 |
-| CI 门 | 装户 CI 模板：`run verify --full`、`check-local-gates` 等 | 静态门、secrets/license/SBOM、行为评测漂移与门禁接线审计 |
+| CI 门 | 装户 CI 模板：standard 为 `verify --product`；enterprise 为 `verify --full`、`check-local-gates` 等 | standard：业务构建/单测与代码门；enterprise 另含 secrets/license/SBOM、行为评测与门禁接线审计 |
 
 ### 7.2 规则引擎
 

@@ -257,7 +257,7 @@ export function packForPath(rel) {
 /**
  * 统一判定某个模板路径在给定 packs 下是否应纳入安装计划（核心工作流三档一致）。
  * @param {string} rel
- * @param {{ tier?: string, packs?: string[]|Set<string> }} opts
+ * @param {{ packs?: string[]|Set<string> }} opts
  * @returns {boolean}
  */
 export function shouldIncludeTemplatePath(rel, { packs = [] } = {}) {

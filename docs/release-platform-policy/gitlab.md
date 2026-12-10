@@ -28,18 +28,18 @@
 | G5 保护环境与审批部署 | 生产部署需要受保护环境与人工审批。 | 环境 `{{environment}}` 设为 Protected Environment；允许部署的角色为 `{{deployRole}}`（建议 Maintainer）；部署审批人 `{{deployApproverGroup}}`；只有保护分支可部署；部署作业声明 `environment: {{environment}}`。 | 能力：Protected Environments 与 deployment approvals。`GET /projects/{{projectId}}/protected_environments`；确认环境与允许部署角色，并在部署记录中核对审批状态。 |
 | G6 访问令牌范围 | CI 使用的令牌只具备完成任务所需的最小范围。 | 项目或组访问令牌仅授予 `read_repository`、`read_registry` 等必要 scope，确需写 API 时才给 `api`；有效期 `{{tokenExpiryDays}}`（建议不超过 90 天）；使用专用机器人账号并定期轮换；禁止把个人令牌放进 CI/CD 变量。 | 能力：Access tokens 与 Deploy tokens。`GET /projects/{{projectId}}/access_tokens`、`GET /groups/{{groupId}}/access_tokens` 与 `GET /projects/{{projectId}}/deploy_tokens`；核对 scope、到期时间与最近使用情况。 |
 | G7 Runner 标签与锁定 | 任务只落在受控执行器上，避免共享 Runner 泄露凭据或污染构建。 | 使用专用 Runner 并打标签 `{{runnerTag}}`；锁定到项目或组（locked）；仅运行保护分支（protected）；限制 privileged 与 Docker socket；按镜像白名单覆盖 `FLOW_KIT_IMAGE`。 | 能力：Runners。`GET /projects/{{projectId}}/runners` 与 `GET /runners/{{runnerId}}`；确认 `locked`、`tag_list`、`access_level`（仅保护分支）与共享范围。 |
-| G8 证据保留（artifacts 的 expire_in） | 保留可审计的流水线证据包，覆盖发布追溯窗口。 | 交付模板的 artifacts 使用 `expire_in: 30 days`；项目按合规要求将 `expire_in` 调整为 `{{artifactRetention}}`（不低于 30 天）；`flow-kit-evidence` 随作业归档，不得即时过期。 | 能力：CI/CD artifact retention。检查 `.gitlab-ci.yml` 中 `artifacts.expire_in`；用 `GET /projects/{{projectId}}/jobs/{{jobId}}/artifacts` 确认证据包在保留期内可下载。 |
+| G8 证据保留（artifacts 的 expire_in） | 保留可审计的流水线证据包，覆盖发布追溯窗口。 | enterprise 交付模板的 artifacts 使用 `expire_in: 30 days`（standard 档仅跑静态门禁、不生成证据包）；项目按合规要求将 `expire_in` 调整为 `{{artifactRetention}}`（不低于 30 天）；`flow-kit-evidence` 随作业归档，不得即时过期。 | 能力：CI/CD artifact retention。检查 enterprise 的 `.gitlab-ci.yml` 中 `artifacts.expire_in`；用 `GET /projects/{{projectId}}/jobs/{{jobId}}/artifacts` 确认证据包在保留期内可下载。 |
 
 ## 落地核对清单
 
 - [ ] 已将 `{{gitlabUrl}}`、`{{group}}`、`{{projectPath}}`、`{{projectId}}` 等占位符替换为项目实际值。
 - [ ] `main` 与 `develop` 已设为保护分支：禁止直推、关闭强推，合并角色为 `{{mergeRole}}`（Maintainer）。
 - [ ] 合并请求审批规则要求至少 `{{minApprovals}}` 名审批人，禁止作者自批，并在新推送后重置审批。
-- [ ] Merge checks 已要求流水线必须成功才能合并，且 `{{pipeline}}` 包含行为评测漂移阻断门（standard：`agent-eval check --advisory --block-on-drift`；enterprise：`agent-eval check --strict`）。
+- [ ] Merge checks 已要求流水线必须成功才能合并，且 `{{pipeline}}` 包含对应档位静态门禁（standard：`verify --product`；enterprise：`verify --full` + `agent-eval check --strict`）。
 - [ ] 机密变量已设为 Protected 与 Masked，`FLOW_KIT_IMAGE` 等配置变量已设为 Protected。
 - [ ] 环境 `{{environment}}` 已设为 Protected Environment，部署审批人与允许部署角色已核对。
 - [ ] 访问令牌 scope 最小化，有效期不超过 `{{tokenExpiryDays}}`，并已登记轮换责任人。
 - [ ] Runner 已打 `{{runnerTag}}` 标签、锁定到项目或组，并仅运行保护分支。
-- [ ] 证据包 `flow-kit-evidence` 的 `expire_in` 不低于 `{{artifactRetention}}`，且到期前可下载。
+- [ ] enterprise 证据包 `flow-kit-evidence` 的 `expire_in` 不低于 `{{artifactRetention}}`，且到期前可下载（standard 档不生成证据包）。
 
 > 变更须过评审：本模板及对应流水线模板的修改必须经 `{{deployApproverGroup}}` 评审；涉及门禁或证据保留规则的改动，须同步更新 `docs/CI_GOVERNANCE_MATRIX.md`。

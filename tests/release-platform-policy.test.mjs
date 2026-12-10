@@ -23,7 +23,7 @@ const POLICY_DOCS = [
       "合并策略",
       "Squash",
       "构建验证",
-      "agent-eval check --advisory --block-on-drift",
+      "verify --product",
       "环境保护与审批",
       "服务连接",
       "变量组与机密",

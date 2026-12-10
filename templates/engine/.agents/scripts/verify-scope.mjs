@@ -145,7 +145,7 @@ export function ciUnilateralGateIds(faces = loadProductFaces()) {
 
 // 台账触及面（2026-10-24 复核 P1）：ledger-invariant 不再无条件退 CI-only——本地默认档（diff）在
 // commit/worktree/untracked 触及 confirmations 台账或其 manifest 时回列全史扫描（台账改动才付 ~90s），
-// 未触及仍 loud-skip。全量档（无 scope）与 CI 照跑。判据只加字段，不改面/skipped 口径
+// 未触及仍 loud-skip。全量档（无 scope）与 enterprise CI（--full）照跑。判据只加字段，不改面/skipped 口径
 // （避免与既有门表计数、--list 契约耦合）。
 export const LEDGER_TOUCH_RE = /^\.agents\/confirmations(?:\.jsonl|\.d\/)|^\.agents\/config\/ledger-.*manifest\.json$/i;
 

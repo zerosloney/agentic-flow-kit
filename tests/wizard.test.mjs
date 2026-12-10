@@ -54,6 +54,23 @@ test('buildInstallArgs: optional models are opt-in and keep flags unchanged', ()
   assert.deepEqual(modeled.tuiModels, { claude: { code: 'haiku', judgment: 'opus', review: 'opus' } });
 });
 
+test('buildInstallArgs: empty pack selection clears packs only on an existing install', () => {
+  const picked = buildInstallArgs({ hosts: ['claude'], lang: 'zh-CN', stack: 'node', packs: ['wiki'] });
+  assert.deepEqual(picked.packs, ['wiki']);
+
+  const cleared = buildInstallArgs({
+    hosts: ['claude'], lang: 'zh-CN', stack: 'node', packs: [], previousPacks: ['wiki', 'audit'],
+  });
+  assert.deepEqual(cleared.packs, ['none']);
+
+  for (const previousPacks of [null, []]) {
+    const fresh = buildInstallArgs({
+      hosts: ['claude'], lang: 'zh-CN', stack: 'node', packs: [], previousPacks,
+    });
+    assert.equal(fresh.packs, undefined, `previousPacks=${JSON.stringify(previousPacks)} must not emit --pack`);
+  }
+});
+
 // installFlow 产参锁定：flows.mjs 调用点以 opts.includes(...) 直接映射为 gitConfig/dryRun/force
 // （git-config 在 pickMany 里默认勾选）。installFlow 是交互流，降级 e2e 触达需按每个组合跑完整
 // 问答脚本，故按调用点的真实映射表达式做表驱动断言；argv 对 installCommand 的效果由 CLI 侧安装测试覆盖。

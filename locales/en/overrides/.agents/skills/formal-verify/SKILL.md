@@ -1,6 +1,6 @@
 ---
 name: formal-verify
-description: Formal verification assets (enterprise-only, advisory): invariant lists, state-machine models with property cases, model-checking or property-testing for state-machine/concurrency/consistency surfaces; re-check on high-risk changes. SKIP (exit 0) when tools or surfaces are missing; never a gate.
+description: Formal verification assets (optional, advisory): invariant lists, state-machine models with property cases, model-checking or property-testing for state-machine/concurrency/consistency surfaces; re-check on high-risk changes. SKIP (exit 0) when tools or surfaces are missing; never a gate.
 ---
 
 # formal-verify — Formal verification assets (optional, advisory)

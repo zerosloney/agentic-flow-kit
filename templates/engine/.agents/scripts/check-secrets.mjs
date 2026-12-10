@@ -6,7 +6,7 @@
 //              2026-10-21 owner 指令「密钥本地不扫」退役该腿，旗标保留供手动/测试）
 //   SECRETS_SCAN_BASE=<sha>（2026-10-29 secrets-incr，verify 默认档注入）= 范围增量：只扫 <sha>..HEAD
 //     新提交（锚点 = 最近绿行头，经 verify 的祖先校验——历史被 rebase 改写则锚失效回落全量）；
-//     覆盖链 = 每次绿行扫过锚..当刻，逐次滚动；全量兜底仍由 --full 本地档与 CI main 重档承担。
+//     覆盖链 = 每次绿行扫过锚..当刻，逐次滚动；全量兜底仍由 --full 本地档与 enterprise CI（--full）承担。
 //     基线（存量豁免）在两种模式下同样适用。sha 解析不出 → loud WARN + 回退全量（fail-safe）。
 // 二进制解析序（机理登记 = .agents/notes/runtime-env.md §6.3 gitleaks 条）：
 //   GITLEAKS_BIN 环境变量（.mjs/.js 结尾经本进程 node 直跑——测试注缝）→ PATH 上 gitleaks

@@ -147,7 +147,7 @@ if (touchesWorkflowDocFace) {
 
 // 密钥扫描本地腿退役（2026-10-21，owner 指令「密钥本地不扫」）：pre-commit 不再扫密钥——原
 // gitleaks protect 暂存增量门与 commit-check.cjs 敏感信息正则段同批撤除（后者误报 papercut ×4 消债）。
-// 执法面收敛 verify 安全段 secrets-scan（关单 + CI main 全量 detect+基线；develop 引擎段不含 security 门）。
+// 执法面收敛 verify 安全段 secrets-scan（关单 + enterprise CI（--full）全量 detect+基线；standard CI 的 --product 不含安全段）。
 // 登记：mechanism-registry「密钥扫描门」行 + runtime-env §6.5 退役行 + papercuts 2026-10-14 行闭环。
 
 // 先确认后改代码（2026-11-03 建）已于 2026-11-08 档 2-D 位移 .githooks/commit-msg：
@@ -158,7 +158,7 @@ if (touchesWorkflowDocFace) {
 // 缺失时回退包内默认实现 flow-kit hook local-pre-commit，两者皆缺失才 advisory）。
 // 2026-10-29 条件化（AI 写路径拦截已前移宿主写前门 flow-kit hook pre-write-check——
 // 快照复用同一批 check-*.mjs，判据单源不变）：四门改**触及代码面才跑**，纯文档/台账提交零成本。
-// 四门仍保留于此——2026-11-11 起已接入 verify product cohort（CI --mid/--full 执法；本地增量档
+// 四门仍保留于此——2026-11-11 起已接入 verify product cohort（CI --product/--full 执法；本地增量档
 // 单边化 CI，口径单源 verify-scope.CI_UNILATERAL_GATE_IDS），本地 pre-commit 仍是最早拦截点：
 // 手工编辑（不经宿主）提交时刻即拦，不得再撤（mechanism-registry 口径）。
 // 触发面单源 = .agents/config/project-faces.json（faces.mjs，与 verify/宿主门同源）：

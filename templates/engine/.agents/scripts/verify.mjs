@@ -36,7 +36,7 @@
 //     merge-base）、仓库尚无任何提交时，增量基线不可得 → 输出原因与降级建议后 exit 0（不判红、不落账）；
 //     有 origin 的既有路径（含 diff 面为空的 fail-loud exit 2）零变化。
 //   --product = 纯业务面（仅 cohort product，不含引擎段与安全段），不落 all-gates 凭证。
-//   --mid = CI 中档（PR→develop / develop 直推）：业务面同 --product，但 backend-test 仅跑单元测试
+//   --mid = 手动中档（原 PR→develop / develop 直推；生成 CI 不调用）：业务面（product + security），但 backend-test 仅跑单元测试
 //       （--unit-only，不碰集成测试库）；不落 all-gates 凭证。三档口径见 §6.5（本地轻 / PR 中 / main 重）。
 //   **产品门单边化 CI（2026-11-08 档 1 减重；2026-11-11 增代码四门）**：缺省档与 --scope / --face 增量档
 //     不再执行产品 cohort 5 门（backend-build / backend-test / frontend-lint / frontend-unit-test /
@@ -231,8 +231,9 @@ const GATES = [
   // 却从未进任何门表，71 处存量断档积累数月无人见（当日 DAG 感知重写 + HISTORY_BASELINE 声明后
   // 首次全绿，方具挂门条件）。pre-commit 仅 --staged 前缀面，全史审计由此门独担。
   // verify-diet 二批（2026-10-21 P0-2，owner 拍板）：本地关单不再重复付全史扫描（~37s）——TF_BUILD 外
-  // 执行期 loud-skip（diff 面触台账即回列；门表/--list 恒 22，同 lane-surface-ci「本地跳过」先例）；全史审计由 CI 独担
-  // （main 全量 verify 含本门；develop 最小 CI 面 secrets+check-loop 不含本门——2026-10-25 起），新违规仍被提交时刻 --staged 增量门当场拦。
+  // 执行期 loud-skip（diff 面触台账即回列；门表/--list 恒 22，同 lane-surface-ci「本地跳过」先例）；
+  // 全史审计由本地 --full 与 enterprise CI（--full）承担（standard CI 为 --product，不含引擎段），
+  // 新违规仍被提交时刻 --staged 增量门当场拦。
   { id: 'ledger-invariant', cohort: 'engine', name: t('确认台账不变量（历史全扫）', 'Confirmation ledger invariant (full history scan)', ROOT), cmd: 'flow-kit run check-ledger-invariant.mjs', folder: '.', type: 'shell' },
   // 泳道 diff 面（ai-native-review-p1）：CI（TF_BUILD/合并提交检出）按基准执法——产品契约面
   // 改动须 diff 内协伴 L2+ 入口；本地手跑无基准事实 → 脚本内 advisory 跳过（显式 --base origin/main 可预检）。
@@ -617,7 +618,7 @@ function usageText() {
     '              无 origin / 零提交的本地仓 loud-skip exit 0 并给降级建议，不判红）',
     '  --face <面> 显式面覆盖增量档（backend|frontend|tests|data|docs，逗号多值；与 --full/--scope 互斥；跳过 24h 兜底）',
     '  --product   纯业务面（仅 product，不含引擎段与安全段）',
-    '  --mid       CI 中档（PR→develop / develop 直推）：业务面 + 后端只跑单测',
+    '  --mid       手动中档（原 PR→develop / develop 直推；生成 CI 不调用）：业务面（product + security）+ 后端只跑单测',
     '  --engine    仅引擎段自检',
     '',
     '增量档（缺省 / --scope / --face）产品门单边化 CI（2026-11-08 档 1 减重；2026-11-11 增代码门；2026-11-24 技术栈产品门改项目配置）：',
@@ -642,7 +643,7 @@ function usageText() {
     '              local repo without origin / zero commits loud-skips with exit 0 and a degraded-mode hint, not red)',
     '  --face <f>  explicit face override for the incremental tier (backend|frontend|tests|data|docs, comma-separated; mutually exclusive with --full/--scope; skips the 24h fallback)',
     '  --product   business product surface only (product cohort; excludes engine and security)',
-    '  --mid       CI mid tier (PR→develop / direct develop push): product surface + backend unit tests only',
+    '  --mid       manual mid tier (formerly PR→develop / direct develop push; generated CI does not call it): business surface (product + security) + backend unit tests only',
     '  --engine    engine section only',
     '',
     'Incremental tiers (default / --scope / --face) make product gates unilateral CI (2026-11-08 tier 1 diet; 2026-11-11 code gates added; 2026-11-24 stack product gates moved to project config):',
@@ -729,15 +730,15 @@ async function run() {
   // entry.scope 标记不裁门（stub 整表替换，测试通道用它做凭证渲染的集成断言）。
   const engineOnly = argv.includes('--engine');
   const productOnly = argv.includes('--product');
-  // --mid（2026-10-29 三档门禁）：CI 中档 = PR→develop / develop 直推。业务面（product + security）
-  // 与 --product 同集合，唯 backend-test 换「只跑单测」（不碰集成测试库）——PR 阶段不依赖测试库
-  // 副本，DB 回归留给 develop→main 的重档（全量 22 门）。同 --product 不落 all-gates 凭证：
+  // --mid（2026-10-29 三档门禁）：手动中档（原 PR→develop / develop 直推）。业务面（product + security，
+  // 比 --product 多安全段），唯 backend-test 换「只跑单测」（不碰集成测试库）——PR 阶段不依赖测试库
+  // 副本，DB 回归留给 --full 重档（全量 22 门）。同 --product 不落 all-gates 凭证：
   // 分档绿不是关单凭证（关单仍要本地全量）。
   const midOnly = argv.includes('--mid');
   const explicitScope = argv.includes('--scope');
   const explicitFull = argv.includes('--full');
   // 重档判定（2026-11-06 修复）：显式 `--full` 或默认档回落全量（24h 无绿行 / diff 面解析失败）——
-  // 门禁链据此让 backend-test 跑含集成的全量；默认档/中档仍单测档（集成执法点 = pre-push --select-range + CI 重档）。
+  // 门禁链据此让 backend-test 跑含集成的全量；默认档/中档仍单测档（集成执法点 = pre-push --select-range + CI verify --product / --full）。
   let fullTier = explicitFull;
   const listOnly = argv.includes('--list');
   if (explicitScope && explicitFull) {
@@ -749,11 +750,11 @@ async function run() {
     process.exit(2);
   }
   if (productOnly && (engineOnly || explicitScope)) {
-    console.error(t('[verify] --product 与 --engine / --scope 互斥（业务面全量分档，CI main 用）', '[verify] --product is mutually exclusive with --engine / --scope (full product-surface tier, used by CI main)', ROOT));
+    console.error(t('[verify] --product 与 --engine / --scope 互斥（业务面分档，standard CI 用）', '[verify] --product is mutually exclusive with --engine / --scope (product-surface tier, used by standard CI)', ROOT));
     process.exit(2);
   }
   if (midOnly && (engineOnly || productOnly || explicitScope)) {
-    console.error(t('[verify] --mid 与 --engine / --product / --scope 互斥（业务面分档，CI 中档用）', '[verify] --mid is mutually exclusive with --engine / --product / --scope (product-surface tier, used by CI mid tier)', ROOT));
+    console.error(t('[verify] --mid 与 --engine / --product / --scope 互斥（业务面分档，手动中档用）', '[verify] --mid is mutually exclusive with --engine / --product / --scope (product-surface tier, manual mid tier)', ROOT));
     process.exit(2);
   }
   if (faceArg && explicitFull) {
@@ -897,7 +898,7 @@ async function run() {
   const skipSet = scope ? new Set(scope.skippedGateIds) : new Set();
   // CI-only 门（verify-diet 二批 2026-10-21 P0-2；2026-10-24 复核 P1 收紧）：ledger-invariant 全史扫描
   // 在 TF_BUILD 外默认 loud-skip，但 diff 面触及台账/修剪 manifest 时回列（verify-scope.ledgerTouched）
-  // ——台账变更才付 ~90s，未触及仍跳过；全量档（无 scope）与 CI 照跑。绿行 envSkips 记录跳过事实。
+  // ——台账变更才付 ~90s，未触及仍跳过；全量档（无 scope）与 enterprise CI（--full）照跑。绿行 envSkips 记录跳过事实。
   const CI_ONLY_GATE_IDS = new Set(['ledger-invariant']);
   const isCiEnv = isCi();
   const localLedgerSkip = !testCmd && !stubCmd && !isCiEnv
@@ -913,15 +914,15 @@ async function run() {
     : stubCmd ? [{ id: 'stub', cohort: 'engine', name: t('夹具单门', 'Fixture gate', ROOT), cmd: stubCmd, folder: '.', type: 'shell' }]
     : engineOnly ? GATES.filter((g) => g.cohort === 'engine')
     : productOnly ? GATES.filter((g) => g.cohort === 'product') // 纯业务面：仅 product，不含引擎段与安全段（team CI）
-    // 中档（--mid）：业务面同 --product，唯一差异 = backend-test 只跑单元测试（不碰集成测试库）。
+    // 中档（--mid）：业务面（product + security），唯一差异 = backend-test 只跑单元测试（不碰集成测试库）。
     // 门 id/名称不变，deps 边（backend-test ← backend-build）照旧成立。
     : midOnly ? GATES.filter((g) => g.cohort !== 'engine')
       .map((g) => (g.id === 'backend-test'
         ? { ...g, cmd: `${g.cmd} --unit-only`, name: t('后端单元测试（不含集成测试）', 'Backend unit tests (excluding integration tests)', ROOT) }
         : g))
     // 重档（--full / 默认档回落，2026-11-06 修复）：全量门表（基础门 + 项目产品门 + 栈自动门），backend-test 不附 --unit-only（含集成）——
-    // 直推 main 与 PR→main 的 CI 重档执法面（CI 已备 TEST_DB_ALLOW_DEV=1 逃生，见 azure-pipelines.yml）；
-    // 本地默认档/中档仍单测档（集成在 pre-push --select-range / CI 重档）。
+    // enterprise CI（--full）执法面；
+    // 本地默认档/中档仍单测档（集成在 pre-push --select-range / CI verify --product / --full）。
     // !scopeMode 兜住裸 --list：裸 --list 门表不裁剪（裁剪只在增量档执行期与 --list --scope/--face 生效）。
     : fullTier || !scopeMode ? GATES
     // 增量档（缺省 / --scope / --face；2026-11-08 档 1-B 产品门单边化 CI）：
@@ -930,7 +931,7 @@ async function run() {
     //   恒不执行——执法点单边移交 CI（--full/--mid/--product 与 azure-pipelines 一字不变）；门清单上方
     //   打印跳过说明行（UNILATERAL_NOTE）。面裁（skipSet）保留：给定/计算面仍决定 entry.scope 审计事实。
     // ② secrets-scan 降范围增量——锚点 = 上方绿行锚（祖先校验过），每轮只扫 锚..HEAD 新提交
-    //   （实测全史 15s → 0.8s）；无锚点（首跑/树红后）自动全量，全史兜底留 --full 与 CI main 重档。
+    //   （实测全史 15s → 0.8s）；无锚点（首跑/树红后）自动全量，全史兜底留 --full 与 enterprise CI（--full）。
     // ③ 引擎段 + wiki-consistency 恒跑（关单主干；单测档 --unit-only 随 backend-test 单边化一并退役）。
     : GATES.filter((g) => !skipSet.has(g.id) && !CI_UNILATERAL_GATE_IDS.has(g.id))
       .map((g) => {
@@ -1287,7 +1288,7 @@ async function run() {
       if (fastEngineTests) entry.fastTests = true;
       // 单测档标记（unitOnly，2026-10-29 backend-unit-tier）随档 1-B 退役：增量档 backend-test 已整体
       // 单边化 CI（本地不再有「只跑单测」的后端门），该字段若继续落账反而失真；无消费方读它
-      // （policy.mjs hasFreshVerifyLine / gen-verify-evidence 均不消费），集成执法点照旧在 pre-push 与 CI 重档。
+      // （policy.mjs hasFreshVerifyLine / gen-verify-evidence 均不消费），集成执法点照旧在 pre-push 与 CI verify --product / --full。
       if (process.env.PIPELINE_RUN_ID) entry.runId = process.env.PIPELINE_RUN_ID;
       // 引擎资产缺失（issue #73）：凭证不落宿主仓——loud 注记一轮一次，全绿轮由此处（最早到达点）
       // 打，失败轮已由失败行打过，后续摘要生成点静默。

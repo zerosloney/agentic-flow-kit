@@ -1,5 +1,5 @@
 # Azure Pipelines — AI-native 门禁
-# standard 档只跑纯业务 CI；enterprise 档含全量引擎/安全门禁与证据链；tier=lean 时安装器不写本文件。
+# standard 档只跑纯业务 CI；enterprise 档含全量引擎/安全门禁与证据链；tier=lean 默认不写本文件（显式 --ci 时按 standard 策略渲染）。
 trigger:
   branches:
     include:

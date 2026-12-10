@@ -16,7 +16,7 @@
 //   见 .agents/config/mechanism-registry.md；main 推送回归普通全量扫描。）
 //
 // 机器门：本地钩子（本地机器门）+ 远端 CI 业务面兜底（azure-pipelines.yml；
-//   trigger main + develop：main 直推跑 verify --full（全量 20 门，含密钥门），develop 直推跑 verify --mid（业务面 + 后端单测）——三档化 2026-10-29；治理门全在本地——口径单源 runtime-env §6.5）。
+//   trigger main + develop：standard 档均跑 verify --product（纯业务面），enterprise 档均跑 verify --full（全量门，含密钥门）；治理门全在本地——口径单源 runtime-env §6.5）。
 //   （PR 面板评审台账门已于 2026-11-09 退役为手动工具——自动门拆除，编排见 .agents/commands/pr-review.md。）
 // 不要用 `git push --no-verify` 绕开——钩子未通过（闭环断档 / 构建门 / 推送前测试）先修复再推。
 const { spawnSync } = require('node:child_process');

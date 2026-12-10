@@ -100,7 +100,7 @@ agentic-flow-kit
 ## 快速开始
 
 ```bash
-# 个人模式（完整核心工作流、仅本地门禁、不生成 CI）
+# 个人模式（核心工作流全套、lean 档精简治理仪式；仅本地门禁、不生成 CI）
 npx agentic-flow-kit install --agent claude --tier solo --lang zh-CN --stack node --target .
 
 # 团队协作模式（默认 standard/team 档：仅业务 CI；按需叠加可选能力包）
