@@ -33,6 +33,7 @@ node bin/flow-kit.mjs doctor --target <tmp>
 node bin/flow-kit.mjs doctor --target <tmp> --matrix          # host × 保证矩阵（--json 可机读）
 node bin/flow-kit.mjs sandbox enter --target <tmp> --dry-run sh  # 硬化容器会话入口
 node bin/flow-kit.mjs evolve --target <tmp> --propose --json  # 周常离线演进报告/提案
+node bin/flow-kit.mjs runtime run --goal "..." --executor claude --verification "npm test" --target <tmp>
 node bin/flow-kit.mjs doctor --target <tmp> --attest --out proof.json
 npm run doctor:self                       # 对当前仓库执行 doctor（需当前仓库已安装引擎）
 ```

@@ -524,6 +524,7 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 | R9-5 | memory 检索：`kb-search --scope memory` 覆盖 ADR / glossary / decision-maps，`all` 默认多一节 | S | `templates/engine/.agents/scripts/kb-search.mjs`、`tests/kb-search-memory.test.mjs` | DONE |
 | R9-6 | Guard MCP 带外强制与自动接线：`flow-kit mcp guard` 暴露 guard_write / guard_patch / guard_delete / guard_shell / guard_commit；`install/upgrade --guard-mcp` 注入 MCP-capable 宿主并写 manifest；`--guard-strict` 在声明权限模型的宿主上 deny 原生写/命令工具；doctor 校验缺失/role/严格条目漂移 | L | `src/governance/guard-mcp.mjs`、`src/commands/mcp.mjs`、`src/install/plan.mjs`、`src/install/mcp.mjs`、`src/commands/install.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-guard-mcp.md`、`tests/guard-mcp.test.mjs`、`tests/guard-wiring.test.mjs`、`tests/guard-strict.test.mjs` | DONE |
 | R9-7 | 无 MCP 宿主容器纵深：sandbox 容器统一 `--init` / `--cap-drop ALL` / `no-new-privileges`；`sandbox enter` 提供硬化 `-it` 会话；doctor 对既无 hooks 也无 MCP 的宿主给 containment advisory | M | `src/install/sandbox.mjs`、`src/commands/sandbox.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-sandbox-containment.md`、`tests/sandbox.test.mjs` | DONE |
+| R9-8 | L2 混合运行时：`flow-kit runtime run/status/list`，引擎拥有宏循环、上下文、验证回流、预算与断点；单步模型推理交给 `agent-executor` 的宿主 CLI；状态落 `.agents/cache/runtime/` | L | `src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、`src/cli/main.mjs`、ADR `2026-12-12-hybrid-runtime.md`、`tests/hybrid-runtime.test.mjs` | DONE |
 
 验收：
 - `doctor --matrix`（含 `--json`）逐宿主输出能力与缺失项；enterprise 缺 write/shell 时 install 默认告警、doctor fail；`--require-guarantees` 时 install 拒装；standard 仅 advisory。
@@ -537,3 +538,4 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 - `--guard-strict` 在 Claude 上 deny 原生写/命令工具并 allow guard MCP 工具；doctor 对严格条目缺失判 fail；无 strict 权限模型的宿主明确告警。
 - `outcome-metrics` 从 `.agents/mcp-audit.jsonl` 汇总 guard 放行/拒绝/fail-closed 计数；缺源显式列出。
 - `sandbox exec/enter` 容器参数含 `--init`、`--cap-drop ALL`、`no-new-privileges`；`sandbox enter --dry-run` 可无引擎预演；doctor 对无 hooks/MCP 宿主给 containment advisory。
+- `runtime run` 在实现→验证失败→修复→验证通过的 fake executor 上闭环；maxSteps/成本预算停机并可续跑；验证命令拒绝 shell 元字符。

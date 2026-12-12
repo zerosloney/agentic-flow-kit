@@ -16,7 +16,7 @@ const COMMANDS = [
   'doctor', 'delivery', 'adopt-ci', 'diff', 'status', 'workspace', 'platform', 'devcontainer', 'add-skill', 'remove-skill',
   'skills', 'new-host', 'explain', 'docs', 'list-hosts', 'policy', 'bundle', 'sbom',
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
-  'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'evolve', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
+  'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'evolve', 'optimize-skill', 'runtime', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
 ];
 
 // 命令表：每个命令的处理器按需 import()，短命令（--version / help / hook）不再解析 DAG 引擎、
@@ -67,6 +67,7 @@ const COMMAND_TABLE = {
   eval: ['evolution', 'evalCommand', true],
   evolve: ['evolution', 'evolveCommand', true],
   'optimize-skill': ['evolution', 'optimizeSkillCommand', true],
+  runtime: ['hybrid-runtime', 'runtimeCommand', true],
   wiki: ['wiki', 'wikiCommand', true],
   workflow: ['workflow', 'workflowCommand', true],
   pipeline: ['workflow', 'workflowCommand', true],
@@ -108,6 +109,7 @@ const MODULE_LOADERS = {
   'govern': () => import('../commands/govern.mjs'),
   'rules': () => import('../commands/rules.mjs'),
   'evolution': () => import('../commands/evolution.mjs'),
+  'hybrid-runtime': () => import('../commands/hybrid-runtime.mjs'),
   'wiki': () => import('../commands/wiki.mjs'),
   'workflow': () => import('../commands/workflow.mjs'),
 };
@@ -183,7 +185,7 @@ async function main(argv) {
     else console.log(readVersion());
     return 0;
   }
-  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'evolve', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern', 'delivery']);
+  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'evolve', 'optimize-skill', 'runtime', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern', 'delivery']);
   if (command === 'help' && args._[1] && SELF_HELP_COMMANDS.has(args._[1])) {
     command = args._[1];
     args._ = [command, 'help', ...args._.slice(2)];

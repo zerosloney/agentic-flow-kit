@@ -1,0 +1,358 @@
+// Hybrid Runtime — L2：引擎拥有任务循环，模型步骤委托给外部 Agent CLI。
+//
+// 边界：
+//   - 引擎负责：任务状态、上下文装配、步骤派发、验证、失败回流、预算、断点续跑、报告。
+//   - 宿主 CLI 负责：单步内的模型推理与工具微循环（claude / codex / gemini / cmd: / stdio:）。
+//   - 引擎不调用模型 API；每个 step 通过 agent-executor 的 receipt 交换结果。
+//
+// 状态落 .agents/cache/runtime/<runId>.json（运行态、gitignore、可重建）。
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  createAgentExecutorAdapter,
+  tokenizeCommandLine,
+  resolveWindowsExecutable,
+  validateWindowsArgv,
+} from '../workflow/agent-executor.mjs';
+
+export const RUNTIME_STATE_REL = path.join('.agents', 'cache', 'runtime');
+export const DEFAULT_LIMITS = Object.freeze({
+  maxSteps: 6,
+  maxCostUsd: null,
+  maxTokens: null,
+  maxDurationMs: 30 * 60 * 1000,
+  timeoutMs: 120000,
+});
+
+function stateDir(target) {
+  return path.join(target, RUNTIME_STATE_REL);
+}
+
+function statePath(target, runId) {
+  return path.join(stateDir(target), `${runId}.json`);
+}
+
+function clampText(text, maxChars) {
+  const s = String(text || '');
+  return s.length > maxChars ? `${s.slice(0, maxChars)}\n… (truncated ${s.length - maxChars} chars)` : s;
+}
+
+function git(target, args) {
+  const r = spawnSync('git', args, { cwd: target, encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) return null;
+  return String(r.stdout || '').trim();
+}
+
+function readBounded(target, rel, maxChars = 4000) {
+  try {
+    return clampText(fs.readFileSync(path.join(target, rel), 'utf8'), maxChars);
+  } catch {
+    return '';
+  }
+}
+
+export function createRunId(goal) {
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const hash = createHash('sha256').update(`${goal}\0${Date.now()}`).digest('hex').slice(0, 6);
+  return `${stamp}-${hash}`;
+}
+
+export function readRuntimeState(target, runId) {
+  try {
+    return JSON.parse(fs.readFileSync(statePath(target, runId), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function listRuntimeStates(target) {
+  const dir = stateDir(target);
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort();
+  } catch {
+    return [];
+  }
+  return names.map((name) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+    } catch {
+      return null;
+    }
+  }).filter(Boolean);
+}
+
+export function writeRuntimeState(target, state) {
+  const file = statePath(target, state.runId);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  return file;
+}
+
+export function buildRuntimeContext(target, { goal, history = [], verification = null, maxChars = 12000 } = {}) {
+  const status = git(target, ['status', '--porcelain']) || '';
+  const head = git(target, ['log', '-1', '--format=%h %s']) || '';
+  const top = (() => {
+    try {
+      return fs.readdirSync(target).filter((n) => !n.startsWith('.')).slice(0, 40).join(', ');
+    } catch {
+      return '';
+    }
+  })();
+  const agents = readBounded(target, 'AGENTS.md', 4000);
+  const context = {
+    goal,
+    repo: {
+      head,
+      status: clampText(status, 4000),
+      topLevel: top,
+    },
+    history: history.slice(-5).map((step) => ({
+      index: step.index,
+      action: step.action,
+      ok: step.ok,
+      summary: clampText(step.summary, 600),
+      touchedFiles: step.touchedFiles || [],
+      error: step.error || null,
+    })),
+    lastVerification: verification
+      ? {
+        ok: verification.ok,
+        command: verification.command || null,
+        status: verification.status ?? null,
+        stdout: clampText(verification.stdout, 3000),
+        stderr: clampText(verification.stderr, 2000),
+      }
+      : null,
+    agents: clampText(agents, 4000),
+  };
+  const text = JSON.stringify(context);
+  if (text.length <= maxChars) return context;
+  return { ...context, agents: clampText(agents, 1200), history: context.history.slice(-2) };
+}
+
+function runTokenized(command, { cwd, timeoutMs = 120000 } = {}) {
+  const argv = tokenizeCommandLine(command);
+  const binary = process.platform === 'win32' ? resolveWindowsExecutable(argv[0]) : argv[0];
+  if (!binary) return { ok: false, status: null, command, stdout: '', stderr: '', error: `command not found: ${argv[0]}` };
+  const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary);
+  const common = { cwd, shell: false, encoding: 'utf8', timeout: timeoutMs, windowsHide: true };
+  let res;
+  if (isCmdShim) {
+    const fullArgv = [binary, ...argv.slice(1)];
+    const problem = validateWindowsArgv(fullArgv);
+    if (problem) return { ok: false, status: null, command, stdout: '', stderr: '', error: problem };
+    res = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${fullArgv.map((a) => `"${a}"`).join(' ')}"`], {
+      ...common, windowsVerbatimArguments: true,
+    });
+  } else {
+    res = spawnSync(binary, argv.slice(1), common);
+  }
+  return {
+    ok: res.status === 0 && !res.error,
+    status: res.status,
+    command,
+    stdout: clampText(res.stdout, 8000),
+    stderr: clampText(res.stderr, 4000),
+    ...(res.error ? { error: res.error.message } : {}),
+  };
+}
+
+export function runVerification(target, command, { timeoutMs = 120000 } = {}) {
+  const cmd = String(command || '').trim();
+  if (!cmd) return { ok: null, skipped: 'no-verification-command', command: null };
+  try {
+    return runTokenized(cmd, { cwd: target, timeoutMs });
+  } catch (err) {
+    return { ok: false, status: null, command: cmd, stdout: '', stderr: '', error: err.message };
+  }
+}
+
+function normalizeUsage(receipt) {
+  const u = receipt?.usage || {};
+  return {
+    inputTokens: Number(u.inputTokens) || 0,
+    outputTokens: Number(u.outputTokens) || 0,
+    totalTokens: Number(u.totalTokens) || (Number(u.inputTokens) || 0) + (Number(u.outputTokens) || 0),
+    costUsd: Number(u.costUsd) || 0,
+  };
+}
+
+function sumUsage(total, usage) {
+  total.inputTokens += usage.inputTokens;
+  total.outputTokens += usage.outputTokens;
+  total.totalTokens += usage.totalTokens;
+  total.costUsd += usage.costUsd;
+  return total;
+}
+
+function budgetStopReason(state, limits, startedAt) {
+  if (state.steps.length >= limits.maxSteps) return 'max-steps';
+  if (limits.maxTokens != null && state.usage.totalTokens > limits.maxTokens) return 'max-tokens';
+  if (limits.maxCostUsd != null && state.usage.costUsd > limits.maxCostUsd) return 'max-cost';
+  if (limits.maxDurationMs != null && Date.now() - startedAt > limits.maxDurationMs) return 'max-duration';
+  return null;
+}
+
+export async function runHybridRuntime({
+  target = process.cwd(),
+  goal,
+  executorSpec = 'claude',
+  verificationCommand = null,
+  maxSteps = DEFAULT_LIMITS.maxSteps,
+  maxCostUsd = DEFAULT_LIMITS.maxCostUsd,
+  maxTokens = DEFAULT_LIMITS.maxTokens,
+  maxDurationMs = DEFAULT_LIMITS.maxDurationMs,
+  timeoutMs = DEFAULT_LIMITS.timeoutMs,
+  runId = null,
+  resume = false,
+} = {}) {
+  const targetAbs = path.resolve(target);
+  if (!goal || !String(goal).trim()) throw new Error('goal is required');
+  const id = runId || createRunId(goal);
+  const startedAt = Date.now();
+  const existing = resume && runId ? readRuntimeState(targetAbs, id) : null;
+  const state = existing || {
+    version: 1,
+    runId: id,
+    goal: String(goal).trim(),
+    executor: String(executorSpec || 'claude'),
+    verificationCommand: verificationCommand || null,
+    status: 'running',
+    startedAt: new Date(startedAt).toISOString(),
+    updatedAt: new Date(startedAt).toISOString(),
+    steps: [],
+    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, costUsd: 0 },
+    lastVerification: null,
+    stopReason: null,
+  };
+  state.status = 'running';
+  state.stopReason = null;
+  state.verificationCommand = verificationCommand || state.verificationCommand || null;
+  const limits = { maxSteps, maxCostUsd, maxTokens, maxDurationMs };
+  if (state.verificationCommand) {
+    try {
+      tokenizeCommandLine(String(state.verificationCommand));
+    } catch (err) {
+      throw new Error(`invalid verification command: ${err.message}`);
+    }
+  }
+  const adapter = createAgentExecutorAdapter(state.executor, { target: targetAbs, timeoutMs });
+
+  for (let i = state.steps.length; i < maxSteps; i += 1) {
+    const reason = budgetStopReason(state, limits, startedAt);
+    if (reason) {
+      state.status = 'stopped';
+      state.stopReason = reason;
+      break;
+    }
+    const stepNo = state.steps.length + 1;
+    const context = buildRuntimeContext(targetAbs, {
+      goal: state.goal,
+      history: state.steps,
+      verification: state.lastVerification,
+    });
+    const node = {
+      id: `step-${stepNo}`,
+      role: 'coder',
+      action: stepNo === 1 ? 'implement' : 'repair',
+      title: state.goal,
+      model: null,
+      executor: null,
+      meta: { step: stepNo, maxSteps },
+    };
+    const receipt = await adapter(node, {
+      runId: id,
+      attempts: stepNo,
+      ticket: {
+        goal: state.goal,
+        step: stepNo,
+        maxSteps,
+        context,
+        verification: state.lastVerification,
+        instructions: [
+          'Work only on the goal.',
+          'Return a JSON receipt with summary, touchedFiles and evidence.',
+          'If verification fails, diagnose and fix before reporting ok.',
+        ],
+      },
+    });
+    const usage = normalizeUsage(receipt);
+    sumUsage(state.usage, usage);
+    const step = {
+      index: stepNo,
+      action: node.action,
+      ok: Boolean(receipt.ok),
+      summary: receipt.summary || '',
+      touchedFiles: receipt.touchedFiles || [],
+      artifacts: receipt.artifacts || [],
+      evidence: receipt.evidence || {},
+      error: receipt.error || receipt.reason || null,
+      usage,
+      executor: receipt.executorMeta || null,
+      at: new Date().toISOString(),
+    };
+    state.steps.push(step);
+    state.updatedAt = new Date().toISOString();
+    writeRuntimeState(targetAbs, state);
+
+    if (receipt.rejected || receipt.suspended) {
+      state.status = 'blocked';
+      state.stopReason = receipt.reason || (receipt.rejected ? 'rejected' : 'suspended');
+      break;
+    }
+    if (!receipt.ok) {
+      // 非致命失败交给下一轮 repair；步数/预算由循环头统一裁决。
+      continue;
+    }
+
+    const verification = runVerification(targetAbs, state.verificationCommand, { timeoutMs });
+    state.lastVerification = verification;
+    state.updatedAt = new Date().toISOString();
+    writeRuntimeState(targetAbs, state);
+
+    if (verification.ok === true) {
+      state.status = 'done';
+      break;
+    }
+    if (verification.ok === null) {
+      // 没有验证命令：收据 ok 即视为完成，但明确标注未验证。
+      state.status = 'done';
+      state.stopReason = verification.skipped || 'unverified';
+      break;
+    }
+    // 验证失败 → 下一轮 repair，把 stdout/stderr 通过 context 回喂。
+  }
+
+  if (state.status === 'running') {
+    state.status = 'stopped';
+    state.stopReason = budgetStopReason(state, limits, startedAt) || 'max-steps';
+  }
+  state.updatedAt = new Date().toISOString();
+  state.finishedAt = state.finishedAt || new Date().toISOString();
+  const file = writeRuntimeState(targetAbs, state);
+  return { ...state, statePath: file };
+}
+
+export function renderRuntimeReport(state) {
+  const lines = [];
+  lines.push(`# Runtime — ${state.runId}`);
+  lines.push('');
+  lines.push(`- goal: ${state.goal}`);
+  lines.push(`- executor: \`${state.executor}\``);
+  lines.push(`- status: **${state.status}**${state.stopReason ? ` (${state.stopReason})` : ''}`);
+  lines.push(`- steps: ${state.steps.length}`);
+  lines.push(`- tokens: ${state.usage.totalTokens}；cost: ${state.usage.costUsd} USD`);
+  if (state.lastVerification) {
+    lines.push(`- verification: ${state.lastVerification.ok === true ? 'pass' : state.lastVerification.ok === null ? 'skipped' : 'fail'}${state.lastVerification.command ? `；\`${state.lastVerification.command}\`` : ''}`);
+  }
+  lines.push('');
+  lines.push('| # | action | ok | summary | touched |');
+  lines.push('|---|---|---|---|---|');
+  for (const step of state.steps) {
+    lines.push(`| ${step.index} | ${step.action} | ${step.ok ? 'Y' : 'N'} | ${String(step.summary || step.error || '').replace(/\|/g, '\\|').slice(0, 120)} | ${(step.touchedFiles || []).join(', ')} |`);
+  }
+  return `${lines.join('\n')}\n`;
+}

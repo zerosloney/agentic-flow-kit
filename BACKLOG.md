@@ -736,3 +736,9 @@
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
 | 75 | 无 hooks / MCP 的宿主没有容器纵深：原生写/命令无法被引擎拦截，只能靠 git 钩子事后兜底 | `src/install/sandbox.mjs`、`src/commands/sandbox.mjs` 的 `enter`、`src/commands/doctor.mjs`、ADR `2026-12-12-sandbox-containment.md` | sandbox 容器统一 `--init` / `--cap-drop ALL` / `no-new-privileges`；`sandbox enter` 提供 `-it` 硬化会话且 `--dry-run` 可预演；doctor 对无 hooks/MCP 宿主给 containment advisory；`tests/sandbox.test.mjs` 覆盖 | DONE |
+
+## AI-Native 完善批次五（2026-12-12，条目 76）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 76 | 执行面外置：任务循环、上下文、验证回流、预算、断点都在宿主/人手里，引擎只发 work-order | `src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、`flow-kit runtime`、ADR `2026-12-12-hybrid-runtime.md` | 引擎宏循环可跑“实现→验证失败→修复→验证通过”；maxSteps/token/cost/墙钟停机；`.agents/cache/runtime/` 状态可 status/list/续跑；验证命令 tokenized、拒绝元字符；fake executor 端到端覆盖 | DONE |

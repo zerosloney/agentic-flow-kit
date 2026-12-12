@@ -6,6 +6,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **15 宿主一次铺开**：trae / codebuddy / codex / codeartsdoer / claude / opencode / qwen / pi / cline / commandcode / cursor / qoder / zcode / dsh / antigravity；能力单源在 `src/hosts/registry.mjs`，新宿主可作插件接入。
 - **前沿自演进与闭环（v2.13.0）**：集成处方自愈飞轮、动态测试影响图（TIA）、语义沙箱符号授权、双模型独立背书、防洪熔断、时序复盘、影子试跑与技能自优化 8 大演进机制。
 - **周常离线闭环（evolve）**：`flow-kit evolve` 串联会话经验派生、dream、评测状态、结果指标与技能候选，落 `workflow/evolution/` 报告与提案；GitHub CI 模板带周常 schedule，只出报告不自动合并。
+- **混合运行时（L2）**：`flow-kit runtime run` 由引擎拥有任务循环、上下文、验证回流、预算与断点；单步模型推理仍交给 claude/codex/gemini 或 `cmd:` 执行器，`status/list` 可回查。
 - **多层声明式规则引擎**：统一项目、租户与企业级规范，单源预算与健康审计。
 - **幂等安装与升级**：`install-manifest.json` 记文件哈希，冲突默认跳过、`--force` 覆盖；`upgrade` / `adopt` / `prune` / `diff` 全生命周期可回查。
 - **双语**：`--lang zh-CN`（默认）或 `en`，语言包覆盖文档、提示词、脚手架与安装器输出。

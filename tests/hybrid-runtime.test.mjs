@@ -1,0 +1,154 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { makeTmp } from './helpers/tmp.mjs';
+import {
+  listRuntimeStates,
+  readRuntimeState,
+  runHybridRuntime,
+  runVerification,
+} from '../src/runtime/hybrid-runtime.mjs';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+
+function fixture() {
+  const dir = makeTmp('flow-kit-runtime-');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'fake.mjs'), `
+import fs from 'node:fs';
+let raw='';
+process.stdin.on('data',d=>raw+=d).on('end',()=>{
+  const env=JSON.parse(raw);
+  const step=env.ticket.step;
+  const value=step===1?'bad':'good';
+  fs.writeFileSync('artifact.txt', value+'\\n');
+  console.log(JSON.stringify({ok:true, summary:'step '+step, touchedFiles:['artifact.txt'], usage:{input_tokens:10,output_tokens:5,costUsd:0.01}}));
+});
+`, 'utf8');
+  fs.writeFileSync(path.join(dir, 'check.mjs'), `
+import fs from 'node:fs';
+process.exit(fs.readFileSync('artifact.txt','utf8').trim()==='good'?0:1);
+`, 'utf8');
+  return dir;
+}
+
+function run(args, cwd) {
+  return spawnSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+}
+
+test('hybrid runtime loops: verification failure feeds a repair step, then passes', async () => {
+  const dir = fixture();
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'make artifact good',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 3,
+  });
+  assert.equal(state.status, 'done');
+  assert.equal(state.steps.length, 2);
+  assert.equal(state.steps[0].ok, true);
+  assert.equal(state.lastVerification.ok, true);
+  assert.equal(state.usage.totalTokens, 30);
+  assert.equal(fs.readFileSync(path.join(dir, 'artifact.txt'), 'utf8').trim(), 'good');
+  assert.ok(fs.existsSync(state.statePath));
+});
+
+test('hybrid runtime stops at maxSteps and can resume from persisted state', async () => {
+  const dir = fixture();
+  const first = await runHybridRuntime({
+    target: dir,
+    goal: 'resume me',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 1,
+  });
+  assert.equal(first.status, 'stopped');
+  assert.equal(first.stopReason, 'max-steps');
+  assert.equal(first.steps.length, 1);
+
+  const resumed = await runHybridRuntime({
+    target: dir,
+    goal: first.goal,
+    executorSpec: first.executor,
+    verificationCommand: first.verificationCommand,
+    maxSteps: 3,
+    runId: first.runId,
+    resume: true,
+  });
+  assert.equal(resumed.runId, first.runId);
+  assert.equal(resumed.status, 'done');
+  assert.equal(resumed.steps.length, 2);
+  assert.equal(resumed.usage.totalTokens, 30);
+});
+
+test('hybrid runtime stops on cost budget before the next step', async () => {
+  const dir = fixture();
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'budget',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 5,
+    maxCostUsd: 0.005,
+  });
+  assert.equal(state.status, 'stopped');
+  assert.equal(state.stopReason, 'max-cost');
+  assert.equal(state.steps.length, 1);
+});
+
+test('runtime verification gateway rejects shell metacharacters', () => {
+  const dir = fixture();
+  const result = runVerification(dir, 'node check.mjs; rm -rf /');
+  assert.equal(result.ok, false);
+  assert.match(result.error, /metachar|shell|BAD_ARGS/i);
+});
+
+test('runtime CLI runs, reports and resumes a persisted session', () => {
+  const dir = fixture();
+  const started = run([
+    'runtime', 'run', '--goal', 'cli runtime', '--executor', 'cmd:node fake.mjs',
+    '--verification', 'node check.mjs', '--max-steps', '1', '--json', '--target', dir,
+  ], dir);
+  assert.equal(started.status, 1, started.stderr);
+  const first = JSON.parse(started.stdout);
+  assert.equal(first.status, 'stopped');
+  assert.equal(readRuntimeState(dir, first.runId).status, 'stopped');
+
+  const resumed = run(['runtime', 'run', '--run', first.runId, '--max-steps', '3', '--json', '--target', dir], dir);
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const second = JSON.parse(resumed.stdout);
+  assert.equal(second.status, 'done');
+  assert.equal(second.steps.length, 2);
+
+  const status = run(['runtime', 'status', '--run', first.runId, '--json', '--target', dir], dir);
+  assert.equal(status.status, 0);
+  assert.equal(JSON.parse(status.stdout).status, 'done');
+
+  const list = run(['runtime', 'list', '--json', '--target', dir], dir);
+  assert.equal(list.status, 0);
+  assert.ok(listRuntimeStates(dir).some((s) => s.runId === first.runId));
+  assert.ok(JSON.parse(list.stdout).some((s) => s.runId === first.runId));
+});
+
+test('hybrid runtime rejects an invalid verification command before spending a model step', async () => {
+  const dir = fixture();
+  await assert.rejects(
+    runHybridRuntime({
+      target: dir,
+      goal: 'bad verification',
+      executorSpec: 'cmd:node fake.mjs',
+      verificationCommand: 'node check.mjs; rm -rf /',
+    }),
+    /invalid verification command/i,
+  );
+  assert.equal(fs.existsSync(path.join(dir, 'artifact.txt')), false);
+});

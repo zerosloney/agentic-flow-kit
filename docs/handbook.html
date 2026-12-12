@@ -1823,6 +1823,7 @@ flow-kit remove-skill my-skill --target .</code></pre>
 <li class="indent-0">生成 attestation、SBOM；</li>
 <li class="indent-0">查看 workflow 状态、任务投影、指标；</li>
 <li class="indent-0">周常离线演进审计（<code>flow-kit evolve</code>：派生经验、dream、评测状态、结果指标、技能候选，只出报告/提案）；</li>
+<li class="indent-0">混合运行时（<code>flow-kit runtime run</code>：引擎拥有宏循环/上下文/验证/预算/续跑，单步模型仍由外部 CLI 执行）；</li>
 <li class="indent-0">推进 <code>pipeline-run</code> 的确定性状态。</li>
 
 <p>例如：</p>
@@ -2243,6 +2244,7 @@ flow-kit hook --help</code></pre>
 <tr><td><code>flow-kit shadow-run</code></td><td>影子试跑</td></tr>
 <tr><td><code>flow-kit eval</code></td><td>行为评测</td></tr>
 <tr><td><code>flow-kit evolve</code></td><td>周常离线演进审计：经验派生、dream、评测/结果指标、技能候选，出报告与提案</td></tr>
+<tr><td><code>flow-kit runtime</code></td><td>混合运行时：宏循环/上下文/验证/预算/续跑；单步模型由外部 CLI 执行</td></tr>
 <tr><td><code>flow-kit optimize-skill</code></td><td>技能自优化</td></tr>
 <tr><td><code>flow-kit skills</code></td><td>技能 lint、eval、审计（安装用 <code>flow-kit add-skill</code>）</td></tr>
 <tr><td><code>flow-kit wiki</code></td><td>知识库检索与一致性</td></tr>
