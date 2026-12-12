@@ -180,7 +180,8 @@ export function groundQuote({ quote, docText, familyTexts = [] } = {}) {
   return { ok: false, reason: 'ungrounded', anchor, residual };
 }
 
-// findReusedDelegatedQuote(rows, {quote, doc, excludeBatch})：跨文档引用复用检测（BACKLOG 48，纯函数）。
+// findReusedDelegatedQuote(rows, {quote, doc, excludeBatch, batchDocs})：跨文档引用复用检测
+// （BACKLOG 48，纯函数；batchDocs = 本次调用的全部文档，R10-1 起用于撤销感知的同批重来）。
 // 判据：既有 chat-delegated 行的 quote 与本次引文归一后**相同或互相包含**（同句，不做模糊相似度），
 // 包含判定中被包含的一方须 ≥ GROUND_ANCHOR_MIN（8 字），否则「可以」这类短片段会命中一切；
 // 且该引文**不是纯放行语**（与 groundQuote ③ 同源：stripRelease 后残余 > RESIDUAL_TOLERANCE——
@@ -194,15 +195,32 @@ export function groundQuote({ quote, docText, familyTexts = [] } = {}) {
 // 放宽为「相同或互相包含」。已知局限：两次调用各拼**不同**的短尾巴（都 ≥8 字、彼此不包含）且总长
 // 都不超过 MAX_DELEGATED_QUOTE 时，本判定拦不住——长度上限只压缩拼接空间，不做相似度。
 // 未命中返回 null。
-export function findReusedDelegatedQuote(rows, { quote, doc, excludeBatch = null } = {}) {
+// R10-1（revert-aware retro-batch）：被 revert 注记作废的批准行不再算「这句原话已用于该文档」，
+// 但只在**该文档属于本次调用**时生效——撤销后把同一句原话连同原文档一起重新确认（同批重来）
+// 是合法路径；借撤销把原话扩用到无关文档，以及不撤销就换文档复用，仍被拦。
+export function findReusedDelegatedQuote(rows, { quote, doc, excludeBatch = null, batchDocs = null } = {}) {
   const q = normalizeQuote(quote);
   if (!q) return null;
   if (stripRelease(q).length <= RESIDUAL_TOLERANCE) return null; // 纯放行语不指涉具体文档
   const base = path.basename(String(doc ?? '').replace(/\\/g, '/'), '.md');
   if (!base) return null;
+  const rowBase = (row) => path.basename(String(row.doc ?? '').replace(/\\/g, '/'), '.md');
+  const batchBases = new Set((Array.isArray(batchDocs) ? batchDocs : [])
+    .map((d) => path.basename(String(d ?? '').replace(/\\/g, '/'), '.md')).filter(Boolean));
+  const revertedAfter = (row) => {
+    if (typeof row.ts !== 'string') return false;
+    const t0 = Date.parse(row.ts);
+    return (Array.isArray(rows) ? rows : []).some((r) => {
+      if (!r || r === row || String(r.doc ?? '') !== String(row.doc ?? '')) return false;
+      if (typeof r.stage !== 'string' || !r.stage.startsWith('revert-') || typeof r.ts !== 'string') return false;
+      const t1 = Date.parse(r.ts);
+      return Number.isFinite(t0) && Number.isFinite(t1) ? t1 > t0 : r.ts > row.ts;
+    });
+  };
   const sameQuote = (Array.isArray(rows) ? rows : []).filter((row) => {
     if (!row || row.source !== 'chat-delegated' || typeof row.quote !== 'string') return false;
     if (excludeBatch != null && row.batch === excludeBatch) return false;
+    if (batchBases.has(rowBase(row)) && revertedAfter(row)) return false; // 撤销作废且本次随原文档重来
     const e = normalizeQuote(row.quote);
     if (!e) return false;
     // 既有行同样须非纯放行语：此前由「相等」隐含（纯放行语不会构成实义复用），加入包含判定后须显式判。
@@ -211,7 +229,6 @@ export function findReusedDelegatedQuote(rows, { quote, doc, excludeBatch = null
       || (q.includes(e) && e.length >= GROUND_ANCHOR_MIN)
       || (e.includes(q) && q.length >= GROUND_ANCHOR_MIN);
   });
-  const rowBase = (row) => path.basename(String(row.doc ?? '').replace(/\\/g, '/'), '.md');
   if (sameQuote.some((row) => rowBase(row) === base)) return null;
   return sameQuote.find((row) => rowBase(row) !== base) ?? null;
 }

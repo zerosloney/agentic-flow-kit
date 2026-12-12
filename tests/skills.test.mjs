@@ -491,11 +491,11 @@ test('pipeline-run docs use four-stage logical view wording instead of six-stage
   assert.match(fs.readFileSync(path.join(KIT, enFiles[0]), 'utf8'), /four-stage logical view backed by an internal state machine/);
 });
 
-test('workflow README documents the L1 two-commit exception', () => {
+test('workflow README documents the L1 ledger-backed close-out', () => {
   const zh = fs.readFileSync(path.join(KIT, 'templates/scaffold/workflow/README.md'), 'utf8');
   const en = fs.readFileSync(path.join(KIT, 'locales/en/overrides/workflow/README.md'), 'utf8');
-  assert.match(zh, /L1 普通需求：先提交 approved plan \+ 代码，再提交 plan\(done\) \+ 确认分片 \+ verify 凭证，共两笔/);
-  assert.match(en, /ordinary L1 requirements: first commit the approved plan with the code, then commit plan\(done\) \+ confirmation shard \+ verify evidence, for two commits total/i);
+  assert.match(zh, /L1 普通需求：`approved` 由确认台账留痕、无需中间提交；代码 \+ plan\(done\) \+ 确认分片 \+ verify 凭证可同一笔提交/);
+  assert.match(en, /ordinary L1 requirements: the approved state is kept in the confirmation ledger, so no intermediate commit is needed; code \+ plan\(done\) \+ confirmation shard \+ verify evidence can land in one commit/i);
 });
 
 test('pause-safely reuses the session-resume handoff template', () => {

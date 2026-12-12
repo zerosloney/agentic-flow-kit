@@ -46,7 +46,7 @@
 ## 执行模型与级别路由
 
 - **L0 极简道**：小范围确定性改动直接实现、验证并通过单笔 commit 附 `L0: <判据>` 落库。
-- **L1 快速道**：一份 `plan` 起步，完成实现与 `verify` 后关单（L1 普通需求：先提交 approved plan + 代码，再提交 plan(done) + 确认分片 + verify 凭证，共两笔）。
+- **L1 快速道**：一份 `plan` 起步，完成实现与 `verify` 后关单（L1 普通需求：`approved` 由确认台账留痕、无需中间提交；代码 + plan(done) + 确认分片 + verify 凭证可同一笔提交）。
 - **L2 / L3 阶段流**：`intent` → `spec`（含独立复核）→ `plan` → 实现与验证 → 关单（详见 `.agents/commands/stages.md`）。
 <!-- flow-kit:if pack=audit -->
 - 委派与自做记录使用 `workflow/delegations.md` 时，被委派方按 `<子智能体/角色>@<模型族>` 记录（存量行不回补）。

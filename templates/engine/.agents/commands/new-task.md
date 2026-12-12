@@ -87,9 +87,9 @@
 1. **定级**：按 §1 确认未命中 L2/L3，写入 plan frontmatter `级别: L1`。
 2. **检索**：`flow-kit run kb-search.mjs --scope workflow --module <module> "<关键词>"`；命中已有 spec 或同类 incident 时先对齐结论，避免重复新建。
 3. **立 plan**：`flow-kit run fill-plan.mjs --level L1 --topic <主题> --output workflow/plans/<YYYY-MM-DD>-<主题>.md`（无历史事故且无红线时可加 `--lite` 生成三节精简版），填实目标、改动方案与可测试验收标准。
-4. **确认后动手**：`flow-kit run confirm-doc.mjs <plan> --delegated "<用户原话>"` 将状态推至 `approved`（同一句原话覆盖多份 L1 时首次使用 `--batch`；改承诺面须重新确认并 `--reconfirm`）。修复类任务改码前执行 `flow-kit run fix-task.mjs start`，关单后 `stop`。
+4. **确认后动手**：`flow-kit run confirm-doc.mjs <plan> --delegated "<用户原话>"` 将状态推至 `approved`（同一句原话覆盖多份 L1 时首次使用 `--batch`；改承诺面须重新确认并 `--reconfirm`；同批被拆开后的受控重来：先 `--revert --delegated "<该次放行原话>"` 撤销已批准的份，再 `--batch` 一次确认——不要手改状态行）。修复类任务改码前执行 `flow-kit run fix-task.mjs start`，关单后 `stop`。
 5. **验证**：执行 `flow-kit run verify.mjs --scope`；涉 UI 改动走 `.agents/skills/verify-ui/SKILL.md`；触及 `.agents/skills|commands|roles` 时跑 `flow-kit run agent-eval.mjs check`。
-6. **关单提交**：先提交 `approved` plan 与代码，再跑 `confirm-doc.mjs` 将 plan 置 `done` 并提交文档与凭证（独立关单可用 `.agents/skills/workflow-closeout/SKILL.md`）。
+6. **关单提交**：`approved` 由确认台账留痕，无需中间提交；完成实现与 `verify` 后跑 `confirm-doc.mjs` 将 plan 置 `done`，代码 + plan(done) + 确认分片 + 凭证可同一笔提交（走 `.agents/skills/workflow-closeout/SKILL.md` 时它只提交文档与凭证，代码先自行提交）。
 
 ## 2. 级别子路由
 

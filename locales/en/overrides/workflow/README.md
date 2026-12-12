@@ -46,7 +46,7 @@ All four document types start with a restricted YAML frontmatter (`key: value` p
 ## Execution Model & Routing
 
 - **L0 minimal path**: small deterministic edits go straight to code, verify, and single commit with `L0: <criterion>`.
-- **L1 fast track**: start with one `plan`, implement, verify, and close (ordinary L1 requirements: first commit the approved plan with the code, then commit plan(done) + confirmation shard + verify evidence, for two commits total).
+- **L1 fast track**: start with one `plan`, implement, verify, and close (ordinary L1 requirements: the approved state is kept in the confirmation ledger, so no intermediate commit is needed; code + plan(done) + confirmation shard + verify evidence can land in one commit).
 - **L2 / L3 staged flow**: `intent` → `spec` (with independent review) → `plan` → implement & verify → close (see `.agents/commands/stages.md`).
 <!-- flow-kit:if pack=audit -->
 - When recording delegations in `workflow/delegations.md`, format assignees as `<subagent/role>@<model family>` (existing rows are not backfilled).

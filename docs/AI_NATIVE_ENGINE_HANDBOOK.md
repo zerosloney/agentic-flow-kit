@@ -445,14 +445,14 @@ flow-kit run verify.mjs --scope
 # 关单前检查（关单门同款）：索引无断档 + scope 对账
 flow-kit workflow check
 flow-kit workflow scope workflow/plans/2026-12-03-export-profile.md --strict
-# confirm-doc 落 done 时另有关单改动面对账门（scopeGate）：自 plan 的 approved 提交起逐提交对账，改了未声明的文件即拒；锚 policy scopeSince（v17）
+# confirm-doc 落 done 时另有关单改动面对账门（scopeGate）：自 plan 的 approved 凭据（台账 ts 锚或 approved 提交）起逐提交对账，改了未声明的文件即拒；锚 policy scopeSince（v17）
 
-# 关单＝两笔提交：① 先提交 approved plan + 代码（done 前置门要求 git 历史留有 approved 态）
-git add workflow/plans/2026-12-03-export-profile.md src/ tests/ && git commit -m "feat: 用户数据导出接口"
-
-# ② confirm-doc 落 done，approved → done
+# 关单＝一次提交：approved 由确认台账留痕，无需中间提交
 flow-kit run confirm-doc.mjs workflow/plans/2026-12-03-export-profile.md \
   --delegated "验收通过，关单吧。"
+
+# 代码 + plan(done) + 确认分片 + verify 凭证同一笔提交（走 closeout.mjs 时它只提交文档与凭证）
+git add workflow/plans/2026-12-03-export-profile.md src/ tests/ .agents && git commit -m "feat: 用户数据导出接口"
 
 # ③ 再提交 done 文档、确认分片与 verify 凭证
 git add workflow/ && git commit -m "chore: 关单留痕"
@@ -525,8 +525,8 @@ Agent：已回到 Build 修复，重新跑 Test……
 
 用户：确认关单。
 
-Agent：先提交 approved plan 与代码，confirm-doc 落 done；
-      再提交 done 文档、确认分片与 verify 凭证（两笔提交）。
+Agent：confirm-doc 落 done（approved 凭据来自确认台账）；
+      代码 + plan(done) + 确认分片 + verify 凭证同笔提交（走 closeout.mjs 时只提交文档与凭证）。
 ```
 
 ### 5.5 修复与事故流
@@ -1106,6 +1106,14 @@ POSIX 下还要确认 `.githooks/*` 具有可执行位。
 - 如果承诺确实变化：用户重新点头，执行 `flow-kit run confirm-doc.mjs <doc> --reconfirm --delegated "<用户原话>"`（`--reconfirm` 必须配 `--delegated`）；
 - 如果只是勾验收、补证据、回填复核行：不应触发，检查归一规则或登记 papercut；
 - 不要手改 frontmatter 状态。
+
+### 10.5.1 同批 plan 被拆成逐份确认（跨文档复用门拒绝）
+
+若几份 plan 本就属于同一次用户放行，却被逐份确认、第二份被引文复用门拒绝：
+
+- 先撤销先前的单份批准：`flow-kit run confirm-doc.mjs <已批准文档> --revert --delegated "<该次放行原话>"`（`--revert` 只受理机器落账的 `approved`，且须复用授权该批准的原话；台账追加 `revert-draft` 注记，状态回到 `draft`）；
+- 再对同批文档一次批量确认：`flow-kit run confirm-doc.mjs <doc...> --batch --delegated "<该次放行原话>"`；
+- 不要手改状态行或删台账分片——撤销注记才是可审计的“重来”通道。
 
 ### 10.6 `work-order` 一直停着
 

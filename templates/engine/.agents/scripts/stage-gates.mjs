@@ -718,8 +718,44 @@ function historyGateFor(root, abs, rel, status, traceHit) {
   return { ok: true, hit };
 }
 
+// ledgerApprovalHit：台账事实优先的 approved 凭据（R10-1 done-gate-ledger-first）。
+// confirm-doc 落 approved 时会同时写入「状态: approved + 确认指纹」与一行 stage=approved 台账
+// （fingerprint = 确认时刻全篇指纹）。台账行本身即「approved 曾存在」的机器事实——done 不再要求
+// approved 中间态先单独进 git 历史（省掉一次为过门而补的空提交）。三类结果：
+//   hit   —— 文档确认指纹前缀命中一条 approved 行（台账即凭据）
+//   stale —— 有确认指纹、也有 approved 行，但无一行对得上指纹（手改状态 / 台账残缺）
+//   none  —— 无确认指纹或无 approved 行 → 交 git 历史兜底（存量件 / 旧装户）
+function ledgerApprovalHit(root, rel, abs) {
+  const fmFp = readFm(abs, '确认指纹');
+  if (!fmFp) return { kind: 'none' };
+  let rows;
+  try { rows = loadAllConfirmations(root); } catch { return { kind: 'none' }; }
+  const norm = (p) => String(p || '').replace(/\\/g, '/');
+  const relNorm = norm(rel);
+  const exact = (rows || []).filter((r) => r && norm(r.doc) === relNorm && r.stage === 'approved' && typeof r.fingerprint === 'string');
+  if (!exact.length) return { kind: 'none' };
+  const hit = exact.find((r) => r.fingerprint.startsWith(fmFp));
+  if (hit) return { kind: 'hit', row: hit };
+  return { kind: 'stale', row: exact[exact.length - 1] };
+}
+
 export function doneGateFor(root, abs, rel) {
-  return historyGateFor(root, abs, rel, 'approved', approvedTraceHit);
+  const ledger = ledgerApprovalHit(root, rel, abs);
+  if (ledger.kind === 'hit') return { ok: true, via: 'ledger', hit: String(ledger.row.fingerprint).slice(0, 16) };
+  if (ledger.kind === 'stale') {
+    return {
+      ok: false,
+      reason: `确认指纹与 approved 台账行不一致（文档 ${readFm(abs, '确认指纹')} / 台账 ${String(ledger.row.fingerprint).slice(0, 16)}）——approved 不是确认门落账的那一份`,
+      hint: '台账 append-only：内容确经用户重新点头的走 --reconfirm 重录指纹；否则把文档恢复为台账末行的状态后重走确认（不要手改成新态）',
+    };
+  }
+  const g = historyGateFor(root, abs, rel, 'approved', approvedTraceHit);
+  if (g.ok) return g;
+  return {
+    ...g,
+    reason: `${g.reason}；且确认台账没有与之指纹对应的 approved 行`,
+    hint: 'approved 凭据二选一：① 按确认门落账——文档恢复为 draft 后 flow-kit run confirm-doc.mjs <doc> --delegated "<用户原话>"（台账行即凭据，无需中间提交）；② 提交 approved 态留下 git 历史（存量件）',
+  };
 }
 
 // fixedGateFor：incident「fixed→closed」前置门；与 approved 历史门同源同豁免。
@@ -952,8 +988,10 @@ export function incidentFixGate(root, docRel, { currentBatch } = {}) {
 // （closeout 提交的候选路径清单不含它们）。范围采集与 L0 豁免 = check-scope-range.rangeChanges，
 // 白名单 / 匹配 / 对账 = check-scope.mjs，均单源复用。声明集 = 本 plan 的声明 ∪ 范围内其他 plan 的声明
 // （多任务同分支推进，别的 plan 已承诺的不算越界）。
+// git 无 approved 锚时（R10-1 done-gate-ledger-first：approved 可只落台账、不单独提交）用台账
+// approved 行的 ts 作时钟锚：取批准之后最早的提交，以其父为基线；批准后尚无提交则锚在 HEAD。
 // 跳过（fail-open，confirm-doc 打印原因）：policy 无 scopeSince 键 / 锚前存量 / legacy / declared /
-// 非 git / plan 未解析到声明路径 / 批准提交不在首父链或本身是合并 / 根提交 / git 失败。
+// 非 git / plan 未解析到声明路径 / 无 approved 锚且无台账行 / 锚提交不在首父链或本身是合并 / 根提交 / git 失败。
 import { extractDeclared, isPlanDoc, loadWhitelist, reconcile } from './check-scope.mjs';
 import { rangeChanges } from './check-scope-range.mjs';
 
@@ -964,11 +1002,22 @@ const SCOPE_SKIP_REASONS = {
   declared: '声明了存量确认态豁免',
   'no-git': '非 git 仓',
   'no-declared': 'plan 未解析到声明路径（核对改动面/任务拆解/改动方案节）',
-  'no-anchor': 'approved 态未入 git 历史（先提交 approved 再置 done）',
+  'no-anchor': 'approved 态未入 git 历史，且确认台账没有 approved 行（先确认落账，或提交 approved 再置 done）',
   'merge-anchor': 'approved 提交是合并提交，分支侧改动无法按首父链归属',
   'root-commit': 'approved 提交是根提交，无父提交可作对账基线',
   'git-error': 'git 调用失败',
 };
+
+// latestApprovedTs：该文档最近一条 approved 台账行的 ts（时钟锚兜底，R10-1）。无台账 → ''。
+function latestApprovedTs(root, rel) {
+  let rows;
+  try { rows = loadAllConfirmations(root); } catch { return ''; }
+  const norm = (p) => String(p || '').replace(/\\/g, '/');
+  const relNorm = norm(rel);
+  const hit = (rows || []).filter((r) => r && norm(r.doc) === relNorm && r.stage === 'approved' && typeof r.ts === 'string');
+  return hit.length ? hit[hit.length - 1].ts : '';
+}
+
 export function scopeGate(root, abs, rel) {
   let pol;
   try { pol = loadKitPolicy(root); } catch { return { ok: true, skipped: 'policy', reason: SCOPE_SKIP_REASONS.policy }; }
@@ -984,16 +1033,43 @@ export function scopeGate(root, abs, rel) {
   };
   const anchorLines = gitLines(['log', '-1', '--format=%H', '--first-parent', '-G', '^状态:[[:space:]]*approved', '--', rel]);
   if (anchorLines === null) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
-  const anchor = anchorLines[0] || '';
-  if (!anchor) return { ok: true, skipped: 'no-anchor', reason: SCOPE_SKIP_REASONS['no-anchor'] };
-  const parents = gitLines(['rev-list', '--parents', '-n', '1', anchor]);
-  if (parents === null || !parents.length) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
-  const parentList = parents[0].split(/\s+/).slice(1);
-  if (parentList.length !== 1) {
-    const code = parentList.length ? 'merge-anchor' : 'root-commit';
-    return { ok: true, skipped: code, reason: SCOPE_SKIP_REASONS[code] };
+  let anchor = anchorLines[0] || '';
+  let rangeFrom = '';
+  if (anchor) {
+    const parents = gitLines(['rev-list', '--parents', '-n', '1', anchor]);
+    if (parents === null || !parents.length) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
+    const parentList = parents[0].split(/\s+/).slice(1);
+    if (parentList.length !== 1) {
+      const code = parentList.length ? 'merge-anchor' : 'root-commit';
+      return { ok: true, skipped: code, reason: SCOPE_SKIP_REASONS[code] };
+    }
+    rangeFrom = parentList[0];
+  } else {
+    // R10-1（done-gate-ledger-first）：approved 不再要求独立提交 → git 里可能没有 approved 锚。
+    // 改用确认台账 approved 行的 ts 作时钟锚：取「批准之后」最早的提交，以其父为基线；批准后尚无
+    // 提交则基线 = HEAD（空区间），改动全在工作树、由下方 dirty 覆盖。时钟可信边界与既有「git
+    // author date」判据同级（本地时间可伪造，事后对质仍靠台账 + git 历史）。
+    const rowTs = latestApprovedTs(root, rel);
+    if (!rowTs) return { ok: true, skipped: 'no-anchor', reason: SCOPE_SKIP_REASONS['no-anchor'] };
+    const sinceShas = gitLines(['log', '--format=%H', `--since=${rowTs}`]);
+    if (sinceShas === null) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
+    if (!sinceShas.length) {
+      anchor = (gitLines(['rev-parse', 'HEAD']) || [])[0] || '';
+      if (!anchor) return { ok: true, skipped: 'no-anchor', reason: SCOPE_SKIP_REASONS['no-anchor'] };
+      rangeFrom = anchor;
+    } else {
+      anchor = sinceShas[sinceShas.length - 1];
+      const parents = gitLines(['rev-list', '--parents', '-n', '1', anchor]);
+      if (parents === null || !parents.length) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
+      const parentList = parents[0].split(/\s+/).slice(1);
+      if (parentList.length !== 1) {
+        const code = parentList.length ? 'merge-anchor' : 'root-commit';
+        return { ok: true, skipped: code, reason: SCOPE_SKIP_REASONS[code] };
+      }
+      rangeFrom = parentList[0];
+    }
   }
-  const range = rangeChanges(root, parentList[0], 'HEAD');
+  const range = rangeChanges(root, rangeFrom, 'HEAD');
   if (range.error) return { ok: true, skipped: 'git-error', reason: SCOPE_SKIP_REASONS['git-error'] };
   const dirty = gitLines(['diff', '--name-only', 'HEAD']) || [];
   const changed = [...new Set([...range.changed, ...dirty])];
@@ -1005,7 +1081,7 @@ export function scopeGate(root, abs, rel) {
       ok: false,
       base: anchor,
       outOfScope,
-      reason: `自 approved 提交 ${anchor.slice(0, 8)} 起有 ${outOfScope.length} 个改动不在 plan 声明内`,
+      reason: `自 approved 锚 ${anchor.slice(0, 8)} 起有 ${outOfScope.length} 个改动不在 plan 声明内`,
       hint: '① 确属本 plan → 把这些路径补进「改动面」后重新确认（confirm-doc <doc> --reconfirm）；② 不属本 plan → 拆出单独提交或另立 plan。预览：flow-kit run check-scope.mjs <doc> --base <approved 提交>',
     };
   }
@@ -1034,18 +1110,32 @@ export function ledgerStateGate(root, docRel, { st, hasFingerprint = false, rows
   // R1：台账末行 vs 状态行（只比较同一 family 的次序；跨 family 不比较）
   const last = docRows[docRows.length - 1];
   if (last) {
+    // revert-draft / revert-open 注记行把台账末态重置回 draft / open（R10-1 脚本化撤销）；
+    // 次序判定按重置后的有效态，提示里仍保留原始 stage 名。
+    const lastEff = last.stage === 'revert-draft' ? 'draft' : last.stage === 'revert-open' ? 'open' : last.stage;
     const docOrder = DOC_STAGE_ORDER[st];
     const incOrder = INCIDENT_STAGE_ORDER[st];
-    const order = docOrder !== undefined && DOC_STAGE_ORDER[last.stage] !== undefined
+    const order = docOrder !== undefined && DOC_STAGE_ORDER[lastEff] !== undefined
       ? DOC_STAGE_ORDER
-      : incOrder !== undefined && INCIDENT_STAGE_ORDER[last.stage] !== undefined
+      : incOrder !== undefined && INCIDENT_STAGE_ORDER[lastEff] !== undefined
         ? INCIDENT_STAGE_ORDER
         : null;
-    if (order && order[last.stage] > order[st]) {
+    if (order && order[lastEff] > order[st]) {
       return {
         ok: false,
         reason: `状态行为「${st}」，但台账末行已是 ${last.stage}（${last.ts || '未知时间'}）`,
-        hint: '状态行疑似被手改回退——已落账的确认不可回退：把状态行恢复为台账末行的状态（不要删除台账分片）；内容有改动用 --reconfirm 重录指纹',
+        hint: '状态行疑似被手改回退——已落账的确认不可手改回退：确需撤销走 --revert（带授权该批准的原话），或把状态行恢复为台账末行的状态（不要删除台账分片）；内容有改动用 --reconfirm 重录指纹',
+      };
+    }
+    // R3（R10-1 confirm-tamper-guard）：状态行超前台账末行——approved/done/fixed/closed 只由
+    // confirm-doc 产生（先写状态 + 追加台账）；台账末行还没到该态 = 状态行被手改，或上次写入在
+    // 写盘与落账之间中断。与 R1 对称：两个方向都不许在台账之外改状态。
+    if (order && order[st] !== undefined && order[lastEff] !== undefined && order[st] > order[lastEff]) {
+      return {
+        ok: false,
+        tamper: true,
+        reason: `状态行为「${st}」，但台账末行仍是 ${last.stage}（${last.ts || '未知时间'}）——该状态没有经确认门落账`,
+        hint: '状态只由 confirm-doc 写：若上次落账中断，先把状态行恢复为台账末行的状态再重走确认（不要手改成新态）；内容确已变更走 --reconfirm',
       };
     }
   }
@@ -1071,7 +1161,7 @@ export function ledgerStateGate(root, docRel, { st, hasFingerprint = false, rows
   return {
     ok: false,
     reason: `文档带确认痕迹（${evidence.join('/')}），但确认台账没有它的行`,
-    hint: '台账分片可能被删除或移走——已落账的确认不可回退：从 git 恢复 .agents/confirmations.d/ 分片后再试，不要重做确认',
+    hint: '台账分片可能被删除或移走——已落账的确认不可重做绕过：从 git 恢复 .agents/confirmations.d/ 分片后再试；确需撤销走 confirm-doc --revert（带授权该批准的原话）',
   };
 }
 

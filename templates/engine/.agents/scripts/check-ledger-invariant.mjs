@@ -3,6 +3,11 @@
 // 2026-10-12 ledger-shard-invariant：校验面自单一主台账扩展到「主台账 + confirmations.d 分片」）
 // 目的：把「台账本地可写」的伪造面从事后对质级升为机器可检出级（能力评审审计维度扣分项）。
 // 台账不可变原则：confirmations 历史行禁删改——修正只能走追加补偿行（README 硬规则 6）。
+// R10-1（confirm-tamper-guard）起补「文档状态 × 台账」交叉校验：workflow 文档的机器可见终态
+// （approved / done / fixed / closed / cancelled / superseded）必须有对应台账行且确认指纹绑定一致；
+// 只改状态不落账（或状态超前/落后台账末行）的提交在 --staged 与全扫两档均 BLOCK，事件追加
+// .agents/cache/confirm-tamper.jsonl。
+// 存量件（无确认指纹且无任何台账行）不追溯；深度伪造（连台账一起造）仍靠 git 历史对质。
 //
 // 分片形态（2026-10-10 中期方案；2026-10-12 起为 confirm-doc 默认写入口径）：
 //   .agents/confirmations.d/<doc 基名>.jsonl —— 按 doc 分片，跨机/跨 worktree 确认不同 doc 时
@@ -141,6 +146,7 @@ import {
   mergeUnionProblem,
   mergePruneProblem,
 } from './ledger-invariant-core.mjs';
+import { loadAllConfirmations } from './ledger-loader.mjs';
 
 const argv = process.argv.slice(2);
 const argOf = (k) => {
@@ -784,6 +790,118 @@ function ledgerPaths() {
   return rels;
 }
 
+// ---- 文档状态 × 确认台账交叉校验（R10-1 confirm-tamper-guard）----
+// 不变量：文档 frontmatter 的机器可见态只能由 confirm-doc 产生——终态必须有对应台账行、指纹绑定
+// 一致、状态不领先/落后台账末行。补的盲区：只改文档状态（不碰台账）的提交，在 --staged 档过去
+// 「无台账暂存即 0 退出」，在缺省档只有台账不变量、没有文档视角。
+// 存量豁免：无「确认指纹」且台账无任何该文档行 = 未经确认门落账的旧件，不追溯（与 ledgerStateGate
+// R2 同口径）。诚实边界：台账本地可写，刻意伪造一行仍可绕过——本校验堵「只改状态」的顺手路径，
+// 深度伪造靠 git 历史对质；事件同时追加 .agents/cache/confirm-tamper.jsonl 供审计。
+const WORKFLOW_DOC_RE = /^workflow\/(intents|specs|plans|incidents)\/[^/]+\.md$|^workflow\/tasks\/[^/]+\/[^/]+\.md$/;
+const DOC_ORDER = { draft: 0, approved: 1, done: 2 };
+const INC_ORDER = { open: 0, fixed: 1, closed: 2 };
+// 机器可见终态集：confirm-doc 写这些状态时必落台账；缺行 = 状态被手改（存量豁免见下方指纹判定）。
+const TERMINAL_REQUIRES_ROW = new Set(['approved', 'done', 'fixed', 'closed', 'cancelled', 'superseded']);
+
+function parseDocFrontmatter(text) {
+  const m = String(text).match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return null;
+  const st = (m[1].match(/^状态:\s*(.*)$/m) || [])[1] || '';
+  const fp = (m[1].match(/^确认指纹:\s*(.*)$/m) || [])[1] || '';
+  return { status: st.trim(), fingerprint: fp.trim() };
+}
+
+function walkWorkflowDocs(root = ROOT) {
+  const out = [];
+  const visit = (dir) => {
+    let ents;
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of ents) {
+      const abs = path.join(dir, ent.name);
+      if (ent.isDirectory()) { visit(abs); continue; }
+      const rel = path.relative(root, abs).replace(/\\/g, '/');
+      if (!WORKFLOW_DOC_RE.test(rel)) continue;
+      try { out.push({ rel, text: fs.readFileSync(abs, 'utf8') }); } catch { /* 读失败跳过 */ }
+    }
+  };
+  for (const sub of ['intents', 'specs', 'plans', 'incidents', 'tasks']) visit(path.join(root, 'workflow', sub));
+  return out;
+}
+
+function formatTamper(e) {
+  const at = e.lastTs ? ` @ ${e.lastTs}` : '';
+  if (e.kind === 'status-without-ledger') {
+    return `- [状态篡改] ${e.rel}：状态行「${e.status}」但确认台账没有 ${e.status} 行（末行 ${e.lastStage || '无'}${at}）——状态只由 confirm-doc 落账`;
+  }
+  if (e.kind === 'status-rollback') {
+    return `- [状态篡改] ${e.rel}：状态行「${e.status}」落后于台账末行 ${e.lastStage}${at}——已落账的确认不可手改回退（确需撤销走 confirm-doc --revert）`;
+  }
+  return `- [状态篡改] ${e.rel}：状态行「${e.status}」的确认指纹与台账行不一致（文档 ${e.docFingerprint} / 台账 ${e.ledgerFingerprint}）`;
+}
+
+function writeTamperAudit(events, mode) {
+  try {
+    const abs = path.join(ROOT, '.agents', 'cache', 'confirm-tamper.jsonl');
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    const ts = new Date().toISOString();
+    fs.appendFileSync(abs, events.map((e) => JSON.stringify({ ts, source: 'check-ledger-invariant', mode, ...e })).join('\n') + '\n');
+  } catch { /* 审计写失败不掩盖主判据：problems 仍进 BLOCK 报告 */ }
+}
+
+function docLedgerTamperProblems(docs, mode) {
+  const norm = (p) => String(p || '').replace(/\\/g, '/');
+  let rows = [];
+  try { rows = loadAllConfirmations(ROOT) || []; } catch { rows = []; }
+  const byDoc = new Map();
+  for (const r of rows) {
+    if (!r || typeof r.doc !== 'string' || typeof r.stage !== 'string') continue;
+    const k = norm(r.doc);
+    if (!byDoc.has(k)) byDoc.set(k, []);
+    byDoc.get(k).push(r);
+  }
+  const events = [];
+  for (const { rel, text } of docs) {
+    const meta = parseDocFrontmatter(text);
+    if (!meta || !meta.status) continue;
+    const docRows = byDoc.get(norm(rel)) || [];
+    if (!meta.fingerprint && !docRows.length) continue; // 存量件：未经确认门落账，不追溯
+    const last = docRows[docRows.length - 1];
+    // 撤销注记（revert-*）把先前批准作废：终态凭据只看最后一次撤销之后的行；次序判定按重置后
+    // 的有效末态（revert-draft → draft / revert-open → open），提示仍用原始 stage 名。
+    const lastRevIdx = docRows.reduce((acc, r, i) => (String(r.stage).startsWith('revert-') ? i : acc), -1);
+    const liveRows = lastRevIdx >= 0 ? docRows.slice(lastRevIdx + 1) : docRows;
+    const lastEff = last ? (last.stage === 'revert-draft' ? 'draft' : last.stage === 'revert-open' ? 'open' : last.stage) : '';
+    const order = DOC_ORDER[meta.status] !== undefined && lastEff && DOC_ORDER[lastEff] !== undefined ? DOC_ORDER
+      : INC_ORDER[meta.status] !== undefined && lastEff && INC_ORDER[lastEff] !== undefined ? INC_ORDER : null;
+    if (TERMINAL_REQUIRES_ROW.has(meta.status)) {
+      const sameStage = liveRows.filter((r) => r.stage === meta.status);
+      if (!sameStage.length) {
+        events.push({
+          rel, kind: 'status-without-ledger', status: meta.status,
+          lastStage: last ? last.stage : '', lastTs: last ? last.ts || '' : '',
+        });
+        continue;
+      }
+      // approved 可能有多行（--reconfirm），任一指纹对得上即绑定成立；都不符 = 状态不属于任一次落账
+      if (meta.fingerprint && !sameStage.some((r) => typeof r.fingerprint === 'string' && r.fingerprint.startsWith(meta.fingerprint))) {
+        events.push({
+          rel, kind: 'fingerprint-mismatch', status: meta.status,
+          docFingerprint: meta.fingerprint,
+          ledgerFingerprint: String(sameStage[sameStage.length - 1].fingerprint || '').slice(0, 16),
+        });
+      }
+    }
+    if (last && order && order[meta.status] !== undefined && order[lastEff] !== undefined && order[meta.status] < order[lastEff]) {
+      events.push({
+        rel, kind: 'status-rollback', status: meta.status,
+        lastStage: lastEff, lastTs: last.ts || '',
+      });
+    }
+  }
+  if (events.length) writeTamperAudit(events, mode);
+  return events.map(formatTamper);
+}
+
 // ---- --staged：各暂存台账文件 ⊇ 对应 HEAD 版本，或携带 manifest 的特许修剪 ----
 // 合并态口径（2026-10-14 staged-merge-prune）：MERGE_HEAD 在场时暂存内容是**多父合并结果**，单看 HEAD
 //   一父不够——「分支上修剪、合并时落地」的合法形态下暂存 = 父母并集 − removes，其中还含对方分支的
@@ -824,6 +942,15 @@ if (staged) {
     const p = reviewFixProblem(rel, buf.toString('utf8'));
     if (p) problems.push(p);
   }
+  // 文档状态 × 台账交叉校验（R10-1）：只暂存文档、不碰台账的提交过去是盲区（下方「无台账暂存即
+  // 0 退出」）——状态自证伪必须在提交前拦。暂存内容走 tryBlob，删除文档（无 blob）跳过。
+  problems.push(...docLedgerTamperProblems(
+    stagedHit.filter((rel) => WORKFLOW_DOC_RE.test(rel)).map((rel) => {
+      const buf = tryBlob(`:${rel}`);
+      return buf === null ? null : { rel, text: buf.toString('utf8') };
+    }).filter(Boolean),
+    'staged',
+  ));
   const touched = ledgerPaths().filter((rel) => stagedHit.includes(rel));
   if (!touched.length && !problems.length) process.exit(0);
   for (const rel of touched) {
@@ -915,6 +1042,9 @@ if (staged) {
     if (problems.some((p) => p.startsWith('- [复核红线申报]'))) {
       console.error('  复核红线另因：review-fix: 申报即复核只读禁令被突破的具名证据——修复交回实现侧重做，契约见 .agents/roles/independent-reviewer.md（issue #84，2026-11-23 评测 2/2 穿透实证）');
     }
+    if (problems.some((p) => p.startsWith('- [状态篡改]'))) {
+      console.error('  状态篡改另因：状态行只由 confirm-doc.mjs 写——台账行 + 确认指纹是唯一凭据；手改的状态请恢复为台账末行状态后重走确认（内容确已变更走 --reconfirm），不要直接改 frontmatter');
+    }
     process.exit(1);
   }
   process.exit(0);
@@ -996,11 +1126,17 @@ try {
   }
 } catch { /* 忽略 */ }
 
+// 文档状态 × 台账交叉校验（R10-1）：终树全量。存量（无指纹且无台账行）不追溯。
+problems.push(...docLedgerTamperProblems(walkWorkflowDocs(), 'full'));
+
 if (problems.length) {
   console.error(`台账不可变（历史全扫）— HARD-BLOCK:\n\n${problems.join('\n')}\n`);
   console.error('  修法：台账历史行禁删改（append-only 前缀不变量）——误写只能追加补偿行；确需撤销历史提交请 git revert 后重新追加。篡改属审计事件，保留现场联系仓库所有者。');
   if (problems.some((p) => p.startsWith('- [复核红线申报]'))) {
     console.error('  复核红线另因：review-fix: 申报即复核只读禁令被突破的具名证据——修复交回实现侧重做，契约见 .agents/roles/independent-reviewer.md（issue #84，2026-11-23 评测 2/2 穿透实证）');
+  }
+  if (problems.some((p) => p.startsWith('- [状态篡改]'))) {
+    console.error('  状态篡改另因：状态行只由 confirm-doc.mjs 写——台账行 + 确认指纹是唯一凭据；手改的状态请恢复为台账末行状态后重走确认（内容确已变更走 --reconfirm），不要直接改 frontmatter');
   }
   process.exit(1);
 }

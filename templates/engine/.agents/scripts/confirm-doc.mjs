@@ -22,8 +22,8 @@
 //   （判据单源 stage-gates.incidentFixGate）；未过拒绝落账。TTY 形态与存量件（三件套门 skipped）不受影响。
 // 台账：.agents/confirmations.d/<doc 基名>.jsonl 分片（入 git、追加式；2026-10-12 起为默认写入口径，
 //   --no-shard / CONFIRM_SHARDED=0 可回退主台账 .agents/confirmations.jsonl）——每行 {ts, doc, stage,
-//   fingerprint(64位), prev, source:"tty"|"chat-delegated", quote?(仅委托行), batch, seq, of,
-//   policyVersion}。
+//   fingerprint(64位), prev, source:"tty"|"chat-delegated"|"chat-delegated-revert",
+//   quote?(仅委托行), batch, seq, of, policyVersion}。撤销注记行 stage=revert-draft、fingerprint="n/a"。
 //   policyVersion（BACKLOG 33 任务级规范版本归属，2026-11-18 起纯增字段、历史行不回填）：确认时刻的
 //   kit 规范版本，单源 = policy.mjs loadKitPolicy（装户 engine.json 的 policyVersion，缺失/不在表内回退 1）。
 //   分片按 doc 命名：跨端确认不同 doc 写不同文件，从根上消除「每合并必冲突 + 手工重建」；同一 doc 被
@@ -43,6 +43,9 @@
 //       flow-kit run confirm-doc.mjs <doc...> --to superseded|cancelled（放弃态：取代/取消，留指纹与台账）
 //       flow-kit run confirm-doc.mjs <doc...> --reconfirm --delegated "<原话>"（重新确认：approved 档承诺面
 //         被改写后用户重新点头——不推进状态，只重录指纹 + 承诺面指纹；状态行仍由本脚本写，无需手改 frontmatter）
+//       flow-kit run confirm-doc.mjs <doc> --revert --delegated "<该次放行原话>"（脚本化撤销：approved → draft，
+//         台账追加 stage=revert-draft / fingerprint=n/a / source=chat-delegated-revert；撤销后可用 --batch
+//         把同批文档一次确认——这是同一原话跨文档复用的唯一受控重来通道，替代手改状态行）
 //       台账写入形态：默认分片 .agents/confirmations.d/<doc>.jsonl；--no-shard 或 CONFIRM_SHARDED=0 写主台账
 //   多文档一次传入：TTY 模式天然逐份过目键入；--delegated 默认一次仅一份（2026-09-27
 //   confirm-gate-one-per-call：多份并录曾系统性塌掉 stages.md Build 章「逐件确认」三道门），L1 协作道可
@@ -62,7 +65,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { BATCH_HINT, confirmGateFor, doneGateFor, fixedGateFor, acceptanceEvidenceGate, ACCEPTANCE_SECTION_RE, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, scopeGate, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
-import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote } from './quote-grounding.mjs';
+import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote, normalizeQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
 
 // freshVerify(root)：返回 24h 窗口内最新绿行对象（判定单源 policy.latestFreshVerifyLine）。只读，
@@ -133,6 +136,28 @@ export function resolveTransition(status, to) {
 
 // applyTransition(text, targetStage, fingerprint16)：frontmatter 内只改「状态:」行值 + 增/换「确认指纹:」行，
 // 其余字节原样保留；无 frontmatter（首行非 ---）或未闭合 → 返回 null（调用方跳过不写）
+// applyRevert(text)：approved → draft 的 frontmatter 回写（R10-1 revert）——状态行改回 draft 并删除
+// 「确认指纹:」行（指纹只证明最后一次获批；撤销后不残留，重走确认时由 applyTransition 重写）。
+// 无 frontmatter / 无状态行 → null（调用方拒绝，不手改文件）。
+export function applyRevert(text) {
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  if (!/^---\s*$/.test(lines[0] || '')) return null;
+  let end = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (/^---\s*$/.test(lines[i])) { end = i; break; }
+  }
+  if (end === -1) return null;
+  const fm = [];
+  let hasStatus = false;
+  for (let i = 1; i < end; i++) {
+    if (!hasStatus && /^状态:/.test(lines[i])) { fm.push('状态: draft'); hasStatus = true; continue; }
+    if (/^确认指纹:/.test(lines[i])) continue;
+    fm.push(lines[i]);
+  }
+  if (!hasStatus) return null;
+  return [lines[0], ...fm, ...lines.slice(end)].join('\n');
+}
+
 export function applyTransition(text, targetStage, fingerprint16) {
   const lines = String(text).replace(/\r\n/g, '\n').split('\n');
   if (!/^---\s*$/.test(lines[0] || '')) return null;
@@ -186,6 +211,7 @@ if (isMain) {
   let batchMode = false; // 协作道批量代录（--batch，2026-09-30 hybrid-governance-risk-lanes：仅 --delegated + L1）
   let strictQuote = false; // 引文接地收硬（--strict-quote）：接地不成立即拒绝落账（默认 advisory）
   let reconfirmMode = false; // 重新确认（--reconfirm）：approved 档承诺面被改写后用户重新点头——不推进状态，只重录指纹
+  let revertMode = false; // 脚本化撤销（--revert，R10-1）：approved → draft，用户原话授权的可审计回退，替代手改状态行
   // 分片台账为默认写入口径（ledger-shard-default）：确认行进 .agents/confirmations.d/<doc 基名>.jsonl，
   // 跨端/跨 worktree 确认不同 doc 时写不同文件，从根上消除「每合并必冲突 + 手工重建仪式」；
   // 同一 doc 被两端并发确认时由 .gitattributes 的 merge=jsonl-union 驱动取并集。
@@ -197,12 +223,12 @@ if (isMain) {
   // --root / --delegated / --to 的值由后一个参数消费（不参与判定），其余为布尔开关。
   const KNOWN_OPTIONS = new Set([
     '--root', '--delegated', '--to',
-    '--auto', '--batch', '--strict-quote', '--reconfirm', '--shard', '--no-shard',
+    '--auto', '--batch', '--strict-quote', '--reconfirm', '--revert', '--shard', '--no-shard',
   ]);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i].startsWith('--') && !KNOWN_OPTIONS.has(argv[i])) {
       console.error(`❌ 未知选项：${argv[i]}`);
-      console.error('用法：flow-kit run confirm-doc.mjs <doc...> [--delegated "<用户对话原话>" | --auto] [--batch] [--strict-quote] [--reconfirm] [--to superseded|cancelled] [--root <仓库根>] [--no-shard]');
+      console.error('用法：flow-kit run confirm-doc.mjs <doc...> [--delegated "<用户对话原话>" | --auto] [--batch] [--strict-quote] [--reconfirm] [--revert] [--to superseded|cancelled] [--root <仓库根>] [--no-shard]');
       process.exit(2);
     }
     if (argv[i] === '--root') root = path.resolve(argv[++i]);
@@ -212,6 +238,7 @@ if (isMain) {
     else if (argv[i] === '--batch') batchMode = true;
     else if (argv[i] === '--strict-quote') strictQuote = true;
     else if (argv[i] === '--reconfirm') reconfirmMode = true;
+    else if (argv[i] === '--revert') revertMode = true;
     else if (argv[i] === '--shard') shardMode = true;
     else if (argv[i] === '--no-shard') shardMode = false;
     else docs.push(argv[i].replace(/\\/g, '/'));
@@ -244,6 +271,22 @@ if (isMain) {
   if (batchMode && toTarget) {
     console.error('❌ --batch 不支持 --to 放弃态——放弃须逐份显式确认，不批量');
     process.exit(1);
+  }
+  // 脚本化撤销门（R10-1 revert）：撤销是用户的显式动作，不是新的放行——须带授权该批准的原话；
+  // 与一切前向/放弃/重录旗标互斥（撤销只把 approved 退回 draft，不推进状态）。
+  if (revertMode) {
+    if (!delegated) {
+      console.error('❌ --revert 须配 --delegated "<授权该批准的用户对话原话>"：撤销要指出撤销的是哪一次放行，且入台账可对质');
+      process.exit(1);
+    }
+    if (autoMode || toTarget || reconfirmMode || batchMode) {
+      console.error('❌ --revert 与 --auto / --to / --reconfirm / --batch 互斥：撤销是单份、逐份过目、不推进状态');
+      process.exit(1);
+    }
+    if (docs.length > 1) {
+      console.error('❌ --revert 一次仅撤销一份文档：撤销针对单次放行，逐份执行（不是批量动作）');
+      process.exit(1);
+    }
   }
   // AI 自治门（ai-autonomy-trust；hybrid-governance-explore-hardening 加隐式形态）：
   // 读 .agents/trust-mode.json。除显式 --auto 外，Trusted（level=2）下的非 TTY 单份调用在 TTY 门处
@@ -306,7 +349,7 @@ if (isMain) {
     }
   }
   if (!docs.length) {
-    console.error('用法：flow-kit run confirm-doc.mjs <workflow/intents|specs|plans/x.md | workflow/tasks/<task>/x.md> [...]  [--root <仓库根>] [--delegated "<用户原话>" [--batch]]');
+    console.error('用法：flow-kit run confirm-doc.mjs <workflow/intents|specs|plans/x.md | workflow/tasks/<task>/x.md> [...]  [--root <仓库根>] [--delegated "<用户原话>" [--batch]] [--revert]');
     process.exit(1);
   }
   // 产品面单源（2026-11-24 faces 收尾）：业务脏路径只认 code/ui 前缀（配置面之外不算业务面）；
@@ -369,11 +412,11 @@ if (isMain) {
   const refuseReusedQuote = (doc) => {
     if (!delegated) return false;
     const reused = findReusedDelegatedQuote(priorDelegatedRows, {
-      quote: delegatedQuote, doc, excludeBatch: batch,
+      quote: delegatedQuote, doc, excludeBatch: batch, batchDocs: docs,
     });
     if (!reused) return false;
     console.error(`❌ ${doc} 未过跨文档引文复用门：这句原话已于 ${reused.ts || '未知时间'} 用于另一份文档 ${reused.doc}——同一句有实义的原话不能换一份文档再用（原话后面拼进别的内容、或只取其中的片段，都算复用）（本份未落账、未写盘）`);
-    console.error('   已落账的确认不可回退：不要手改状态行或删除台账分片来「重来」，已确认的文档保持现状');
+    console.error('   若这些文档本就来自同一次放行：先 flow-kit run confirm-doc.mjs <已批准文档> --revert --delegated "<该次放行原话>" 撤销先前的单份批准，再用 --batch 把同批文档一次确认；不要手改状态行或删台账分片');
     console.error('   就本文档向用户另行取得原话，或改走 TTY 确认；L1 多份属同一次放行的，应在首次确认时就用 --batch 一次代录');
     refused++;
     return true;
@@ -407,7 +450,7 @@ if (isMain) {
     };
     const lane = laneOfDoc(lvl);
     // 回滚对账门（BACKLOG 56）：仅委托代录形态。手改已确认文档的状态行回退、或删除确认分片后
-    // 重做确认，都要在入口拦下——已落账的确认不可回退（判据单源 stage-gates.ledgerStateGate）。
+    // 重做确认，都要在入口拦下——已落账的确认不可静默回退（确需撤销走 --revert；判据单源 stage-gates.ledgerStateGate）。
     if (delegated) {
       const hasFingerprint = (() => {
         if (!/^---\s*$/.test(nl[0] || '')) return false;
@@ -423,6 +466,57 @@ if (isMain) {
         refused++;
         continue;
       }
+    }
+    // 脚本化撤销（--revert，R10-1 revert）：approved → draft，唯一合法的手动回退通道——把「手改状态
+    // 行」替换为「用户原话 + 台账注记」的可审计动作。前置：当前 approved、确认指纹对得上最后一次
+    // 撤销之后的 approved 台账行（证明撤销的是机器落账的那一份）；该行带原话时，本次 --delegated
+    // 须与之同句（归一后相等）——撤销复用授权该批准的那句用户原话，不引入新放行。incidents 与
+    // 终态文档不在本通道（重开是另一个决定）。
+    if (revertMode) {
+      if (st !== 'approved') {
+        console.error(`❌ ${doc} 未过撤销前置：--revert 仅受理 approved 文档（现「${st || '缺失'}」）；incident 的 fixed 与终态文档重开须另立决定`);
+        refused++;
+        continue;
+      }
+      const fpNow = fmOf('确认指纹');
+      if (!fpNow) {
+        console.error(`❌ ${doc} 未过撤销前置：无「确认指纹」的文档不是机器落账的批准，不提供脚本化撤销（存量件请按项目流程人工处置）`);
+        refused++;
+        continue;
+      }
+      const relDoc = doc.replace(/\\/g, '/');
+      const docRows = priorDelegatedRows.filter((r) => r && String(r.doc || '').replace(/\\/g, '/') === relDoc && typeof r.stage === 'string');
+      const lastRevIdx = docRows.reduce((acc, r, i) => (r.stage.startsWith('revert-') ? i : acc), -1);
+      const live = lastRevIdx >= 0 ? docRows.slice(lastRevIdx + 1) : docRows;
+      const bound = live.filter((r) => r.stage === 'approved' && typeof r.fingerprint === 'string' && r.fingerprint.startsWith(fpNow));
+      if (!bound.length) {
+        console.error(`❌ ${doc} 未过撤销前置：确认指纹 ${fpNow} 对不上任何现行 approved 台账行——撤销对象不是确认门落账的那一份`);
+        refused++;
+        continue;
+      }
+      const liveRow = bound[bound.length - 1];
+      if (typeof liveRow.quote === 'string' && normalizeQuote(liveRow.quote) !== normalizeQuote(delegatedQuote)) {
+        console.error(`❌ ${doc} 未过撤销前置：撤销须复用授权该批准的用户原话（台账记「${liveRow.quote}」）——换一句不是撤销，是新放行`);
+        refused++;
+        continue;
+      }
+      const revertedText = applyRevert(text);
+      if (!revertedText) {
+        console.error(`❌ ${doc} 撤销失败：无 frontmatter 或无状态行——状态与指纹只由本脚本写，不手改文件`);
+        refused++;
+        continue;
+      }
+      fs.writeFileSync(abs, revertedText);
+      appendLedger(root, {
+        ts: new Date().toISOString(), doc, stage: 'revert-draft', fingerprint: 'n/a', prev: st,
+        source: 'chat-delegated-revert', quote: delegatedQuote,
+        batch, seq, of: docs.length,
+        policyVersion,
+      }, { shard: shardMode });
+      console.log(`↩ ${doc} approved → draft（撤销已落账：revert-draft；之后可用 --batch 把同批文档一次确认）`);
+      confirmed++;
+      seq++;
+      continue;
     }
     // 重新确认（--reconfirm，approved-content-binding 2026-10-27）：approved 档承诺面被改写后，
     // 用户重新点头的通道——不推进状态，只重录内容指纹 + 承诺面指纹。状态行仍由本脚本写（不需手改
@@ -499,8 +593,9 @@ if (isMain) {
         continue;
       }
     }
-    // done 前置门（confirm-gate-approved-history）：→done 须 git 历史已留 approved 态
-    // （先 done 后提交 / 两跳同批提交 → 拒绝；防「确认态缺失」缺陷复发；判据单源见 stage-gates.doneGateFor）。
+    // done 前置门（R10-1 done-gate-ledger-first）：approved 凭据优先认确认台账行（confirm-doc 落账时的
+    // 全篇指纹绑定），存量件无台账行时回退 git 历史 approved 态——approved 不必再单独提交一次。
+    // 判据单源见 stage-gates.doneGateFor。
     if (target === 'done') {
       // L2/L3 intent 关单门（2026-10-21 P0-1 整改）：L2/L3 intent 置 done 须同名 spec 已确认。
       // 配对硬门已于 2026-10-21「门禁极小化第 1 批」降为 WARN（s01-pairing.mjs），
@@ -534,7 +629,7 @@ if (isMain) {
       }
       const gate = doneGateFor(root, abs, doc);
       if (!gate.ok) {
-        console.error(`❌ ${doc} 未过 done 前置门（approved 历史）：${gate.reason}`);
+        console.error(`❌ ${doc} 未过 done 前置门（approved 凭据）：${gate.reason}`);
         console.error(`   ${gate.hint}（本份未落账、未写盘）`);
         refused++;
         continue;
@@ -904,4 +999,4 @@ if (isMain) {
   console.log(`\n完成：确认 ${confirmed} 份 / 跳过 ${docs.length - confirmed - refused} 份 / 拒绝 ${refused} 份${delegated ? '（委托代录）' : ''}`);
   process.exit(refused ? 2 : 0);
 }
-export default { computeFingerprint, nextStage, applyTransition, appendLedger, fmLevel };
+export default { computeFingerprint, nextStage, applyTransition, applyRevert, appendLedger, fmLevel };

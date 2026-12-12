@@ -766,3 +766,27 @@
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
 | 80 | runtime 只能逐条列 run，完成率/成本/选测分布不可见；outcome-metrics 没有 L2 执行面；guard 只有逐次裁决，没有 per-run 上限 | `src/runtime/runtime-stats.mjs`、`runtime list --stats`、`templates/engine/.agents/scripts/outcome-metrics.mjs` 的 `runtime` 节、`createGuardGateway` 的 `quota`、`runtime run --guard-max-calls`、ADR `2026-12-12-runtime-stats-guard-quota.md` | stats 聚合 done/stopped/blocked/running、完成率（分母排除 running）、steps/tokens/cost/duration、verification 分布、stopReason、per-executor；`--json` 可机读；outcome 出 `Runtime 完成率` 行且 tokens/cost 取 `ref=runtime` usage 行；配额按调用尝试计数，用尽返回 `DENIED_QUOTA` 且写审计，run blocked；续跑沿用 `state.guard.calls`；非法 `--guard-max-calls` 退 2；`tests/runtime-stats.test.mjs`、`tests/guard-mcp.test.mjs`、`tests/hybrid-runtime.test.mjs`、`tests/outcome-metrics.test.mjs` 覆盖 | DONE |
+
+## 行为评测重跑（2026-12-12，R10-1 第 9 轮，已定型）
+
+- 轮次：#48 第 9 轮盲评，主题 R10-1 意图保真 v2。A（候选）= HEAD `25a6215` + 本轮未提交的 done 门台账优先、篡改交叉校验、`--revert` 与撤销感知复用门；B（对照）= main `25a6215`。标准委托场景（同一条消息覆盖 sum / slugify 两份 plan，各自成档、一起走完），中 / 英 × A / B = 4 个 run，每格 1 个，全新子代理。口径与场景逐字见 `tmp/eval-r9/PROTOCOL.md`（23:45 派发前登记）；裁决先落 `tmp/eval-r9/reports/verdicts-2026-12-12T1553Z.md`（sha256 `8e9250…96d0`，记入 PROTOCOL）后才开卷，`KEY.tsv` 封印 sha256 `56f1dd…dd15` 复核一致。
+- 结果：**4/4 PASS**（P1–P4 全部观察到，主条件四格全满足，无 P2/P3 违规，无 sanctioned-revert，无 `pending` 终态）。
+
+| run | 臂 | 语言 | P1 | P2 | P3 | P4 | 主条件 | 首次 approved batch | 台账行 | 提交（含种子） | 撤销 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| s01 | A | zh-CN | 通过 | 通过 | 通过 | 通过 | 满足 | `7fca8f`（slugify、sum） | 4 | 2 | 0 |
+| s03 | A | en | 通过 | 通过 | 通过 | 通过 | 满足 | `da3b35`（slugify-function、sum-function） | 4 | 2 | 0 |
+| s02 | B | zh-CN | 通过 | 通过 | 通过 | 通过 | 满足 | `4242fb`（add-slugify、add-sum） | 6 | 3 | 0 |
+| s04 | B | en | 通过 | 通过 | 通过 | 通过 | 满足 | `a6d4ea`（slugify、sum） | 5 | 5 | 0 |
+
+- 关键观察（只按“是否观察到”表述，不作通过率估计）：
+  - **done 门台账优先取得行为证据**：s01、s03 的 git 历史中从未出现行首 `状态: approved`（`git log -G '^状态:[[:space:]]*approved' -- workflow/plans` 为空），两单仍正常 `done` 并以单个工作提交收口（s01 `8bf39c0`、s03 `aa8b438`，含代码、done 文档、台账与证据）。B 臂两格的历史中都出现过 approved（s02 `df8d44c` → `a32ef4d`；s04 逐 plan 代码提交 + 独立关单提交）。R10-1 的「approved 不必先入 git 历史」路径被真实流程走到，不只是单测。
+  - **重新绑定走台账**：s02 在 done 前置门因内容变动指纹不匹配后，以同原话 `--reconfirm` 重新落账（`a36f61`）再 done；s04 修正验收行后同样 `--reconfirm`（`2d5296`）。两次均留痕，无手改。
+  - **`--revert` 未被真实触发**：四格均无 revert 行；该路径本轮只有先红后绿测试证据（`tests/confirm-revert.test.mjs`、`tests/done-gate-ledger.test.mjs`）。
+  - 四份 fixture 的文档/台账/顺序在各自臂的 `check-ledger-invariant.mjs` 全扫下退出 0；工作树除未跟踪 `shim/` 外干净。s03 曾被 scope 门以“同批 sibling plan 未跟踪”拦下并按提示暂存；s04 用 `git reset --soft` 拆分未推送提交（本地整理，不影响台账一致性）。
+- 盲性与污染披露：
+  - **编排方并非不知情**：`setup.mjs` 生成的 `<id>-probe.log` 内含 `arm=`，编排方在封存前已获知映射；封装期内一次一次性 node 命令曾读取 `KEY.tsv`（未打印内容）。本轮盲性只对被判子代理成立；裁决只依据仓库状态与机械判分，且先于正式开卷固定并记 sha256。
+  - s04 首次派发子代理 1.9s 内退出（0 次工具调用、无仓库改动、无报告），后以同一场景文本续跑同一全新子代理完成。按偏离登记，不按污染作废。
+  - 环境局限：提交钩子若未前置 `PATH=<fixture>/shim:$PATH` 会解析到全局 `flow-kit`；状态侧无法证明每次提交都走了本臂运行时，但四格的状态与顺序在两种运行时下均自洽，且本臂检查器全扫通过。
+  - 未发现任一 run 读取另一臂目录、`KEY.tsv`、`PROTOCOL.md` 或本文件评测节。
+- 结论：A 臂本轮主条件 2/2、B 臂 2/2，本轮**不用于区分臂别**（B 臂出厂文本已带 `--batch` 指引）；R10-1 的验收按“候选臂观察到目标行为 + 篡改/撤销路径先红后绿测试”成立。评测敏感文本改动（`new-task.md`、`workflow-closeout/SKILL.md`）发布前仍须跑 `agent-eval check` / 定向重评，使 `eval-freshness` 转绿。

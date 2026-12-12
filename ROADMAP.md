@@ -511,7 +511,7 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 - 不在 `plan.mjs` / `doctor.mjs` 里为单个宿主写硬编码分支；
 - 不为了覆盖率重写已验证的引擎脚本。
 
-## 13. Wave 9 — AI-Native 完善（下一版）
+## 13. Wave 9 — AI-Native 完善
 
 目标：把「宿主能力差异」和「评测证据」从隐含约定变成可核对、可阻断的显式契约。
 
@@ -550,3 +550,29 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 - `runtime run --verification` 可重复，按序执行且首个失败即停；`--verify-plan` 读取 `commands[]` 与 `impact` selector；selector 输出 `{commands}` 时标 `selected`，输出 `{mode:"full"}` 或失败/不可解析时标 `full` / `fallback-full` 并跑全量。
 - `runtime list --stats`（`--json`）输出完成率、steps、tokens/cost、verification 分布、stopReason 与 per-executor；`outcome-metrics` 的 `runtime` 节与 `Runtime 完成率` 行取状态+usage 台账，缺源单列。
 - `--guard-max-calls` 用尽后 guard 返回 `DENIED_QUOTA` 并写审计，run 以 blocked 收口；续跑沿用 `state.guard.calls`，调大配额可继续。
+
+## 14. Wave 10 — AI-Native 原生收口（下一版）
+
+目标：把 AI-Native 从「可选能力」收敛为「默认事实」，把「已实现」变成「已证明」——默认档能感知强制力，关键闭环有可复现的实证，工具跑在自己的产物上。
+
+| 编号 | 能力 | 规模 | 主要落点 | 状态 |
+|---|---|---|---|---|
+| R10-1 | 意图保真 v2（P0）：同批 plan 批量确认；审批状态迁移防篡改（approved 只认台账事实，文档手改状态被拒）；`done` 前置门与「approved 已入 git 历史」解耦；补回滚检测与脚本化撤销（机制全部落地：篡改交叉校验、done 门台账优先、`--revert` 撤销 + 跨文档复用门撤销感知，支持撤销后 `--batch` 同批重来；2026-12-12 第 9 轮盲评候选臂 2/2 满足主条件，approved 未入历史即 done 的路径取得行为证据） | M | `templates/engine/.agents/scripts/confirm-doc.mjs`、`quote-grounding.mjs`、`check-ledger-invariant.mjs`、`stage-gates.mjs` | DONE |
+| R10-2 | 默认保证收敛（P0）：install/upgrade 摘要内联 host × 保证矩阵；standard 默认 `secrets-scan`；无 hooks 宿主给出等价锚定路径，doctor advisory 升级为可裁决项 | M | `src/install/gate-summary.mjs`、`guarantees.mjs`、`packs.mjs`、`templates/git/.github/workflows/ci.yml`、`src/commands/doctor.mjs` | TODO |
+| R10-3 | 记忆生效度量（P1）：确认台账引用 memory id；注入命中率 / 采纳率进 `outcome-metrics`；`kb-search` 增零依赖 BM25 排序 | M | `templates/engine/.agents/scripts/confirm-doc.mjs`、`memory-tier.mjs`、`kb-search.mjs`、`outcome-metrics.mjs` | TODO |
+| R10-4 | 熵护栏（P2）：module map 与 30 分钟上手路径；新会话首任务时长基线 | S | `docs/MODULE_MAP.md`、`flow-kit docs` | TODO |
+
+依赖：R10-2 复用 R9-1 保证矩阵；R10-3 复用 R9-2 / R9-5 的评测与检索；R10-1 与 `BACKLOG.md` #56–#59 共用盲评口径。
+
+端到端回归以真实装户与 `npm test` 的 tmp 安装矩阵为准，不单列自举条目。
+
+验收：
+
+- R10-1：盲评 N 轮（口径开跑前登记）「首次确认即批量、不回滚、不跨文档复用」成功率 ≥ 70%；手改 approved 状态或删改已批准文档时 `confirm-doc` 以台账事实拒绝；回滚检测 / 脚本化撤销有先红后绿测试。2026-12-12 第 9 轮（每格 1 个、不作速率估计）：4/4 run P1–P4 全过且主条件成立，候选臂 2/2、对照臂 2/2（本轮不区分臂别）；候选臂两格均无 approved 入 git 历史即 done。`--revert` 与篡改拦截未在真实委托中触发，证据为先红后绿测试。
+- R10-2：standard 默认安装的 install 摘要与 `doctor --matrix` 逐宿主输出 7 项保证及实际强度；standard CI 对新增密钥默认阻断（不可判定时 loud-skip）；无 hooks 宿主出现等价锚定建议。
+- R10-3：确认台账出现 memory id 引用；`outcome-metrics` 输出注入命中率 / 采纳率；BM25 排序前后 hit@k 基线可对比，无命中时显式 `insufficient-data`。
+- R10-4：module map 与 import 依赖零漂移检查进 CI；「安装 → new-task → 确认」路径有 30 分钟完成的记录。
+
+待拍板（落地前确认）：
+
+- R10-2 的 standard 档：改为默认 secrets 阻断，还是保持纯业务 CI + 安装期 advisory（影响采用阻力）。

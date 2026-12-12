@@ -15,7 +15,7 @@
 4. **关单前检查已进入关单序列**：`workflow-closeout` 明确先执行 `workflow check` 与显式 Plan 的 `scope --strict`。
 5. **L1 批量确认文案已统一**：首屏改为“逐跳迁移确认”，L1 多份首次确认使用 `--batch`。
 6. **pipeline-run 阶段术语已统一**：改为“四阶段逻辑视图 + 内部状态机”，不再使用“六阶段闭环”。
-7. **workflow README 已补充 L1 两笔提交例外**：明确 approved plan + 代码第一笔、done + 凭证第二笔。
+7. **workflow README 已改为 L1 台账凭据关单**：approved 由确认台账留痕，代码 + plan(done) + 凭证可同一笔。
 
 本轮契约盘点发现的问题已全部处理。
 
@@ -37,8 +37,8 @@
 | C04 | incident 生命周期 | `maintain.md`、`workflow-closeout`：open → fixed → closed | `confirm-doc.mjs` `nextStage` 两跳 | `confirm-doc-tasks-path.test.mjs` 多组两跳测试 | 一致 |
 | C05 | 状态唯一写入口 | 命令 / 技能：只能 `confirm-doc` 改状态 | `applyTransition` 写 frontmatter | `ledgerStateGate` 防手改回退 | 一致 |
 | C06 | L1 批量确认 | `new-task.md` 首屏“逐跳迁移确认”，L1 多份首次确认用 `--batch` | `confirm-doc.mjs` 仅 low 泳道可 `--batch` | `confirm-doc-tasks-path.test.mjs` 批量正反例、`skills.test.mjs` 文案契约 | 已处理（F4） |
-| C07 | L1 关单提交 | `new-task.md` 第 6 步：approved plan + 代码第一笔，done + 凭证第二笔 | `doneGateFor` 要求 approved 历史；`closeout.mjs` 只收文档候选 | `closeout.test.mjs`、提交门测试、README 中英文契约 | 已处理（F7） |
-| C08 | docs → done 历史门 | `workflow-closeout`：approved 须先在 git 历史 | `doneGateFor` 检查 `状态: approved` 历史 | `confirm-doc` done 门测试 | 一致 |
+| C07 | L1 关单提交 | `new-task.md` 第 6 步：approved 凭据认台账，代码 + plan(done) + 凭证可同笔 | `doneGateFor` 台账优先、历史兜底；`closeout.mjs` 只收文档候选 | `closeout.test.mjs`、`done-gate-ledger.test.mjs`、提交门测试、README 中英文契约 | 已处理（R10-1） |
+| C08 | docs → done 凭据门 | `workflow-closeout`：approved 认确认台账行，存量件回退 git 历史 | `doneGateFor`：`ledgerApprovalHit` 指纹绑定 → `approvedTraceHit` 兜底 | `done-gate-ledger.test.mjs`、`confirm-doc` done 门测试 | 已处理（R10-1） |
 | C09 | incident → closed 历史门 | `workflow-closeout`：fixed 须先在 git 历史 | `fixedGateFor` 检查 fixed 历史；pipeline 两跳间自动提交 | 新增 fixed 缺失/存在/legacy/tasks incident 与 pipeline 集成用例 | 已处理（F3） |
 | C10 | 验收证据 | `workflow-closeout` §2：验收逐条勾选且带证据 | `acceptanceEvidenceGate` | `confirm-doc` 验收门测试 | 一致 |
 | C11 | L2/L3 独立复核 | `stages.md` Design/Test 强制 independent reviewer | `reviewLineFor` + pipeline `code-review` 阶段 | 复核行、代码复核范围绑定测试 | 一致 |
@@ -183,11 +183,11 @@ Agent 从 `workflow-closeout` 入口出发时，可能完全看不到协同节�
 
 **影响**
 
-README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历史门或先确认后改代码门。
+README 的概括可能让 L1 使用者拆错提交，进而触发 approved 凭据门或先确认后改代码门。
 
 **建议**
 
-已在 workflow README 中英文追溯节明确 L1 两笔提交例外，并新增文档契约测试。
+已在 workflow README 中英文追溯节明确 L1 台账凭据关单形态，并新增文档契约测试。
 
 ## 5. 修复优先级
 
@@ -234,7 +234,7 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
   - new-task 首屏中英文均不再使用“逐份确认 / confirm each item”
 - P2 新增验证：
   - pipeline-run 引擎命令、脚本头注、宿主指针与英文覆盖均不再使用“六阶段闭环 / six-stage loop”
-  - workflow README 中英文均明确 L1 两笔提交例外
+  - workflow README 中英文均明确 L1 台账凭据关单形态
 - 未运行完整 `npm test`。
 
 ## 7. 后续维护建议
@@ -265,7 +265,7 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 
 ### F3：incident fixed 历史门
 
-- `stage-gates.mjs`：新增 `statusTraceHit` / `fixedTraceHit` / `fixedGateFor`，与 approved 历史门共用判据和豁免。
+- `stage-gates.mjs`：新增 `statusTraceHit` / `fixedTraceHit` / `fixedGateFor`，与 `historyGateFor` 共用判据和豁免（R10-1 起 plan 的 approved 门另走台账优先，incident 的 fixed 门不变）。
 - `confirm-doc.mjs`：`fixed → closed` 前调用 `fixedGateFor`，手动 incident 与 pipeline tasks incident 同口径。
 - `pipeline-run.mjs`：open→fixed 后自动提交 fixed 留痕，再等待 closed 确认。
 - 测试覆盖 fixed 历史缺失、存在、legacy 豁免、tasks incident 与 pipeline 集成路径。
@@ -294,6 +294,6 @@ README 的概括可能让 L1 使用者拆错提交，进而触发 approved 历�
 
 ### F7：workflow README 的 L1 提交形态
 
-- 中文 README 追溯节明确：L1 先提交 approved plan + 代码，再提交 plan(done) + 确认分片 + verify 凭证。
-- 英文覆盖同步说明 two commits total。
+- 中文 README 追溯节明确：approved 由确认台账留痕，代码 + plan(done) + 确认分片 + verify 凭证可同一笔。
+- 英文覆盖同步说明 no intermediate commit is needed。
 - `skills.test.mjs` 新增中英文 README 契约测试。

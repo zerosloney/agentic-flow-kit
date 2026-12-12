@@ -87,9 +87,9 @@ Leave this page if L2 or L3 is hit (open `.agents/commands/stages.md`). L1 follo
 1. **Grade**: confirm L1 per §1 and set `级别: L1` in the plan frontmatter.
 2. **Search**: run `flow-kit run kb-search.mjs --scope workflow --module <module> "<keyword>"`; reuse existing specs or record incident lessons when hit.
 3. **File plan**: run `flow-kit run fill-plan.mjs --level L1 --topic <topic> --output workflow/plans/<YYYY-MM-DD>-<topic>.md` (add `--lite` when no incident hit and no red lines apply); fill goals, changes, and testable criteria.
-4. **Confirm before coding**: run `flow-kit run confirm-doc.mjs <plan> --delegated "<user's verbatim approval>"` to transition `draft → approved` (use `--batch` once across multiple L1 docs; use `--reconfirm` if changing commitments later). For bug fixes, run `flow-kit run fix-task.mjs start` before editing and `stop` after closeout.
+4. **Confirm before coding**: run `flow-kit run confirm-doc.mjs <plan> --delegated "<user's verbatim approval>"` to transition `draft → approved` (use `--batch` once across multiple L1 docs; use `--reconfirm` if changing commitments later; if a batch was split, undo the prior single approval with `--revert --delegated "<that release utterance>"` and re-confirm the whole batch with `--batch` — do not hand-edit the status line). For bug fixes, run `flow-kit run fix-task.mjs start` before editing and `stop` after closeout.
 5. **Verify**: run `flow-kit run verify.mjs --scope`; run `.agents/skills/verify-ui/SKILL.md` for UI changes; run `flow-kit run agent-eval.mjs check` if modifying `.agents/skills|commands|roles`.
-6. **Closeout**: commit the `approved` plan + code first, then run `confirm-doc.mjs` to set `done` and commit the updated doc + evidence (for standalone closeout use `.agents/skills/workflow-closeout/SKILL.md`).
+6. **Closeout**: the approved state is kept in the confirmation ledger, so no intermediate commit is required; after implementation and `verify`, run `confirm-doc.mjs` to set `done`, then commit code + plan(done) + confirmation shard + evidence in one commit (when using `.agents/skills/workflow-closeout/SKILL.md`, it commits the doc and evidence only — commit the code separately first).
 
 ## 2. Level Sub-Routing
 

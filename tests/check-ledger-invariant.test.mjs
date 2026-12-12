@@ -59,10 +59,10 @@ function tamperedRepo() {
   return { dir, tamperSha: git(dir, ['rev-parse', 'HEAD']).stdout.trim() };
 }
 
-function run(dir) {
+function run(dir, extra = []) {
   const env = { ...process.env };
   delete env.LEDGER_HISTORY_BASELINE;
-  return spawnSync(process.execPath, [CHECKER, '--root', dir], { cwd: dir, encoding: 'utf8', env });
+  return spawnSync(process.execPath, [CHECKER, '--root', dir, ...extra], { cwd: dir, encoding: 'utf8', env });
 }
 
 function scriptHash(script) {
@@ -119,4 +119,102 @@ test('被 git 跟踪的增量验证缓存不可信 → 忽略并按全史复核'
   assert.notEqual(r.status, 0, `伪造「上次绿跑到篡改提交」不得跳过历史扫描: ${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /增量验证缓存|验证缓存/);
   assert.match(r.stderr, /前缀破坏/);
+});
+
+// ---- R10-1 confirm-tamper-guard：文档状态 × 确认台账交叉校验 ----
+
+const DOC = 'workflow/intents/x.md';
+const docText = (status, fp = '') => ['---', `状态: ${status}`, ...(fp ? [`确认指纹: ${fp}`] : []), '---', '', 'body', ''].join('\n');
+const shard = (rows) => ['.agents/confirmations.d/x.jsonl', rows.map((r) => JSON.stringify(r)).join('\n') + '\n'];
+
+test('文档 approved + 台账 approved 行指纹匹配 → 绿（台账即机器事实）', () => {
+  const dir = makeRepo();
+  write(dir, DOC, docText('approved', 'a'.repeat(16)));
+  write(dir, ...shard([{ ts: '2026-12-01T00:00:00.000Z', doc: DOC, stage: 'approved', fingerprint: 'a'.repeat(64) }]));
+  commit(dir, 'approved + matching row');
+  const r = run(dir);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('文档带确认指纹但台账无对应行 → [状态篡改] 阻断（全扫）', () => {
+  const dir = makeRepo();
+  write(dir, DOC, docText('approved', 'b'.repeat(16)));
+  commit(dir, 'doc claims approved without ledger row');
+  const r = run(dir);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /\[状态篡改\]/);
+  assert.match(r.stderr, /没有 approved 行/);
+  const audit = fs.readFileSync(path.join(dir, '.agents', 'cache', 'confirm-tamper.jsonl'), 'utf8');
+  assert.match(audit, /"kind":"status-without-ledger"/);
+});
+
+test('手改 approved→done（无 done 行）→ [状态篡改] 阻断（全扫）', () => {
+  const dir = makeRepo();
+  write(dir, DOC, docText('done', 'c'.repeat(16)));
+  write(dir, ...shard([{ ts: '2026-12-01T00:00:00.000Z', doc: DOC, stage: 'approved', fingerprint: 'c'.repeat(64) }]));
+  commit(dir, 'hand-edited done with approved row only');
+  const r = run(dir);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /\[状态篡改\]/);
+  assert.match(r.stderr, /没有 done 行/);
+});
+
+test('状态行回退到台账末行之前 → [状态篡改] 阻断（全扫）', () => {
+  const dir = makeRepo();
+  write(dir, DOC, docText('approved', 'd'.repeat(16)));
+  write(dir, ...shard([
+    { ts: '2026-12-01T00:00:00.000Z', doc: DOC, stage: 'approved', fingerprint: 'd'.repeat(64) },
+    { ts: '2026-12-02T00:00:00.000Z', doc: DOC, stage: 'done', fingerprint: 'e'.repeat(64) },
+  ]));
+  commit(dir, 'status rolled back after done');
+  const r = run(dir);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /\[状态篡改\]/);
+  assert.match(r.stderr, /落后于台账末行 done/);
+});
+
+test('只暂存手改的状态行（不碰台账）→ --staged 档阻断', () => {
+  const dir = makeRepo();
+  write(dir, DOC, docText('approved', 'f'.repeat(16)));
+  write(dir, ...shard([{ ts: '2026-12-01T00:00:00.000Z', doc: DOC, stage: 'approved', fingerprint: 'f'.repeat(64) }]));
+  commit(dir, 'approved baseline');
+  write(dir, DOC, docText('done', 'f'.repeat(16))); // 手改，不动台账
+  git(dir, ['add', DOC]);
+  const r = run(dir, ['--staged']);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /\[状态篡改\]/);
+  assert.match(r.stderr, /没有 done 行/);
+});
+
+test('旧存量（无确认指纹、无台账行）→ 不追溯，绿', () => {
+  const dir = makeRepo();
+  commit(dir, 'legacy done doc without any ledger');
+  const r = run(dir);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('脚本化撤销后的 draft 文档不被判回退（revert-draft 重置末态），绿', () => {
+  const dir = makeRepo();
+  write(dir, DOC, docText('draft'));
+  write(dir, ...shard([
+    { ts: '2026-12-01T00:00:00.000Z', doc: DOC, stage: 'approved', fingerprint: 'a'.repeat(64) },
+    { ts: '2026-12-02T00:00:00.000Z', doc: DOC, stage: 'revert-draft', fingerprint: 'n/a', prev: 'approved' },
+  ]));
+  commit(dir, 'approved then reverted via confirm-doc --revert');
+  const r = run(dir);
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('撤销后手改回 approved（无新批准行）→ [状态篡改] 阻断', () => {
+  const dir = makeRepo();
+  write(dir, DOC, docText('approved', 'b'.repeat(16)));
+  write(dir, ...shard([
+    { ts: '2026-12-01T00:00:00.000Z', doc: DOC, stage: 'approved', fingerprint: 'a'.repeat(64) },
+    { ts: '2026-12-02T00:00:00.000Z', doc: DOC, stage: 'revert-draft', fingerprint: 'n/a', prev: 'approved' },
+  ]));
+  commit(dir, 'hand-edited approved after revert');
+  const r = run(dir);
+  assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /\[状态篡改\]/);
+  assert.match(r.stderr, /没有 approved 行/);
 });
