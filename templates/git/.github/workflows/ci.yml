@@ -4,6 +4,10 @@ on:
   push:
     branches: [main, develop]
   pull_request:
+  schedule:
+    # 周常离线演进审计（evolve）：只出报告/提案，不自动改代码、不自动合并。
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
 
 # 最小令牌权限：CI 只读仓库内容（审计修复 2026-11-27：此前未声明，继承默认 scope）。
 permissions:
@@ -27,3 +31,22 @@ jobs:
           if [ -f go.mod ]; then go mod download; fi
       - name: Static gates
         run: npx --yes agentic-flow-kit@{{kitVersion}} run verify {{ciVerifyMode}}{{ciEnterpriseGithub}}
+
+  # 周常离线演进审计：derive 会话经验 + dream + eval 状态 + 结果指标 + 技能候选。
+  # 只落 workflow/evolution/ 报告与提案；不自动改技能、不 commit、不合并。
+  evolve:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Offline evolution audit
+        run: npx --yes agentic-flow-kit@{{kitVersion}} evolve --json --propose
+      - name: Upload evolution report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evolution-report
+          path: workflow/evolution/
+          if-no-files-found: ignore

@@ -1,0 +1,178 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { makeTmp } from './helpers/tmp.mjs';
+import { PassThrough } from 'node:stream';
+import {
+  createGuardMcpServer, runGuardHook, serveGuardMcpStdio,
+} from '../src/governance/guard-mcp.mjs';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+let root;
+
+function call(server, name, args = {}) {
+  return server.handleRequest({
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+  });
+}
+
+function payload(reply) {
+  return JSON.parse(reply.result.content[0].text);
+}
+
+before(() => {
+  root = makeTmp('flow-kit-guard-');
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
+  spawnSync('git', ['config', 'user.name', 'Tester'], { cwd: root });
+  const installed = spawnSync(process.execPath, [BIN, 'install', '--agent', 'claude', '--stack', 'node', '--target', root], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(installed.status, 0, installed.stderr);
+  fs.writeFileSync(path.join(root, 'init.txt'), 'init\n');
+  spawnSync('git', ['add', '-A'], { cwd: root });
+  spawnSync('git', ['commit', '--no-verify', '-q', '-m', 'init'], { cwd: root });
+});
+
+after(() => {
+  try {
+    fs.rmSync(root, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+});
+
+test('guard MCP lists the mediated tool surface', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'coder' });
+  const reply = await server.handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+  const names = reply.result.tools.map((tool) => tool.name).sort();
+  assert.deepEqual(names, ['guard_commit', 'guard_shell', 'guard_status', 'guard_write']);
+});
+
+test('guard_write allows a normal file and denies protected paths / traversal', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'coder' });
+  const ok = payload(await call(server, 'guard_write', { path: 'src/demo.txt', content: 'hello' }));
+  assert.equal(ok.ok, true);
+  assert.equal(fs.readFileSync(path.join(root, 'src/demo.txt'), 'utf8'), 'hello');
+
+  const protectedWrite = payload(await call(server, 'guard_write', {
+    path: '.agents/hooks/gates.json', content: '{}',
+  }));
+  assert.equal(protectedWrite.ok, false);
+  assert.match(protectedWrite.reason, /执法面|gate|protected|deny/i);
+
+  const escape = payload(await call(server, 'guard_write', { path: '../escape.txt', content: 'x' }));
+  assert.equal(escape.ok, false);
+  assert.match(escape.reason, /escapes target/);
+});
+
+test('guard_write is denied for a read-only reviewer role', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'reviewer' });
+  const denied = payload(await call(server, 'guard_write', { path: 'src/reviewer.txt', content: 'x' }));
+  assert.equal(denied.ok, false);
+  assert.match(denied.decision, /DENIED/);
+});
+
+test('guard_shell runs tokenized read-only commands and denies dangerous ones', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'coder' });
+  const status = payload(await call(server, 'guard_shell', { command: 'git status --porcelain' }));
+  assert.equal(status.ok, true);
+  assert.ok(status.status === 0);
+
+  const dangerous = payload(await call(server, 'guard_shell', { command: 'git reset --hard' }));
+  assert.equal(dangerous.ok, false);
+  assert.equal(dangerous.decision, 'DENY');
+
+  const metachar = payload(await call(server, 'guard_shell', { command: 'echo hi; rm -rf /' }));
+  assert.equal(metachar.ok, false);
+  assert.match(metachar.reason, /元字符|metachar|prohibited|denied|pattern/i);
+});
+
+test('guard_commit does not stage or commit when hooks reject', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'coder' });
+  fs.writeFileSync(path.join(root, 'commit-me.txt'), 'one\n');
+  spawnSync('git', ['add', 'commit-me.txt'], { cwd: root });
+  const before = spawnSync('git', ['rev-list', '--count', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  const result = payload(await call(server, 'guard_commit', { message: 'guard commit test' }));
+  assert.equal(result.ok, false);
+  assert.ok(['GIT_FAILED', 'DENY'].includes(result.decision));
+  const afterCount = spawnSync('git', ['rev-list', '--count', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  assert.equal(afterCount, before, 'guard_commit must not bypass git hooks or rewrite history');
+});
+
+test('guard hooks fail closed when the hook is missing', () => {
+  const result = runGuardHook(root, 'missing-hook.cjs', {});
+  assert.equal(result.decision, 'deny');
+  assert.match(result.reason, /hook missing/);
+});
+
+test('guard calls are written to the MCP audit ledger', () => {
+  const file = path.join(root, '.agents', 'mcp-audit.jsonl');
+  const rows = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  assert.ok(rows.length > 0);
+  assert.ok(rows.some((row) => row.server === 'flow-kit-guard' && row.tool === 'guard_write'));
+  assert.ok(rows.some((row) => row.decision === 'DENIED' || row.decision === 'DENY'));
+  const raw = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(raw, /hello/, 'audit must not copy file contents');
+});
+
+test('guard stdio loop speaks JSON-RPC and ignores notifications', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let raw = '';
+  output.on('data', (chunk) => { raw += chunk.toString(); });
+  const done = serveGuardMcpStdio({ target: root, role: 'coder', input, output });
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/list', params: {} })}\n`);
+  input.end();
+  await done;
+  const replies = raw.trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].id, 7);
+  assert.ok(replies[0].result.tools.some((tool) => tool.name === 'guard_write'));
+});
+
+test('CLI exposes mcp guard and its mediated tool surface in help', () => {
+  const help = spawnSync(process.execPath, [BIN, 'mcp', 'guard', '--help'], {
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /guard_write/);
+  assert.match(help.stdout, /guard_shell/);
+  assert.match(help.stdout, /guard_commit/);
+
+  const mcpHelp = spawnSync(process.execPath, [BIN, 'mcp', '--help'], {
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(mcpHelp.status, 0, mcpHelp.stderr);
+  assert.match(mcpHelp.stdout, /guard/);
+});
+
+test('CLI prints a reusable MCP client config for the guard server', () => {
+  const r = spawnSync(process.execPath, [BIN, 'mcp', 'guard', '--role', 'coder', '--target', root, '--print-config'], {
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_TEST: '1' },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const cfg = JSON.parse(r.stdout);
+  assert.equal(cfg.mcpServers['flow-kit-guard'].command, 'flow-kit');
+  assert.deepEqual(cfg.mcpServers['flow-kit-guard'].args.slice(0, 4), ['mcp', 'guard', '--role', 'coder']);
+});
+
+test('guard_write rejects empty paths and directory targets without crashing', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'coder' });
+  const empty = payload(await call(server, 'guard_write', { path: '', content: 'x' }));
+  assert.equal(empty.ok, false);
+  assert.match(empty.reason, /path is required/);
+  const dir = payload(await call(server, 'guard_write', { path: 'src', content: 'x' }));
+  assert.equal(dir.ok, false);
+  assert.match(dir.reason, /directory/);
+});

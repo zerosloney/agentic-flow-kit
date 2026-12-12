@@ -859,6 +859,7 @@ flow-kit gate --strict</code></pre>
 <p>建议顺序：</p>
 
 <li class="numbered"><code>doctor</code>：确认安装、hooks、宿主接线在位，并点名 CLI 与装户清单的版本错配；</li>
+<li class="numbered"><code>doctor --matrix</code>：查看每个宿主的保证矩阵（write / shell / readonly / session / model / usage / mcp）。standard 档缺项是 advisory；enterprise 档缺 write / shell 默认安装告警、体检期 fail，需安装期硬拦时加 <code>--require-guarantees</code>；</li>
 <li class="numbered"><code>govern fix --tier L3</code>：创建架构、密钥、MCP、沙箱、运行时防御等治理脚手架；</li>
 <li class="numbered">审查生成文件，并把门禁接入 CI / hooks；<code>govern fix</code> 只代表配置已创建，不代表规则已强制；</li>
 <li class="numbered"><code>govern posture</code> 查看治理保障级别：configured（已配置）→ validated（已验证）→ enforced（已强制）→ evidenced（有持续证据）；</li>
@@ -1544,6 +1545,8 @@ metrics / secrets / runtime / sbom / gateway</code></pre>
 
 <p>内置工作流 MCP Server（<code>flow-kit mcp serve</code>）对外暴露只读 L0 工具（<code>dag_status</code>、<code>dag_plan_preview</code>、<code>ticket_distill</code>、<code>heal_diagnose</code>、<code>prescriptions_query</code>、<code>worktree_list</code>、<code>gate_check</code>）与受控 L1 写入/审批工具：<code>dag_approve</code> / <code>dag_reject</code> 严格限定为 <code>governor</code> 与 <code>orchestrator</code> 角色可用，<code>handoff_create</code> 拒绝所有只读角色且强制锁定发起角色防身份伪造。</p>
 
+<p>带外强制 MCP Server（<code>flow-kit mcp guard</code>）把写 / 命令 / 提交收进中介层：<code>guard_write</code>、<code>guard_shell</code>、<code>guard_commit</code> 分别复用 <code>pre-write-check</code> / <code>pre-shell-check</code> 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 <code>reviewer</code>（只读），写操作需显式 <code>--role coder</code> 或等价授权角色；<code>flow-kit mcp guard --print-config</code> 输出 <code>mcpServers</code> 接线片段；<code>install/upgrade --guard-mcp [--guard-role coder]</code> 自动向 MCP-capable 宿主注入该 server，<code>--no-guard-mcp</code> 摘除，<code>doctor</code> 对缺失/role 漂移判 fail；每次调用写 <code>.agents/mcp-audit.jsonl</code>。</p>
+
 <p>沙箱负责：</p>
 
 <li class="indent-0">L0–L3 命令风险分级；</li>
@@ -1819,6 +1822,7 @@ flow-kit remove-skill my-skill --target .</code></pre>
 <li class="indent-0">运行 git hooks 与 CI gate；</li>
 <li class="indent-0">生成 attestation、SBOM；</li>
 <li class="indent-0">查看 workflow 状态、任务投影、指标；</li>
+<li class="indent-0">周常离线演进审计（<code>flow-kit evolve</code>：派生经验、dream、评测状态、结果指标、技能候选，只出报告/提案）；</li>
 <li class="indent-0">推进 <code>pipeline-run</code> 的确定性状态。</li>
 
 <p>例如：</p>
@@ -1836,6 +1840,7 @@ flow-kit remove-skill my-skill --target .</code></pre>
 flow-kit workflow new --topic export-profile --level L1 --type plan
 flow-kit gate --strict
 flow-kit doctor --attest
+flow-kit evolve --propose --json
 flow-kit govern sbom generate</code></pre>
 </div>
 
@@ -2219,6 +2224,7 @@ flow-kit run pipeline-run.mjs status --run &lt;run-id&gt;
 flow-kit run confirm-doc.mjs &lt;doc&gt; --delegated &quot;&lt;用户原话&gt;&quot;
 flow-kit run verify.mjs --scope
 flow-kit run kb-search.mjs &quot;GDPR&quot;
+flow-kit run kb-search.mjs --scope memory &quot;中介层&quot;
 flow-kit run gen-workflow-index.mjs --check
 
 # Hook 诊断
@@ -2236,6 +2242,7 @@ flow-kit hook --help</code></pre>
 <tr><td><code>flow-kit timeline</code></td><td>时序复盘</td></tr>
 <tr><td><code>flow-kit shadow-run</code></td><td>影子试跑</td></tr>
 <tr><td><code>flow-kit eval</code></td><td>行为评测</td></tr>
+<tr><td><code>flow-kit evolve</code></td><td>周常离线演进审计：经验派生、dream、评测/结果指标、技能候选，出报告与提案</td></tr>
 <tr><td><code>flow-kit optimize-skill</code></td><td>技能自优化</td></tr>
 <tr><td><code>flow-kit skills</code></td><td>技能 lint、eval、审计（安装用 <code>flow-kit add-skill</code>）</td></tr>
 <tr><td><code>flow-kit wiki</code></td><td>知识库检索与一致性</td></tr>

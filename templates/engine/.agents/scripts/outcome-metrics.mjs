@@ -110,7 +110,9 @@ export function collect(root, { days = 30, now = Date.now()} = {}) {
 
   // 2) 事故 / 逃逸缺陷
   const incidentDir = path.join(root, 'workflow', 'incidents');
-  const incidents = listFiles(incidentDir, /\.md$/).map((n) => readText(path.join(incidentDir, n)));
+  const incidents = listFiles(incidentDir, /\.md$/)
+    .filter((name) => name !== '_TEMPLATE.md')
+    .map((n) => readText(path.join(incidentDir, n)));
   if (!fs.existsSync(incidentDir)) missing.push('workflow/incidents/');
   const open = incidents.filter((t) => incidentOpen(t)).length;
   out.incidents = { total: incidents.length, open, closed: incidents.length - open };
@@ -119,6 +121,7 @@ export function collect(root, { days = 30, now = Date.now()} = {}) {
   const reviewDir = path.join(root, 'workflow', 'reviews.d');
   let adopted = 0; let rejected = 0; let misreport = 0;
   for (const name of listFiles(reviewDir, /\.md$/)) {
+    if (name === '_TEMPLATE.md') continue;
     const text = readText(path.join(reviewDir, name));
     for (const line of text.split(/\r?\n/)) {
       if (!/^\|/.test(line)) continue;
@@ -141,11 +144,17 @@ export function collect(root, { days = 30, now = Date.now()} = {}) {
   }
   const latest = [...bySig.values()];
   const fresh = latest.filter((r) => within(r.ts, since));
+  const latestRecord = latest.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0] || null;
   out.evals = {
     signatures: latest.length,
     fresh: fresh.length,
-    lastPassRate: latest.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0]?.passRate ?? null,
+    lastPassRate: latestRecord?.passRate ?? null,
     stale: latest.length - fresh.length,
+    runs: latestRecord?.runs ?? null,
+    variance: latestRecord?.variance ?? null,
+    costUsd: latestRecord?.costUsd ?? null,
+    latencyMs: latestRecord?.latencyMs ?? null,
+    holdoutPassRate: latestRecord?.holdoutPassRate ?? null,
   };
 
   // 5) 返工提交占比（可选：无 git 时省略——gitSubjects/reworkStats 单源，owner-digest 同源引用）
@@ -180,6 +189,7 @@ export function renderMarkdown(m) {
     '|---|---|---|',
     `| 验证通过率 | Leading | ${fmt(m.verification.passRate)}（${m.verification.pass}/${m.verification.recent} 次，均门数 ${m.verification.gateAvg ?? '—'}） |`,
     `| 行为评测陈旧面 | Leading | ${m.evals.stale}/${m.evals.signatures} 个签名过期；最新通过率 ${fmt(m.evals.lastPassRate)} |`,
+    `| 行为评测成本 | Leading | runs ${m.evals.runs ?? '—'}；cost ${m.evals.costUsd == null ? '—' : `${m.evals.costUsd} USD`}；latency ${m.evals.latencyMs == null ? '—' : `${m.evals.latencyMs} ms`}；holdout ${m.evals.holdoutPassRate == null ? '—' : `${Math.round(m.evals.holdoutPassRate * 1000) / 10}%`} |`,
     `| 复核采纳率 | Leading | ${fmt(m.review.adoptionRate)}（采纳 ${m.review.adopted} / 拒绝 ${m.review.rejected} / 误报 ${m.review.misreport}） |`,
     `| 返工提交占比 | Lagging | ${m.rework ? `${fmt(m.rework.rate)}（${m.rework.rework}/${m.rework.commits}）` : '—（无 git）'} |`,
     `| 派发报告预算超限 | Leading | ${m.reportBudget && m.reportBudget.budget != null ? `预算 ${m.reportBudget.budget} 字符（advisory）；delegations.d 分片正文超限 ${m.reportBudget.overCount}/${m.reportBudget.shards} 月${m.reportBudget.overMonths.length ? `（${m.reportBudget.overMonths.join('、')}）` : ''}（口径：月合计 vs 报告数×单报告预算，分片去空白字符）` : '—'} |`,

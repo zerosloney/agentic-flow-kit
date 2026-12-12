@@ -31,12 +31,20 @@ description: 盲评技能/提示词改动——A/B 两臂、同模型同上下�
 ```bash
 flow-kit run agent-eval.mjs check          # 无当前内容签名的凭证 → 非零
 flow-kit run agent-eval.mjs record \
-  --pass-rate 0.9 --tasks 10 --model <评测模型>
+  --pass-rate 0.9 --tasks 10 --model <评测模型> \
+  --runs 3 --cost 1.25 --latency 900000
+# 启用 holdout 时（任务集放在安装树之外）：
+flow-kit run agent-eval.mjs record \
+  --pass-rate 0.9 --tasks 10 --model <评测模型> --runs 3 \
+  --holdout ../eval-holdout/tasks.tsv --holdout-pass-rate 0.9
 flow-kit run agent-eval.mjs status
 ```
 
 - 凭证按**敏感文件内容签名**（SHA-256）绑定，不认提交号；任何 `.agents/skills/**`、`commands/**`、`roles/**`、`model-roles.json`、`steering.json`、`pipeline.json` 变化都会让旧凭证失效。
 - 通过率阈值、有效期、敏感面在 `.agents/config/agent-eval.json`；CI 在稳定前用 `check --advisory`，不要未评测就把 `advisory` 设为 `false`。
+- **v2 多轮**：新装模板 `minRuns: 3`；`record` 不带 `--runs` 会按 1 计并直接拒绝（不再写入一条必红的凭证）。多轮结果用均值与 `variance` 落账，单次全绿不再算凭证。
+- **v2 holdout**：配置 `holdout` 路径（或 `requireHoldout: true`）后，凭证必须带匹配的 `holdoutSignature` 与 `holdoutPassRate`；holdout 任务集放在安装树之外，避免被测智能体读到。
+- **v2 成本**：`costUsd` / `latencyMs` 可选落账；配置 `maxCostUsd` / `maxLatencyMs` 后超限判红。CI 不跑模型，真实评测在本地或 self-hosted runner 跑。
 - 任务集可直接用 `.agents/evals/tasks.tsv`，跑完回填 `a`/`b` 两列。
 - 新装没有凭证时严格 `check` 必然失败——这是要求先跑基线，不是安装缺陷；`record` 要求显式 `--pass-rate`、`--tasks >= minTasks`、非空 `--model`。
 

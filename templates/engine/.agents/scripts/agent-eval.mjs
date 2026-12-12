@@ -50,6 +50,13 @@ export const DEFAULT_CONFIG = {
     '.agents/config/agent-eval.json',
   ],
   results: '.agents/evals/results.jsonl',
+  // v2（ADR 2026-12-12-eval-protocol-v2）：默认 1 保持存量兼容；新装模板显式设 3。
+  minRuns: 1,
+  // holdout 是安装树之外的未公开任务集；默认关闭，由项目显式启用。
+  holdout: null,
+  requireHoldout: false,
+  maxCostUsd: null,
+  maxLatencyMs: null,
   // 版本化证据日志：可与外部评估平台对齐；设为 null 关闭，或由 --eval-log 覆盖路径。
   evalLog: '.agents/evals/eval-log.json',
   threshold: 0.8,
@@ -141,6 +148,54 @@ export function treeSignature(root, cfg = loadConfig(root), only = null) {
   return { signature: h.digest('hex'), files };
 }
 
+// holdout 是安装树之外的未公开任务集；只对文件内容取签名（CRLF→LF 归一）。
+// 返回 null = 未配置或文件缺失——调用方按 requireHoldout 决定 loud-skip 还是判红。
+export function holdoutSignature(root, cfg = loadConfig(root)) {
+  const rel = cfg?.holdout;
+  if (!rel) return null;
+  let text;
+  try {
+    text = fs.readFileSync(path.join(root, String(rel)), 'utf8');
+  } catch {
+    return null;
+  }
+  return crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
+}
+
+// v2 凭证约束：返回问题列表；空数组 = 可用。旧凭证无 runs 字段按 1 计。
+export function credentialProblems(record, cfg = {}, root = process.cwd()) {
+  const problems = [];
+  const minRuns = Math.max(1, Number(cfg.minRuns ?? 1));
+  const runs = Number(record?.runs ?? 1);
+  if (!Number.isFinite(runs) || runs < minRuns) {
+    problems.push({
+      code: 'insufficient-runs',
+      detail: `runs=${Number.isFinite(runs) ? runs : '?'} < minRuns=${minRuns}`,
+    });
+  }
+  if (cfg.requireHoldout || cfg.holdout) {
+    const expected = holdoutSignature(root, cfg);
+    if (!expected) {
+      problems.push({ code: 'holdout-missing', detail: `holdout file not found: ${cfg.holdout || '-'}` });
+    } else if (record?.holdoutSignature !== expected) {
+      problems.push({ code: 'holdout-mismatch', detail: 'holdout signature does not match current pack' });
+    }
+    const holdoutRate = record?.holdoutPassRate;
+    if (holdoutRate == null || !Number.isFinite(Number(holdoutRate))) {
+      problems.push({ code: 'holdout-no-pass-rate', detail: 'holdoutPassRate is missing' });
+    } else if (Number(holdoutRate) < Number(cfg.threshold ?? 0)) {
+      problems.push({ code: 'holdout-below-threshold', detail: `holdoutPassRate=${holdoutRate} < threshold=${cfg.threshold}` });
+    }
+  }
+  if (cfg.maxCostUsd != null && Number(record?.costUsd) > Number(cfg.maxCostUsd)) {
+    problems.push({ code: 'cost-over-budget', detail: `costUsd=${record.costUsd} > maxCostUsd=${cfg.maxCostUsd}` });
+  }
+  if (cfg.maxLatencyMs != null && Number(record?.latencyMs) > Number(cfg.maxLatencyMs)) {
+    problems.push({ code: 'latency-over-budget', detail: `latencyMs=${record.latencyMs} > maxLatencyMs=${cfg.maxLatencyMs}` });
+  }
+  return problems;
+}
+
 export function readResults(root, cfg = loadConfig(root)) {
   const file = path.join(root, cfg.results);
   let raw = '';
@@ -218,8 +273,27 @@ export function evaluate(root, { now = Date.now(), only = null } = {}) {
   if (!hits.length) return { ok: false, reason: 'no-eval-for-tree', signature, files, cfg, hasBaseline };
   if (!fresh.length) return { ok: false, reason: 'eval-expired', signature, files, cfg, hasBaseline };
   if (!passing.length) return { ok: false, reason: 'eval-below-threshold', signature, files, cfg, hasBaseline };
-  const latest = passing.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
-  return { ok: true, reason: 'pass', signature, files, cfg, hasBaseline, record: latest };
+  // v2：先按新字段过滤；旧凭证（无 runs / holdout）在 minRuns=1 且未启用 holdout 时照常通过。
+  const compliant = passing
+    .map((row) => ({ row, problems: credentialProblems(row, cfg, root) }))
+    .filter((item) => item.problems.length === 0)
+    .map((item) => item.row);
+  if (!compliant.length) {
+    const latest = passing.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
+    const problems = credentialProblems(latest, cfg, root);
+    return {
+      ok: false,
+      reason: 'credential-incomplete',
+      problems,
+      signature,
+      files,
+      cfg,
+      hasBaseline,
+      record: latest,
+    };
+  }
+  const latest = compliant.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))[0];
+  return { ok: true, reason: 'pass', signature, files, cfg, hasBaseline, record: latest, problems: [] };
 }
 
 export function writeEvalLog(root, rel, entry) {
@@ -238,9 +312,22 @@ export function writeEvalLog(root, rel, entry) {
 
 export function recordEval(root, {
   passRate, tasks = 0, model = '', note = '', skill = '', host = '', promptVersion = '', signature = null, now = new Date(), evalLog = undefined,
+  runs = 1, variance = null, holdoutSignature: holdoutSig = null, holdoutPassRate = null, costUsd = null, latencyMs = null,
 } = {}) {
   const rate = Number(passRate);
   if (!Number.isFinite(rate) || rate < 0 || rate > 1) throw new Error('pass-rate 必须是 0..1');
+  const nRuns = Number(runs);
+  if (!Number.isInteger(nRuns) || nRuns < 1) throw new Error('runs 必须是 >= 1 的整数');
+  const holdoutRate = holdoutPassRate == null ? null : Number(holdoutPassRate);
+  if (holdoutRate != null && (!Number.isFinite(holdoutRate) || holdoutRate < 0 || holdoutRate > 1)) {
+    throw new Error('holdout-pass-rate 必须是 0..1');
+  }
+  const cost = costUsd == null ? null : Number(costUsd);
+  if (cost != null && (!Number.isFinite(cost) || cost < 0)) throw new Error('cost 必须是 >= 0 的数字');
+  const latency = latencyMs == null ? null : Number(latencyMs);
+  if (latency != null && (!Number.isFinite(latency) || latency < 0)) throw new Error('latency 必须是 >= 0 的数字');
+  const varianceValue = variance == null ? null : Number(variance);
+  if (varianceValue != null && (!Number.isFinite(varianceValue) || varianceValue < 0)) throw new Error('variance 必须是 >= 0 的数字');
   const cfg = loadConfig(root);
   const sig = signature || treeSignature(root, cfg).signature;
   const row = {
@@ -253,6 +340,12 @@ export function recordEval(root, {
     tasks: Number(tasks) || 0,
     model: String(model || ''),
     note: String(note || ''),
+    runs: nRuns,
+    ...(varianceValue != null ? { variance: varianceValue } : {}),
+    ...(holdoutSig ? { holdoutSignature: String(holdoutSig) } : {}),
+    ...(holdoutRate != null ? { holdoutPassRate: holdoutRate } : {}),
+    ...(cost != null ? { costUsd: cost } : {}),
+    ...(latency != null ? { latencyMs: latency } : {}),
   };
   const file = path.join(root, cfg.results);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -332,6 +425,64 @@ function main() {
       console.error('record 的 --prompt-version 需要非空版本标识');
       return 2;
     }
+    const rawRuns = argOf(argv, 'runs', 1);
+    const nRuns = rawRuns === true ? NaN : Number(rawRuns);
+    if (!Number.isInteger(nRuns) || nRuns < 1) {
+      console.error('record 的 --runs 需要 >= 1 的整数');
+      return 2;
+    }
+    const minRuns = Math.max(1, Number(cfg.minRuns ?? 1));
+    if (nRuns < minRuns) {
+      console.error(`record 需要 --runs >= ${minRuns}（当前 ${nRuns}）；否则 check 会判红`);
+      return 2;
+    }
+    const rawCost = argOf(argv, 'cost');
+    const costUsd = rawCost == null ? null : (rawCost === true ? NaN : Number(rawCost));
+    if (costUsd != null && (!Number.isFinite(costUsd) || costUsd < 0)) {
+      console.error('record 的 --cost 需要 >= 0 的数字');
+      return 2;
+    }
+    const rawLatency = argOf(argv, 'latency');
+    const latencyMs = rawLatency == null ? null : (rawLatency === true ? NaN : Number(rawLatency));
+    if (latencyMs != null && (!Number.isFinite(latencyMs) || latencyMs < 0)) {
+      console.error('record 的 --latency 需要 >= 0 的数字');
+      return 2;
+    }
+    const rawVariance = argOf(argv, 'variance');
+    const variance = rawVariance == null ? null : (rawVariance === true ? NaN : Number(rawVariance));
+    if (variance != null && (!Number.isFinite(variance) || variance < 0)) {
+      console.error('record 的 --variance 需要 >= 0 的数字');
+      return 2;
+    }
+    const rawHoldout = argOf(argv, 'holdout');
+    const rawHoldoutPass = argOf(argv, 'holdout-pass-rate');
+    let holdoutSig = null;
+    let holdoutPassRate = null;
+    if (rawHoldout != null) {
+      if (rawHoldout === true || !String(rawHoldout).trim()) {
+        console.error('record 的 --holdout 需要任务集路径');
+        return 2;
+      }
+      const holdoutFile = path.isAbsolute(String(rawHoldout))
+        ? String(rawHoldout)
+        : path.join(root, String(rawHoldout));
+      if (!fs.existsSync(holdoutFile)) {
+        console.error(`--holdout 文件不存在：${holdoutFile}`);
+        return 2;
+      }
+      holdoutSig = crypto.createHash('sha256')
+        .update(fs.readFileSync(holdoutFile, 'utf8').replace(/\r\n/g, '\n'))
+        .digest('hex');
+      if (rawHoldoutPass == null || rawHoldoutPass === true) {
+        console.error('record 的 --holdout 需要同时提供 --holdout-pass-rate <0..1>');
+        return 2;
+      }
+      holdoutPassRate = Number(rawHoldoutPass);
+      if (!Number.isFinite(holdoutPassRate) || holdoutPassRate < 0 || holdoutPassRate > 1) {
+        console.error('record 的 --holdout-pass-rate 需要 0..1');
+        return 2;
+      }
+    }
     const row = recordEval(root, {
       passRate: Number(rawRate),
       tasks,
@@ -340,11 +491,17 @@ function main() {
       skill,
       host: rawHost ? String(rawHost) : '',
       promptVersion: rawPromptVersion ? String(rawPromptVersion).trim() : '',
+      runs: nRuns,
+      variance,
+      holdoutSignature: holdoutSig,
+      holdoutPassRate,
+      costUsd,
+      latencyMs,
       evalLog: argv.includes('--no-eval-log')
         ? false
         : (typeof logArg === 'string' ? logArg : undefined),
     });
-    console.log(`recorded eval ${row.signature.slice(0, 12)} passRate=${row.passRate} tasks=${row.tasks}`);
+    console.log(`recorded eval ${row.signature.slice(0, 12)} passRate=${row.passRate} tasks=${row.tasks} runs=${row.runs}`);
     return 0;
   }
 
@@ -366,7 +523,10 @@ function main() {
     console.log(`✅ agent-eval: ${result.reason}`);
     return 0;
   }
-  const msg = `agent-eval: ${result.reason}（签名 ${result.signature.slice(0, 12)}，${result.files.length} 个敏感文件）`;
+  const problems = Array.isArray(result.problems) && result.problems.length
+    ? `；${result.problems.map((p) => `${p.code}: ${p.detail}`).join('; ')}`
+    : '';
+  const msg = `agent-eval: ${result.reason}（签名 ${result.signature.slice(0, 12)}，${result.files.length} 个敏感文件）${problems}`;
   if (advisory) {
     // 有基线却一条都不匹配 = 漂移；--block-on-drift 允许试点期把这一步单独收紧。
     // 无基线（从未评测）仍只告警，避免新装项目被直接判红。

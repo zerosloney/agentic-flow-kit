@@ -18,6 +18,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 node bin/flow-kit.mjs --help
 node bin/flow-kit.mjs install --agent claude --stack node --target <tmp>
+node bin/flow-kit.mjs install --agent claude --stack node --guard-mcp --guard-role coder --target <tmp>
 node bin/flow-kit.mjs add-host trae --target <tmp>
 node bin/flow-kit.mjs add-skill ./my-skill --target <tmp>
 node bin/flow-kit.mjs skills lint --target <tmp>
@@ -29,6 +30,8 @@ node bin/flow-kit.mjs run --list
 node bin/flow-kit.mjs run --root <tmp> check-scripts-syntax
 node bin/flow-kit.mjs hook --list
 node bin/flow-kit.mjs doctor --target <tmp>
+node bin/flow-kit.mjs doctor --target <tmp> --matrix          # host × 保证矩阵（--json 可机读）
+node bin/flow-kit.mjs evolve --target <tmp> --propose --json  # 周常离线演进报告/提案
 node bin/flow-kit.mjs doctor --target <tmp> --attest --out proof.json
 npm run doctor:self                       # 对当前仓库执行 doctor（需当前仓库已安装引擎）
 ```
@@ -126,7 +129,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 | `adopt-ci` | `src/commands/adopt-ci.mjs`、`src/install/ci-adopt.mjs` | 接管已有 CI：按平台提取引擎门禁托管块，保留用户内容；upgrade 更新块，uninstall 只剥离块 |
 | `keygen` / `sign` / `verify-sig` | `src/commands/notary.mjs`、`src/install/notary.mjs` | 公证与数字签名：生成密钥、对 attestation / sbom / delivery 工件签名、验签 |
 | `handoff <create\|verify\|list>` | `src/commands/handoff.mjs`、`src/install/handoff.mjs` | 多智能体接力：生成 / 验签 / 列出接力信封；验签时做上下文防污染扫描与工件路径核验 |
-| `mcp <audit\|check-call\|stats>` | `src/commands/mcp.mjs`、`src/install/mcp-gateway.mjs` | MCP 网关的角色权限：审计调用、按角色判定单次调用、统计 |
+| `mcp <audit\|check-call\|stats\|guard>` | `src/commands/mcp.mjs`、`src/install/mcp-gateway.mjs`、`src/governance/guard-mcp.mjs` | MCP 网关的角色权限：审计调用、按角色判定单次调用、统计；`guard` 提供写 / 命令 / 提交带外中介 |
 | `metrics <report\|export\|check>` | `src/commands/metrics.mjs`、`src/install/metrics.mjs` | AI-DORA 指标：报告 / OpenTelemetry 导出 / 阈值检查 |
 | `arch <init\|check\|graph>` | `src/commands/arch.mjs`、`src/install/arch-guard.mjs` | 架构守卫：按预设初始化、检查边界违规、输出依赖图 |
 | `sandbox <inspect\|init\|route\|exec>` | `src/commands/sandbox.mjs`、`src/install/sandbox.mjs` | 沙箱：检视引擎与策略现状、初始化策略、按指令高危等级路由、在沙箱内执行 |

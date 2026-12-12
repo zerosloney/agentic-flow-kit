@@ -19,6 +19,8 @@ import { cleanupMigratedFiles } from '../install/migrations.mjs';
 import { scanGateConfigs } from '../install/gate-summary.mjs';
 import { buildVars } from '../render/tokens.mjs';
 import { HOST_NAMES, HOSTS, resolveHost, canonicalHostName } from '../hosts/registry.mjs';
+import { GUARD_MCP_SERVER_NAME, stripMcpFromRoot } from '../install/mcp.mjs';
+import { requiredGuarantees, missingGuarantees } from '../install/guarantees.mjs';
 import { cliProbeAllowed } from '../models/probe.mjs';
 import { detectHosts } from '../hosts/detect.mjs';
 import { configureGit, HOOKS_PATH, isGitRepo, readLocalHooksPath } from '../git/config.mjs';
@@ -302,8 +304,29 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
   // hooks 级放行，其缺口仍走 gaps advisory）。判定单源读 registry 能力字段，禁按宿主名分支。
   // 全部被拒 → 硬失败；部分被拒 → 剔除后照装其余并输出列明（不静默降级）。
   if (hardened) {
-    const blocked = hostSet.filter((h) => (HOSTS[h]?.hardening?.level || 'none') === 'none');
+    const required = requiredGuarantees('enterprise');
+    const strictGuarantees = Boolean(flag(args, 'require-guarantees'));
+    const hardeningBlocked = hostSet.filter((h) => (HOSTS[h]?.hardening?.level || 'none') === 'none');
+    const guaranteeBlocked = hostSet.filter((h) => !hardeningBlocked.includes(h) && missingGuarantees(h, required).length > 0);
+    const blocked = strictGuarantees
+      ? [...new Set([...hardeningBlocked, ...guaranteeBlocked])]
+      : hardeningBlocked;
+    const blockReason = (host) => {
+      const reasons = [];
+      if (hardeningBlocked.includes(host)) reasons.push('hardening:none');
+      const missing = missingGuarantees(host, required);
+      if (missing.length) reasons.push(missing.join('+'));
+      return `${host}(${reasons.join(',')})`;
+    };
     if (blocked.length === hostSet.length) {
+      if (guaranteeBlocked.length && strictGuarantees) {
+        const err = new Error(t('error.enterpriseGuaranteeBlocked', {
+          capabilities: required.join(', '),
+          details: blocked.map(blockReason).join(', '),
+        }));
+        err.code = 'ENTERPRISE_GUARANTEE_BLOCKED';
+        throw err;
+      }
       const err = new Error(t('error.enterpriseHostBlocked', { hosts: blocked.join(', ') }));
       err.code = 'ENTERPRISE_HOST_BLOCKED';
       throw err;
@@ -312,7 +335,32 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       const blockedSet = new Set(blocked);
       hostSet = hostSet.filter((h) => !blockedSet.has(h));
       planHosts = planHosts.filter((h) => !blockedSet.has(h));
-      emit(t('warn.enterpriseHostSkipped', { hosts: blocked.join(', ') }));
+      if (hardeningBlocked.length) emit(t('warn.enterpriseHostSkipped', { hosts: hardeningBlocked.join(', ') }));
+      if (guaranteeBlocked.length && strictGuarantees) {
+        emit(t('warn.enterpriseGuaranteeSkipped', {
+          details: guaranteeBlocked.map(blockReason).join(', '),
+        }));
+      }
+    }
+    // 默认只告警：保证缺口由 doctor 在体检期 fail，不把安装本身变成隐式阻断。
+    // 需要安装期硬拦的团队显式传 --require-guarantees。
+    if (guaranteeBlocked.length && !strictGuarantees) {
+      emit(t('warn.enterpriseGuaranteeAdvisory', {
+        capabilities: required.join(', '),
+        details: guaranteeBlocked.map(blockReason).join(', '),
+      }));
+    }
+  } else if (tier === 'standard') {
+    const required = requiredGuarantees('standard');
+    const gaps = hostSet
+      .map((host) => ({ host, missing: missingGuarantees(host, required) }))
+      .filter((row) => row.missing.length);
+    if (gaps.length) {
+      emit(t('warn.installGuaranteeMissing', {
+        tier,
+        capabilities: required.join(', '),
+        details: gaps.map((row) => `${row.host}(${row.missing.join('+')})`).join(', '),
+      }));
     }
   }
   // CI 交付面：显式 --ci 优先；其次重放 manifest。旧 manifest（≤2.10，无 ci 字段）按既有交付面
@@ -427,6 +475,28 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     ? previous?.mcp !== false
     : (flag(args, 'no-mcp') ? false : previous?.mcp !== false);
 
+  // Guard MCP 接线（opt-in）：默认关闭；upgrade 重放既有选择。
+  // 它只改 MCP 配置（注入 flow-kit-guard server），不自动改宿主权限；权限收窄另见文档。
+  let guardMcpEnabled = flag(args, 'no-guard-mcp')
+    ? false
+    : (flag(args, 'guard-mcp') ? true : Boolean(previous?.guardMcp));
+  const guardRoleRaw = args['guard-role'];
+  const guardRole = String(guardRoleRaw || previous?.guardMcp?.role || 'coder');
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(guardRole)) {
+    const err = new Error(t('error.guardRole', { value: guardRole }));
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
+  if (guardMcpEnabled && !mcpEnabled) {
+    guardMcpEnabled = false;
+    emit(t('warn.guardMcpNeedsMcp'));
+  }
+  if (guardMcpEnabled) {
+    const noMcpHosts = hostSet.filter((host) => !HOSTS[host]?.mcp);
+    if (noMcpHosts.length) emit(t('warn.guardMcpHosts', { hosts: noMcpHosts.join(', ') }));
+    emit(t('install.guardMcp', { role: guardRole }));
+  }
+
   // 基线默认开启；--no-baseline 关闭，--baseline 在旧安装上重新开启，upgrade 重放 manifest 选择。
   const baselineEnabled = flag(args, 'no-baseline')
     ? false
@@ -440,7 +510,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
 
   const plan = buildPlan({
     target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, packs, hardened,
-    mcp: mcpEnabled, surfaces,
+    mcp: mcpEnabled, guardMcp: guardMcpEnabled ? { role: guardRole } : null, surfaces,
     managedPermissions: previous?.managedPermissions || {},
     devcontainer: devcontainerEnabled,
     ci: ciChoice,
@@ -480,7 +550,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     // 语言重放与主流程同源（manifest 优先）；模板语言与磁盘不符会整盘 skipped。
     const rebuildPlan = buildPlan({
       target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, packs, hardened,
-      mcp: mcpEnabled, surfaces,
+      mcp: mcpEnabled, guardMcp: guardMcpEnabled ? { role: guardRole } : null, surfaces,
       managedPermissions: previous?.managedPermissions || {},
       devcontainer: devcontainerEnabled,
       ci: ciChoice,
@@ -598,6 +668,25 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
 
   emit(summaryLine(result.stats, t));
 
+  // 关闭 guard 接线时摘除托管 server；只处理已开启过 guard 的装户。
+  if (!dryRun && !guardMcpEnabled && previous?.guardMcp) {
+    for (const host of hostSet) {
+      const h = HOSTS[host];
+      if (!h?.mcp) continue;
+      const abs = path.join(target, h.mcp.file);
+      if (!fs.existsSync(abs)) continue;
+      try {
+        const root = JSON.parse(fs.readFileSync(abs, 'utf8'));
+        if (!root || typeof root !== 'object' || Array.isArray(root)) continue;
+        if (!stripMcpFromRoot(root, [GUARD_MCP_SERVER_NAME], h.mcp.format).changed) continue;
+        if (Object.keys(root).length) fs.writeFileSync(abs, `${JSON.stringify(root, null, 2)}\n`, 'utf8');
+        else fs.rmSync(abs, { force: true });
+      } catch {
+        /* 宿主配置损坏时留给 doctor 报告；不阻断安装 */
+      }
+    }
+  }
+
   let gitConfigured = false;
   const userHooks = [];
   let migrationCleanup = null;
@@ -644,6 +733,9 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       packs,
       hardened,
       mcp: mcpEnabled,
+      ...(guardMcpEnabled
+        ? { guardMcp: { role: guardRole } }
+        : (previous?.guardMcp ? { guardMcp: false } : {})),
       mcpServers: result.mcp || {},
       devcontainer: devcontainerEnabled,
       managedPermissions: result.managedPermissions || {},

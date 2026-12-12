@@ -33,6 +33,19 @@
           },
           "passRate": { "type": "number", "minimum": 0, "maximum": 1 },
           "tasks": { "type": "integer", "minimum": 0 },
+          "runs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "v2：本轮真实重复次数；旧凭证缺省按 1 计。"
+          },
+          "variance": { "type": "number", "minimum": 0 },
+          "holdoutSignature": {
+            "type": "string",
+            "description": "v2：未公开任务集内容的 SHA-256（CRLF→LF 归一）。"
+          },
+          "holdoutPassRate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "costUsd": { "type": "number", "minimum": 0 },
+          "latencyMs": { "type": "number", "minimum": 0 },
           "model": { "type": "string" },
           "note": { "type": "string" },
           "threshold": { "type": "number", "minimum": 0, "maximum": 1 },

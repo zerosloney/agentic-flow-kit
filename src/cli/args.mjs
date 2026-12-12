@@ -4,6 +4,7 @@ export const EVOLUTION_COMMAND_FLAGS = Object.freeze({
   timeline: ['list'],
   'shadow-run': ['clean', 'status', 'keep'],
   eval: ['benchmark', 'rubric', 'record'],
+  evolve: ['propose'],
   'optimize-skill': ['extract', 'arbitrate', 'apply', 'dry-run', 'rollback', 'list-proposals'],
 });
 
@@ -12,10 +13,10 @@ export const BOOLEAN_FLAGS = new Set([
   'all', 'all-hosts', 'allow-network', 'approve', 'attest', 'auto-hosts',
   'badge', 'baseline', 'baseline-only', 'deep',
   'devcontainer', 'diff', 'dry-run', 'execute', 'explain-policy', 'fix',
-  'force', 'git-config', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
-  'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer',
+  'force', 'git-config', 'guard-mcp', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
+  'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer', 'no-guard-mcp',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
-  'permissions', 'probe-models', 'reject', 'require-dag', 'sandbox',
+  'permissions', 'print-config', 'probe-models', 'reject', 'require-dag', 'require-guarantees', 'sandbox',
   'resume', 'staged', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
   ...Object.values(EVOLUTION_COMMAND_FLAGS).flat(),
 ]);
@@ -80,7 +81,7 @@ export const VALUE_FLAGS = new Set([
   'port', 'evidence', 'artifact', 'install-attest', 'proof', 'platform', 'event', 'commit', 'run-id',
   'env', 'deployment-id', 'actor', 'approval', 'reason', 'recorded-at', 'rollback-target',
   'record', 'error-rate', 'p95-latency-ms', 'availability', 'incident', 'window-start', 'window-end', 'observed-at',
-  'on-degraded', 'on-insufficient-data', 'max-age-seconds', 'input', 'create-incident', 'incident-module',
+  'on-degraded', 'on-insufficient-data', 'max-age-seconds', 'input', 'create-incident', 'incident-module', 'guard-role',
 ]);
 // 解析结果不得覆盖解析器自身字段：--flags=x 会让 flag() 在字符串上调用 .has 抛 TypeError。
 // agents / repos 是文档化旗标（解析时另行处理），其余内部数组字段不接受同名旗标。

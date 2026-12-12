@@ -13,5 +13,10 @@
   "threshold": 0.8,
   "maxAgeDays": 30,
   "minTasks": 5,
+  "minRuns": 3,
+  "holdout": null,
+  "requireHoldout": false,
+  "maxCostUsd": null,
+  "maxLatencyMs": null,
   "advisory": false
 }

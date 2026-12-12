@@ -510,3 +510,26 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 - 不引入默认联网、遥测或远程注册中心；
 - 不在 `plan.mjs` / `doctor.mjs` 里为单个宿主写硬编码分支；
 - 不为了覆盖率重写已验证的引擎脚本。
+
+## 13. Wave 9 — AI-Native 完善（下一版）
+
+目标：把「宿主能力差异」和「评测证据」从隐含约定变成可核对、可阻断的显式契约。
+
+| 编号 | 能力 | 规模 | 主要落点 | 状态 |
+|---|---|---|---|---|
+| R9-1 | 保证矩阵：host × {write, shell, readonly, session, model, usage, mcp}；standard advisory、enterprise 默认告警 / 体检期 fail，`--require-guarantees` 安装期硬拦 | M | `src/install/guarantees.mjs`、`src/commands/doctor.mjs`、`src/commands/install.mjs`、ADR `2026-12-12-guarantee-matrix.md` | DONE |
+| R9-2 | 评测协议 v2：holdout 签名、多轮 runs、成本/时延字段与预算阈值；`agent-evaluator --runs` 聚合均值/方差，`--runner "<cmd>"` 在 fixture 工作区执行外部 agent 包装命令（按引号切分、拒绝 shell 元字符）；record 对 runs < minRuns 直接拒绝 | L | `templates/engine/.agents/scripts/agent-eval.mjs`、`agent-evaluator.mjs`、`agent-eval.json`、`schemas/eval-log.schema.json`、ADR `2026-12-12-eval-protocol-v2.md` | DONE |
+| R9-3 | 自演进周常编排：`flow-kit evolve` 串联 session-log derive → dream → eval 状态 → outcome → 技能候选，出报告/提案并按指纹去重；GitHub CI 模板周常 schedule | M | `templates/engine/.agents/scripts/evolve.mjs`、`src/commands/evolution.mjs`、`src/cli/main.mjs`、`templates/git/.github/workflows/ci.yml`、ADR `2026-12-12-evolve-loop.md` | DONE |
+| R9-4 | 台账派生会话经验：`session-log derive` 从 verifications / confirmations / reviews 派生 failure / decision / correction，稳定 id 去重与密钥形态脱敏 | M | `templates/engine/.agents/scripts/session-log.mjs`、`tests/session-derive.test.mjs` | DONE |
+| R9-5 | memory 检索：`kb-search --scope memory` 覆盖 ADR / glossary / decision-maps，`all` 默认多一节 | S | `templates/engine/.agents/scripts/kb-search.mjs`、`tests/kb-search-memory.test.mjs` | DONE |
+| R9-6 | Guard MCP 带外强制与自动接线：`flow-kit mcp guard` 暴露 guard_write / guard_shell / guard_commit；`install/upgrade --guard-mcp` 注入 MCP-capable 宿主并写 manifest，doctor 校验缺失/role 漂移 | L | `src/governance/guard-mcp.mjs`、`src/commands/mcp.mjs`、`src/install/plan.mjs`、`src/install/mcp.mjs`、`src/commands/install.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-guard-mcp.md`、`tests/guard-mcp.test.mjs`、`tests/guard-wiring.test.mjs` | DONE |
+
+验收：
+- `doctor --matrix`（含 `--json`）逐宿主输出能力与缺失项；enterprise 缺 write/shell 时 install 默认告警、doctor fail；`--require-guarantees` 时 install 拒装；standard 仅 advisory。
+- `agent-eval record/check` 支持 `--runs`、`--holdout`、`--holdout-pass-rate`、`--cost`、`--latency`；`minRuns` / `holdout` / `requireHoldout` / `maxCostUsd` / `maxLatencyMs` 生效；`record` 对 `runs < minRuns` 直接拒绝，不写入必红凭证；旧凭证无新字段时按 `runs=1` 向前兼容。
+- 新增/更新测试：`tests/guarantees.test.mjs`、`tests/agent-eval.test.mjs`、`tests/agent-evaluator.test.mjs`。
+- `flow-kit evolve` 产出 `workflow/evolution/<date>.md` 与可选提案清单；同一提案二次运行标记 `seen`，不重复刷屏。
+- `session-log derive --dry-run` 不落盘；正式运行幂等，重跑 0 条新增；短摘录不含常见密钥形态。
+- `kb-search --scope memory` 命中 ADR / glossary / decision-maps；`--scope workflow|wiki` 既有输出不变。
+- `flow-kit mcp guard` 的写 / 命令 / 提交在 hook 拒绝、hook 缺失、策略拒绝时 fail-closed；路径/cwd 逃逸与 shell 元字符被拒；每次调用写审计行。
+- `install/upgrade --guard-mcp` 向 MCP-capable 宿主注入 `flow-kit-guard`；`--no-guard-mcp` 摘除；doctor 对缺失/role 漂移判 fail，无 MCP 宿主告警。

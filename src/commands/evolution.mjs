@@ -124,13 +124,30 @@ export function translateEvalArgs(argv) {
   const runner = pullFlag(rest, '--runner', { valued: true });
   if (runner.error) return runner;
   rest = runner.args;
+  const runs = pullFlag(rest, '--runs', { valued: true });
+  if (runs.error) return runs;
+  rest = runs.args;
+  const holdout = pullFlag(rest, '--holdout', { valued: true });
+  if (holdout.error) return holdout;
+  rest = holdout.args;
+  const holdoutPassRate = pullFlag(rest, '--holdout-pass-rate', { valued: true });
+  if (holdoutPassRate.error) return holdoutPassRate;
+  rest = holdoutPassRate.args;
+  const cost = pullFlag(rest, '--cost', { valued: true });
+  if (cost.error) return cost;
+  rest = cost.args;
+  const latency = pullFlag(rest, '--latency', { valued: true });
+  if (latency.error) return latency;
+  rest = latency.args;
   const report = pullFlag(rest, '--report', { valued: true });
   if (report.error) return report;
   rest = report.args;
   const record = pullFlag(rest, '--record');
   if (record.error) return record;
   rest = record.args;
-  const any = benchmark.found || rubric.found || threshold.found || fixture.found || model.found || runner.found || report.found || record.found;
+  const any = benchmark.found || rubric.found || threshold.found || fixture.found || model.found || runner.found
+    || runs.found || holdout.found || holdoutPassRate.found || cost.found || latency.found
+    || report.found || record.found;
   if (!any && rest.length === 0) return { help: true };
   if (rest.length) return { error: `未知参数: ${rest.join(' ')}` };
   const out = ['run'];
@@ -139,6 +156,11 @@ export function translateEvalArgs(argv) {
   if (fixture.found) out.push('--fixture', fixture.value);
   if (model.found) out.push('--model', model.value);
   if (runner.found) out.push('--runner', runner.value);
+  if (runs.found) out.push('--runs', runs.value);
+  if (holdout.found) out.push('--holdout', holdout.value);
+  if (holdoutPassRate.found) out.push('--holdout-pass-rate', holdoutPassRate.value);
+  if (cost.found) out.push('--cost', cost.value);
+  if (latency.found) out.push('--latency', latency.value);
   if (report.found) out.push('--report', report.value);
   if (record.found) out.push('--record');
   return { argv: out };
@@ -250,6 +272,28 @@ function forwardToScript(scriptName, { args, helpText, translate, rawArgv = proc
   return run.status ?? 1;
 }
 
+export function evolveCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
+  const isEn = lang === 'en';
+  const helpText = isEn ? `
+Usage: flow-kit evolve [--days <n>] [--out <path>] [--propose] [--json]
+
+Options:
+  --days <n>     Audit window in days (default 30)
+  --out <path>   Report path (default workflow/evolution/<date>.md)
+  --propose      Also write <date>-proposals.md
+  --json         Output a machine-readable summary
+` : `
+用法：flow-kit evolve [--days <n>] [--out <path>] [--propose] [--json]
+
+参数：
+  --days <n>     审计窗口天数（默认 30）
+  --out <path>   报告路径（默认 workflow/evolution/<date>.md）
+  --propose      另写 <date>-proposals.md
+  --json         输出机器可读摘要
+`;
+  return forwardToScript('evolve', { args, helpText, rawArgv });
+}
+
 export function timelineCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
   const isEn = lang === 'en';
   const helpText = isEn ? `
@@ -337,7 +381,7 @@ Options:
 export function evalCommand({ args, rawArgv = process.argv.slice(3), t, lang }) {
   const isEn = lang === 'en';
   const helpText = isEn ? `
-Usage: flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--runner <cmd>] [--report <path>] [--record] [--json]
+Usage: flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--runner <cmd>] [--runs <n>] [--holdout <path>] [--holdout-pass-rate <0..1>] [--cost <usd>] [--latency <ms>] [--report <path>] [--record] [--json]
 
 Options:
   --benchmark         Execute standard engineering benchmark suite
@@ -345,12 +389,17 @@ Options:
   --threshold <n>     Pass threshold (default 0.8)
   --model <name>      Target agent model identifier
   --fixture <id>      Specify individual benchmark task fixture
-  --runner <cmd>      Specify individual test command runner
+  --runner <cmd>      Tokenized runner command executed in each fixture workspace (shell metacharacters rejected)
+  --runs <n>          Repeat the suite n times and aggregate mean/variance (1..50)
+  --holdout <path>    Holdout task pack outside the install tree
+  --holdout-pass-rate <0..1>  Holdout subset pass rate (required with --holdout)
+  --cost <usd>        Total evaluation cost in USD
+  --latency <ms>      Total evaluation wall-clock latency in ms
   --report <path>     Export Markdown evaluation review report
   --record            Register passing benchmark credential to agent-eval gate
   --json              Output in JSON format
 ` : `
-用法：flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--runner <cmd>] [--report <path>] [--record] [--json]
+用法：flow-kit eval [--benchmark] [--rubric] [--threshold <0..1>] [--model <name>] [--fixture <id>] [--runner <cmd>] [--runs <n>] [--holdout <path>] [--holdout-pass-rate <0..1>] [--cost <usd>] [--latency <ms>] [--report <path>] [--record] [--json]
 
 参数：
   --benchmark         执行标准研发任务基准套件
@@ -358,7 +407,12 @@ Options:
   --threshold <n>     准入分数阈值（默认 0.8）
   --model <name>      指定被测智能体模型标识
   --fixture <id>      指定单项基准评测任务
-  --runner <cmd>      指定单用例测试命令
+  --runner <cmd>      在 fixture 工作区执行的外部命令（按引号切分，拒绝 shell 元字符；用于包装 agent CLI）
+  --runs <n>          重复跑 n 轮并聚合均值/方差（1..50）
+  --holdout <path>    holdout 任务集路径（放在安装树之外）
+  --holdout-pass-rate <0..1>  holdout 子集通过率（与 --holdout 同用）
+  --cost <usd>        本次评测总费用（USD）
+  --latency <ms>      本次评测总墙钟（毫秒）
   --report <path>     导出 Markdown 格式评测复盘报告
   --record            将评测通过凭证自动登记至 agent-eval 门禁
   --json              输出 JSON 格式

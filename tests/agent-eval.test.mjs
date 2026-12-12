@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { skillPassRates } from '../templates/engine/.agents/scripts/agent-eval.mjs';
 import { fileURLToPath } from 'node:url';
-import { evaluate, recordEval, treeSignature, isSensitive } from '../templates/engine/.agents/scripts/agent-eval.mjs';
+import { evaluate, recordEval, treeSignature, isSensitive, holdoutSignature } from '../templates/engine/.agents/scripts/agent-eval.mjs';
 import { listFiles } from '../src/install/plan.mjs';
 
 const AGENT_EVAL = fileURLToPath(new URL('../templates/engine/.agents/scripts/agent-eval.mjs', import.meta.url));
@@ -309,4 +309,96 @@ test('factory eval task pool is well-formed and covers enough tasks', () => {
     ids.add(id);
   }
   assert.equal(ids.size, rows.length);
+});
+
+test('v2 record CLI stores runs, holdout, cost and latency', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  write(root, 'holdout/tasks.tsv', 'task\texpected\nh1\tdo x\n');
+  const res = spawnSync(process.execPath, [
+    AGENT_EVAL, 'record', '--pass-rate', '0.9', '--tasks', '10', '--model', 'opus',
+    '--runs', '3', '--cost', '1.5', '--latency', '1200',
+    '--holdout', 'holdout/tasks.tsv', '--holdout-pass-rate', '0.8',
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  const row = JSON.parse(fs.readFileSync(path.join(root, '.agents/evals/results.jsonl'), 'utf8').trim());
+  assert.equal(row.runs, 3);
+  assert.equal(row.costUsd, 1.5);
+  assert.equal(row.latencyMs, 1200);
+  assert.equal(row.holdoutPassRate, 0.8);
+  assert.equal(row.holdoutSignature, holdoutSignature(root, { holdout: 'holdout/tasks.tsv' }));
+});
+
+test('v2 check enforces minRuns and accepts a compliant re-run', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  write(root, '.agents/config/agent-eval.json', JSON.stringify({
+    threshold: 0.8, minTasks: 1, minRuns: 3,
+  }));
+  recordEval(root, { passRate: 0.9, tasks: 5, model: 'opus', runs: 1 });
+  const single = evaluate(root);
+  assert.equal(single.ok, false);
+  assert.equal(single.reason, 'credential-incomplete');
+  assert.equal(single.problems[0].code, 'insufficient-runs');
+
+  recordEval(root, { passRate: 0.9, tasks: 5, model: 'opus', runs: 3 });
+  assert.equal(evaluate(root).ok, true);
+});
+
+test('v2 check enforces holdout signature and holdout pass rate', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  write(root, 'holdout/tasks.tsv', 'task\texpected\nh1\tdo x\n');
+  write(root, '.agents/config/agent-eval.json', JSON.stringify({
+    threshold: 0.8, minTasks: 1, minRuns: 1, holdout: 'holdout/tasks.tsv', requireHoldout: true,
+  }));
+
+  recordEval(root, { passRate: 0.9, tasks: 5, model: 'opus' });
+  const missing = evaluate(root);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, 'credential-incomplete');
+  assert.ok(missing.problems.some((p) => p.code === 'holdout-mismatch'));
+  assert.ok(missing.problems.some((p) => p.code === 'holdout-no-pass-rate'));
+
+  recordEval(root, {
+    passRate: 0.9, tasks: 5, model: 'opus',
+    holdoutSignature: holdoutSignature(root, { holdout: 'holdout/tasks.tsv' }),
+    holdoutPassRate: 0.85,
+  });
+  assert.equal(evaluate(root).ok, true);
+
+  write(root, 'holdout/tasks.tsv', 'task\texpected\nh1\tdo y\n');
+  const drifted = evaluate(root);
+  assert.equal(drifted.ok, false);
+  assert.ok(drifted.problems.some((p) => p.code === 'holdout-mismatch'));
+});
+
+test('v2 check enforces cost and latency budgets when configured', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  write(root, '.agents/config/agent-eval.json', JSON.stringify({
+    threshold: 0.8, minTasks: 1, minRuns: 1, maxCostUsd: 1, maxLatencyMs: 1000,
+  }));
+  recordEval(root, { passRate: 0.9, tasks: 5, model: 'opus', costUsd: 2, latencyMs: 1500 });
+  const over = evaluate(root);
+  assert.equal(over.ok, false);
+  assert.ok(over.problems.some((p) => p.code === 'cost-over-budget'));
+  assert.ok(over.problems.some((p) => p.code === 'latency-over-budget'));
+
+  recordEval(root, { passRate: 0.9, tasks: 5, model: 'opus', costUsd: 0.5, latencyMs: 500 });
+  assert.equal(evaluate(root).ok, true);
+});
+
+test('v2 record CLI rejects runs below minRuns instead of writing a red credential', () => {
+  const root = tmp();
+  write(root, '.agents/skills/demo/SKILL.md', 'x\n');
+  write(root, '.agents/config/agent-eval.json', JSON.stringify({ threshold: 0.8, minTasks: 1, minRuns: 3 }));
+  const run = (runs) => spawnSync(process.execPath, [
+    AGENT_EVAL, 'record', '--pass-rate', '0.9', '--tasks', '5', '--model', 'opus', '--runs', String(runs),
+  ], { cwd: root, encoding: 'utf8' });
+  const bad = run(1);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /minRuns|runs/);
+  assert.equal(fs.existsSync(path.join(root, '.agents/evals/results.jsonl')), false);
+  assert.equal(run(3).status, 0);
 });

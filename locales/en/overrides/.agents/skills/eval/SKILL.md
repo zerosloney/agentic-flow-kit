@@ -24,6 +24,26 @@ description: Blind evaluation of skill/prompt changes — A/B arms, same model a
 5. **Judge**: Δ is clear and flips are explainable → keep; Δ near 0 or negative → revert/adjust; many flips → task ambiguity, fix the task set first.
 6. **Record it**: put the conclusion in the task document or `workflow/reviews.d/<current month>.md`; update `mechanism-registry.md` for mechanism changes.
 
+## Credentials (behavior eval gate)
+
+```bash
+flow-kit run agent-eval.mjs check          # non-zero when the current tree has no credential
+flow-kit run agent-eval.mjs record \
+  --pass-rate 0.9 --tasks 10 --model <model> \
+  --runs 3 --cost 1.25 --latency 900000
+# With holdout enabled (task pack lives outside the install tree):
+flow-kit run agent-eval.mjs record \
+  --pass-rate 0.9 --tasks 10 --model <model> --runs 3 \
+  --holdout ../eval-holdout/tasks.tsv --holdout-pass-rate 0.9
+flow-kit run agent-eval.mjs status
+```
+
+- Credentials bind to the **content signature** (SHA-256) of sensitive files, not a commit id; changing `.agents/skills/**`, `commands/**`, `roles/**`, `model-roles.json`, `steering.json`, or `pipeline.json` invalidates old credentials.
+- Thresholds, max age, and sensitive surfaces live in `.agents/config/agent-eval.json`; use `check --advisory` until the project is stable, and do not set `advisory: false` before the first eval.
+- **v2 multiple runs**: the install template sets `minRuns: 3`; `record` without `--runs` counts as 1 and is rejected up front (it no longer writes a credential that is guaranteed to fail). Record the mean plus `variance`; a single green run is no longer a credential.
+- **v2 holdout**: when `holdout` or `requireHoldout` is configured, the credential must carry a matching `holdoutSignature` and `holdoutPassRate`. Keep the holdout pack outside the install tree so the agent under test cannot read it.
+- **v2 cost**: `costUsd` / `latencyMs` are optional; configure `maxCostUsd` / `maxLatencyMs` to make them gating. CI does not call models—run the real eval locally or on a self-hosted runner.
+
 ## Task-set template
 
 ```

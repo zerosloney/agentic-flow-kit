@@ -5,6 +5,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **零依赖**：引擎与安装器全部 Node 内置模块，无 Python、无框架。
 - **15 宿主一次铺开**：trae / codebuddy / codex / codeartsdoer / claude / opencode / qwen / pi / cline / commandcode / cursor / qoder / zcode / dsh / antigravity；能力单源在 `src/hosts/registry.mjs`，新宿主可作插件接入。
 - **前沿自演进与闭环（v2.13.0）**：集成处方自愈飞轮、动态测试影响图（TIA）、语义沙箱符号授权、双模型独立背书、防洪熔断、时序复盘、影子试跑与技能自优化 8 大演进机制。
+- **周常离线闭环（evolve）**：`flow-kit evolve` 串联会话经验派生、dream、评测状态、结果指标与技能候选，落 `workflow/evolution/` 报告与提案；GitHub CI 模板带周常 schedule，只出报告不自动合并。
 - **多层声明式规则引擎**：统一项目、租户与企业级规范，单源预算与健康审计。
 - **幂等安装与升级**：`install-manifest.json` 记文件哈希，冲突默认跳过、`--force` 覆盖；`upgrade` / `adopt` / `prune` / `diff` 全生命周期可回查。
 - **双语**：`--lang zh-CN`（默认）或 `en`，语言包覆盖文档、提示词、脚手架与安装器输出。
@@ -30,16 +31,17 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **原生运行与调度增强**：`workflow bridge` 归一化导入 Claude/ZCode/DSH 原生运行快照；`workflow verify-plan` 生成风险感知验证计划；`workflow schedule` 估算成本、时延与关键路径并推荐模型档位；`workflow approvals` 提供跨运行审批工作台。
 - **平台化控制面**：`platform snapshot/status` 聚合 Workspace 成员仓、DAG 运行、审批与事件链；`platform serve` 提供仅绑定 `127.0.0.1` 的零依赖 HTTP API，支持 Bearer Token 和审批操作。
 - **证据链**：确认台账（原话代录 + 对质）、独立复核落盘、verify 证据绑定 runId、Spec / Tasks / Verify 三件套（`check-spec-packages` 可入 CI）。
-- **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。
+- **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。行为评测 v2（`agent-eval`）支持 holdout 签名、多轮 `runs`、成本/时延字段与预算阈值，`agent-evaluator --runs` 聚合均值/方差。
+- **记忆与检索**：`session-log derive` 从验证/确认/复核台账派生经验事件（稳定 id 去重、密钥形态脱敏）；`kb-search --scope memory` 覆盖 ADR、术语表与决策地图。
 
 ### 工程治理：怎么管住
 
 - **声明式规则引擎**（`rules`）：多层规则继承与覆盖，单源审计常驻面体积与条目数预算，防止上下文与规范膨胀。
-- **Hook 中性规格编译**：`gates.json` 单一事实源，按 15 宿主 schema 编译接线（含 Codex 用户级 hooks、CodeArtsDoer `.github/hooks`），托管条目幂等合并、用户条目保留；宿主不支持的规格降级为 doctor guarantee advisory。
+- **Hook 中性规格编译**：`gates.json` 单一事实源，按 15 宿主 schema 编译接线（含 Codex 用户级 hooks、CodeArtsDoer `.github/hooks`），托管条目幂等合并、用户条目保留；宿主不支持的规格降级为 doctor guarantee advisory。`doctor --matrix` 逐宿主输出 write / shell / readonly / session / model / usage / mcp 保证矩阵；enterprise 档对缺失必需保证的宿主默认安装告警、体检期 fail，需安装期硬拦时加 `--require-guarantees`。
 - **权限与沙箱编译**：allow / deny / ask 同源编译到各宿主；企业档按宿主能力分级加固。
 - **语义沙箱与符号级授权**（`sandbox-capabilities.json`）：plan 内细粒度声明 `symbols:` / `freeze:` 白名单，写前拦截越权改写与公共接口破坏。
 - **并发防洪与队列熔断**（`concurrency-control.mjs`）：令牌桶流控与滑动窗口熔断器，防多 Agent 刷爆 API Token 或死循环。
-- **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。
+- **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。`flow-kit mcp guard` 提供带外强制中介：`guard_write` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据，动作前 fail-closed，并写 MCP 审计台账；`--print-config` 输出 MCP 客户端接线片段。`install/upgrade --guard-mcp [--guard-role coder]` 自动向所有 MCP-capable 宿主注入 `flow-kit-guard`，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail。
 - **模型按角色**：code / judgment / review 三角色，安装时探测推荐或手填，按宿主注入或继承。
 - **门禁与体检**：`doctor`（含 `--attest` 安装证明链）、`check-local-gates` 墙钟预算门、`diff` 漂移比对。
 - **布局治理**：栈 profile（dotnet / node / typescript / rust / go / java / python / cpp / empty）、档位 tier（`lean`/`solo`、`standard`/`team`、`enterprise`）、可选能力包 `--pack`（`wiki` / `pr-review` / `audit` / `evolution` / `all` / `none`）、项目形态 / 端口 / 脚手架档位（`--product` / `--api-port` / `--web-port` / `--scaffold`）、devcontainer 校验 / 构建、CI 按远端择一（GitHub 或 Azure；GitLab 可识别但不注入 CI 模板）、多仓 workspace 聚合。引擎参考手册保留在包内，按需通过 `flow-kit docs [topic]` 查阅。

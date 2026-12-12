@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HOSTS, HOST_NAMES, hostTargetRel, isAgentTemplate, modelRoleForAgent } from '../hosts/registry.mjs';
 import { makeT } from '../i18n.mjs';
-import { mergeMcpFile, mergeMcpInto, readMcpServers } from './mcp.mjs';
+import { GUARD_MCP_SERVER_NAME, guardServerDefinition, mergeMcpFile, mergeMcpInto, readMcpServers } from './mcp.mjs';
 import { readToolPolicy } from './tool-policy.mjs';
 import {
   DEVCONTAINER_DOCKERFILE_REL,
@@ -315,7 +315,7 @@ function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, man
         // Qwen 的 settings.json 同时承载 MCP：多个合并器对同一个 root 组合执行，
         // 避免同一文件在去重时丢掉其中一个托管面。
         if (entry.mcpServers) {
-          changed = mergeMcpInto(root, entry.mcpServers, entry.mcpFormat).changed || changed;
+          changed = mergeMcpInto(root, entry.mcpServers, entry.mcpFormat, { replace: entry.mcpReplace || [] }).changed || changed;
         }
         if (exists && !changed) return sourceText;
         if (!exists && !sourceText.trim() && !changed) return null;
@@ -328,8 +328,11 @@ function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, man
 
 // 宿主 MCP 配置：同一份中性 server 列表编译到各宿主容器；getText 在渲染时读取磁盘，
 // 实现“只补缺失项、保留用户 server”的幂等合并。JSON 损坏时返回 null，由 apply 跳过。
-function addMcpEntries({ plan, target, hosts }) {
-  const servers = readMcpServers(target);
+function addMcpEntries({ plan, target, hosts, guardMcp = null }) {
+  const servers = { ...readMcpServers(target) };
+  if (guardMcp?.role) {
+    servers[GUARD_MCP_SERVER_NAME] = guardServerDefinition(guardMcp.role);
+  }
   // 工具权限策略（R3-8）：声明无效时在这里抛 MCP_CONFIG，安装零写盘。
   // 运行时通过 FLOW_KIT_MCP_TOOL_POLICY 读同一份声明，doctor 做双向对账。
   readToolPolicy(target);
@@ -345,6 +348,7 @@ function addMcpEntries({ plan, target, hosts }) {
       hookEntry.mcpServers = servers;
       hookEntry.mcpFormat = h.mcp.format;
       hookEntry.mcpNames = Object.keys(servers);
+      hookEntry.mcpReplace = guardMcp?.role ? [GUARD_MCP_SERVER_NAME] : [];
       continue;
     }
     // Qwen 的 settings.json 同时是静态宿主模板：文件不存在时以渲染结果打底，避免丢掉 hooks/permissions。
@@ -357,9 +361,12 @@ function addMcpEntries({ plan, target, hosts }) {
       kind: 'merge-mcp',
       mcpFormat: h.mcp.format,
       mcpNames: Object.keys(servers),
+      mcpReplace: guardMcp?.role ? [GUARD_MCP_SERVER_NAME] : [],
       getText: (vars) => {
         const baseText = baseEntry ? readPlanEntrySafe(baseEntry, vars) : null;
-        const merged = mergeMcpFile(path.join(target, rel), servers, h.mcp.format, baseText);
+        const merged = mergeMcpFile(path.join(target, rel), servers, h.mcp.format, baseText, {
+          replace: guardMcp?.role ? [GUARD_MCP_SERVER_NAME] : [],
+        });
         return merged ? merged.text : null;
       },
     });
@@ -388,6 +395,7 @@ export function ciTemplateRels(mode) {
 // ci: 显式 CI 交付面选择（CI_MODES 之一），缺省按 tier 派生；写入 manifest 由 upgrade 重放。
 export function buildPlan({
   target, hosts, lang, stack, stacks = null, projectName, categories, models = null, tier = 'standard', packs = null, hardened = false, mcp = true,
+  guardMcp = null,
   surfaces = [], managedPermissions = {}, devcontainer = true, ci = null, scaffold = 'full',
   ciAdopted = {}, templatesRoot = TEMPLATES, localesRoot = LOCALES,
 }) {
@@ -531,7 +539,7 @@ export function buildPlan({
   addHostConfigEntries({ plan, target, hosts, lang, stacks: stackList, hardened, managedPermissions, templatesRoot, localesRoot });
 
   // 3.5) MCP 配置合并（--no-mcp 时整段跳过）
-  if (mcp) addMcpEntries({ plan, target, hosts });
+  if (mcp) addMcpEntries({ plan, target, hosts, guardMcp });
 
   // 4) 数据资产脚手架（空目录由 scaffold 中的 .gitkeep 保证）
   //    --scaffold none：整个脚手架面不装；minimal：只留 wiki/INDEX.md（知识库子目录由项目自建）。

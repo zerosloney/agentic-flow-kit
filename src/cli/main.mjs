@@ -16,7 +16,7 @@ const COMMANDS = [
   'doctor', 'delivery', 'adopt-ci', 'diff', 'status', 'workspace', 'platform', 'devcontainer', 'add-skill', 'remove-skill',
   'skills', 'new-host', 'explain', 'docs', 'list-hosts', 'policy', 'bundle', 'sbom',
   'keygen', 'sign', 'verify-sig', 'handoff', 'mcp', 'metrics', 'arch', 'sandbox',
-  'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
+  'gate', 'ci', 'hud', 'govern', 'rules', 'timeline', 'shadow-run', 'eval', 'evolve', 'optimize-skill', 'wiki', 'workflow', 'pipeline', 'run', 'hook', 'help',
 ];
 
 // 命令表：每个命令的处理器按需 import()，短命令（--version / help / hook）不再解析 DAG 引擎、
@@ -65,6 +65,7 @@ const COMMAND_TABLE = {
   timeline: ['evolution', 'timelineCommand', true],
   'shadow-run': ['evolution', 'shadowRunCommand', true],
   eval: ['evolution', 'evalCommand', true],
+  evolve: ['evolution', 'evolveCommand', true],
   'optimize-skill': ['evolution', 'optimizeSkillCommand', true],
   wiki: ['wiki', 'wikiCommand', true],
   workflow: ['workflow', 'workflowCommand', true],
@@ -182,7 +183,7 @@ async function main(argv) {
     else console.log(readVersion());
     return 0;
   }
-  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern', 'delivery']);
+  const SELF_HELP_COMMANDS = new Set(['timeline', 'shadow-run', 'eval', 'evolve', 'optimize-skill', 'mcp', 'wiki', 'workflow', 'pipeline', 'govern', 'delivery']);
   if (command === 'help' && args._[1] && SELF_HELP_COMMANDS.has(args._[1])) {
     command = args._[1];
     args._ = [command, 'help', ...args._.slice(2)];
@@ -224,7 +225,7 @@ async function main(argv) {
     return 0;
   }
   // evolution 四命令把原始 argv 透传给各自的子命令解析器。
-  if (['timeline', 'shadow-run', 'eval', 'optimize-skill'].includes(command)) {
+  if (['timeline', 'shadow-run', 'eval', 'evolve', 'optimize-skill'].includes(command)) {
     const mod = await loadModule('evolution');
     const handler = mod[COMMAND_TABLE[command][1]];
     return handler({ args, rawArgv: argv.slice((args.commandIndex ?? 0) + 1), t, lang });

@@ -132,7 +132,7 @@ test('duplicate install is rejected; --update upgrades an existing skill', () =>
 
   // 技能粒度评测凭证：record --skill 落账，status 聚合成技能通过率
   const rec = cli(target, ['run', 'agent-eval.mjs', 'record', '--root', target, '--pass-rate', '0.9',
-    '--tasks', '5', '--model', 'opus', '--skill', 'up-skill']);
+    '--tasks', '5', '--model', 'opus', '--runs', '3', '--skill', 'up-skill']);
   assert.equal(rec.status, 0, rec.stderr || rec.stdout);
   const st = cli(target, ['run', 'agent-eval.mjs', 'status', '--root', target, '--json']);
   assert.equal(st.status, 0, st.stderr || st.stdout);

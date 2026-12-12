@@ -15,12 +15,13 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { treeSignature, recordEval, loadConfig as loadAgentEvalConfig } from './agent-eval.mjs';
+import { treeSignature, recordEval, holdoutSignature, loadConfig as loadAgentEvalConfig } from './agent-eval.mjs';
 import { extractSymbols, diffSymbols } from './semantic-sandbox.mjs';
 import { buildEndorsementToken, validateEndorsementToken, writeEndorsementToken, resolveReviewEndorsement } from './endorsement-protocol.mjs';
 import { isCoreInfraFile, selectDynamicTestImpact } from './dynamic-test-impact.mjs';
 import { createPrescription, matchPrescriptions, recordFeedback } from './self-healing-prescriptions.mjs';
 import { t } from './lang.mjs';
+import { tokenizeCommandLine, resolveWindowsExecutable, validateWindowsArgv } from '../../../../src/workflow/agent-executor.mjs';
 
 export const DEFAULT_RUBRIC_WEIGHTS = {
   taskCompletion: 0.35,
@@ -558,6 +559,57 @@ export const STANDARD_BENCHMARKS = [
 // 评测执行器核心（Evaluator Core & Suite Runner）
 // ---------------------------------------------------------------------
 
+// v2：把外部命令包成 fixture runner。命令在 fixture 工作区执行，退出码/输出作为 runResult；
+// 用法：`--runner "node my-agent-wrapper.mjs"`，包装脚本负责调用模型并改文件。
+export function createCommandRunner(command, { timeoutMs = 120000, env = process.env } = {}) {
+  const cmd = String(command || '').trim();
+  if (!cmd) return null;
+  // 不接受 shell 字符串：命令按引号感知切分，出现 ; | & > < ` $ 等元字符直接拒绝。
+  const argv = tokenizeCommandLine(cmd);
+  const binary = process.platform === 'win32' ? resolveWindowsExecutable(argv[0]) : argv[0];
+  if (!binary) throw new Error(`command not found: ${argv[0]}`);
+  const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary);
+  return (workspaceDir, context = {}) => {
+    const envWithFixture = { ...env, FLOW_KIT_EVAL_FIXTURE: context.fixtureId || '' };
+    let res;
+    if (isCmdShim) {
+      const fullArgv = [binary, ...argv.slice(1)];
+      const problem = validateWindowsArgv(fullArgv);
+      if (problem) {
+        return {
+          status: null, stdout: '', stderr: '', error: problem,
+          fixtureId: context.fixtureId || null,
+        };
+      }
+      res = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${fullArgv.map((a) => `"${a}"`).join(' ')}"`], {
+        cwd: workspaceDir,
+        shell: false,
+        windowsVerbatimArguments: true,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        windowsHide: true,
+        env: envWithFixture,
+      });
+    } else {
+      res = spawnSync(binary, argv.slice(1), {
+        cwd: workspaceDir,
+        shell: false,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        windowsHide: true,
+        env: envWithFixture,
+      });
+    }
+    return {
+      status: res.status,
+      stdout: res.stdout || '',
+      stderr: res.stderr || '',
+      error: res.error ? res.error.message : null,
+      fixtureId: context.fixtureId || null,
+    };
+  };
+}
+
 export function executeBenchmarkCase(benchmark, {
   runner = null,
   weights = DEFAULT_RUBRIC_WEIGHTS,
@@ -680,6 +732,14 @@ export function executeBenchmarkSuite({
     suiteSummary.recorded = false;
     suiteSummary.recordSkipped = 'no-runner';
   } else if (record) {
+    const cfg = loadAgentEvalConfig(root);
+    const minRuns = Math.max(1, Number(cfg.minRuns ?? 1));
+    if (minRuns > 1) {
+      suiteSummary.recorded = false;
+      suiteSummary.recordSkipped = 'insufficient-runs';
+      suiteSummary.recordError = `single-run suite < minRuns=${minRuns}; use executeBenchmarkSuiteRuns or --runs ${minRuns}`;
+      return suiteSummary;
+    }
     const note = `Evaluator run: composite=${averageComposite}, passRate=${passRate}`;
     try {
       recordReceipt = recordEval(root, {
@@ -698,6 +758,79 @@ export function executeBenchmarkSuite({
   }
 
   return suiteSummary;
+}
+
+// v2（ADR 2026-12-12-eval-protocol-v2）：重复 N 轮并按均值/方差落一条凭证。
+// 不改变单轮 executeBenchmarkSuite 的语义；wrapper 只在 CLI 入口使用。
+export function executeBenchmarkSuiteRuns({
+  runs = 1,
+  variance = null,
+  costUsd = null,
+  latencyMs = null,
+  holdout = null,
+  holdoutPassRate = null,
+  ...opts
+} = {}) {
+  const nRuns = Math.max(1, Math.min(50, Number(runs) || 1));
+  const summaries = [];
+  for (let i = 0; i < nRuns; i += 1) {
+    summaries.push(executeBenchmarkSuite({ ...opts, record: false }));
+  }
+  const last = summaries[summaries.length - 1];
+  const rates = summaries.map((s) => Number(s.passRate) || 0);
+  const mean = rates.reduce((a, b) => a + b, 0) / nRuns;
+  const computedVariance = nRuns > 1
+    ? rates.reduce((a, b) => a + (b - mean) ** 2, 0) / nRuns
+    : 0;
+  const summary = {
+    ...last,
+    runs: nRuns,
+    passRate: Math.round(mean * 10000) / 10000,
+    variance: Math.round((variance == null ? computedVariance : Number(variance)) * 10000) / 10000,
+    totalDurationMs: summaries.reduce((a, s) => a + (Number(s.totalDurationMs) || 0), 0),
+    status: mean >= Number(opts.threshold ?? 0.8) ? 'pass' : 'fail',
+  };
+  if (!opts.record) {
+    summary.recorded = false;
+    summary.recordSkipped = 'record-disabled';
+    return summary;
+  }
+  if (typeof opts.runner !== 'function') {
+    summary.recorded = false;
+    summary.recordSkipped = 'no-runner';
+    return summary;
+  }
+  const cfg = loadAgentEvalConfig(opts.root || process.cwd());
+  const minRuns = Math.max(1, Number(cfg.minRuns ?? 1));
+  if (nRuns < minRuns) {
+    summary.recorded = false;
+    summary.recordSkipped = 'insufficient-runs';
+    summary.recordError = `runs=${nRuns} < minRuns=${minRuns}; pass --runs ${minRuns} or raise --runs`;
+    return summary;
+  }
+  try {
+    const root = opts.root || process.cwd();
+    const holdoutSig = holdout ? holdoutSignature(root, { holdout }) : null;
+    const receipt = recordEval(root, {
+      passRate: summary.passRate,
+      tasks: summary.totalCases,
+      model: opts.model || 'default-agent',
+      note: `Evaluator x${nRuns}: composite=${summary.averageComposite}, passRate=${summary.passRate}`,
+      runs: nRuns,
+      variance: summary.variance,
+      holdoutSignature: holdoutSig,
+      holdoutPassRate,
+      costUsd,
+      latencyMs: latencyMs == null ? summary.totalDurationMs : latencyMs,
+      evalLog: opts.evalLog,
+    });
+    summary.recorded = true;
+    summary.receipt = receipt;
+  } catch (err) {
+    summary.recorded = false;
+    summary.recordError = err.message || String(err);
+  }
+  return summary;
 }
 
 // ---------------------------------------------------------------------
@@ -791,6 +924,44 @@ export function main(argv = process.argv.slice(2)) {
   const thresholdArg = argOf(argv, 'threshold');
   const categoryArg = argOf(argv, 'category');
   const threshold = thresholdArg ? Number(thresholdArg) : 0.8;
+  const runsArg = argOf(argv, 'runs', 1);
+  const runs = runsArg === true ? NaN : Number(runsArg);
+  if (!Number.isInteger(runs) || runs < 1 || runs > 50) {
+    console.error('--runs requires an integer in 1..50');
+    return 2;
+  }
+  const costArg = argOf(argv, 'cost');
+  const costUsd = costArg == null ? null : (costArg === true ? NaN : Number(costArg));
+  if (costUsd != null && (!Number.isFinite(costUsd) || costUsd < 0)) {
+    console.error('--cost requires a number >= 0');
+    return 2;
+  }
+  const latencyArg = argOf(argv, 'latency');
+  const latencyMs = latencyArg == null ? null : (latencyArg === true ? NaN : Number(latencyArg));
+  if (latencyMs != null && (!Number.isFinite(latencyMs) || latencyMs < 0)) {
+    console.error('--latency requires a number >= 0');
+    return 2;
+  }
+  const holdoutArg = argOf(argv, 'holdout');
+  const holdout = holdoutArg == null ? null : (holdoutArg === true ? '' : String(holdoutArg));
+  if (holdout === '') {
+    console.error('--holdout requires a task pack path');
+    return 2;
+  }
+  const holdoutPassArg = argOf(argv, 'holdout-pass-rate');
+  const holdoutPassRate = holdoutPassArg == null ? null : (holdoutPassArg === true ? NaN : Number(holdoutPassArg));
+  if (holdoutPassRate != null && (!Number.isFinite(holdoutPassRate) || holdoutPassRate < 0 || holdoutPassRate > 1)) {
+    console.error('--holdout-pass-rate requires a number in 0..1');
+    return 2;
+  }
+  if (holdout && holdoutPassRate == null) {
+    console.error('--holdout requires --holdout-pass-rate');
+    return 2;
+  }
+  if (holdout && !fs.existsSync(path.resolve(root, holdout))) {
+    console.error(`--holdout file not found: ${path.resolve(root, holdout)}`);
+    return 2;
+  }
 
   if (cmd === 'list') {
     let fixtures = STANDARD_BENCHMARKS;
@@ -837,7 +1008,22 @@ export function main(argv = process.argv.slice(2)) {
 
     // 不传 --runner 时，夹具的 run() 会自己写入标准答案再打分。
     // 这只能证明夹具能跑通，不能当作某个模型的通过率，也不能写入凭证。
-    const hasRunner = argv.includes('--runner');
+    const runnerArg = argOf(argv, 'runner');
+    if (runnerArg === true || (runnerArg != null && !String(runnerArg).trim())) {
+      console.error('--runner requires a command string');
+      return 2;
+    }
+    const runnerCommand = typeof runnerArg === 'string' ? runnerArg : null;
+    const hasRunner = Boolean(runnerCommand);
+    let runner = null;
+    if (hasRunner) {
+      try {
+        runner = createCommandRunner(runnerCommand);
+      } catch (err) {
+        console.error(`--runner 命令不合法：${err.message}（不允许 shell 元字符；请用数组式包装脚本）`);
+        return 2;
+      }
+    }
     if (record && !hasRunner) {
       console.error(t(
         '拒绝登记：没有 --runner 时夹具会写入标准答案，不能当作模型通过率写入凭证',
@@ -846,14 +1032,27 @@ export function main(argv = process.argv.slice(2)) {
       return 2;
     }
 
-    const suite = executeBenchmarkSuite({
+    const suite = executeBenchmarkSuiteRuns({
       fixtures,
       threshold,
       model: hasRunner ? (typeof model === 'string' ? model : 'default-agent') : 'harness-self-check',
+      runner,
       root,
       record: hasRunner && record,
       evalLog: evalLogArg || undefined,
+      runs,
+      costUsd,
+      latencyMs,
+      holdout,
+      holdoutPassRate,
     });
+
+    if (record && !suite.recorded) {
+      console.error(t(
+        `未登记凭证：${suite.recordSkipped || 'unknown'}${suite.recordError ? `（${suite.recordError}）` : ''}`,
+        `Credential not recorded: ${suite.recordSkipped || 'unknown'}${suite.recordError ? ` (${suite.recordError})` : ''}`,
+      ));
+    }
 
     if (reportPath && typeof reportPath === 'string') {
       const absReport = path.resolve(root, reportPath);

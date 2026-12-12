@@ -7,7 +7,7 @@ import { doctorGit, readLocalGitFacts } from '../git/config.mjs';
 import { HOSTS, hostTargetRel, hostSource } from '../hosts/registry.mjs';
 import { ciModeFor, ciTemplateRels, isHostTemplateIncluded, listAllInstallableTargets, listFiles, readGatesSpecs, TEMPLATES } from '../install/plan.mjs';
 import { readReferenceText, referenceNeedle, scanReferences } from '../install/references.mjs';
-import { readMcpServers, containerKey } from '../install/mcp.mjs';
+import { readMcpServers, containerKey, GUARD_MCP_SERVER_NAME } from '../install/mcp.mjs';
 import { readToolPolicy } from '../install/tool-policy.mjs';
 import { checkDevcontainer } from '../install/devcontainer.mjs';
 import { findHookDrift, inapplicableForUserHooks, inapplicableSpecs } from '../install/hooks.mjs';
@@ -20,6 +20,7 @@ import { ROLE_NAMES, readInjectedModels, readLocalModelRoles } from '../models/r
 import { resolveTarget } from '../install/target.mjs';
 import { readKitVersion, kitVersionDrift } from '../install/version.mjs';
 import { computeEnterprise, GIT_HOOKS, PROOF_CHAIN_FILES } from './install.mjs';
+import { formatGuaranteeMatrix, guaranteeMatrix } from '../install/guarantees.mjs';
 import { verifySbom } from './sbom.mjs';
 import { parseJsonc } from '../rules/jsonc.mjs';
 import { splitWaivers } from '../rules/model.mjs';
@@ -266,6 +267,9 @@ export function doctorCommand({ args, t }) {
     // 能力缺口：没有 hooks（项目级或用户级） / modelField 的宿主，相关保证只能是 advisory。
     if (!h.hooks && !h.userHooks) add(true, `guarantee ${host}`, t('doctor.guaranteeGap', { host, capability: 'hooks' }), '', { warn: true });
     if (h.agents && !h.agents.modelField) add(true, `guarantee ${host}`, t('doctor.guaranteeGap', { host, capability: 'model injection' }), '', { warn: true });
+    if (manifest?.guardMcp && (!h.mcp || manifest.mcp !== true)) {
+      add(true, `guard mcp ${host}`, t('doctor.guardMcpNoHost', { host }), '', { warn: true });
+    }
 
     // MCP 工具权限策略与运行时工具面对账（R3-8）：声明了白名单的 server 必须覆盖运行时工具。
     // 声明一次，所有宿主共享；声明无效时每个 MCP 宿主都要报告，不能只报第一个。
@@ -315,6 +319,24 @@ export function doctorCommand({ args, t }) {
       if (!container || typeof container !== 'object') {
         add(false, `mcp ${host}`, t('doctor.mcpContainer', { path: h.mcp.file }));
         continue;
+      }
+      if (manifest?.guardMcp) {
+        const entry = container[GUARD_MCP_SERVER_NAME];
+        if (!entry || typeof entry !== 'object') {
+          add(false, `guard mcp ${host}`, t('doctor.guardMcpMissing', { server: GUARD_MCP_SERVER_NAME, path: h.mcp.file }));
+        } else {
+          const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
+          const roleIdx = args.indexOf('--role');
+          const installedRole = roleIdx >= 0 ? args[roleIdx + 1] : '';
+          const expectedRole = String(manifest.guardMcp.role || 'coder');
+          if (installedRole !== expectedRole) {
+            add(false, `guard mcp ${host}`, t('doctor.guardMcpRole', {
+              host, expected: expectedRole, actual: installedRole || '(missing)',
+            }));
+          } else {
+            add(true, `guard mcp ${host}`, `${h.mcp.file}: ${GUARD_MCP_SERVER_NAME} (role=${expectedRole})`);
+          }
+        }
       }
       const missing = names.filter((name) => !(name in container));
       if (missing.length) add(false, `mcp ${host}`, t('doctor.mcpServersMissing', { servers: missing.join(', ') }));
@@ -824,6 +846,36 @@ export function doctorCommand({ args, t }) {
     }
   }
 
+  // 保证矩阵（ADR 2026-12-12-guarantee-matrix）：只读展示宿主能力；enterprise 缺项 fail，
+  // standard 仅对「有 hooks 但缺 matcher」补 advisory（无 hooks 的既有 guarantee 告警已覆盖）。
+  let guarantees = null;
+  if (manifest && Array.isArray(manifest.hosts) && manifest.hosts.length) {
+    const tier = manifest.tier === 'enterprise' || manifest.hardened
+      ? 'enterprise'
+      : (manifest.tier || 'standard');
+    guarantees = guaranteeMatrix(manifest.hosts, tier);
+    if (flag(args, 'matrix') && !asJson) {
+      console.log(`\n${t('doctor.guaranteeMatrix', { tier: guarantees.tier })}`);
+      console.log(formatGuaranteeMatrix(guarantees));
+    }
+    for (const row of guarantees.rows) {
+      if (!row.missing.length) continue;
+      if (tier === 'enterprise') {
+        add(false, `guarantee-required ${row.host}`, t('doctor.guaranteeRequired', {
+          host: row.host,
+          tier,
+          capabilities: row.missing.join(', '),
+        }));
+      } else if (tier === 'standard' && (row.guarantees?.hooks || row.guarantees?.userHooks)) {
+        add(true, `guarantee-required ${row.host}`, t('doctor.guaranteeRequired', {
+          host: row.host,
+          tier,
+          capabilities: row.missing.join(', '),
+        }), '', { warn: true });
+      }
+    }
+  }
+
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   add(nodeMajor >= 22, 'node >= 22', process.version);
 
@@ -926,6 +978,7 @@ export function doctorCommand({ args, t }) {
         warn: Boolean(c.warn),
       })),
       ...(attestation ? { attestation } : {}),
+      ...(guarantees ? { guarantees } : {}),
       deep,
     }, null, 2));
   }

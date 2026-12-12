@@ -29,7 +29,7 @@ const NAMES = loadWikiNames(path.resolve(AGENTS_DIR, '..'));
 
 const USAGE = `用法: flow-kit run kb-search.mjs [选项] <词1> [词2 ...]（多词 AND）
 
-  --scope <workflow|wiki|all>   检索语料，默认 all（指定 -t 时默认转 wiki）
+  --scope <workflow|wiki|memory|all>   检索语料，默认 all（指定 -t 时默认转 wiki；memory = ADR / glossary / decision-maps）
   --files <路径,...>            文件关联检索：逗号分隔路径，各取「文件名去扩展名」
                                 为词元，任一词元命中即算（OR）；与位置词（AND）叠加——起草 intent 历史教训节时
                                 按改动文件找同类 incident/spec 用
@@ -112,9 +112,12 @@ if (spaced.length) {
 words.length = 0; words.push(...qWords); // 原位替换，下游 searchWorkflow/searchWiki 传参不变
 if (!Number.isFinite(limit) || limit < 0) { console.error(`-n 须为非负整数（现 ${limitRaw}）\n\n${USAGE}`); process.exit(1); }
 if (!scope) scope = topicFilter ? 'wiki' : 'all';
-if (!['workflow', 'wiki', 'all'].includes(scope)) { console.error(`--scope 须为 workflow|wiki|all（现 ${scope}）\n\n${USAGE}`); process.exit(1); }
+if (!['workflow', 'wiki', 'memory', 'all'].includes(scope)) { console.error(`--scope 须为 workflow|wiki|memory|all（现 ${scope}）\n\n${USAGE}`); process.exit(1); }
 if (!['all', 'active', 'terminal'].includes(statusFilter)) { console.error(`--status 须为 all|active|terminal（现 ${statusFilter}）\n\n${USAGE}`); process.exit(1); }
 const DOC_TYPES = ['intents', 'specs', 'plans', 'incidents'];
+// memory 语料：ADR / 决策地图 / 术语表——探索态与已决策的长期记忆，不属四类状态文档。
+const MEMORY_DIRS = ['workflow/adr', 'workflow/decision-maps'];
+const MEMORY_FILES = ['workflow/glossary.md'];
 if (typeFilter && typeFilter.some((t) => !DOC_TYPES.includes(t))) {
   console.error(`--type 取值须为 ${DOC_TYPES.join('|')}（现 ${typeFilter.join(',')}）\n\n${USAGE}`);
   process.exit(1);
@@ -379,6 +382,46 @@ function searchWiki(words) {
   return { results: results.sort((a, b) => b.score - a.score), skipped };
 }
 
+// ---- memory 检索：ADR / 决策地图 / 术语表（长期记忆，不走四类状态机）----
+function searchMemory(words) {
+  const results = [];
+  const files = [];
+  for (const dir of MEMORY_DIRS) {
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        if (name.endsWith('.md') && name !== '_TEMPLATE.md') files.push(path.join(dir, name));
+      }
+    } catch { /* 目录不存在：跳过 */ }
+  }
+  for (const rel of MEMORY_FILES) {
+    if (fs.existsSync(rel)) files.push(rel);
+  }
+  for (const p of files) {
+    let text;
+    try {
+      text = fs.readFileSync(p, 'utf8');
+    } catch {
+      continue;
+    }
+    const { meta, title } = parseDoc(text);
+    const lines = text.split(/\r?\n/).map((line, i) => ({ ln: i + 1, line }));
+    const hits = matchWords(
+      lines.filter((x) => words.some((w) => x.line.includes(w)) || anyWords.some((w) => x.line.includes(w))),
+      words,
+      anyWords,
+    );
+    if (!hits) continue;
+    const kb = Buffer.byteLength(text, 'utf8') / 1024;
+    const rel = p.replace(/\\/g, '/').replace(/^workflow\//, '');
+    results.push({
+      file: rel, title, status: meta['状态'] || '',
+      total: hits.total, shown: hits.shown, kb,
+      score: hits.total / Math.sqrt(Math.max(kb, 0.1)),
+    });
+  }
+  return results.sort((a, b) => b.score - a.score);
+}
+
 // ---- 输出 ----
 const top = (arr) => (limit ? arr.slice(0, limit) : arr);
 let anyHits = 0;
@@ -415,8 +458,23 @@ if (scope === 'wiki' || scope === 'all') {
   if (skipped) console.log(`（wiki 跳过 ${skipped} 个产物/大文件——--include-generated 纳入）`);
 }
 
+if (scope === 'memory' || scope === 'all') {
+  const res = searchMemory(words);
+  if (scope === 'memory' || res.length) {
+    anyHits += res.length;
+    const shown = top(res);
+    console.log(`── memory（${res.length} 个文件命中${res.length > shown.length ? `，展示前 ${shown.length}` : ''}）──`);
+    for (const r of shown) {
+      usedDocs.push(`workflow/${r.file}`);
+      console.log(`📄 workflow/${r.file} — ${r.status || '未填状态'} · ${r.total} 处命中 / ${r.kb < 10 ? r.kb.toFixed(1) : Math.round(r.kb)}KB`);
+      for (const h of r.shown) console.log(`   [memory] L${h.ln}: ${h.line.trim().slice(0, 130)}`);
+    }
+    if (!res.length) console.log('（无命中）');
+  }
+}
+
 console.log(`\n${anyHits ? `合计 ${anyHits} 个文件命中（${words.join(' AND ')}）` : `无命中（${words.join(' AND ')}）`}` +
-  `；排序：命中数/√文件KB${scope === 'workflow' ? '' : '（workflow 侧活跃 ×1.3）'}` +
+  `；排序：命中数/√文件KB${scope === 'memory' ? '；memory = ADR / glossary / decision-maps' : (scope === 'workflow' ? '' : '（workflow 侧活跃 ×1.3）')}` +
   (scope === 'all' ? '；`--scope` 限定语料、`--status all` 显式全量' : ''));
 
 recordUsage(usedDocs); // 命中遥测（--no-telemetry 跳过；失败静默）

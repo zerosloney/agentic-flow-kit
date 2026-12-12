@@ -29,7 +29,8 @@ function runIn(args, dir, extraEnv = {}) {
 }
 
 function install(dir, extra = []) {
-  return runIn(['install', '--agent', 'trae', '--stack', 'node', '--target', '.', ...extra], dir);
+  // 2026-12-12：enterprise 需 write/shell 保证；claude 满足，trae 不再可作企业档夹具。
+  return runIn(['install', '--agent', 'claude', '--stack', 'node', '--target', '.', ...extra], dir);
 }
 
 function setManifestVersion(dir, version) {

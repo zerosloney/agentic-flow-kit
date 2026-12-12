@@ -15,6 +15,7 @@
 | `specs/` | L2/L3 设计规格：功能行为、数据流、改动面、约束映射与验收判据 | 与入口同名 |
 | `plans/` | L1 任务入口 / L2/L3 实施计划：改动方案、任务拆解、验证与验收 | `YYYY-MM-DD-<topic>.md` |
 | `incidents/` | 事故复盘：时间线、根因、防复发验证与改进项 | `YYYY-MM-DD-<topic>.md` |
+| `evolution/` | 周常离线演进报告与提案（生成物，不走状态机；`flow-kit evolve` 产出） | `<date>.md` / `<date>-proposals.md` |
 
 <!-- flow-kit:if pack=evolution -->
 文件名统一使用英文 `kebab-case`（如 `2026-12-01-user-profile-cache.md`），避免中文文件名。启用 `audit` 包时另含探索态决策地图 `decision-maps/`（用法见 `.agents/skills/wayfinder/SKILL.md`）。

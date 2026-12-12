@@ -22,6 +22,7 @@
 <!-- flow-kit:endif -->
 | 记忆主张 | `workflow/claims.d/` | 不复制；其他文档引用 claim id | 主智能体 | 引用的原文已消失（broken） |
 | 行为评测 | `.agents/evals/results.jsonl` | CI 报告存链接 | 平台/引擎 owner | 凭证过期或签名不匹配 |
+| 演进报告（生成物） | `workflow/evolution/` | 只链接，不复制；决策仍回 ADR / intent / plan | 引擎 | 提案已处理但报告未更新 |
 
 ## 迁移到 AI-native 时
 

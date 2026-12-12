@@ -8,6 +8,16 @@ export { isObject };
 export { KIT_ROOT };
 export const MCP_TEMPLATE = path.join(KIT_ROOT, 'templates', 'mcp', 'servers.json');
 export const MCP_PROJECT_REL = '.flow-kit/mcp/servers.json';
+export const GUARD_MCP_SERVER_NAME = 'flow-kit-guard';
+
+// Guard 服务端的中性声明：opt-in 安装时由 plan 注入宿主 MCP 配置，不写模板。
+export function guardServerDefinition(role = 'coder') {
+  return {
+    description: 'Mediated write/shell/commit through flow-kit guard (fail-closed, audited).',
+    command: 'flow-kit',
+    args: ['mcp', 'guard', '--role', String(role || 'coder'), '--target', '.'],
+  };
+}
 
 function fail(detail) {
   const err = new Error(`invalid MCP server declaration: ${detail}`);
@@ -69,15 +79,17 @@ export function compileServer(name, def, format) {
 
 // 向已解析的 JSON root 合并缺失的 server（供与 hooks 编译器组合写同一配置文件的场景）。
 // 返回 {changed, names}；不覆盖用户已有的同名 server。
-export function mergeMcpInto(root, servers, format) {
+export function mergeMcpInto(root, servers, format, { replace = [] } = {}) {
   const key = containerKey(format);
+  const force = new Set((replace || []).map(String));
   const existing = root[key];
   if (existing !== undefined && !isObject(existing)) throwContainerShape(key);
   const current = isObject(existing) ? existing : {};
   let changed = false;
   for (const [name, def] of Object.entries(servers || {})) {
-    if (!(name in current)) {
-      current[name] = compileServer(name, def, format);
+    const compiled = compileServer(name, def, format);
+    if (!(name in current) || (force.has(name) && JSON.stringify(current[name]) !== JSON.stringify(compiled))) {
+      current[name] = compiled;
       changed = true;
     }
   }
@@ -104,8 +116,9 @@ export function stripMcpFromRoot(root, names, format) {
 // 幂等合并：只补缺失的同名 server，保留文件里其它键与用户自建 server。
 // 文件已是期望状态时原样返回（不重排格式）。JSON 损坏时返回 null，由调用方跳过。
 // baseText：宿主静态模板渲染结果（如 Qwen 的 settings.json）；文件不存在时以它为底稿。
-export function mergeMcpFile(abs, servers, format, baseText = null) {
+export function mergeMcpFile(abs, servers, format, baseText = null, { replace = [] } = {}) {
   const key = containerKey(format);
+  const force = new Set((replace || []).map(String));
   const desired = {};
   for (const [name, def] of Object.entries(servers)) desired[name] = compileServer(name, def, format);
 
@@ -134,7 +147,7 @@ export function mergeMcpFile(abs, servers, format, baseText = null) {
   const container = isObject(current) ? current : {};
   let changed = !exists;
   for (const [name, def] of Object.entries(desired)) {
-    if (!(name in container)) {
+    if (!(name in container) || (force.has(name) && JSON.stringify(container[name]) !== JSON.stringify(def))) {
       container[name] = def;
       changed = true;
     }

@@ -14,6 +14,8 @@ import {
   renderMarkdownReport,
   executeBenchmarkCase,
   executeBenchmarkSuite,
+  executeBenchmarkSuiteRuns,
+  createCommandRunner,
   STANDARD_BENCHMARKS,
   FIXTURE_FIX_SYNTAX_BUG,
   FIXTURE_REFACTOR_SYMBOL_SAFE,
@@ -253,4 +255,108 @@ test('CLI interaction supports list and run commands', () => {
   // unknown command
   const unknownRes = run(['nonexistent-cmd']);
   assert.equal(unknownRes.status, 2);
+});
+
+test('v2 executeBenchmarkSuiteRuns aggregates N runs and records cost/holdout fields', () => {
+  const root = makeTmp('evaluator-v2-');
+  const cfgDir = path.join(root, '.agents', 'config');
+  fs.mkdirSync(cfgDir, { recursive: true });
+  fs.writeFileSync(path.join(cfgDir, 'agent-eval.json'), JSON.stringify({
+    threshold: 0.8, minTasks: 1, minRuns: 2,
+  }), 'utf8');
+  fs.mkdirSync(path.join(root, 'holdout'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'holdout', 'tasks.tsv'), 'task\texpected\nh1\tdo x\n', 'utf8');
+
+  const suite = executeBenchmarkSuiteRuns({
+    root,
+    model: 'demo-model',
+    runs: 2,
+    record: true,
+    runner: () => ({}),
+    costUsd: 0.5,
+    latencyMs: 1000,
+    holdout: 'holdout/tasks.tsv',
+    holdoutPassRate: 0.85,
+  });
+  assert.equal(suite.runs, 2);
+  assert.equal(suite.recorded, true);
+  assert.equal(suite.receipt.runs, 2);
+  assert.equal(suite.receipt.costUsd, 0.5);
+  assert.equal(suite.receipt.holdoutPassRate, 0.85);
+  assert.ok(suite.receipt.holdoutSignature);
+});
+
+test('v2 CLI accepts --runs and rejects --holdout without a pass rate', () => {
+  const run = (args) => spawnSync(process.execPath, [SCRIPT_PATH, ...args], {
+    encoding: 'utf8',
+  });
+  const ok = run(['run', '--fixture', 'fix-syntax-bug', '--runs', '2', '--json']);
+  assert.equal(ok.status, 0, ok.stderr);
+  const out = JSON.parse(ok.stdout);
+  assert.equal(out.runs, 2);
+
+  const bad = run(['run', '--fixture', 'fix-syntax-bug', '--holdout', 'tasks.tsv']);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /holdout-pass-rate/);
+});
+
+test('v2 createCommandRunner executes in the fixture workspace and passes the fixture id', () => {
+  const dir = makeTmp('evaluator-runner-');
+  const runner = createCommandRunner(
+    `node -e "require('fs').writeFileSync('marker.txt', process.env.FLOW_KIT_EVAL_FIXTURE || '')"`,
+    { timeoutMs: 10000 },
+  );
+  const result = runner(dir, { fixtureId: 'demo-fixture' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.fixtureId, 'demo-fixture');
+  assert.equal(fs.readFileSync(path.join(dir, 'marker.txt'), 'utf8'), 'demo-fixture');
+});
+
+test('v2 CLI records a credential with a real --runner command', () => {
+  const root = makeTmp('evaluator-runner-record-');
+  const cfgDir = path.join(root, '.agents', 'config');
+  fs.mkdirSync(cfgDir, { recursive: true });
+  fs.writeFileSync(path.join(cfgDir, 'agent-eval.json'), JSON.stringify({
+    threshold: 0.8, minTasks: 1, minRuns: 1,
+  }), 'utf8');
+  const res = spawnSync(process.execPath, [
+    SCRIPT_PATH, 'run', '--fixture', 'fix-syntax-bug', '--root', root,
+    '--runner', `node -e "require('fs').writeFileSync('marker.txt', process.env.FLOW_KIT_EVAL_FIXTURE || '')"`,
+    '--record', '--runs', '2', '--json',
+  ], { encoding: 'utf8', env: { ...process.env, FLOW_KIT_TEST: '1' } });
+  assert.ok(res.status === 0 || res.status === 1, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.recorded, true);
+  assert.equal(out.receipt.runs, 2);
+  assert.equal(out.receipt.model, 'default-agent');
+});
+
+test('v2 createCommandRunner rejects shell metacharacters instead of spawning a shell', () => {
+  assert.throws(() => createCommandRunner('echo hi; rm -rf /'), /shell|元字符|metachar|BAD_ARGS/i);
+  assert.throws(() => createCommandRunner('echo hi | tee x'), /shell|元字符|metachar|BAD_ARGS/i);
+});
+
+test('v2 executeBenchmarkSuiteRuns refuses to record fewer runs than minRuns', () => {
+  const root = makeTmp('evaluator-minruns-');
+  const cfgDir = path.join(root, '.agents', 'config');
+  fs.mkdirSync(cfgDir, { recursive: true });
+  fs.writeFileSync(path.join(cfgDir, 'agent-eval.json'), JSON.stringify({
+    threshold: 0.8, minTasks: 1, minRuns: 2,
+  }), 'utf8');
+  const suite = executeBenchmarkSuiteRuns({
+    root, model: 'demo', runs: 1, record: true, runner: () => ({}),
+  });
+  assert.equal(suite.recorded, false);
+  assert.equal(suite.recordSkipped, 'insufficient-runs');
+  assert.match(suite.recordError, /minRuns=2/);
+});
+
+test('v2 createCommandRunner executes .cmd shims without shell:true on Windows', { skip: process.platform !== 'win32' }, () => {
+  const dir = makeTmp('evaluator-cmd-shim-');
+  const shim = path.join(dir, 'fake agent.cmd');
+  fs.writeFileSync(shim, '@echo off\r\necho shim-ok\r\n', 'utf8');
+  const runner = createCommandRunner(`"${shim}"`, { timeoutMs: 10000 });
+  const result = runner(dir, { fixtureId: 'shim' });
+  assert.equal(result.status, 0, result.stderr || result.error);
+  assert.match(result.stdout, /shim-ok/);
 });

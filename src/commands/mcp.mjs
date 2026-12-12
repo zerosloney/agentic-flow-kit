@@ -7,6 +7,7 @@ import {
   readGatewayPolicy,
 } from '../install/mcp-gateway.mjs';
 import { serveWorkflowMcpStdio } from '../workflow/mcp-server.mjs';
+import { serveGuardMcpStdio } from '../governance/guard-mcp.mjs';
 import roleRegistry from '../kernel/role-registry.cjs';
 
 const { resolveCanonicalRole } = roleRegistry;
@@ -149,6 +150,32 @@ Options:
   -h, --help         显示帮助信息`;
   }
 
+  if (sub === 'guard') {
+    return isEn
+      ? `Usage: flow-kit mcp guard [options]
+
+Start the zero-dependency guard MCP stdio server. Write / shell / commit go through MCP policy + the existing pre-write-check / pre-shell-check hooks; failures are closed.
+
+Tools: guard_write, guard_shell, guard_commit, guard_status
+
+Options:
+  --role <role>      Bind caller agent role (default: reviewer; read-only)
+  --print-config     Print an MCP client config for this guard server and exit
+  --target <dir>     Target project directory (default: cwd)
+  -h, --help         Show this help message`
+      : `用法: flow-kit mcp guard [选项]
+
+启动零依赖 guard MCP stdio 服务端。写文件 / 执行命令 / 提交统一经 MCP 策略与既有 pre-write-check / pre-shell-check 判定；任何异常按拒绝处理。
+
+工具：guard_write、guard_shell、guard_commit、guard_status
+
+选项:
+  --role <role>      绑定调用方角色（默认：reviewer，只读）
+  --print-config     打印该 guard 服务端的 MCP 客户端配置并退出
+  --target <dir>     目标项目目录（默认：当前目录）
+  -h, --help         显示帮助信息`;
+  }
+
   return isEn
     ? `Usage: flow-kit mcp <subcommand> [options]
 
@@ -160,6 +187,7 @@ Subcommands:
   policy      Inspect effective MCP security gateway policy
   stats       Show MCP tool usage statistics
   serve       Start built-in read-only workflow MCP stdio server
+  guard       Start mediated guard MCP stdio server (write / shell / commit)
 
 Options:
   --target <dir>     Target project directory (default: cwd)
@@ -177,6 +205,7 @@ Model Context Protocol (MCP) 工具安全网关与审计命令行。
   policy      查看当前生效的 MCP 工具安全网关策略
   stats       查看 MCP 工具调用与拦截统计
   serve       启动内置只读工作流 MCP stdio 服务端
+  guard       启动带外强制 MCP stdio 服务端（写 / 命令 / 提交）
 
 选项:
   --target <dir>     目标项目目录（默认：当前目录）
@@ -400,6 +429,26 @@ export async function mcpCommand({ args, t, lang = 'zh-CN' }) {
         target,
         role: args.role || null,
         record: flag(args, 'record'),
+      });
+    }
+
+    case 'guard': {
+      const role = args.role || 'reviewer';
+      if (flag(args, 'print-config')) {
+        const config = {
+          mcpServers: {
+            'flow-kit-guard': {
+              command: 'flow-kit',
+              args: ['mcp', 'guard', '--role', role, '--target', target],
+            },
+          },
+        };
+        console.log(JSON.stringify(config, null, 2));
+        return 0;
+      }
+      return serveGuardMcpStdio({
+        target,
+        role,
       });
     }
 

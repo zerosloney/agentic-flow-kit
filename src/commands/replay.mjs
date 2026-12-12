@@ -34,6 +34,7 @@ export function planInputsFromManifest({ target, manifest, hosts, lang, models =
     hardened: Boolean(manifest.hardened),
     // 与 installer 重放旧清单的口径一致（previous?.mcp !== false）：显式 false 才算关闭。
     mcp: manifest.mcp !== false,
+    guardMcp: manifest.guardMcp || null,
     surfaces: manifest.surfaces || [],
     managedPermissions: manifest.managedPermissions || {},
     devcontainer: manifest.devcontainer !== false,

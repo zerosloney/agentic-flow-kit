@@ -26,7 +26,10 @@ test('collects verification, eval, review and incident outcomes', () => {
     JSON.stringify({ ts: iso(now), exitCode: 1, suite: 'all-gates' }),
   ].join('\n') + '\n');
   write(root, '.agents/evals/results.jsonl', [
-    JSON.stringify({ ts: iso(now), signature: 'a', passRate: 0.9 }),
+    JSON.stringify({
+      ts: iso(now), signature: 'a', passRate: 0.9, runs: 3, variance: 0.01,
+      costUsd: 1.5, latencyMs: 900000, holdoutPassRate: 0.85,
+    }),
     JSON.stringify({ ts: iso(now), signature: 'b', passRate: 0.6 }),
   ].join('\n') + '\n');
   write(root, 'workflow/incidents/outage.md', '---\n状态: open\n---\n# Outage\n');
@@ -38,6 +41,10 @@ test('collects verification, eval, review and incident outcomes', () => {
   assert.equal(m.verification.passRate, 66.7);
   assert.equal(m.evals.signatures, 2);
   assert.equal(m.evals.lastPassRate, 0.9);
+  assert.equal(m.evals.runs, 3);
+  assert.equal(m.evals.costUsd, 1.5);
+  assert.equal(m.evals.latencyMs, 900000);
+  assert.equal(m.evals.holdoutPassRate, 0.85);
   assert.equal(m.incidents.open, 1);
   assert.equal(m.review.adopted, 1);
   assert.equal(m.review.rejected, 1);

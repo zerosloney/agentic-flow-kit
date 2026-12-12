@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HOSTS } from '../src/hosts/registry.mjs';
+import { requiredGuarantees, missingGuarantees } from '../src/install/guarantees.mjs';
 import { readManifest } from '../src/install/manifest.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,14 +70,19 @@ function descriptor(host, dir, level) {
 
 test('enterprise snapshot: every config-capable host has a verified hardening posture', () => {
   const dir = tmpRepo();
-  // 条目 38（ADR capability-guarantee-tiered-blocking）：hardening:none 宿主拒装 enterprise；
-  // blocked/allowed 名单从 registry 能力字段派生，不在测试里硬编码宿主名。
+  // 条目 38（ADR capability-guarantee-tiered-blocking）：hardening:none 宿主拒装 enterprise。
+  // ADR 2026-12-12-guarantee-matrix：保证缺口默认只告警、doctor 判 fail；--require-guarantees 才安装期硬拦。
+  const required = requiredGuarantees('enterprise');
   const blocked = HOSTS_ALL.filter((h) => (HOSTS[h]?.hardening?.level || 'none') === 'none');
   const allowed = HOSTS_ALL.filter((h) => !blocked.includes(h));
   for (const host of blocked) {
     const r = install(dir, host, ['--tier', 'enterprise']);
     assert.notEqual(r.status, 0, `${host} 应拒装`);
-    assert.match(r.stderr, /hardening/, `${host}: ${r.stderr}`);
+    assert.match(r.stderr, /hardening/);
+  }
+  for (const host of allowed) {
+    const r = install(dir, host, ['--tier', 'enterprise']);
+    assert.equal(r.status, 0, `${host}: ${r.stderr}`);
   }
   for (const host of allowed) {
     const r = install(dir, host, ['--tier', 'enterprise']);
@@ -183,4 +189,19 @@ test('hardened manifests without an enterprise record are recomputed by doctor',
   const doctor = json(run(['doctor', '--target', '.', '--json'], dir));
   assert.equal(doctor.summary.failed, 0);
   assert.equal(doctor.checks.some((c) => c.name === 'enterprise'), true);
+});
+
+test('enterprise --require-guarantees blocks hosts that lack write/shell', () => {
+  const required = requiredGuarantees('enterprise');
+  const blocked = HOSTS_ALL.filter((h) => (HOSTS[h]?.hardening?.level || 'none') !== 'none'
+    && missingGuarantees(h, required).length > 0);
+  assert.ok(blocked.includes('trae'), 'trae has hooks but no write matcher');
+  for (const host of blocked) {
+    const dir = tmpRepo();
+    const r = install(dir, host, ['--tier', 'enterprise', '--require-guarantees']);
+    assert.notEqual(r.status, 0, `${host} should be blocked with --require-guarantees`);
+    assert.match(r.stderr, /write|shell|保证|guarantee/);
+  }
+  const dir = tmpRepo();
+  assert.equal(install(dir, 'claude', ['--tier', 'enterprise', '--require-guarantees']).status, 0);
 });

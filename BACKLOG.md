@@ -709,3 +709,24 @@
   R2-9 [#16](https://github.com/zerosloney/agentic-flow-kit/issues/16)、
   R2-10 [#17](https://github.com/zerosloney/agentic-flow-kit/issues/17)。
 - 本文件只保留缺口修复条目；能力扩展完成后若形成新的“必须补”缺口，再回填到这里。
+
+## AI-Native 完善批次（2026-12-12，条目 69–70）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 69 | 宿主能力差异只有零散 advisory：同一「写前/命令/只读」承诺在 15 宿主的兑现强度不同，enterprise 只拦 `hardening:none`，装户看不到一张能力契约表 | `src/install/guarantees.mjs`、`src/commands/doctor.mjs`（`--matrix`/`--json`）、`src/commands/install.mjs`、ADR `2026-12-12-guarantee-matrix.md` | `doctor --matrix` 逐宿主输出 7 项能力与缺失项；enterprise 缺 write/shell 默认告警、doctor fail，`--require-guarantees` 才拒装；standard 仅 advisory；判定只读 registry，无宿主名分支；`tests/guarantees.test.mjs` 覆盖 | DONE |
+| 70 | 行为评测只有单轮签名凭证：题目随安装树可见、无 holdout、不记 runs/成本/时延，CI 只能校验签名漂移 | `templates/engine/.agents/scripts/agent-eval.mjs`、`agent-evaluator.mjs`、`agent-eval.json`、`schemas/eval-log.schema.json`、`tools/eval-holdout/`、ADR `2026-12-12-eval-protocol-v2.md` | `record/check` 支持 runs/holdout/cost/latency；`minRuns`/`holdout`/`requireHoldout`/`maxCostUsd`/`maxLatencyMs` 生效；旧凭证按 `runs=1` 兼容；`record` 对 runs < minRuns 直接拒绝；`--runner` 按引号切分、拒绝 shell 元字符；`agent-evaluator --runs` 聚合均值/方差；`tests/agent-eval.test.mjs`、`tests/agent-evaluator.test.mjs` 覆盖 | DONE |
+
+## AI-Native 完善批次二（2026-12-12，条目 71–73）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 71 | 自演进没有时钟：dream / eval / outcome / 技能候选全靠人记得跑，CI 只校验凭证新鲜度 | `templates/engine/.agents/scripts/evolve.mjs`、`flow-kit evolve`、`templates/git/.github/workflows/ci.yml`（周常 schedule）、ADR `2026-12-12-evolve-loop.md` | 一条命令产出 `workflow/evolution/<date>.md` 与提案清单；提案按指纹去重；周常 CI 只出报告/工件，不自动 commit / 合并；`tests/evolve.test.mjs` 覆盖 | DONE |
+| 72 | 会话经验依赖手动 `session-log append`，台账里的失败/确认/复核结论进不了 dream | `templates/engine/.agents/scripts/session-log.mjs` 的 `derive` | 从 verifications / confirmations / reviews 派生 failure / decision / correction；稳定 id 去重；重跑幂等；密钥形态脱敏；`--dry-run` 零写入；`tests/session-derive.test.mjs` 覆盖 | DONE |
+| 73 | 检索缺长期记忆：`kb-search` 只覆盖四类 workflow 文档与 wiki，ADR / glossary / decision-maps 不可检索 | `templates/engine/.agents/scripts/kb-search.mjs` 的 `--scope memory` | `--scope memory` 命中三类语料；`--scope workflow / wiki` 既有输出不变；`tests/kb-search-memory.test.mjs` 覆盖 | DONE |
+
+## AI-Native 完善批次三（2026-12-12，条目 74）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 74 | 强制力仍依赖宿主 hook：7/15 宿主无项目级 hooks，codex 只有用户级 fail-open 接线；写 / 命令 / 提交没有跨宿主的中介通道 | `src/governance/guard-mcp.mjs`、`flow-kit mcp guard`、`install/upgrade --guard-mcp`、`src/install/plan.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-guard-mcp.md` | `guard_write` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据；hook 拒绝/缺失/不可解析与 MCP 策略拒绝一律 fail-closed；路径与 cwd 不得逃逸目标根；shell 元字符被拒；commit 不 stage / 不 push；每次调用写 MCP 审计；`--guard-mcp` 自动注入 MCP-capable 宿主、`--no-guard-mcp` 摘除、doctor 校验缺失/role 漂移；`tests/guard-mcp.test.mjs`、`tests/guard-wiring.test.mjs` 覆盖 | DONE |

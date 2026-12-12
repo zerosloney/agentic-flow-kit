@@ -15,6 +15,7 @@ This directory holds workflow task records (all tiers — `solo`, `team`, and `e
 | `specs/` | L2/L3 design spec: behavior, data flow, system changes, constraint mapping, criteria | Same name as entry |
 | `plans/` | L1 entry / L2/L3 implementation plan: change plan, task breakdown, verification & acceptance | `YYYY-MM-DD-<topic>.md` |
 | `incidents/` | Incident retrospective: timeline, root cause, prevention verification, follow-up items | `YYYY-MM-DD-<topic>.md` |
+| `evolution/` | Weekly offline evolution reports and proposals (generated; not part of the state machine; produced by `flow-kit evolve`) | `<date>.md` / `<date>-proposals.md` |
 
 <!-- flow-kit:if pack=evolution -->
 Use English `kebab-case` filenames (e.g., `2026-12-01-user-profile-cache.md`). Exploration-state artifact `decision-maps/` is also available when the `audit` pack is enabled (see `.agents/skills/wayfinder/SKILL.md`).

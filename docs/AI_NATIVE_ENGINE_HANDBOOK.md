@@ -260,10 +260,11 @@ flow-kit gate --strict
 建议顺序：
 
 1. `doctor`：确认安装、hooks、宿主接线在位，并点名 CLI 与装户清单的版本错配；
-2. `govern fix --tier L3`：创建架构、密钥、MCP、沙箱、运行时防御等治理脚手架；
-3. 审查生成文件，并把门禁接入 CI / hooks；`govern fix` 只代表配置已创建，不代表规则已强制；
-4. `govern posture` 查看治理保障级别：configured（已配置）→ validated（已验证）→ enforced（已强制）→ evidenced（有持续证据）；
-5. `gate --strict`：确认治理裁决通过；L3 需要强制接线，L4 还需要持续证据。
+2. `doctor --matrix`：查看每个宿主的保证矩阵（write / shell / readonly / session / model / usage / mcp）。standard 档缺项是 advisory；enterprise 档缺 write / shell 默认安装告警、体检期 fail，需安装期硬拦时加 `--require-guarantees`；
+3. `govern fix --tier L3`：创建架构、密钥、MCP、沙箱、运行时防御等治理脚手架；
+4. 审查生成文件，并把门禁接入 CI / hooks；`govern fix` 只代表配置已创建，不代表规则已强制；
+5. `govern posture` 查看治理保障级别：configured（已配置）→ validated（已验证）→ enforced（已强制）→ evidenced（有持续证据）；
+6. `gate --strict`：确认治理裁决通过；L3 需要强制接线，L4 还需要持续证据。
 
 ### 3.5 克隆仓库后的本地准备
 
@@ -766,6 +767,8 @@ MCP 网关负责：
 
 内置工作流 MCP Server（`flow-kit mcp serve`）对外暴露只读 L0 工具（`dag_status`、`dag_plan_preview`、`ticket_distill`、`heal_diagnose`、`prescriptions_query`、`worktree_list`、`gate_check`）与受控 L1 写入/审批工具：`dag_approve` / `dag_reject` 严格限定为 `governor` 与 `orchestrator` 角色可用，`handoff_create` 拒绝所有只读角色且强制锁定发起角色防身份伪造。
 
+带外强制 MCP Server（`flow-kit mcp guard`）把写 / 命令 / 提交收进中介层：`guard_write`、`guard_shell`、`guard_commit` 分别复用 `pre-write-check` / `pre-shell-check` 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 `reviewer`（只读），写操作需显式 `--role coder` 或等价授权角色；`flow-kit mcp guard --print-config` 输出 `mcpServers` 接线片段；`install/upgrade --guard-mcp [--guard-role coder]` 自动向 MCP-capable 宿主注入该 server，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；每次调用写 `.agents/mcp-audit.jsonl`。
+
 沙箱负责：
 
 - L0–L3 命令风险分级；
@@ -969,6 +972,7 @@ CLI 本身是一个确定性的安装、治理和自动化工具。没有 Claude
 - 运行 git hooks 与 CI gate；
 - 生成 attestation、SBOM；
 - 查看 workflow 状态、任务投影、指标；
+- 周常离线演进审计（`flow-kit evolve`：派生经验、dream、评测状态、结果指标、技能候选，只出报告/提案）；
 - 推进 `pipeline-run` 的确定性状态。
 
 例如：
@@ -978,6 +982,7 @@ flow-kit install --agent claude --stack node --target .
 flow-kit workflow new --topic export-profile --level L1 --type plan
 flow-kit gate --strict
 flow-kit doctor --attest
+flow-kit evolve --propose --json
 flow-kit govern sbom generate
 ```
 
@@ -1237,6 +1242,7 @@ flow-kit run pipeline-run.mjs status --run <run-id>
 flow-kit run confirm-doc.mjs <doc> --delegated "<用户原话>"
 flow-kit run verify.mjs --scope
 flow-kit run kb-search.mjs "GDPR"
+flow-kit run kb-search.mjs --scope memory "中介层"
 flow-kit run gen-workflow-index.mjs --check
 
 # Hook 诊断
@@ -1253,6 +1259,7 @@ Hook 诊断还支持 `check`、`status`、`test` 子命令，用于检查接线�
 | `flow-kit timeline` | 时序复盘 |
 | `flow-kit shadow-run` | 影子试跑 |
 | `flow-kit eval` | 行为评测 |
+| `flow-kit evolve` | 周常离线演进审计：经验派生、dream、评测/结果指标、技能候选，出报告与提案 |
 | `flow-kit optimize-skill` | 技能自优化 |
 | `flow-kit skills` | 技能 lint、eval、审计（安装用 `flow-kit add-skill`） |
 | `flow-kit wiki` | 知识库检索与一致性 |

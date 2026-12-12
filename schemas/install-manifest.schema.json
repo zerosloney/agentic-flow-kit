@@ -46,6 +46,15 @@
       "type": "boolean",
       "description": "是否编译 MCP 配置；false 表示安装时使用了 --no-mcp。"
     },
+    "guardMcp": {
+      "type": ["object", "boolean"],
+      "description": "Guard MCP 接线状态；false 表示曾开启后关闭，缺省表示从未开启。",
+      "additionalProperties": false,
+      "required": ["role"],
+      "properties": {
+        "role": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+      }
+    },
     "devcontainer": {
       "type": "boolean",
       "description": "是否生成开发容器声明（R3-8 沙箱面）；false 表示安装时使用了 --no-devcontainer。"

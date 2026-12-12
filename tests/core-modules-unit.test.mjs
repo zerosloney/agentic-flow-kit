@@ -116,6 +116,7 @@ describe('commands/replay', () => {
         packs: [],
         hardened: false,
         mcp: true,
+        guardMcp: null,
         surfaces: [],
         managedPermissions: {},
         devcontainer: true,
@@ -135,6 +136,7 @@ describe('commands/replay', () => {
         tier: 'hardened',
         hardened: 1,
         mcp: false,
+        guardMcp: { role: 'reviewer' },
         surfaces: ['web'],
         managedPermissions: { 'tool.x': true },
         devcontainer: false,
@@ -155,6 +157,7 @@ describe('commands/replay', () => {
       assert.equal(inputs.tier, 'hardened');
       assert.equal(inputs.hardened, true);
       assert.equal(inputs.mcp, false);
+      assert.deepEqual(inputs.guardMcp, { role: 'reviewer' });
       assert.deepEqual(inputs.surfaces, ['web']);
       assert.deepEqual(inputs.managedPermissions, { 'tool.x': true });
       assert.equal(inputs.devcontainer, false);
