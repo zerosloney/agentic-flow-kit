@@ -633,6 +633,13 @@ export function sanitizeHostEnv(env = process.env, config = {}) {
   return sanitized;
 }
 
+// Windows 宿主变量在 Linux 容器里是无效路径（尤其 PATH 会覆盖镜像 PATH，导致 sh/node 找不到）。
+// 容器执行只保留与平台无关的变量；需要自定义时用 sandbox.json 的 passEnv 显式覆盖。
+const CONTAINER_HOST_ONLY_ENV = new Set([
+  'PATH', 'PATHEXT', 'COMSPEC', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR',
+  'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'SHELL',
+]);
+
 export function buildContainerRunArgs({
   target,
   command,
@@ -642,6 +649,7 @@ export function buildContainerRunArgs({
   networkOverride = null,
   userOverride = null,
   env = process.env,
+  interactive = false,
 }) {
   const cfg = { ...DEFAULT_SANDBOX_CONFIG, ...config };
   const image = imageOverride || cfg.image || STACK_IMAGES[stack] || STACK_IMAGES.empty;
@@ -656,6 +664,12 @@ export function buildContainerRunArgs({
     'run',
     '--rm',
     '-i',
+    ...(interactive ? ['-t'] : []),
+    '--init',
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
     '-v',
     `${mountTarget}:${workdir}`,
     '-w',
@@ -670,6 +684,7 @@ export function buildContainerRunArgs({
 
   const sanitizedEnv = sanitizeHostEnv(env, cfg);
   for (const [k, v] of Object.entries(sanitizedEnv)) {
+    if (process.platform === 'win32' && CONTAINER_HOST_ONLY_ENV.has(k.toUpperCase())) continue;
     args.push('-e', `${k}=${v}`);
   }
 
@@ -823,6 +838,7 @@ export function executeSandbox({
     networkOverride: network,
     userOverride: options.user,
     env: options.env || process.env,
+    interactive: Boolean(options.interactive),
   });
 
   const fullCommand = `${binary} ${args.map((a) => (a.includes(' ') || a.includes('\t') ? `"${a}"` : a)).join(' ')}`;

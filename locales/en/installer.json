@@ -654,7 +654,7 @@
   "doctor.sandboxConfigIntegrity": "Sandbox config integrity check failed ({{file}}): {{detail}}",
   "doctor.sandboxConfigIntegrityFix": "Restore {{file}}: mode must be auto/strict/always and safePatterns may not lower a managed command class",
   "doctor.sandboxDegraded": "Sandbox in auto mode but container engine not detected (dangerous commands will degrade to host)",
-  "error.sandboxUsage": "Usage: flow-kit sandbox <inspect|init|route|exec> [options]",
+  "error.sandboxUsage": "Usage: flow-kit sandbox <inspect|init|route|exec|enter> [options]",
   "error.sandboxConfigExists": "Sandbox config already exists: {{path}}; use --force to overwrite",
   "error.sandboxCommandRequired": "Command to evaluate or execute is required",
   "doctor.skillsEvalOk": "Skills regression eval passed (verified {{count}} active datasets)",
@@ -1016,5 +1016,7 @@
   "warn.guardStrictUnsupported": "These hosts have no guard-strict permission model; native tools remain available: {{hosts}}",
   "error.guardStrictNeedsMcp": "--guard-strict cannot be combined with --no-guard-mcp",
   "doctor.guardStrictMissing": "{{path}} is missing managed guard-strict entries: {{entries}}",
-  "doctor.guardStrictUnsupported": "Host {{host}} has no guard-strict permission model; native write/shell tools remain available"
+  "doctor.guardStrictUnsupported": "Host {{host}} has no guard-strict permission model; native write/shell tools remain available",
+  "sandbox.enterDryRun": "Container session entry (dry-run preview):\n  {{command}}",
+  "doctor.containmentHint": "Host {{host}} has neither hooks nor MCP; native write/shell cannot be intercepted. Run the session via flow-kit sandbox enter (or a devcontainer)."
 }

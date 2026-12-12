@@ -654,7 +654,7 @@
   "doctor.sandboxConfigIntegrity": "沙箱配置完整性校验失败（{{file}}）：{{detail}}",
   "doctor.sandboxConfigIntegrityFix": "恢复 {{file}}：mode 只能为 auto/strict/always，且 safePatterns 不得降低托管策略的命令类别",
   "doctor.sandboxDegraded": "沙箱隔离处于 auto 模式但未检测到容器引擎（高危指令将降级在宿主执行）",
-  "error.sandboxUsage": "用法：flow-kit sandbox <inspect|init|route|exec> [options]",
+  "error.sandboxUsage": "用法：flow-kit sandbox <inspect|init|route|exec|enter> [options]",
   "error.sandboxConfigExists": "沙箱配置文件已存在：{{path}}；使用 --force 覆盖",
   "error.sandboxCommandRequired": "必须指定待评估或执行的命令",
   "doctor.skillsEvalOk": "技能评测凭证核验通过（共 {{count}} 个有效用例集）",
@@ -1016,5 +1016,7 @@
   "warn.guardStrictUnsupported": "以下宿主没有 guard-strict 权限模型，原生工具仍可用：{{hosts}}",
   "error.guardStrictNeedsMcp": "--guard-strict 不能与 --no-guard-mcp 同用",
   "doctor.guardStrictMissing": "{{path}} 缺少 guard-strict 托管条目：{{entries}}",
-  "doctor.guardStrictUnsupported": "宿主 {{host}} 不支持 guard-strict；原生写/命令工具仍可用"
+  "doctor.guardStrictUnsupported": "宿主 {{host}} 不支持 guard-strict；原生写/命令工具仍可用",
+  "sandbox.enterDryRun": "容器会话入口（dry-run 预演）：\n  {{command}}",
+  "doctor.containmentHint": "宿主 {{host}} 既无 hooks 也无 MCP；原生写/命令无法被引擎拦截，建议用 flow-kit sandbox enter 在容器内启动会话（或 devcontainer）"
 }

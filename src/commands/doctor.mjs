@@ -270,6 +270,9 @@ export function doctorCommand({ args, t }) {
     if (manifest?.guardMcp && (!h.mcp || manifest.mcp !== true)) {
       add(true, `guard mcp ${host}`, t('doctor.guardMcpNoHost', { host }), '', { warn: true });
     }
+    if (!h.hooks && !h.userHooks && !h.mcp) {
+      add(true, `containment ${host}`, t('doctor.containmentHint', { host }), '', { warn: true });
+    }
 
     // MCP 工具权限策略与运行时工具面对账（R3-8）：声明了白名单的 server 必须覆盖运行时工具。
     // 声明一次，所有宿主共享；声明无效时每个 MCP 宿主都要报告，不能只报第一个。

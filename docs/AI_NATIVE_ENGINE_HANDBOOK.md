@@ -775,7 +775,7 @@ MCP 网关负责：
 - auto / strict / always 路由；
 - 容器隔离与环境变量脱敏。
 
-输出脱敏与超时杀整棵进程树属于受控执行层（`safeExec`）的职责，`sandbox route/exec` 自身不做这两项。
+输出脱敏与超时杀整棵进程树属于受控执行层（`safeExec`）的职责，`sandbox route/exec` 自身不做这两项。所有 sandbox 容器统一加 `--init` / `--cap-drop ALL` / `--security-opt no-new-privileges`；`flow-kit sandbox enter` 以 `-it` 启动仓库挂载的硬化会话，供无 hooks/MCP 宿主在容器内运行 Agent。
 
 环境变量清洗由 `.agents/config/sandbox.json` 的 `passEnv` / `stripEnv` 控制，DAG 脚本与 `agent-executor` 启动的子进程都读取这份配置。两项都支持 `*` 通配符，匹配不区分大小写，并与内置名单合并。需要让子进程读取自定义环境变量时，把变量名或模式加入 `passEnv`；放行优先于剥离。
 
@@ -1218,7 +1218,7 @@ CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命�
 | `flow-kit rules` | 规则校验、解释与执行 |
 | `flow-kit govern` | 态势、报告、自愈、熔断、供应链 |
 | `flow-kit mcp` | MCP 预检、审计、统计与服务 |
-| `flow-kit sandbox` | 沙箱检视、路由与执行 |
+| `flow-kit sandbox` | 沙箱检视、路由、执行与 `enter` 硬化会话 |
 | `flow-kit sbom` | SBOM 导出与验签 |
 | `flow-kit delivery` | 交付证明、部署记录、晋升/回滚、运行观察与健康门禁 |
 | `flow-kit keygen` / `sign` / `verify-sig` | 公证签名 |

@@ -340,6 +340,12 @@ test('buildContainerRunArgs generates proper container arguments', () => {
   assert.ok(args.includes('run'));
   assert.ok(args.includes('--rm'));
   assert.ok(args.includes('-i'));
+  assert.ok(!args.includes('-t'));
+  assert.ok(args.includes('--init'));
+  assert.ok(args.includes('--cap-drop'));
+  assert.ok(args.includes('ALL'));
+  assert.ok(args.includes('--security-opt'));
+  assert.ok(args.includes('no-new-privileges'));
   assert.ok(args.includes('--network'));
   assert.ok(args.includes('none'));
   assert.ok(args.includes('--user'));
@@ -353,6 +359,10 @@ test('buildContainerRunArgs generates proper container arguments', () => {
 
   // Ensure AWS_SECRET is not passed
   assert.ok(!args.some((a) => a.includes('AWS_SECRET')));
+  if (process.platform === 'win32') {
+    assert.ok(!args.some((a) => a.startsWith('PATH=')), 'host PATH must not override the container PATH');
+    assert.ok(!args.some((a) => a.startsWith('PATHEXT=')));
+  }
 });
 
 test('routeCommand routes based on mode and risk level', () => {
@@ -912,4 +922,36 @@ test('sandbox exec fails closed when the project config violates managed isolati
   const r = run(['sandbox', 'exec', '--dry-run', 'git status', '--target', dir], dir);
   assert.notEqual(r.status, 0, 'weakened config must not be ignored at exec time');
   assert.match(r.stderr, /integrity|SANDBOX_POLICY_VIOLATION/i);
+});
+
+
+test('buildContainerRunArgs adds a TTY only for interactive sessions', () => {
+  const args = buildContainerRunArgs({ target: 'E:/projects/myapp', command: ['sh'], interactive: true });
+  assert.ok(args.includes('-i'));
+  assert.ok(args.includes('-t'));
+});
+
+test('sandbox enter dry-run exposes a hardened interactive session entrypoint', () => {
+  const dir = tmpRepo();
+  const r = run(['sandbox', 'enter', '--dry-run', '--target', dir, 'sh'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /docker|podman/);
+  assert.match(r.stdout, /-i/);
+  assert.match(r.stdout, /-t/);
+  assert.match(r.stdout, /--init/);
+  assert.match(r.stdout, /--cap-drop\s+ALL/);
+  assert.match(r.stdout, /--security-opt\s+no-new-privileges/);
+  assert.match(r.stdout, /:\/workspace/);
+});
+
+test('doctor recommends container containment for hosts without hooks or MCP', () => {
+  const dir = tmpRepo();
+  assert.equal(run(['install', '--agent', 'pi', '--stack', 'node', '--target', '.'], dir).status, 0);
+  const r = run(['doctor', '--json', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const checks = JSON.parse(r.stdout).checks;
+  const advisory = checks.find((c) => c.name === 'containment pi');
+  assert.ok(advisory);
+  assert.equal(advisory.warn, true);
+  assert.match(advisory.detail, /sandbox enter|devcontainer/);
 });

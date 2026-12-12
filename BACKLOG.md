@@ -730,3 +730,9 @@
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
 | 74 | 强制力仍依赖宿主 hook：7/15 宿主无项目级 hooks，codex 只有用户级 fail-open 接线；写 / 命令 / 提交没有跨宿主的中介通道 | `src/governance/guard-mcp.mjs`、`flow-kit mcp guard`、`install/upgrade --guard-mcp`、`src/install/plan.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-guard-mcp.md` | `guard_write` / `guard_patch` / `guard_delete` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据；hook 拒绝/缺失/不可解析与 MCP 策略拒绝一律 fail-closed；路径与 cwd 不得逃逸目标根；shell 元字符被拒；commit 不 stage / 不 push；每次调用写 MCP 审计；`--guard-mcp` 自动注入 MCP-capable 宿主、`--no-guard-mcp` 摘除、doctor 校验缺失/role 漂移；`tests/guard-mcp.test.mjs`、`tests/guard-wiring.test.mjs` 覆盖；`outcome-metrics` 汇总 guard 审计拒绝/fail-closed | DONE |
+
+## AI-Native 完善批次四（2026-12-12，条目 75）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 75 | 无 hooks / MCP 的宿主没有容器纵深：原生写/命令无法被引擎拦截，只能靠 git 钩子事后兜底 | `src/install/sandbox.mjs`、`src/commands/sandbox.mjs` 的 `enter`、`src/commands/doctor.mjs`、ADR `2026-12-12-sandbox-containment.md` | sandbox 容器统一 `--init` / `--cap-drop ALL` / `no-new-privileges`；`sandbox enter` 提供 `-it` 硬化会话且 `--dry-run` 可预演；doctor 对无 hooks/MCP 宿主给 containment advisory；`tests/sandbox.test.mjs` 覆盖 | DONE |

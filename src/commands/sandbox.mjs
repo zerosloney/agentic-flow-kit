@@ -48,6 +48,7 @@ export function sandboxCommand({ args, t }) {
         mode: config?.mode || 'auto',
         network: config?.network || 'bridge',
         dropPrivileges: config?.dropPrivileges !== false,
+        hardening: { capDrop: 'ALL', noNewPrivileges: true, init: true, interactiveTty: true },
       };
 
       if (isJson) {
@@ -122,6 +123,32 @@ export function sandboxCommand({ args, t }) {
       }
 
       return decision.canExecute ? 0 : 1;
+    }
+
+    case 'enter': {
+      const cmdTokens = args._.slice(2);
+      const command = cmdTokens.length ? cmdTokens : ['sh'];
+      const result = executeSandbox({
+        target,
+        command,
+        options: {
+          dryRun: flag(args, 'dry-run'),
+          offline: flag(args, 'offline'),
+          image: args.image || null,
+          network: args.network || null,
+          user: args.user || null,
+          json: isJson,
+          interactive: true,
+        },
+      });
+
+      if (isJson) {
+        console.log(JSON.stringify(result, null, 2));
+      } else if (flag(args, 'dry-run')) {
+        console.log(t('sandbox.enterDryRun', { command: result.fullCommand }));
+      }
+
+      return result.status || 0;
     }
 
     case 'exec': {

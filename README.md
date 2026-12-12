@@ -38,7 +38,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 
 - **声明式规则引擎**（`rules`）：多层规则继承与覆盖，单源审计常驻面体积与条目数预算，防止上下文与规范膨胀。
 - **Hook 中性规格编译**：`gates.json` 单一事实源，按 15 宿主 schema 编译接线（含 Codex 用户级 hooks、CodeArtsDoer `.github/hooks`），托管条目幂等合并、用户条目保留；宿主不支持的规格降级为 doctor guarantee advisory。`doctor --matrix` 逐宿主输出 write / shell / readonly / session / model / usage / mcp 保证矩阵；enterprise 档对缺失必需保证的宿主默认安装告警、体检期 fail，需安装期硬拦时加 `--require-guarantees`。
-- **权限与沙箱编译**：allow / deny / ask 同源编译到各宿主；企业档按宿主能力分级加固。
+- **权限与沙箱编译**：allow / deny / ask 同源编译到各宿主；企业档按宿主能力分级加固。容器执行统一加 `--init` / `--cap-drop ALL` / `no-new-privileges`；`flow-kit sandbox enter` 提供硬化交互会话入口，供无 hooks/MCP 宿主在容器内运行 Agent。
 - **语义沙箱与符号级授权**（`sandbox-capabilities.json`）：plan 内细粒度声明 `symbols:` / `freeze:` 白名单，写前拦截越权改写与公共接口破坏。
 - **并发防洪与队列熔断**（`concurrency-control.mjs`）：令牌桶流控与滑动窗口熔断器，防多 Agent 刷爆 API Token 或死循环。
 - **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。`flow-kit mcp guard` 提供带外强制中介：`guard_write` / `guard_patch` / `guard_delete` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据，动作前 fail-closed，并写 MCP 审计台账；`--print-config` 输出 MCP 客户端接线片段。`install/upgrade --guard-mcp [--guard-role coder]` 自动向所有 MCP-capable 宿主注入 `flow-kit-guard`，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在声明了权限模型的宿主（当前 claude）上 deny 原生写/命令工具，只留 guard MCP。
