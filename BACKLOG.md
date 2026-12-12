@@ -754,3 +754,9 @@
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
 | 78 | runtime 的结果只落 gitignore 的运行态缓存，evolve / dream / observability / session-log 看不到；修复步骤拿不到自己刚改出的 diff，也看不到命中符号的源码行 | `src/runtime/run-ledger.mjs`、`src/runtime/hybrid-runtime.mjs` 的 `context.diff` / `fitRuntimeContext`、`src/runtime/code-index.mjs` 的 `snippets`、ADR `2026-12-12-runtime-ledger.md` | 终止时 `.agents/usage.jsonl` 写 executor 行（run/model/outcome/tokens/cost），续跑按 run 覆盖不重复计数；非 done 向 session-log 写去重 failure；`context.diff` 覆盖 touchedFiles 且 ≤4000 字符；Top 文件命中符号带 ≤400 字符片段、总预算 ≤2400；裁剪顺序固定为片段→diff→历史/AGENTS→文件数；`tests/hybrid-runtime.test.mjs`、`tests/code-index.test.mjs` 覆盖 | DONE |
+
+## AI-Native 完善批次八（2026-12-12，条目 79）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 79 | runtime 只有单条 `--verification`，每步全量跑；目标项目的 `test-impact` 只接在 evaluator 上，引擎无法选测，也无法区分“选测通过”与“全量通过” | `src/runtime/verify-plan.mjs`、`src/runtime/hybrid-runtime.mjs` 的 `chooseVerification` / `runVerificationSet`、`src/commands/hybrid-runtime.mjs`、`src/cli/args.mjs`、ADR `2026-12-12-verify-plan.md` | `--verification` 可重复、按序执行、首个失败即停并记录 `skippedCommands`；`--verify-plan` 读 `commands[]` 与 `impact`；selector 契约 `{commands}` / `{mode:"full"}`，失败/空/非法 JSON 回退全量并标 `fallback-full`；状态带 `mode`、`selectedFrom`、逐命令结果；guard 逐条判定，任一 DENIED 即 blocked；`tests/verify-plan.test.mjs`、`tests/hybrid-runtime.test.mjs` 覆盖 | DONE |

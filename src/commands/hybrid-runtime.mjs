@@ -7,6 +7,7 @@ import {
   renderRuntimeReport,
   runHybridRuntime,
 } from '../runtime/hybrid-runtime.mjs';
+import { loadVerifyPlan } from '../runtime/verify-plan.mjs';
 
 function bad(message) {
   const err = new Error(message);
@@ -43,9 +44,22 @@ export async function runtimeCommand({ args, t }) {
     const executorSpec = args.executor && args.executor !== true
       ? String(args.executor)
       : (existing?.executor || 'claude');
-    const verification = args.verification && args.verification !== true
-      ? String(args.verification)
-      : (existing?.verificationCommand || null);
+    const cliCommands = Array.isArray(args.verifications) && args.verifications.length
+      ? args.verifications.map((c) => String(c))
+      : (args.verification && args.verification !== true ? [String(args.verification)] : []);
+    const planFile = args['verify-plan'] && args['verify-plan'] !== true ? String(args['verify-plan']) : null;
+    let verificationPlan;
+    if (planFile) {
+      try {
+        const loaded = loadVerifyPlan(target, planFile);
+        const extra = cliCommands.filter((c) => !loaded.commands.includes(c));
+        verificationPlan = { commands: [...loaded.commands, ...extra], impact: loaded.impact };
+      } catch (err) {
+        throw bad(t('runtime.verifyPlan', { error: err.message }));
+      }
+    } else if (cliCommands.length) {
+      verificationPlan = { commands: cliCommands, impact: existing?.verificationPlan?.impact || null };
+    }
     const guardRole = String(args['guard-role'] || existing?.guard?.role || 'coder');
     const useGuard = flag(args, 'guard') || Boolean(existing?.guard?.role);
     if (useGuard && !/^[a-z0-9][a-z0-9-]*$/.test(guardRole)) {
@@ -62,7 +76,8 @@ export async function runtimeCommand({ args, t }) {
       target,
       goal,
       executorSpec,
-      verificationCommand: verification,
+      verificationCommands: cliCommands.length ? cliCommands : null,
+      verificationPlan,
       runId,
       resume: Boolean(existing),
       maxSteps: num(args['max-steps']) ?? 6,

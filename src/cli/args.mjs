@@ -74,7 +74,7 @@ export const VALUE_FLAGS = new Set([
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event', 'goal', 'verification',
-  'max-cost', 'max-tokens', 'max-duration-ms', 'timeout-ms', 'code-index',
+  'max-cost', 'max-tokens', 'max-duration-ms', 'timeout-ms', 'code-index', 'verify-plan',
   'todos', 'summary', 'node', 'approver', 'comment', 'budget-tokens', 'budget-cost', 'budget-ms',
   'show-proposal', 'approve-proposal', 'reject-proposal',
   'write-matcher', 'shell-matcher', 'shell-tool', 'model-field', 'root-memory',
@@ -169,7 +169,10 @@ export function parseArgs(argv) {
       else if (key === 'stack') args.stacks.push(value);
       else if (key === 'pack') args.packs.push(value);
       else if (key === 'repos') args.repos.push(value);
-      else args[key] = value;
+      else if (key === 'verification') {
+        args.verifications = [...(args.verifications || []), value];
+        args.verification = args.verifications[0];
+      } else args[key] = value;
       i += 1;
       // --repos ./api ./web：收集到下一个 --flag 为止
       if (key === 'repos') {

@@ -343,3 +343,93 @@ test('runtime writes usage and failure to the project ledgers, replacing on resu
   assert.equal(rows.length, 1);
   assert.equal(rows[0].outcome, 'pass');
 });
+
+test('runtime runs multiple verification commands in order and stops at the first failure', async () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, 'first.mjs'), "import fs from 'node:fs';fs.appendFileSync('order.txt','first\\n');\n", 'utf8');
+  fs.writeFileSync(path.join(dir, 'second.mjs'), "import fs from 'node:fs';fs.appendFileSync('order.txt','second\\n');\n", 'utf8');
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'multi verification',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationPlan: { commands: ['node first.mjs', 'node second.mjs'], impact: null },
+    maxSteps: 1,
+  });
+  assert.equal(state.status, 'done');
+  assert.equal(state.lastVerification.mode, 'full');
+  assert.equal(state.lastVerification.ok, true);
+  assert.equal(state.lastVerification.commands.length, 2);
+  assert.equal(fs.readFileSync(path.join(dir, 'order.txt'), 'utf8'), 'first\nsecond\n');
+});
+
+test('runtime uses the impact selector and records selected mode', async () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, 'full.mjs'), "import fs from 'node:fs';fs.writeFileSync('full-ran.txt','1');\n", 'utf8');
+  fs.writeFileSync(path.join(dir, 'select.mjs'), [
+    "import fs from 'node:fs';",
+    "fs.writeFileSync('select-args.json', JSON.stringify(process.argv.slice(2)));",
+    "console.log(JSON.stringify({commands:['node check.mjs']}));",
+  ].join('\n'), 'utf8');
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'selected verification',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationPlan: {
+      commands: ['node full.mjs'],
+      impact: { command: 'node select.mjs', filesFlag: '--files', maxFiles: 20 },
+    },
+    maxSteps: 2,
+  });
+  assert.equal(state.status, 'done');
+  assert.equal(state.lastVerification.mode, 'selected');
+  assert.ok(state.lastVerification.selectedFrom.includes('artifact.txt'));
+  const selectorArgs = JSON.parse(fs.readFileSync(path.join(dir, 'select-args.json'), 'utf8'));
+  assert.equal(selectorArgs[0], '--files');
+  assert.ok(selectorArgs[1].split(',').includes('artifact.txt'));
+  assert.equal(fs.existsSync(path.join(dir, 'full-ran.txt')), false);
+});
+
+test('runtime falls back to the full plan when the selector fails', async () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, 'select.mjs'), 'process.exit(2);\n', 'utf8');
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'fallback verification',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationPlan: {
+      commands: ['node check.mjs'],
+      impact: { command: 'node select.mjs' },
+    },
+    maxSteps: 2,
+  });
+  assert.equal(state.status, 'done');
+  assert.equal(state.lastVerification.mode, 'fallback-full');
+  assert.equal(state.lastVerification.reason, 'selector-exit-2');
+});
+
+test('runtime CLI accepts repeated --verification and a verify plan file', () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, 'first.mjs'), "import fs from 'node:fs';fs.writeFileSync('first.txt','1');\n", 'utf8');
+  fs.writeFileSync(path.join(dir, 'second.mjs'), "import fs from 'node:fs';fs.writeFileSync('second.txt','1');\n", 'utf8');
+  const base = [
+    'runtime', 'run', '--goal', 'cli verification', '--executor', 'cmd:node fake.mjs',
+    '--max-steps', '1', '--json', '--target', dir,
+  ];
+
+  const repeated = run([...base, '--verification', 'node first.mjs', '--verification', 'node second.mjs'], dir);
+  assert.equal(repeated.status, 0, repeated.stderr);
+  const state = JSON.parse(repeated.stdout);
+  assert.deepEqual(state.verificationCommands, ['node first.mjs', 'node second.mjs']);
+  assert.equal(state.lastVerification.commands.length, 2);
+  assert.ok(fs.existsSync(path.join(dir, 'first.txt')));
+  assert.ok(fs.existsSync(path.join(dir, 'second.txt')));
+
+  fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify({ commands: ['node first.mjs'] }), 'utf8');
+  const planned = run([...base, '--verify-plan', 'plan.json'], dir);
+  assert.equal(planned.status, 0, planned.stderr);
+  assert.deepEqual(JSON.parse(planned.stdout).verificationPlan, { commands: ['node first.mjs'], impact: null });
+
+  const missing = run([...base, '--verify-plan', 'missing.json'], dir);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /验证计划/);
+});

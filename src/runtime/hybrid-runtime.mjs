@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { buildCodeIndex, queryCodeIndex } from './code-index.mjs';
 import { recordRuntimeLedgers } from './run-ledger.mjs';
+import { parseSelectorOutput } from './verify-plan.mjs';
 import {
   createAgentExecutorAdapter,
   tokenizeCommandLine,
@@ -178,8 +179,8 @@ export function fitRuntimeContext(context, { maxChars = 12000, agentsFull = '' }
   return ctx;
 }
 
-function runTokenized(command, { cwd, timeoutMs = 120000 } = {}) {
-  const argv = tokenizeCommandLine(command);
+function runArgv(argv, { cwd, timeoutMs = 120000, display = null } = {}) {
+  const command = display || argv.join(' ');
   const binary = process.platform === 'win32' ? resolveWindowsExecutable(argv[0]) : argv[0];
   if (!binary) return { ok: false, status: null, command, stdout: '', stderr: '', error: `command not found: ${argv[0]}` };
   const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(binary);
@@ -205,6 +206,10 @@ function runTokenized(command, { cwd, timeoutMs = 120000 } = {}) {
   };
 }
 
+function runTokenized(command, { cwd, timeoutMs = 120000 } = {}) {
+  return runArgv(tokenizeCommandLine(command), { cwd, timeoutMs, display: command });
+}
+
 export function runVerification(target, command, { timeoutMs = 120000 } = {}) {
   const cmd = String(command || '').trim();
   if (!cmd) return { ok: null, skipped: 'no-verification-command', command: null };
@@ -213,6 +218,63 @@ export function runVerification(target, command, { timeoutMs = 120000 } = {}) {
   } catch (err) {
     return { ok: false, status: null, command: cmd, stdout: '', stderr: '', error: err.message };
   }
+}
+
+// 影响面选测：调用计划里的 selector，失败/输出不可解析一律回退全量。
+export function chooseVerification(target, plan, { changedFiles = [], timeoutMs = 120000 } = {}) {
+  const commands = plan?.commands || [];
+  if (!plan?.impact) return { mode: 'full', reason: 'no-selector', commands };
+  const files = [...new Set(changedFiles.map((f) => String(f || '').replace(/\\/g, '/')))].filter(Boolean)
+    .slice(0, plan.impact.maxFiles || 20);
+  if (!files.length) return { mode: 'full', reason: 'no-changed-files', commands };
+  let argv;
+  try {
+    argv = tokenizeCommandLine(plan.impact.command);
+  } catch (err) {
+    return { mode: 'fallback-full', reason: `invalid-selector: ${err.message}`, commands };
+  }
+  argv.push(plan.impact.filesFlag || '--files', files.join(','));
+  const r = runArgv(argv, { cwd: target, timeoutMs: plan.impact.timeoutMs || timeoutMs });
+  if (!r.ok) return { mode: 'fallback-full', reason: `selector-exit-${r.status ?? 'error'}`, commands };
+  const decision = parseSelectorOutput(r.stdout);
+  return { ...decision, commands: decision.mode === 'selected' ? decision.commands : commands };
+}
+
+export function runVerificationSet(target, commands, { timeoutMs = 120000, toolGateway = null } = {}) {
+  const list = (commands || []).map((c) => String(c || '').trim()).filter(Boolean);
+  if (!list.length) return { ok: null, skipped: 'no-verification-command', command: null, commands: [] };
+  const results = [];
+  for (const command of list) {
+    let r;
+    if (toolGateway) {
+      const g = toolGateway.call('guard_shell', { command });
+      r = {
+        ok: g.ok,
+        status: g.status ?? null,
+        command,
+        stdout: g.stdout || '',
+        stderr: g.stderr || '',
+        guardDecision: g.decision || null,
+        ...(g.reason ? { error: g.reason } : {}),
+      };
+    } else {
+      r = runVerification(target, command, { timeoutMs });
+    }
+    results.push(r);
+    if (r.ok !== true) break;
+  }
+  const failed = results.find((r) => r.ok !== true);
+  const denied = results.find((r) => r.guardDecision && /^DENIED/.test(r.guardDecision));
+  return {
+    ok: failed ? false : true,
+    command: list.join(' && '),
+    commands: results,
+    ...(failed && results.length < list.length ? { skippedCommands: list.slice(results.length) } : {}),
+    status: failed?.status ?? 0,
+    stdout: clampText(results.map((r) => `$ ${r.command}\n${r.stdout || ''}`).join('\n'), 8000),
+    stderr: clampText(results.map((r) => `$ ${r.command}\n${r.stderr || ''}`).join('\n'), 4000),
+    guardDecision: denied?.guardDecision || results.find((r) => r.guardDecision)?.guardDecision || null,
+  };
 }
 
 function normalizeUsage(receipt) {
@@ -246,6 +308,8 @@ export async function runHybridRuntime({
   goal,
   executorSpec = 'claude',
   verificationCommand = null,
+  verificationCommands = null,
+  verificationPlan = null,
   maxSteps = DEFAULT_LIMITS.maxSteps,
   maxCostUsd = DEFAULT_LIMITS.maxCostUsd,
   maxTokens = DEFAULT_LIMITS.maxTokens,
@@ -277,13 +341,28 @@ export async function runHybridRuntime({
   };
   state.status = 'running';
   state.stopReason = null;
-  state.verificationCommand = verificationCommand || state.verificationCommand || null;
+  const commands = Array.isArray(verificationCommands) && verificationCommands.length
+    ? verificationCommands.map((c) => String(c || '').trim()).filter(Boolean)
+    : (verificationCommand ? [String(verificationCommand)] : []);
+  const planInput = verificationPlan
+    ? { commands: verificationPlan.commands || commands, impact: verificationPlan.impact || null }
+    : (state.verificationPlan || (commands.length ? { commands, impact: null } : null));
+  const plannedCommands = Array.isArray(planInput?.commands)
+    ? planInput.commands.map((c) => String(c || '').trim()).filter(Boolean)
+    : [];
+  const fallbackCommands = commands.length ? commands : (state.verificationCommand ? [state.verificationCommand] : []);
+  const plan = plannedCommands.length
+    ? { commands: plannedCommands, impact: planInput.impact || null }
+    : { commands: fallbackCommands, impact: null };
+  state.verificationPlan = { commands: plan.commands, impact: plan.impact };
+  state.verificationCommands = plan.commands;
+  state.verificationCommand = plan.commands[0] || null;
   state.codeIndex = codeIndex ? { enabled: true, fileCount: 0, generatedAt: null } : { enabled: false };
   if (toolGateway) state.guard = { role: toolGateway.role || null, engineVerification: true };
   const limits = { maxSteps, maxCostUsd, maxTokens, maxDurationMs };
-  if (state.verificationCommand) {
+  for (const command of plan.commands) {
     try {
-      tokenizeCommandLine(String(state.verificationCommand));
+      tokenizeCommandLine(String(command));
     } catch (err) {
       throw new Error(`invalid verification command: ${err.message}`);
     }
@@ -360,20 +439,12 @@ export async function runHybridRuntime({
       continue;
     }
 
-    const verification = toolGateway && state.verificationCommand
-      ? (() => {
-        const r = toolGateway.call('guard_shell', { command: state.verificationCommand });
-        return {
-          ok: r.ok,
-          status: r.status ?? null,
-          command: state.verificationCommand,
-          stdout: r.stdout || '',
-          stderr: r.stderr || '',
-          guardDecision: r.decision || null,
-          ...(r.reason ? { error: r.reason } : {}),
-        };
-      })()
-      : runVerification(targetAbs, state.verificationCommand, { timeoutMs });
+    const changedFiles = [...new Set(state.steps.flatMap((s) => s.touchedFiles || []))];
+    const selection = chooseVerification(targetAbs, state.verificationPlan, { changedFiles, timeoutMs });
+    const verification = runVerificationSet(targetAbs, selection.commands, { timeoutMs, toolGateway });
+    verification.mode = selection.mode;
+    verification.reason = selection.reason || null;
+    if (selection.mode === 'selected') verification.selectedFrom = changedFiles.slice(0, 20);
     state.lastVerification = verification;
     state.updatedAt = new Date().toISOString();
     writeRuntimeState(targetAbs, state);
@@ -425,7 +496,13 @@ export function renderRuntimeReport(state) {
   if (state.codeIndex?.enabled) lines.push(`- code index: ${state.codeIndex.fileCount} files`);
   if (state.ledger?.usage === 'written') lines.push(`- ledger: usage.jsonl（${state.status === 'done' ? 'pass' : 'fail'}）${state.ledger.failure === 'written' ? '；session-log failure' : ''}`);
   if (state.lastVerification) {
-    lines.push(`- verification: ${state.lastVerification.ok === true ? 'pass' : state.lastVerification.ok === null ? 'skipped' : 'fail'}${state.lastVerification.command ? `；\`${state.lastVerification.command}\`` : ''}`);
+    const v = state.lastVerification;
+    const mode = v.mode ? `；mode: ${v.mode}` : '';
+    lines.push(`- verification: ${v.ok === true ? 'pass' : v.ok === null ? 'skipped' : 'fail'}${mode}${v.command ? `；\`${v.command}\`` : ''}`);
+    if ((v.commands || []).length > 1) {
+      for (const c of v.commands) lines.push(`  - ${c.ok === true ? 'pass' : 'fail'} \`${c.command}\``);
+      for (const c of v.skippedCommands || []) lines.push(`  - skipped \`${c}\``);
+    }
   }
   lines.push('');
   lines.push('| # | action | ok | summary | touched |');

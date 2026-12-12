@@ -1019,12 +1019,13 @@
   "doctor.guardStrictUnsupported": "Host {{host}} has no guard-strict permission model; native write/shell tools remain available",
   "sandbox.enterDryRun": "Container session entry (dry-run preview):\n  {{command}}",
   "doctor.containmentHint": "Host {{host}} has neither hooks nor MCP; native write/shell cannot be intercepted. Run the session via flow-kit sandbox enter (or a devcontainer).",
-  "runtime.usage": "Usage: flow-kit runtime <run|status|list> [options]\n\nrun:\n  --goal <text>            Task goal (required; optional when resuming)\n  --executor <spec>        claude | codex | gemini | cmd:<command> | stdio:<command> (default claude)\n  --verification <cmd>     Verification command after each step (e.g. \"npm test\")\n  --max-steps <n>          Maximum steps (default 6)\n  --max-cost <usd>         Cost budget\n  --max-tokens <n>         Token budget\n  --max-duration-ms <ms>   Wall-clock budget (default 30 minutes)\n  --timeout-ms <ms>        Per-step timeout (default 120000)\n  --run <id>               Resume an existing run\n  --guard                  Run verification through the guard gateway (policy + hooks + audit)\n  --guard-role <role>      Guard role (default coder)\n  --code-index <mode>      Code symbol index auto|off (default auto)\n  --json                   Machine-readable output\n\nstatus: --run <id> [--json]\nlist:   [--json]",
+  "runtime.usage": "Usage: flow-kit runtime <run|status|list> [options]\n\nrun:\n  --goal <text>            Task goal (required; optional when resuming)\n  --executor <spec>        claude | codex | gemini | cmd:<command> | stdio:<command> (default claude)\n  --verification <cmd>     Verification command after each step, repeatable (in order, stop on failure)\n  --verify-plan <file>     Verify plan JSON (commands[], optional impact selector)\n  --max-steps <n>          Maximum steps (default 6)\n  --max-cost <usd>         Cost budget\n  --max-tokens <n>         Token budget\n  --max-duration-ms <ms>   Wall-clock budget (default 30 minutes)\n  --timeout-ms <ms>        Per-step timeout (default 120000)\n  --run <id>               Resume an existing run\n  --guard                  Run verification through the guard gateway (policy + hooks + audit)\n  --guard-role <role>      Guard role (default coder)\n  --code-index <mode>      Code symbol index auto|off (default auto)\n  --json                   Machine-readable output\n\nstatus: --run <id> [--json]\nlist:   [--json]",
   "runtime.goalRequired": "runtime run requires --goal (or --run to resume an existing task)",
   "runtime.runRequired": "runtime status requires --run <id>",
   "runtime.runNotFound": "runtime run not found: {{run}}",
   "runtime.noRuns": "No runtime runs yet",
   "runtime.unknownSubcommand": "Unknown runtime subcommand: {{sub}} (run / status / list)",
   "runtime.guardRole": "Invalid --guard-role: {{value}} (kebab-case role name)",
-  "runtime.codeIndexMode": "Invalid --code-index: {{value}} (auto / off)"
+  "runtime.codeIndexMode": "Invalid --code-index: {{value}} (auto / off)",
+  "runtime.verifyPlan": "Invalid verify plan: {{error}}"
 }
