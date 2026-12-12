@@ -516,12 +516,30 @@ export function executeGuardCall(target, role, tool, args = {}) {
 }
 
 // 引擎侧共享网关：runtime / MCP server 共用同一套策略、hook 与审计。
-export function createGuardGateway({ target = process.cwd(), role = 'reviewer' } = {}) {
+// quota：每次 run 的调用上限（maxCalls + 已用量 used）；用尽后 fail-closed 为 DENIED_QUOTA，
+// 仍写审计行；每次调用（含被配额拒绝）都计数，避免“拒绝不算数”的绕过。
+export function createGuardGateway({ target = process.cwd(), role = 'reviewer', quota = null } = {}) {
   const targetAbs = path.resolve(target);
+  const limit = quota?.maxCalls == null ? null : Math.max(0, Math.floor(Number(quota.maxCalls)));
+  let used = Math.max(0, Math.floor(Number(quota?.used) || 0));
+  let denied = 0;
   return {
     target: targetAbs,
     role,
-    call: (tool, args = {}) => executeGuardCall(targetAbs, role, tool, args),
+    usage: () => ({ maxCalls: limit, used, denied }),
+    call: (tool, args = {}) => {
+      if (limit != null && used >= limit) {
+        used += 1;
+        denied += 1;
+        const reason = `guard quota exhausted: ${used}/${limit} calls`;
+        auditCall(targetAbs, {
+          role, tool, level: 'quota', decision: 'DENIED_QUOTA', reason, args, started: Date.now(),
+        });
+        return { ok: false, decision: 'DENIED_QUOTA', reason };
+      }
+      used += 1;
+      return executeGuardCall(targetAbs, role, tool, args);
+    },
   };
 }
 

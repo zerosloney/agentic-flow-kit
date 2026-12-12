@@ -223,6 +223,7 @@ export function runVerification(target, command, { timeoutMs = 120000 } = {}) {
 // 影响面选测：调用计划里的 selector，失败/输出不可解析一律回退全量。
 export function chooseVerification(target, plan, { changedFiles = [], timeoutMs = 120000 } = {}) {
   const commands = plan?.commands || [];
+  if (!commands.length) return { mode: 'none', reason: 'no-verification-command', commands };
   if (!plan?.impact) return { mode: 'full', reason: 'no-selector', commands };
   const files = [...new Set(changedFiles.map((f) => String(f || '').replace(/\\/g, '/')))].filter(Boolean)
     .slice(0, plan.impact.maxFiles || 20);
@@ -358,7 +359,15 @@ export async function runHybridRuntime({
   state.verificationCommands = plan.commands;
   state.verificationCommand = plan.commands[0] || null;
   state.codeIndex = codeIndex ? { enabled: true, fileCount: 0, generatedAt: null } : { enabled: false };
-  if (toolGateway) state.guard = { role: toolGateway.role || null, engineVerification: true };
+  if (toolGateway) {
+    const q = toolGateway.usage?.() || {};
+    state.guard = {
+      role: toolGateway.role || null,
+      engineVerification: true,
+      ...(q.maxCalls != null ? { maxCalls: q.maxCalls } : {}),
+      ...(Number.isFinite(q.used) ? { calls: q.used } : {}),
+    };
+  }
   const limits = { maxSteps, maxCostUsd, maxTokens, maxDurationMs };
   for (const command of plan.commands) {
     try {
@@ -446,6 +455,16 @@ export async function runHybridRuntime({
     verification.reason = selection.reason || null;
     if (selection.mode === 'selected') verification.selectedFrom = changedFiles.slice(0, 20);
     state.lastVerification = verification;
+    if (toolGateway?.usage) {
+      const q = toolGateway.usage();
+      state.guard = {
+        role: toolGateway.role || null,
+        engineVerification: true,
+        ...(q.maxCalls != null ? { maxCalls: q.maxCalls } : {}),
+        calls: q.used,
+        ...(q.denied ? { denied: q.denied } : {}),
+      };
+    }
     state.updatedAt = new Date().toISOString();
     writeRuntimeState(targetAbs, state);
 

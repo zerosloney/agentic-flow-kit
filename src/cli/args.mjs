@@ -17,7 +17,7 @@ export const BOOLEAN_FLAGS = new Set([
   'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer', 'no-guard-mcp', 'no-guard-strict',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
   'permissions', 'print-config', 'probe-models', 'reject', 'require-dag', 'require-guarantees', 'sandbox',
-  'resume', 'staged', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
+  'resume', 'staged', 'stats', 'strict', 'track-hosts', 'update', 'v', 'w', 'watch', 'with-commands',
   ...Object.values(EVOLUTION_COMMAND_FLAGS).flat(),
 ]);
 
@@ -74,7 +74,7 @@ export const VALUE_FLAGS = new Set([
   'range-old', 'range-new', 'files', 'face', 'phase', 'prefix', 'run',
   'export-html', 'step', 'task', 'plan', 'max-steps', 'timeout', 'interval',
   'args', 'artifacts', 'assumptions', 'from', 'to', 'settings', 'hook-event', 'goal', 'verification',
-  'max-cost', 'max-tokens', 'max-duration-ms', 'timeout-ms', 'code-index', 'verify-plan',
+  'max-cost', 'max-tokens', 'max-duration-ms', 'timeout-ms', 'code-index', 'verify-plan', 'guard-max-calls',
   'todos', 'summary', 'node', 'approver', 'comment', 'budget-tokens', 'budget-cost', 'budget-ms',
   'show-proposal', 'approve-proposal', 'reject-proposal',
   'write-matcher', 'shell-matcher', 'shell-tool', 'model-field', 'root-memory',

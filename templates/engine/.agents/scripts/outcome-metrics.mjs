@@ -177,6 +177,43 @@ export function collect(root, { days = 30, now = Date.now()} = {}) {
     byTool: guardByTool,
   };
 
+  // 4.6) Runtime（L2 宏循环）：状态在 .agents/cache/runtime/<runId>.json，
+  //      用量在 .agents/usage.jsonl（ref=runtime）。状态看结果，台账看成本；两边都缺才入 missing。
+  const runtimeDir = path.join(root, '.agents', 'cache', 'runtime');
+  const runtimeStates = listFiles(runtimeDir, /\.json$/).map((name) => {
+    try {
+      return JSON.parse(readText(path.join(runtimeDir, name)));
+    } catch {
+      return null;
+    }
+  }).filter(Boolean);
+  const runtimeRecent = runtimeStates.filter((s) => within(s.startedAt, since));
+  const usageRows = readJsonl(path.join(root, '.agents', 'usage.jsonl'));
+  const runtimeUsageRows = usageRows.filter((r) => r && r.ref === 'runtime' && within(r.ts, since));
+  const runtimeStatus = { done: 0, stopped: 0, blocked: 0, running: 0 };
+  for (const s of runtimeRecent) runtimeStatus[s.status] = (runtimeStatus[s.status] || 0) + 1;
+  const runtimeModes = { selected: 0, full: 0, 'fallback-full': 0, none: 0 };
+  for (const s of runtimeRecent) {
+    const mode = s.lastVerification?.mode || 'none';
+    runtimeModes[mode in runtimeModes ? mode : 'none'] += 1;
+  }
+  out.runtime = {
+    runs: runtimeRecent.length,
+    done: runtimeStatus.done,
+    stopped: runtimeStatus.stopped,
+    blocked: runtimeStatus.blocked,
+    running: runtimeStatus.running,
+    passRate: pct(runtimeStatus.done, runtimeStatus.done + runtimeStatus.stopped + runtimeStatus.blocked),
+    steps: runtimeRecent.reduce((a, s) => a + (Array.isArray(s.steps) ? s.steps.length : 0), 0),
+    verification: runtimeModes,
+    usage: {
+      rows: runtimeUsageRows.length,
+      tokens: runtimeUsageRows.reduce((a, r) => a + (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), 0),
+      costUsd: runtimeUsageRows.reduce((a, r) => a + (Number(r.costUsd) || 0), 0),
+    },
+  };
+  if (!runtimeStates.length && !usageRows.length) missing.push('.agents/cache/runtime/');
+
   // 5) 返工提交占比（可选：无 git 时省略——gitSubjects/reworkStats 单源，owner-digest 同源引用）
   const subjects = gitSubjects(root, since);
   if (subjects) out.rework = reworkStats(subjects);
@@ -216,6 +253,7 @@ export function renderMarkdown(m) {
     `| 行为评测陈旧面 | Leading | ${m.evals.stale}/${m.evals.signatures} 个签名过期；最新通过率 ${fmt(m.evals.lastPassRate)} |`,
     `| 行为评测成本 | Leading | runs ${m.evals.runs ?? '—'}；cost ${m.evals.costUsd == null ? '—' : `${m.evals.costUsd} USD`}；latency ${m.evals.latencyMs == null ? '—' : `${m.evals.latencyMs} ms`}；holdout ${m.evals.holdoutPassRate == null ? '—' : `${Math.round(m.evals.holdoutPassRate * 1000) / 10}%`} |`,
     `| Guard MCP 拒绝 | Leading | ${m.mcp.denied}/${m.mcp.total} 次拒绝；fail-closed ${m.mcp.failClosed}；工具 ${toolSummary} |`,
+    `| Runtime 完成率 | Leading | ${fmt(m.runtime?.passRate)}（done ${m.runtime?.done ?? 0}/${m.runtime?.runs ?? 0} runs，steps ${m.runtime?.steps ?? 0}；verification selected ${m.runtime?.verification?.selected ?? 0} / fallback-full ${m.runtime?.verification?.['fallback-full'] ?? 0}；tokens ${m.runtime?.usage?.tokens ?? 0}；cost ${m.runtime?.usage?.costUsd ?? 0} USD） |`,
     `| 复核采纳率 | Leading | ${fmt(m.review.adoptionRate)}（采纳 ${m.review.adopted} / 拒绝 ${m.review.rejected} / 误报 ${m.review.misreport}） |`,
     `| 返工提交占比 | Lagging | ${m.rework ? `${fmt(m.rework.rate)}（${m.rework.rework}/${m.rework.commits}）` : '—（无 git）'} |`,
     `| 派发报告预算超限 | Leading | ${m.reportBudget && m.reportBudget.budget != null ? `预算 ${m.reportBudget.budget} 字符（advisory）；delegations.d 分片正文超限 ${m.reportBudget.overCount}/${m.reportBudget.shards} 月${m.reportBudget.overMonths.length ? `（${m.reportBudget.overMonths.join('、')}）` : ''}（口径：月合计 vs 报告数×单报告预算，分片去空白字符）` : '—'} |`,

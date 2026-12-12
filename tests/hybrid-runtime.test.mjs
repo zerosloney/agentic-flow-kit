@@ -433,3 +433,66 @@ test('runtime CLI accepts repeated --verification and a verify plan file', () =>
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /验证计划/);
 });
+
+test('runtime list --stats aggregates runs, usage and verification modes', async () => {
+  const dir = fixture();
+  await runHybridRuntime({
+    target: dir, goal: 'stats verified', executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs', maxSteps: 2,
+  });
+  await runHybridRuntime({
+    target: dir, goal: 'stats unverified', executorSpec: 'cmd:node fake.mjs', maxSteps: 1,
+  });
+  const r = run(['runtime', 'list', '--stats', '--json', '--target', dir], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const stats = JSON.parse(r.stdout);
+  assert.equal(stats.runs, 2);
+  assert.equal(stats.byStatus.done, 2);
+  assert.ok(stats.usage.totalTokens > 0);
+  assert.equal(stats.verification.full, 1);
+  assert.equal(stats.verification.none, 1);
+  assert.ok(stats.recent.length === 2);
+  const human = run(['runtime', 'list', '--stats', '--target', dir], dir);
+  assert.match(human.stdout, /Runtime stats — 2 runs/);
+  assert.match(human.stdout, /verification: selected 0 \/ full 1/);
+});
+
+test('runtime guard quota blocks after the configured number of calls', async () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, 'first.mjs'), "import fs from 'node:fs';fs.writeFileSync('first.txt','1');\n", 'utf8');
+  fs.writeFileSync(path.join(dir, 'second.mjs'), "import fs from 'node:fs';fs.writeFileSync('second.txt','1');\n", 'utf8');
+  const gateway = createGuardGateway({ target: dir, role: 'coder', quota: { maxCalls: 1 } });
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'guard quota',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationPlan: { commands: ['node first.mjs', 'node second.mjs'], impact: null },
+    maxSteps: 3,
+    toolGateway: gateway,
+  });
+  assert.equal(state.status, 'blocked');
+  assert.equal(state.stopReason, 'DENIED_QUOTA');
+  assert.equal(state.guard.maxCalls, 1);
+  assert.equal(state.guard.calls, 2);
+  assert.equal(state.guard.denied, 1);
+  assert.ok(fs.existsSync(path.join(dir, 'first.txt')));
+  assert.equal(fs.existsSync(path.join(dir, 'second.txt')), false);
+});
+
+test('runtime CLI validates --guard-max-calls and records the quota', () => {
+  const dir = fixture();
+  fs.writeFileSync(path.join(dir, 'first.mjs'), "import fs from 'node:fs';fs.writeFileSync('first.txt','1');\n", 'utf8');
+  const base = [
+    'runtime', 'run', '--goal', 'cli quota', '--executor', 'cmd:node fake.mjs',
+    '--verification', 'node check.mjs', '--guard', '--guard-role', 'coder', '--json', '--target', dir,
+  ];
+  const bad = run([...base, '--guard-max-calls', '-1'], dir);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /guard-max-calls/);
+
+  const ok = run([...base, '--guard-max-calls', '1', '--max-steps', '1'], dir);
+  assert.equal(ok.status, 1, ok.stderr);
+  const state = JSON.parse(ok.stdout);
+  assert.equal(state.guard.maxCalls, 1);
+  assert.equal(state.guard.calls, 1);
+});

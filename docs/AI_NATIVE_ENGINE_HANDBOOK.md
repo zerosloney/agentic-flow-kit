@@ -973,7 +973,7 @@ CLI 本身是一个确定性的安装、治理和自动化工具。没有 Claude
 - 生成 attestation、SBOM；
 - 查看 workflow 状态、任务投影、指标；
 - 周常离线演进审计（`flow-kit evolve`：派生经验、dream、评测状态、结果指标、技能候选，只出报告/提案）；
-- 混合运行时（`flow-kit runtime run`：引擎拥有宏循环/上下文/验证/预算/续跑，单步模型仍由外部 CLI 执行；`--guard` 让引擎侧验证走 Guard Gateway；`--verification` 可重复、`--verify-plan` 支持影响面选测与全量回退；上下文带代码符号/导入索引、有界 diff 与符号片段；终止后用量/失败写回 usage 与 session-log 台账）；
+- 混合运行时（`flow-kit runtime run`：引擎拥有宏循环/上下文/验证/预算/续跑，单步模型仍由外部 CLI 执行；`--guard` 让引擎侧验证走 Guard Gateway，`--guard-max-calls` 设每 run 配额；`--verification` 可重复、`--verify-plan` 支持影响面选测与全量回退；上下文带代码符号/导入索引、有界 diff 与符号片段；终止后用量/失败写回 usage 与 session-log 台账；`runtime list --stats` 汇总完成率/成本/停机原因）；
 - 推进 `pipeline-run` 的确定性状态。
 
 例如：
@@ -1261,7 +1261,7 @@ Hook 诊断还支持 `check`、`status`、`test` 子命令，用于检查接线�
 | `flow-kit shadow-run` | 影子试跑 |
 | `flow-kit eval` | 行为评测 |
 | `flow-kit evolve` | 周常离线演进审计：经验派生、dream、评测/结果指标、技能候选，出报告与提案 |
-| `flow-kit runtime` | 混合运行时：宏循环/上下文/验证/预算/续跑；`--guard` 验证走 Guard Gateway；多命令与 `--verify-plan` 影响面选测/全量回退；代码符号/导入索引、diff 与符号片段进上下文；用量/失败回流 usage 与 session-log；单步模型由外部 CLI 执行 |
+| `flow-kit runtime` | 混合运行时：宏循环/上下文/验证/预算/续跑；`--guard` 验证走 Guard Gateway 且 `--guard-max-calls` 限每 run 配额；多命令与 `--verify-plan` 影响面选测/全量回退；代码符号/导入索引、diff 与符号片段进上下文；用量/失败回流 usage 与 session-log；`list --stats` 汇总完成率与成本；单步模型由外部 CLI 执行 |
 | `flow-kit optimize-skill` | 技能自优化 |
 | `flow-kit skills` | 技能 lint、eval、审计（安装用 `flow-kit add-skill`） |
 | `flow-kit wiki` | 知识库检索与一致性 |

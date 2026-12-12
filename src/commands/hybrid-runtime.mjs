@@ -8,6 +8,7 @@ import {
   runHybridRuntime,
 } from '../runtime/hybrid-runtime.mjs';
 import { loadVerifyPlan } from '../runtime/verify-plan.mjs';
+import { computeRuntimeStats, renderRuntimeStats } from '../runtime/runtime-stats.mjs';
 
 function bad(message) {
   const err = new Error(message);
@@ -69,8 +70,20 @@ export async function runtimeCommand({ args, t }) {
     if (!['auto', 'off'].includes(codeIndexMode)) {
       throw bad(t('runtime.codeIndexMode', { value: codeIndexMode }));
     }
+    let guardMaxCalls = existing?.guard?.maxCalls ?? null;
+    if (args['guard-max-calls'] != null && args['guard-max-calls'] !== true) {
+      const n = Number(args['guard-max-calls']);
+      if (!Number.isInteger(n) || n < 0) {
+        throw bad(t('runtime.guardQuota', { value: args['guard-max-calls'] }));
+      }
+      guardMaxCalls = n;
+    }
     const toolGateway = useGuard
-      ? createGuardGateway({ target, role: guardRole })
+      ? createGuardGateway({
+        target,
+        role: guardRole,
+        ...(guardMaxCalls != null ? { quota: { maxCalls: guardMaxCalls, used: existing?.guard?.calls || 0 } } : {}),
+      })
       : null;
     const state = await runHybridRuntime({
       target,
@@ -108,6 +121,12 @@ export async function runtimeCommand({ args, t }) {
 
   if (sub === 'list') {
     const states = listRuntimeStates(target);
+    if (flag(args, 'stats')) {
+      const stats = computeRuntimeStats(states);
+      if (flag(args, 'json')) console.log(JSON.stringify(stats, null, 2));
+      else process.stdout.write(renderRuntimeStats(stats));
+      return 0;
+    }
     if (flag(args, 'json')) {
       console.log(JSON.stringify(states, null, 2));
     } else if (!states.length) {

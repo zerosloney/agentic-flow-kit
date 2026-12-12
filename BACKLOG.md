@@ -760,3 +760,9 @@
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
 | 79 | runtime 只有单条 `--verification`，每步全量跑；目标项目的 `test-impact` 只接在 evaluator 上，引擎无法选测，也无法区分“选测通过”与“全量通过” | `src/runtime/verify-plan.mjs`、`src/runtime/hybrid-runtime.mjs` 的 `chooseVerification` / `runVerificationSet`、`src/commands/hybrid-runtime.mjs`、`src/cli/args.mjs`、ADR `2026-12-12-verify-plan.md` | `--verification` 可重复、按序执行、首个失败即停并记录 `skippedCommands`；`--verify-plan` 读 `commands[]` 与 `impact`；selector 契约 `{commands}` / `{mode:"full"}`，失败/空/非法 JSON 回退全量并标 `fallback-full`；状态带 `mode`、`selectedFrom`、逐命令结果；guard 逐条判定，任一 DENIED 即 blocked；`tests/verify-plan.test.mjs`、`tests/hybrid-runtime.test.mjs` 覆盖 | DONE |
+
+## AI-Native 完善批次九（2026-12-12，条目 80）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 80 | runtime 只能逐条列 run，完成率/成本/选测分布不可见；outcome-metrics 没有 L2 执行面；guard 只有逐次裁决，没有 per-run 上限 | `src/runtime/runtime-stats.mjs`、`runtime list --stats`、`templates/engine/.agents/scripts/outcome-metrics.mjs` 的 `runtime` 节、`createGuardGateway` 的 `quota`、`runtime run --guard-max-calls`、ADR `2026-12-12-runtime-stats-guard-quota.md` | stats 聚合 done/stopped/blocked/running、完成率（分母排除 running）、steps/tokens/cost/duration、verification 分布、stopReason、per-executor；`--json` 可机读；outcome 出 `Runtime 完成率` 行且 tokens/cost 取 `ref=runtime` usage 行；配额按调用尝试计数，用尽返回 `DENIED_QUOTA` 且写审计，run blocked；续跑沿用 `state.guard.calls`；非法 `--guard-max-calls` 退 2；`tests/runtime-stats.test.mjs`、`tests/guard-mcp.test.mjs`、`tests/hybrid-runtime.test.mjs`、`tests/outcome-metrics.test.mjs` 覆盖 | DONE |

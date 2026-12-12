@@ -261,3 +261,16 @@ test('shared guard gateway enforces policy and audits engine-side calls', () => 
   assert.match(raw, /"server":"flow-kit-guard"/);
   assert.match(raw, /"tool":"guard_write"/);
 });
+
+test('shared guard gateway enforces a per-run quota and audits quota denials', () => {
+  const gateway = createGuardGateway({ target: root, role: 'coder', quota: { maxCalls: 1 } });
+  const first = gateway.call('guard_write', { path: 'src/quota-1.txt', content: '1' });
+  assert.equal(first.ok, true);
+  const second = gateway.call('guard_write', { path: 'src/quota-2.txt', content: '2' });
+  assert.equal(second.ok, false);
+  assert.equal(second.decision, 'DENIED_QUOTA');
+  assert.equal(fs.existsSync(path.join(root, 'src/quota-2.txt')), false);
+  assert.deepEqual(gateway.usage(), { maxCalls: 1, used: 2, denied: 1 });
+  const audit = fs.readFileSync(path.join(root, '.agents', 'mcp-audit.jsonl'), 'utf8');
+  assert.match(audit, /"decision":"DENIED_QUOTA"/);
+});

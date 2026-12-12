@@ -73,3 +73,35 @@ test('missing sources are reported, not silently zeroed', () => {
   const md = renderMarkdown(m);
   assert.match(md, /数据缺口/);
 });
+
+test('aggregates runtime states and runtime usage ledger rows', () => {
+  const root = tmp();
+  write(root, '.agents/cache/runtime/r1.json', JSON.stringify({
+    runId: 'r1', status: 'done', startedAt: iso(now), finishedAt: iso(now),
+    steps: [{}, {}], usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.1 },
+    lastVerification: { mode: 'selected' },
+  }));
+  write(root, '.agents/cache/runtime/r2.json', JSON.stringify({
+    runId: 'r2', status: 'blocked', startedAt: iso(now), finishedAt: iso(now),
+    steps: [{}], usage: { inputTokens: 4, outputTokens: 2, costUsd: 0.05 },
+    lastVerification: { mode: 'fallback-full' }, stopReason: 'DENIED_QUOTA',
+  }));
+  write(root, '.agents/usage.jsonl', [
+    JSON.stringify({ ts: iso(now), role: 'executor', model: 'claude', run: 'r1', ref: 'runtime', outcome: 'pass', inputTokens: 10, outputTokens: 5, costUsd: 0.1 }),
+    JSON.stringify({ ts: iso(now), role: 'executor', model: 'claude', run: 'r2', ref: 'runtime', outcome: 'fail', inputTokens: 4, outputTokens: 2, costUsd: 0.05 }),
+    JSON.stringify({ ts: iso(now), role: 'verifier', model: 'claude', run: 'other', outcome: 'pass', inputTokens: 99, outputTokens: 1, costUsd: 1 }),
+  ].join('\n') + '\n');
+
+  const m = collect(root, { days: 30, now: now.getTime() });
+  assert.equal(m.runtime.runs, 2);
+  assert.equal(m.runtime.done, 1);
+  assert.equal(m.runtime.blocked, 1);
+  assert.equal(m.runtime.passRate, 50);
+  assert.equal(m.runtime.steps, 3);
+  assert.equal(m.runtime.verification.selected, 1);
+  assert.equal(m.runtime.verification['fallback-full'], 1);
+  assert.equal(m.runtime.usage.rows, 2);
+  assert.equal(m.runtime.usage.tokens, 21);
+  assert.equal(Math.round(m.runtime.usage.costUsd * 100) / 100, 0.15);
+  assert.match(renderMarkdown(m), /Runtime 完成率 \| Leading \| 50%/);
+});
