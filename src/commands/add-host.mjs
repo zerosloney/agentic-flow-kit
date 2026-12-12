@@ -9,7 +9,10 @@ export function addHostCommand({ args, t, lang }) {
   const manifest = requireManifest(target, t);
   // 档位与能力包是安装级事实；add-host 只规划宿主面，接受它们会写出与磁盘不一致的 manifest。
   const packArgs = Array.isArray(args.packs) ? args.packs : [];
-  if (args.tier || packArgs.length || flag(args, 'hardened')) {
+  if (args.tier || packArgs.length || flag(args, 'hardened')
+    || flag(args, 'guard-mcp') || flag(args, 'no-guard-mcp')
+    || flag(args, 'guard-strict') || flag(args, 'no-guard-strict')
+    || args['guard-role']) {
     const err = new Error(t('error.addHostGlobalConfig'));
     err.code = 'ADD_HOST_GLOBAL_CONFIG';
     throw err;

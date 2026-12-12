@@ -18,7 +18,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 node bin/flow-kit.mjs --help
 node bin/flow-kit.mjs install --agent claude --stack node --target <tmp>
-node bin/flow-kit.mjs install --agent claude --stack node --guard-mcp --guard-role coder --target <tmp>
+node bin/flow-kit.mjs install --agent claude --stack node --guard-mcp --guard-role coder --guard-strict --target <tmp>
 node bin/flow-kit.mjs add-host trae --target <tmp>
 node bin/flow-kit.mjs add-skill ./my-skill --target <tmp>
 node bin/flow-kit.mjs skills lint --target <tmp>

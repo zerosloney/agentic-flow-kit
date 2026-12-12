@@ -476,10 +476,19 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     : (flag(args, 'no-mcp') ? false : previous?.mcp !== false);
 
   // Guard MCP 接线（opt-in）：默认关闭；upgrade 重放既有选择。
-  // 它只改 MCP 配置（注入 flow-kit-guard server），不自动改宿主权限；权限收窄另见文档。
+  // stale guard 接线只注入 MCP server；--guard-strict 才收窄原生写/命令工具。
+  const strictRequested = flag(args, 'no-guard-strict')
+    ? false
+    : (flag(args, 'guard-strict') ? true : Boolean(previous?.guardMcp?.strict));
+  if (flag(args, 'guard-strict') && flag(args, 'no-guard-mcp')) {
+    const err = new Error(t('error.guardStrictNeedsMcp'));
+    err.code = 'BAD_ARGS';
+    throw err;
+  }
   let guardMcpEnabled = flag(args, 'no-guard-mcp')
     ? false
     : (flag(args, 'guard-mcp') ? true : Boolean(previous?.guardMcp));
+  if (strictRequested) guardMcpEnabled = true;
   const guardRoleRaw = args['guard-role'];
   const guardRole = String(guardRoleRaw || previous?.guardMcp?.role || 'coder');
   if (!/^[a-z0-9][a-z0-9-]*$/.test(guardRole)) {
@@ -487,14 +496,21 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     err.code = 'BAD_ARGS';
     throw err;
   }
+  let guardStrictEnabled = strictRequested && guardMcpEnabled && mcpEnabled;
   if (guardMcpEnabled && !mcpEnabled) {
     guardMcpEnabled = false;
+    guardStrictEnabled = false;
     emit(t('warn.guardMcpNeedsMcp'));
   }
   if (guardMcpEnabled) {
     const noMcpHosts = hostSet.filter((host) => !HOSTS[host]?.mcp);
     if (noMcpHosts.length) emit(t('warn.guardMcpHosts', { hosts: noMcpHosts.join(', ') }));
     emit(t('install.guardMcp', { role: guardRole }));
+  }
+  if (guardStrictEnabled) {
+    const unsupported = hostSet.filter((host) => HOSTS[host]?.mcp && !HOSTS[host]?.permissions?.guardStrict);
+    if (unsupported.length) emit(t('warn.guardStrictUnsupported', { hosts: unsupported.join(', ') }));
+    emit(t('install.guardStrict'));
   }
 
   // 基线默认开启；--no-baseline 关闭，--baseline 在旧安装上重新开启，upgrade 重放 manifest 选择。
@@ -510,7 +526,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
 
   const plan = buildPlan({
     target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, packs, hardened,
-    mcp: mcpEnabled, guardMcp: guardMcpEnabled ? { role: guardRole } : null, surfaces,
+    mcp: mcpEnabled, guardMcp: guardMcpEnabled ? { role: guardRole } : null, guardStrict: guardStrictEnabled, surfaces,
     managedPermissions: previous?.managedPermissions || {},
     devcontainer: devcontainerEnabled,
     ci: ciChoice,
@@ -550,7 +566,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     // 语言重放与主流程同源（manifest 优先）；模板语言与磁盘不符会整盘 skipped。
     const rebuildPlan = buildPlan({
       target, hosts: planHosts, lang: currentLang, stack, stacks, projectName, categories, models: models?.hosts, tier, packs, hardened,
-      mcp: mcpEnabled, guardMcp: guardMcpEnabled ? { role: guardRole } : null, surfaces,
+      mcp: mcpEnabled, guardMcp: guardMcpEnabled ? { role: guardRole } : null, guardStrict: guardStrictEnabled, surfaces,
       managedPermissions: previous?.managedPermissions || {},
       devcontainer: devcontainerEnabled,
       ci: ciChoice,
@@ -734,7 +750,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
       hardened,
       mcp: mcpEnabled,
       ...(guardMcpEnabled
-        ? { guardMcp: { role: guardRole } }
+        ? { guardMcp: { role: guardRole, ...(guardStrictEnabled ? { strict: true } : {}) } }
         : (previous?.guardMcp ? { guardMcp: false } : {})),
       mcpServers: result.mcp || {},
       devcontainer: devcontainerEnabled,

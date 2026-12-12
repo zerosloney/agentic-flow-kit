@@ -52,7 +52,8 @@
       "additionalProperties": false,
       "required": ["role"],
       "properties": {
-        "role": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+        "role": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "strict": { "type": "boolean", "description": "是否已按宿主权限模型收窄原生写/命令工具。" }
       }
     },
     "devcontainer": {

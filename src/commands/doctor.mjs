@@ -438,6 +438,11 @@ export function doctorCommand({ args, t }) {
         stacks: manifest?.stacks || null,
         hardened: Boolean(manifest?.hardened),
       });
+      if (manifest?.guardMcp?.strict && h.permissions.guardStrict) {
+        for (const bucket of ['allow', 'deny']) {
+          compiled[bucket] = [...new Set([...(compiled[bucket] || []), ...(h.permissions.guardStrict[bucket] || [])])];
+        }
+      }
       if (compiled.unsupported.length) {
         const list = compiled.unsupported.map((item) => `${item.tool}:${item.pat}`).join(', ');
         add(true, `permissions ${host} unsupported`, t('doctor.permissionsUnsupported', { host, list }), '', { warn: true });
@@ -458,6 +463,39 @@ export function doctorCommand({ args, t }) {
           }
         } catch {
           add(false, `permissions ${host}`, t('doctor.hooksInvalid', { path: permRel }));
+        }
+      }
+    }
+
+    // Guard strict：只对 registry 声明了 permissions.guardStrict 的宿主做机器对账；
+    // 其余宿主明确告警，不把“未强制”伪装成“已强制”。
+    if (manifest?.guardMcp?.strict) {
+      if (!h.permissions?.guardStrict) {
+        add(true, `guard strict ${host}`, t('doctor.guardStrictUnsupported', { host }), '', { warn: true });
+      } else {
+        const permRel = hostTargetRel(host, h.permissions.file || h.hooks?.file || 'settings.json');
+        const abs = path.join(target, permRel);
+        if (fs.existsSync(abs)) {
+          try {
+            const root = JSON.parse(fs.readFileSync(abs, 'utf8'));
+            const bucket = root?.[h.permissions.container || 'permissions'] || {};
+            const missing = [];
+            for (const key of ['deny', 'allow']) {
+              const actual = Array.isArray(bucket[key]) ? bucket[key] : [];
+              for (const entry of h.permissions.guardStrict[key] || []) {
+                if (!actual.includes(entry)) missing.push(`${key}:${entry}`);
+              }
+            }
+            if (missing.length) {
+              add(false, `guard strict ${host}`, t('doctor.guardStrictMissing', {
+                path: permRel, entries: missing.join(', '),
+              }));
+            } else {
+              add(true, `guard strict ${host}`, `${permRel}: native write/shell denied, guard MCP allowed`);
+            }
+          } catch {
+            add(false, `guard strict ${host}`, t('doctor.hooksInvalid', { path: permRel }));
+          }
         }
       }
     }

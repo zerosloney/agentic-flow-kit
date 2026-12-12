@@ -256,7 +256,7 @@ export function readGatesSpecs(lang, templatesRoot = TEMPLATES, localesRoot = LO
   return { hooks: parseHookSpec(text), permissions: parsePermissionSpec(text) };
 }
 
-function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, managedPermissions = {}, templatesRoot = TEMPLATES, localesRoot = LOCALES }) {
+function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, guardStrict = false, managedPermissions = {}, templatesRoot = TEMPLATES, localesRoot = LOCALES }) {
   const gatesText = readGatesText(lang, templatesRoot, localesRoot);
   if (!gatesText) return;
   const hookSpec = parseHookSpec(gatesText);
@@ -271,6 +271,12 @@ function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, man
     const compiledPermissions = permissionSpec && permissionConfig
       ? compilePermissions(permissionSpec, permissionConfig, { stacks, hardened })
       : null;
+    if (guardStrict && permissionConfig?.guardStrict && compiledPermissions) {
+      for (const bucket of ['allow', 'deny']) {
+        const extra = permissionConfig.guardStrict[bucket] || [];
+        compiledPermissions[bucket] = [...new Set([...(compiledPermissions[bucket] || []), ...extra])];
+      }
+    }
     if (!(hookConfig && hookSpec?.length) && !compiledPermissions) continue;
     const rel = hostTargetRel(host, fileName);
     const baseEntry = plan.find((entry) => entry.targetRel === rel && entry.kind === 'file');
@@ -395,7 +401,7 @@ export function ciTemplateRels(mode) {
 // ci: 显式 CI 交付面选择（CI_MODES 之一），缺省按 tier 派生；写入 manifest 由 upgrade 重放。
 export function buildPlan({
   target, hosts, lang, stack, stacks = null, projectName, categories, models = null, tier = 'standard', packs = null, hardened = false, mcp = true,
-  guardMcp = null,
+  guardMcp = null, guardStrict = false,
   surfaces = [], managedPermissions = {}, devcontainer = true, ci = null, scaffold = 'full',
   ciAdopted = {}, templatesRoot = TEMPLATES, localesRoot = LOCALES,
 }) {
@@ -536,7 +542,7 @@ export function buildPlan({
   }
 
   // 3.4) Hook / 权限接线编译（中性 gates.json -> 宿主 schema）；多栈白名单按声明顺序取并集。
-  addHostConfigEntries({ plan, target, hosts, lang, stacks: stackList, hardened, managedPermissions, templatesRoot, localesRoot });
+  addHostConfigEntries({ plan, target, hosts, lang, stacks: stackList, hardened, guardStrict, managedPermissions, templatesRoot, localesRoot });
 
   // 3.5) MCP 配置合并（--no-mcp 时整段跳过）
   if (mcp) addMcpEntries({ plan, target, hosts, guardMcp });

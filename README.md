@@ -41,7 +41,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **权限与沙箱编译**：allow / deny / ask 同源编译到各宿主；企业档按宿主能力分级加固。
 - **语义沙箱与符号级授权**（`sandbox-capabilities.json`）：plan 内细粒度声明 `symbols:` / `freeze:` 白名单，写前拦截越权改写与公共接口破坏。
 - **并发防洪与队列熔断**（`concurrency-control.mjs`）：令牌桶流控与滑动窗口熔断器，防多 Agent 刷爆 API Token 或死循环。
-- **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。`flow-kit mcp guard` 提供带外强制中介：`guard_write` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据，动作前 fail-closed，并写 MCP 审计台账；`--print-config` 输出 MCP 客户端接线片段。`install/upgrade --guard-mcp [--guard-role coder]` 自动向所有 MCP-capable 宿主注入 `flow-kit-guard`，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail。
+- **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。`flow-kit mcp guard` 提供带外强制中介：`guard_write` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据，动作前 fail-closed，并写 MCP 审计台账；`--print-config` 输出 MCP 客户端接线片段。`install/upgrade --guard-mcp [--guard-role coder]` 自动向所有 MCP-capable 宿主注入 `flow-kit-guard`，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在声明了权限模型的宿主（当前 claude）上 deny 原生写/命令工具，只留 guard MCP。
 - **模型按角色**：code / judgment / review 三角色，安装时探测推荐或手填，按宿主注入或继承。
 - **门禁与体检**：`doctor`（含 `--attest` 安装证明链）、`check-local-gates` 墙钟预算门、`diff` 漂移比对。
 - **布局治理**：栈 profile（dotnet / node / typescript / rust / go / java / python / cpp / empty）、档位 tier（`lean`/`solo`、`standard`/`team`、`enterprise`）、可选能力包 `--pack`（`wiki` / `pr-review` / `audit` / `evolution` / `all` / `none`）、项目形态 / 端口 / 脚手架档位（`--product` / `--api-port` / `--web-port` / `--scaffold`）、devcontainer 校验 / 构建、CI 按远端择一（GitHub 或 Azure；GitLab 可识别但不注入 CI 模板）、多仓 workspace 聚合。引擎参考手册保留在包内，按需通过 `flow-kit docs [topic]` 查阅。

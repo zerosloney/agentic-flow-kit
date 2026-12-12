@@ -158,6 +158,16 @@
               "pat": { "type": "string" }
             }
           }
+        },
+        "guardStrict": {
+          "type": "object",
+          "description": "guard-strict 能力：原生工具 deny 与 guard MCP 工具 allow 的显式清单。",
+          "additionalProperties": false,
+          "required": ["deny", "allow"],
+          "properties": {
+            "deny": { "type": "array", "items": { "type": "string" } },
+            "allow": { "type": "array", "items": { "type": "string" } }
+          }
         }
       }
     },

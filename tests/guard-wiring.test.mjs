@@ -138,3 +138,13 @@ test('upgrade updates the managed guard role instead of preserving a stale entry
   assert.equal(args[args.indexOf('--role') + 1], 'reviewer');
   assert.equal(readJson(dir, '.agents/install-manifest.json').guardMcp.role, 'reviewer');
 });
+
+test('add-host replays existing guard wiring for the new host', () => {
+  const dir = tmpRepo();
+  assert.equal(run(['install', '--agent', 'claude', '--stack', 'node', '--guard-mcp', '--target', '.'], dir).status, 0);
+  const added = run(['add-host', 'qwen', '--target', '.'], dir);
+  assert.equal(added.status, 0, added.stderr);
+  const qwen = readJson(dir, '.qwen/settings.json');
+  assert.deepEqual(qwen.mcpServers['flow-kit-guard'].args.slice(0, 4), ['mcp', 'guard', '--role', 'coder']);
+  assert.deepEqual(readJson(dir, '.agents/install-manifest.json').guardMcp, { role: 'coder' });
+});

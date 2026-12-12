@@ -127,7 +127,23 @@ export const HOSTS = {
       },
     },
     // Claude Code 项目级 MCP 配置（根目录 .mcp.json，mcpServers 容器）
-    permissions: { container: 'permissions', syntax: 'colon', tool: 'Bash', tools: ['shell', 'read', 'web'] },
+    permissions: {
+      container: 'permissions',
+      syntax: 'colon',
+      tool: 'Bash',
+      tools: ['shell', 'read', 'web'],
+      // guard-strict：只保留 guard MCP 写/命令/提交入口；原生写/命令工具 deny。
+      // 仅声明有明确权限模型证据的宿主；其余宿主由 doctor 报 unsupported。
+      guardStrict: {
+        deny: ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash(*)'],
+        allow: [
+          'mcp__flow-kit-guard__guard_write',
+          'mcp__flow-kit-guard__guard_shell',
+          'mcp__flow-kit-guard__guard_commit',
+          'mcp__flow-kit-guard__guard_status',
+        ],
+      },
+    },
     // enterprise 档：managed-only 设置模板替换 settings.json，权限数组仍由 gates.json 编译
     hardening: { level: 'managed', settings: 'settings.hardened.json' },
     mcp: { file: '.mcp.json', format: 'claude' },
