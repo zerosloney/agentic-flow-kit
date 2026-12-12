@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { buildCodeIndex, queryCodeIndex } from './code-index.mjs';
 import {
   createAgentExecutorAdapter,
   tokenizeCommandLine,
@@ -91,7 +92,7 @@ export function writeRuntimeState(target, state) {
   return file;
 }
 
-export function buildRuntimeContext(target, { goal, history = [], verification = null, maxChars = 12000 } = {}) {
+export function buildRuntimeContext(target, { goal, history = [], verification = null, codeIndex = null, maxChars = 12000 } = {}) {
   const status = git(target, ['status', '--porcelain']) || '';
   const head = git(target, ['log', '-1', '--format=%h %s']) || '';
   const top = (() => {
@@ -102,6 +103,10 @@ export function buildRuntimeContext(target, { goal, history = [], verification =
     }
   })();
   const agents = readBounded(target, 'AGENTS.md', 4000);
+  const changedFiles = history.flatMap((step) => step.touchedFiles || []);
+  const code = codeIndex
+    ? queryCodeIndex(codeIndex, { goal, changedFiles, limit: 8 })
+    : null;
   const context = {
     goal,
     repo: {
@@ -127,10 +132,16 @@ export function buildRuntimeContext(target, { goal, history = [], verification =
       }
       : null,
     agents: clampText(agents, 4000),
+    ...(code && code.files.length ? { code } : {}),
   };
   const text = JSON.stringify(context);
   if (text.length <= maxChars) return context;
-  return { ...context, agents: clampText(agents, 1200), history: context.history.slice(-2) };
+  return {
+    ...context,
+    agents: clampText(agents, 1200),
+    history: context.history.slice(-2),
+    ...(context.code ? { code: { ...context.code, files: context.code.files.slice(0, 5), symbols: context.code.symbols.slice(0, 12) } } : {}),
+  };
 }
 
 function runTokenized(command, { cwd, timeoutMs = 120000 } = {}) {
@@ -209,6 +220,7 @@ export async function runHybridRuntime({
   runId = null,
   resume = false,
   toolGateway = null,
+  codeIndex = true,
 } = {}) {
   const targetAbs = path.resolve(target);
   if (!goal || !String(goal).trim()) throw new Error('goal is required');
@@ -232,6 +244,7 @@ export async function runHybridRuntime({
   state.status = 'running';
   state.stopReason = null;
   state.verificationCommand = verificationCommand || state.verificationCommand || null;
+  state.codeIndex = codeIndex ? { enabled: true, fileCount: 0, generatedAt: null } : { enabled: false };
   if (toolGateway) state.guard = { role: toolGateway.role || null, engineVerification: true };
   const limits = { maxSteps, maxCostUsd, maxTokens, maxDurationMs };
   if (state.verificationCommand) {
@@ -251,10 +264,13 @@ export async function runHybridRuntime({
       break;
     }
     const stepNo = state.steps.length + 1;
+    const index = codeIndex ? buildCodeIndex(targetAbs) : null;
+    if (index) state.codeIndex = { enabled: true, fileCount: index.fileCount, generatedAt: index.generatedAt };
     const context = buildRuntimeContext(targetAbs, {
       goal: state.goal,
       history: state.steps,
       verification: state.lastVerification,
+      codeIndex: index,
     });
     const node = {
       id: `step-${stepNo}`,
@@ -365,6 +381,7 @@ export function renderRuntimeReport(state) {
   lines.push(`- status: **${state.status}**${state.stopReason ? ` (${state.stopReason})` : ''}`);
   lines.push(`- steps: ${state.steps.length}`);
   lines.push(`- tokens: ${state.usage.totalTokens}；cost: ${state.usage.costUsd} USD`);
+  if (state.codeIndex?.enabled) lines.push(`- code index: ${state.codeIndex.fileCount} files`);
   if (state.lastVerification) {
     lines.push(`- verification: ${state.lastVerification.ok === true ? 'pass' : state.lastVerification.ok === null ? 'skipped' : 'fail'}${state.lastVerification.command ? `；\`${state.lastVerification.command}\`` : ''}`);
   }

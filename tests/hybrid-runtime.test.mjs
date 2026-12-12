@@ -25,6 +25,7 @@ let raw='';
 process.stdin.on('data',d=>raw+=d).on('end',()=>{
   const env=JSON.parse(raw);
   const step=env.ticket.step;
+  fs.writeFileSync('seen-context.json', JSON.stringify(env.ticket.context));
   const value=step===1?'bad':'good';
   fs.writeFileSync('artifact.txt', value+'\\n');
   console.log(JSON.stringify({ok:true, summary:'step '+step, touchedFiles:['artifact.txt'], usage:{input_tokens:10,output_tokens:5,costUsd:0.01}}));
@@ -229,4 +230,54 @@ test('runtime resume keeps the guard gateway role from persisted state', () => {
   assert.equal(second.status, 'done');
   assert.equal(second.guard.role, 'coder');
   assert.equal(second.lastVerification.guardDecision, 'ALLOW');
+});
+
+test('runtime context includes the code symbol index and can be turned off', async () => {
+  const dir = fixture();
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/math.mjs'), 'export function calculateSum(a,b){return a+b;}\n', 'utf8');
+
+  await runHybridRuntime({
+    target: dir,
+    goal: 'fix calculateSum overflow',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 2,
+  });
+  const context = JSON.parse(fs.readFileSync(path.join(dir, 'seen-context.json'), 'utf8'));
+  assert.ok(context.code);
+  assert.ok(context.code.files.some((f) => f.path === 'src/math.mjs'));
+  assert.ok(context.code.symbols.some((s) => s.name === 'calculateSum'));
+
+  await runHybridRuntime({
+    target: dir,
+    goal: 'fix calculateSum overflow',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 2,
+    codeIndex: false,
+  });
+  const without = JSON.parse(fs.readFileSync(path.join(dir, 'seen-context.json'), 'utf8'));
+  assert.equal(without.code, undefined);
+});
+
+test('runtime CLI --code-index off skips the index and rejects unknown modes', () => {
+  const dir = fixture();
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/math.mjs'), 'export function calculateSum(a,b){return a+b;}\n', 'utf8');
+  const base = [
+    'runtime', 'run', '--goal', 'fix calculateSum overflow', '--executor', 'cmd:node fake.mjs',
+    '--verification', 'node check.mjs', '--max-steps', '2', '--json', '--target', dir,
+  ];
+
+  const off = run([...base, '--code-index', 'off'], dir);
+  assert.equal(off.status, 0, off.stderr);
+  const state = JSON.parse(off.stdout);
+  assert.equal(state.codeIndex.enabled, false);
+  const context = JSON.parse(fs.readFileSync(path.join(dir, 'seen-context.json'), 'utf8'));
+  assert.equal(context.code, undefined);
+
+  const bad = run([...base, '--code-index', 'vectors'], dir);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /code-index/i);
 });

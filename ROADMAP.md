@@ -525,6 +525,7 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 | R9-6 | Guard MCP 带外强制与自动接线：`flow-kit mcp guard` 暴露 guard_write / guard_patch / guard_delete / guard_shell / guard_commit；`install/upgrade --guard-mcp` 注入 MCP-capable 宿主并写 manifest；`--guard-strict` 在声明权限模型的宿主上 deny 原生写/命令工具；doctor 校验缺失/role/严格条目漂移 | L | `src/governance/guard-mcp.mjs`、`src/commands/mcp.mjs`、`src/install/plan.mjs`、`src/install/mcp.mjs`、`src/commands/install.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-guard-mcp.md`、`tests/guard-mcp.test.mjs`、`tests/guard-wiring.test.mjs`、`tests/guard-strict.test.mjs` | DONE |
 | R9-7 | 无 MCP 宿主容器纵深：sandbox 容器统一 `--init` / `--cap-drop ALL` / `no-new-privileges`；`sandbox enter` 提供硬化 `-it` 会话；doctor 对既无 hooks 也无 MCP 的宿主给 containment advisory | M | `src/install/sandbox.mjs`、`src/commands/sandbox.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-sandbox-containment.md`、`tests/sandbox.test.mjs` | DONE |
 | R9-8 | L2 混合运行时：`flow-kit runtime run/status/list`，引擎拥有宏循环、上下文、验证回流、预算与断点；单步模型推理交给 `agent-executor` 的宿主 CLI；`--guard` 验证走共享 Guard Gateway；状态落 `.agents/cache/runtime/` | L | `src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、`src/cli/main.mjs`、ADR `2026-12-12-hybrid-runtime.md`、`tests/hybrid-runtime.test.mjs` | DONE |
+| R9-9 | 代码语义索引接入 runtime 上下文：`src/runtime/code-index.mjs` 提取符号与 import/require/use，按 goal token、变更文件、导入与反向引用排序取 Top 8；缓存 `.agents/cache/code-index.json` 按 mtime+size 增量复用；`context.code` 注入每次执行，超预算降级 Top 5 / 12 符号；`runtime run --code-index auto\|off` 可关闭 | M | `src/runtime/code-index.mjs`、`src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、ADR `2026-12-12-code-index.md`、`tests/code-index.test.mjs` | DONE |
 
 验收：
 - `doctor --matrix`（含 `--json`）逐宿主输出能力与缺失项；enterprise 缺 write/shell 时 install 默认告警、doctor fail；`--require-guarantees` 时 install 拒装；standard 仅 advisory。
@@ -540,3 +541,4 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 - `sandbox exec/enter` 容器参数含 `--init`、`--cap-drop ALL`、`no-new-privileges`；`sandbox enter --dry-run` 可无引擎预演；doctor 对无 hooks/MCP 宿主给 containment advisory。
 - `runtime run` 在实现→验证失败→修复→验证通过的 fake executor 上闭环；maxSteps/成本预算停机并可续跑；验证命令拒绝 shell 元字符。
 - `runtime run --guard` 的验证经共享 Guard Gateway：策略拒绝时状态 blocked，审计落 `.agents/mcp-audit.jsonl`。
+- `runtime run` 的上下文含 `code`：Top 8 文件带符号、imports 与命中原因；`--code-index off` 时不含；`.agents/cache/code-index.json` 第二次运行复用未变更文件。

@@ -51,6 +51,10 @@ export async function runtimeCommand({ args, t }) {
     if (useGuard && !/^[a-z0-9][a-z0-9-]*$/.test(guardRole)) {
       throw bad(t('runtime.guardRole', { value: guardRole }));
     }
+    const codeIndexMode = String(args['code-index'] || 'auto').toLowerCase();
+    if (!['auto', 'off'].includes(codeIndexMode)) {
+      throw bad(t('runtime.codeIndexMode', { value: codeIndexMode }));
+    }
     const toolGateway = useGuard
       ? createGuardGateway({ target, role: guardRole })
       : null;
@@ -67,6 +71,7 @@ export async function runtimeCommand({ args, t }) {
       maxDurationMs: num(args['max-duration-ms']),
       timeoutMs: num(args['timeout-ms']) ?? 120000,
       toolGateway,
+      codeIndex: codeIndexMode !== 'off',
     });
     if (flag(args, 'json')) console.log(JSON.stringify(state, null, 2));
     else {

@@ -742,3 +742,9 @@
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
 | 76 | 执行面外置：任务循环、上下文、验证回流、预算、断点都在宿主/人手里，引擎只发 work-order | `src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、`flow-kit runtime`、ADR `2026-12-12-hybrid-runtime.md` | 引擎宏循环可跑“实现→验证失败→修复→验证通过”；maxSteps/token/cost/墙钟停机；`.agents/cache/runtime/` 状态可 status/list/续跑；验证命令 tokenized、拒绝元字符；`--guard` 验证走共享 Guard Gateway（策略/审计/拒绝即 blocked）；fake executor 端到端覆盖 | DONE |
+
+## AI-Native 完善批次六（2026-12-12，条目 77）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 77 | runtime 上下文只有需求、验证命令和台账摘要，模型看不到“哪段代码和这个目标相关、谁引用了它”，只能靠 executor 自己全仓 grep | `src/runtime/code-index.mjs`、`src/runtime/hybrid-runtime.mjs` 的 `context.code`、`flow-kit runtime run --code-index auto\|off`、ADR `2026-12-12-code-index.md` | 索引提取 function/class/interface/type/enum/variable 与 import/require/use；按 goal token、变更文件、正向导入、反向引用排序取 Top 8；`.agents/cache/code-index.json` 按 mtime+size 增量复用；上下文超预算时降到 Top 5 文件 / 12 符号；`--code-index off` 关闭注入；`tests/code-index.test.mjs`、`tests/hybrid-runtime.test.mjs` 覆盖 | DONE |
