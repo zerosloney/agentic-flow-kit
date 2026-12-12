@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import { createGuardGateway } from '../src/governance/guard-mcp.mjs';
 import {
   listRuntimeStates,
   readRuntimeState,
@@ -151,4 +152,81 @@ test('hybrid runtime rejects an invalid verification command before spending a m
     /invalid verification command/i,
   );
   assert.equal(fs.existsSync(path.join(dir, 'artifact.txt')), false);
+});
+
+test('runtime verification can run through the shared guard gateway with audit', async () => {
+  const dir = fixture();
+  const gateway = createGuardGateway({ target: dir, role: 'coder' });
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'guard verification',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 3,
+    toolGateway: gateway,
+  });
+  assert.equal(state.status, 'done');
+  assert.equal(state.guard.role, 'coder');
+  assert.equal(state.lastVerification.guardDecision, 'ALLOW');
+  const audit = fs.readFileSync(path.join(dir, '.agents/mcp-audit.jsonl'), 'utf8');
+  assert.match(audit, /"server":"flow-kit-guard"/);
+  assert.match(audit, /"tool":"guard_shell"/);
+});
+
+test('runtime blocks when the guard role denies the verification command', async () => {
+  const dir = fixture();
+  const gateway = createGuardGateway({ target: dir, role: 'reviewer' });
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'guard denial',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 3,
+    toolGateway: gateway,
+  });
+  assert.equal(state.status, 'blocked');
+  assert.equal(state.stopReason, 'DENIED_RBAC');
+  assert.equal(state.steps.length, 1);
+});
+
+test('runtime CLI --guard routes verification through the guard gateway', () => {
+  const dir = fixture();
+  const r = run([
+    'runtime', 'run', '--goal', 'cli guard', '--executor', 'cmd:node fake.mjs',
+    '--verification', 'node check.mjs', '--guard', '--guard-role', 'coder', '--json', '--target', dir,
+  ], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const state = JSON.parse(r.stdout);
+  assert.equal(state.status, 'done');
+  assert.equal(state.lastVerification.guardDecision, 'ALLOW');
+});
+
+test('runtime CLI rejects an invalid guard role before running', () => {
+  const dir = fixture();
+  const r = run([
+    'runtime', 'run', '--goal', 'bad role', '--executor', 'cmd:node fake.mjs',
+    '--guard', '--guard-role', 'Bad!', '--target', dir,
+  ], dir);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /guard-role/);
+  assert.equal(fs.existsSync(path.join(dir, 'artifact.txt')), false);
+});
+
+test('runtime resume keeps the guard gateway role from persisted state', () => {
+  const dir = fixture();
+  const started = run([
+    'runtime', 'run', '--goal', 'guard resume', '--executor', 'cmd:node fake.mjs',
+    '--verification', 'node check.mjs', '--guard', '--guard-role', 'coder',
+    '--max-steps', '1', '--json', '--target', dir,
+  ], dir);
+  assert.equal(started.status, 1, started.stderr);
+  const first = JSON.parse(started.stdout);
+  assert.equal(first.status, 'stopped');
+
+  const resumed = run(['runtime', 'run', '--run', first.runId, '--max-steps', '3', '--json', '--target', dir], dir);
+  assert.equal(resumed.status, 0, resumed.stderr);
+  const second = JSON.parse(resumed.stdout);
+  assert.equal(second.status, 'done');
+  assert.equal(second.guard.role, 'coder');
+  assert.equal(second.lastVerification.guardDecision, 'ALLOW');
 });

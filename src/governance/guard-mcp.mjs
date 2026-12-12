@@ -484,9 +484,51 @@ function guardStatus(target, role) {
   };
 }
 
+export function executeGuardCall(target, role, tool, args = {}) {
+  const started = Date.now();
+  const verdict = authorize(target, role, tool, args);
+  if (!verdict.allowed) {
+    auditCall(target, { role, tool, level: verdict.level, decision: verdict.decision, reason: verdict.reason, args, started });
+    return { ok: false, decision: verdict.decision, reason: verdict.reason, level: verdict.level };
+  }
+  let result;
+  try {
+    if (tool === 'guard_write') result = guardWrite(target, args);
+    else if (tool === 'guard_patch') result = guardPatch(target, args);
+    else if (tool === 'guard_delete') result = guardDelete(target, args);
+    else if (tool === 'guard_shell') result = guardShell(target, args);
+    else if (tool === 'guard_commit') result = guardCommit(target, args);
+    else if (tool === 'guard_status') result = guardStatus(target, role);
+    else result = { ok: false, reason: `unknown tool: ${tool}` };
+  } catch (err) {
+    result = { ok: false, decision: 'GUARD_ERROR', reason: err.message || String(err) };
+  }
+  auditCall(target, {
+    role,
+    tool,
+    level: verdict.level,
+    decision: result.ok ? 'ALLOWED' : (result.decision || 'DENIED'),
+    reason: result.reason || result.error || null,
+    args,
+    started,
+  });
+  return result;
+}
+
+// 引擎侧共享网关：runtime / MCP server 共用同一套策略、hook 与审计。
+export function createGuardGateway({ target = process.cwd(), role = 'reviewer' } = {}) {
+  const targetAbs = path.resolve(target);
+  return {
+    target: targetAbs,
+    role,
+    call: (tool, args = {}) => executeGuardCall(targetAbs, role, tool, args),
+  };
+}
+
 export function createGuardMcpServer({ target = process.cwd(), role = 'reviewer', version = null } = {}) {
   const targetAbs = path.resolve(target);
   const serverVersion = version || readKitVersion() || '1.0.0';
+  const gateway = createGuardGateway({ target: targetAbs, role });
 
   async function handleRequest(request = {}) {
     const { id, method, params } = request;
@@ -508,37 +550,7 @@ export function createGuardMcpServer({ target = process.cwd(), role = 'reviewer'
     if (method === 'tools/call') {
       const tool = String(params?.name || '');
       const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
-      const started = Date.now();
-      const verdict = authorize(targetAbs, role, tool, args);
-      if (!verdict.allowed) {
-        auditCall(targetAbs, { role, tool, level: verdict.level, decision: verdict.decision, reason: verdict.reason, args, started });
-        return {
-          jsonrpc: '2.0',
-          id,
-          result: textResult({ ok: false, decision: verdict.decision, reason: verdict.reason }, true),
-        };
-      }
-      let result;
-      try {
-        if (tool === 'guard_write') result = guardWrite(targetAbs, args);
-        else if (tool === 'guard_patch') result = guardPatch(targetAbs, args);
-        else if (tool === 'guard_delete') result = guardDelete(targetAbs, args);
-        else if (tool === 'guard_shell') result = guardShell(targetAbs, args);
-        else if (tool === 'guard_commit') result = guardCommit(targetAbs, args);
-        else if (tool === 'guard_status') result = guardStatus(targetAbs, role);
-        else result = { ok: false, reason: `unknown tool: ${tool}` };
-      } catch (err) {
-        result = { ok: false, decision: 'GUARD_ERROR', reason: err.message || String(err) };
-      }
-      auditCall(targetAbs, {
-        role,
-        tool,
-        level: verdict.level,
-        decision: result.ok ? 'ALLOWED' : (result.decision || 'DENIED'),
-        reason: result.reason || result.error || null,
-        args,
-        started,
-      });
+      const result = gateway.call(tool, args);
       return { jsonrpc: '2.0', id, result: textResult(result, !result.ok) };
     }
     return { jsonrpc: '2.0', id, error: { code: -32601, message: `method not found: ${method}` } };

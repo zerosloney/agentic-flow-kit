@@ -1,5 +1,6 @@
 import { flag } from '../cli/args.mjs';
 import { resolveTarget } from '../install/target.mjs';
+import { createGuardGateway } from '../governance/guard-mcp.mjs';
 import {
   listRuntimeStates,
   readRuntimeState,
@@ -45,6 +46,14 @@ export async function runtimeCommand({ args, t }) {
     const verification = args.verification && args.verification !== true
       ? String(args.verification)
       : (existing?.verificationCommand || null);
+    const guardRole = String(args['guard-role'] || existing?.guard?.role || 'coder');
+    const useGuard = flag(args, 'guard') || Boolean(existing?.guard?.role);
+    if (useGuard && !/^[a-z0-9][a-z0-9-]*$/.test(guardRole)) {
+      throw bad(t('runtime.guardRole', { value: guardRole }));
+    }
+    const toolGateway = useGuard
+      ? createGuardGateway({ target, role: guardRole })
+      : null;
     const state = await runHybridRuntime({
       target,
       goal,
@@ -57,6 +66,7 @@ export async function runtimeCommand({ args, t }) {
       maxTokens: num(args['max-tokens']),
       maxDurationMs: num(args['max-duration-ms']),
       timeoutMs: num(args['timeout-ms']) ?? 120000,
+      toolGateway,
     });
     if (flag(args, 'json')) console.log(JSON.stringify(state, null, 2));
     else {

@@ -13,7 +13,7 @@ export const BOOLEAN_FLAGS = new Set([
   'all', 'all-hosts', 'allow-network', 'approve', 'attest', 'auto-hosts',
   'badge', 'baseline', 'baseline-only', 'deep',
   'devcontainer', 'diff', 'dry-run', 'execute', 'explain-policy', 'fix',
-  'force', 'git-config', 'guard-mcp', 'guard-strict', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
+  'force', 'git-config', 'guard', 'guard-mcp', 'guard-strict', 'gzip', 'h', 'hardened', 'help', 'hooks', 'hud',
   'init-ci', 'json', 'markdown', 'no-baseline', 'no-devcontainer', 'no-guard-mcp', 'no-guard-strict',
   'no-git-config', 'no-mcp', 'no-model-config', 'no-verify-lock', 'offline',
   'permissions', 'print-config', 'probe-models', 'reject', 'require-dag', 'require-guarantees', 'sandbox',

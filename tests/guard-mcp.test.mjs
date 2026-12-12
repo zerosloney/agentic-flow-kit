@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { PassThrough } from 'node:stream';
 import {
-  createGuardMcpServer, runGuardHook, serveGuardMcpStdio,
+  createGuardGateway, createGuardMcpServer, runGuardHook, serveGuardMcpStdio,
 } from '../src/governance/guard-mcp.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -244,4 +244,20 @@ test('guard patch/delete audit rows do not copy file contents', () => {
   const raw = fs.readFileSync(path.join(root, '.agents', 'mcp-audit.jsonl'), 'utf8');
   assert.doesNotMatch(raw, /gamma delta gamma/);
   assert.doesNotMatch(raw, /bye/);
+});
+
+test('shared guard gateway enforces policy and audits engine-side calls', () => {
+  const gateway = createGuardGateway({ target: root, role: 'coder' });
+  const write = gateway.call('guard_write', { path: 'src/gateway.txt', content: 'via gateway' });
+  assert.equal(write.ok, true);
+  assert.equal(fs.readFileSync(path.join(root, 'src/gateway.txt'), 'utf8'), 'via gateway');
+
+  const reviewer = createGuardGateway({ target: root, role: 'reviewer' });
+  const denied = reviewer.call('guard_write', { path: 'src/reviewer-gateway.txt', content: 'x' });
+  assert.equal(denied.ok, false);
+  assert.match(denied.decision, /DENIED/);
+
+  const raw = fs.readFileSync(path.join(root, '.agents', 'mcp-audit.jsonl'), 'utf8');
+  assert.match(raw, /"server":"flow-kit-guard"/);
+  assert.match(raw, /"tool":"guard_write"/);
 });

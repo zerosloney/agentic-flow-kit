@@ -208,6 +208,7 @@ export async function runHybridRuntime({
   timeoutMs = DEFAULT_LIMITS.timeoutMs,
   runId = null,
   resume = false,
+  toolGateway = null,
 } = {}) {
   const targetAbs = path.resolve(target);
   if (!goal || !String(goal).trim()) throw new Error('goal is required');
@@ -231,6 +232,7 @@ export async function runHybridRuntime({
   state.status = 'running';
   state.stopReason = null;
   state.verificationCommand = verificationCommand || state.verificationCommand || null;
+  if (toolGateway) state.guard = { role: toolGateway.role || null, engineVerification: true };
   const limits = { maxSteps, maxCostUsd, maxTokens, maxDurationMs };
   if (state.verificationCommand) {
     try {
@@ -308,11 +310,29 @@ export async function runHybridRuntime({
       continue;
     }
 
-    const verification = runVerification(targetAbs, state.verificationCommand, { timeoutMs });
+    const verification = toolGateway && state.verificationCommand
+      ? (() => {
+        const r = toolGateway.call('guard_shell', { command: state.verificationCommand });
+        return {
+          ok: r.ok,
+          status: r.status ?? null,
+          command: state.verificationCommand,
+          stdout: r.stdout || '',
+          stderr: r.stderr || '',
+          guardDecision: r.decision || null,
+          ...(r.reason ? { error: r.reason } : {}),
+        };
+      })()
+      : runVerification(targetAbs, state.verificationCommand, { timeoutMs });
     state.lastVerification = verification;
     state.updatedAt = new Date().toISOString();
     writeRuntimeState(targetAbs, state);
 
+    if (verification.guardDecision && /^DENIED/.test(verification.guardDecision)) {
+      state.status = 'blocked';
+      state.stopReason = verification.guardDecision;
+      break;
+    }
     if (verification.ok === true) {
       state.status = 'done';
       break;

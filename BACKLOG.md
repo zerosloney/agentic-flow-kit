@@ -741,4 +741,4 @@
 
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
-| 76 | 执行面外置：任务循环、上下文、验证回流、预算、断点都在宿主/人手里，引擎只发 work-order | `src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、`flow-kit runtime`、ADR `2026-12-12-hybrid-runtime.md` | 引擎宏循环可跑“实现→验证失败→修复→验证通过”；maxSteps/token/cost/墙钟停机；`.agents/cache/runtime/` 状态可 status/list/续跑；验证命令 tokenized、拒绝元字符；fake executor 端到端覆盖 | DONE |
+| 76 | 执行面外置：任务循环、上下文、验证回流、预算、断点都在宿主/人手里，引擎只发 work-order | `src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、`flow-kit runtime`、ADR `2026-12-12-hybrid-runtime.md` | 引擎宏循环可跑“实现→验证失败→修复→验证通过”；maxSteps/token/cost/墙钟停机；`.agents/cache/runtime/` 状态可 status/list/续跑；验证命令 tokenized、拒绝元字符；`--guard` 验证走共享 Guard Gateway（策略/审计/拒绝即 blocked）；fake executor 端到端覆盖 | DONE |

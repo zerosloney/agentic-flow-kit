@@ -25,7 +25,7 @@
 | 宏循环 | 引擎 | `src/runtime/hybrid-runtime.mjs`：任务状态、上下文装配、步骤派发、验证、失败回流、预算、断点、报告。 |
 | 模型微循环 | 宿主 CLI | `agent-executor` 的 `claude` / `codex` / `gemini` / `cmd:` / `stdio:`：单步内的推理与工具调用。 |
 | 状态 | 引擎 | `.agents/cache/runtime/<runId>.json`（运行态、gitignore）：steps、usage、lastVerification、status、stopReason。 |
-| 验证 | 引擎 | `--verification <cmd>`，每步成功后执行；命令按引号切分、`shell:false`、拒绝元字符；失败输出回喂下一轮 repair。 |
+| 验证 | 引擎 | `--verification <cmd>`，每步成功后执行；命令按引号切分、`shell:false`、拒绝元字符；失败输出回喂下一轮 repair。`--guard` 时验证走共享 Guard Gateway（MCP 策略 + pre-shell-check + 审计）。 |
 | CLI | 引擎 | `flow-kit runtime run/status/list`；`run` 支持 `--run <id>` 续跑。 |
 
 循环语义：
@@ -55,4 +55,4 @@
 - 续跑只恢复引擎宏状态；宿主 CLI 的会话上下文不恢复，靠 context 里的历史摘要补偿。
 - 验证命令必须是可 tokenize 的单一命令；管道/重定向/`;` 会被拒绝，需包装脚本。
 - 预算只统计 receipt 提供的 usage；宿主 CLI 若不上报 token，成本为 0，不能当作真实成本。
-- 运行时不是 OS 沙箱，也不是 guard 中介；工具级强制仍靠 hooks / guard MCP / `sandbox enter`。
+- 运行时不是 OS 沙箱；`--guard` 只让**引擎侧验证**走 Guard Gateway。宿主 CLI 单步内的工具微循环仍要靠 `install --guard-mcp --guard-strict` 或 hooks 收窄。
