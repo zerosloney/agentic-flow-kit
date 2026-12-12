@@ -250,6 +250,38 @@ export function queryCodeIndex(index, { goal = '', changedFiles = [], limit = 8 
     symbols: (entry.symbols || []).slice(0, 12),
     imports: (entry.imports || []).slice(0, 12),
   }));
+
+  // 命中符号的源码片段：只给 Top 文件，单条 ≤400 字符、总量 ≤2400 字符，按需读文件。
+  const sourceCache = new Map();
+  const readLines = (rel) => {
+    if (sourceCache.has(rel)) return sourceCache.get(rel);
+    let lines = [];
+    try {
+      lines = fs.readFileSync(path.join(index.root, rel), 'utf8').split(/\r?\n/);
+    } catch {
+      /* 文件已删除/不可读：无片段 */
+    }
+    sourceCache.set(rel, lines);
+    return lines;
+  };
+  let snippetBudget = 2400;
+  if (index?.root) {
+    for (const file of top) {
+      const snippets = [];
+      for (const sym of file.symbols) {
+        if (snippets.length >= 3 || snippetBudget <= 0) break;
+        if (!tokens.some((t) => sym.name.toLowerCase().includes(t))) continue;
+        const lines = readLines(file.path);
+        const start = Math.max(0, (sym.line || 1) - 3);
+        const body = lines.slice(start, start + 7).join('\n').trim();
+        if (!body) continue;
+        const text = body.length > 400 ? `${body.slice(0, 400)}…` : body;
+        snippets.push({ name: sym.name, kind: sym.kind, line: sym.line, text });
+        snippetBudget -= text.length;
+      }
+      if (snippets.length) file.snippets = snippets;
+    }
+  }
   const symbolHits = [];
   for (const file of top) {
     for (const sym of file.symbols) {

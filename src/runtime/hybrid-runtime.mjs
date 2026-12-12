@@ -11,6 +11,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { buildCodeIndex, queryCodeIndex } from './code-index.mjs';
+import { recordRuntimeLedgers } from './run-ledger.mjs';
 import {
   createAgentExecutorAdapter,
   tokenizeCommandLine,
@@ -52,6 +53,24 @@ function readBounded(target, rel, maxChars = 4000) {
   } catch {
     return '';
   }
+}
+
+export function buildRuntimeDiff(target, files, { maxChars = 4000, maxFiles = 10 } = {}) {
+  const list = [...new Set((files || []).map((f) => String(f || '').replace(/\\/g, '/')))].filter(Boolean).slice(0, maxFiles);
+  if (!list.length) return '';
+  const r = spawnSync('git', ['diff', 'HEAD', '-U2', '--', ...list], {
+    cwd: target, encoding: 'utf8', windowsHide: true,
+  });
+  const text = r.status === 0 ? String(r.stdout || '').trim() : '';
+  const status = spawnSync('git', ['status', '--porcelain', '--', ...list], {
+    cwd: target, encoding: 'utf8', windowsHide: true,
+  });
+  const untracked = String(status.stdout || '').split(/\r?\n/)
+    .filter((line) => line.startsWith('?? '))
+    .map((line) => line.slice(3).replace(/^"|"$/g, ''));
+  if (!text && !untracked.length) return '';
+  const header = untracked.length ? `untracked: ${untracked.join(', ')}\n\n` : '';
+  return clampText(`${header}${text}`.trim(), maxChars);
 }
 
 export function createRunId(goal) {
@@ -103,10 +122,11 @@ export function buildRuntimeContext(target, { goal, history = [], verification =
     }
   })();
   const agents = readBounded(target, 'AGENTS.md', 4000);
-  const changedFiles = history.flatMap((step) => step.touchedFiles || []);
+  const changedFiles = [...new Set(history.flatMap((step) => step.touchedFiles || []))];
   const code = codeIndex
     ? queryCodeIndex(codeIndex, { goal, changedFiles, limit: 8 })
     : null;
+  const diff = buildRuntimeDiff(target, changedFiles);
   const context = {
     goal,
     repo: {
@@ -132,16 +152,30 @@ export function buildRuntimeContext(target, { goal, history = [], verification =
       }
       : null,
     agents: clampText(agents, 4000),
+    ...(diff ? { diff } : {}),
     ...(code && code.files.length ? { code } : {}),
   };
-  const text = JSON.stringify(context);
-  if (text.length <= maxChars) return context;
-  return {
-    ...context,
-    agents: clampText(agents, 1200),
-    history: context.history.slice(-2),
-    ...(context.code ? { code: { ...context.code, files: context.code.files.slice(0, 5), symbols: context.code.symbols.slice(0, 12) } } : {}),
-  };
+  return fitRuntimeContext(context, { maxChars, agentsFull: agents });
+}
+
+// 裁剪顺序：代码片段 → diff → 历史/AGENTS → 文件与符号数量。
+// 先丢最“可重建”的细节，保证 goal、验证输出和 touchedFiles 留到最后。
+export function fitRuntimeContext(context, { maxChars = 12000, agentsFull = '' } = {}) {
+  const size = (ctx) => JSON.stringify(ctx).length;
+  let ctx = context;
+  if (size(ctx) <= maxChars) return ctx;
+  if (ctx.code) {
+    ctx = { ...ctx, code: { ...ctx.code, files: ctx.code.files.map(({ snippets, ...rest }) => rest) } };
+  }
+  if (size(ctx) <= maxChars) return ctx;
+  if (ctx.diff) ctx = { ...ctx, diff: clampText(ctx.diff, 1200) };
+  if (size(ctx) <= maxChars) return ctx;
+  ctx = { ...ctx, history: ctx.history.slice(-2), agents: clampText(agentsFull, 1200) };
+  if (size(ctx) <= maxChars) return ctx;
+  if (ctx.code) {
+    ctx = { ...ctx, code: { ...ctx.code, files: ctx.code.files.slice(0, 5), symbols: ctx.code.symbols.slice(0, 12) } };
+  }
+  return ctx;
 }
 
 function runTokenized(command, { cwd, timeoutMs = 120000 } = {}) {
@@ -368,6 +402,13 @@ export async function runHybridRuntime({
   }
   state.updatedAt = new Date().toISOString();
   state.finishedAt = state.finishedAt || new Date().toISOString();
+  const ledger = recordRuntimeLedgers(targetAbs, state);
+  state.ledger = {
+    usage: ledger.usage.action,
+    ...(ledger.usage.key ? { usageKey: ledger.usage.key } : {}),
+    failure: ledger.failure.action,
+    ...(ledger.failure.id ? { failureId: ledger.failure.id } : {}),
+  };
   const file = writeRuntimeState(targetAbs, state);
   return { ...state, statePath: file };
 }
@@ -382,6 +423,7 @@ export function renderRuntimeReport(state) {
   lines.push(`- steps: ${state.steps.length}`);
   lines.push(`- tokens: ${state.usage.totalTokens}；cost: ${state.usage.costUsd} USD`);
   if (state.codeIndex?.enabled) lines.push(`- code index: ${state.codeIndex.fileCount} files`);
+  if (state.ledger?.usage === 'written') lines.push(`- ledger: usage.jsonl（${state.status === 'done' ? 'pass' : 'fail'}）${state.ledger.failure === 'written' ? '；session-log failure' : ''}`);
   if (state.lastVerification) {
     lines.push(`- verification: ${state.lastVerification.ok === true ? 'pass' : state.lastVerification.ok === null ? 'skipped' : 'fail'}${state.lastVerification.command ? `；\`${state.lastVerification.command}\`` : ''}`);
   }

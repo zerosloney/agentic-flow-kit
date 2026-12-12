@@ -61,6 +61,8 @@ test('queryCodeIndex ranks symbol/path/changed/import relations', () => {
   const bySymbol = queryCodeIndex(index, { goal: 'fix calculateSum overflow' });
   assert.equal(bySymbol.files[0].path, 'src/math.mjs');
   assert.ok(bySymbol.symbols.some((s) => s.name === 'calculateSum'));
+  const math = bySymbol.files[0];
+  assert.ok(math.snippets.some((s) => s.name === 'calculateSum' && /return normalize/.test(s.text)));
 
   const byChange = queryCodeIndex(index, { goal: 'update helper', changedFiles: ['src/util.mjs'] });
   assert.ok(byChange.files.some((f) => f.path === 'src/util.mjs'));

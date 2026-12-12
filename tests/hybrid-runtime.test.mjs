@@ -7,11 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { createGuardGateway } from '../src/governance/guard-mcp.mjs';
 import {
+  buildRuntimeContext,
+  fitRuntimeContext,
   listRuntimeStates,
   readRuntimeState,
   runHybridRuntime,
   runVerification,
 } from '../src/runtime/hybrid-runtime.mjs';
+import { buildCodeIndex } from '../src/runtime/code-index.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
@@ -280,4 +283,63 @@ test('runtime CLI --code-index off skips the index and rejects unknown modes', (
   const bad = run([...base, '--code-index', 'vectors'], dir);
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /code-index/i);
+});
+
+test('runtime context carries the diff of touched files and symbol snippets', () => {
+  const dir = makeTmp('flow-kit-runtime-context-');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'tracked.mjs'), 'export function calculateSum(a, b) {\n  return a + b;\n}\n', 'utf8');
+  spawnSync('git', ['add', '.'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'tracked.mjs'), 'export function calculateSum(a, b) {\n  return a + b + 1;\n}\n', 'utf8');
+  const index = buildCodeIndex(dir);
+
+  const context = buildRuntimeContext(dir, {
+    goal: 'fix calculateSum overflow',
+    history: [{ touchedFiles: ['tracked.mjs'] }],
+    codeIndex: index,
+  });
+  assert.match(context.diff, /tracked\.mjs/);
+  assert.match(context.diff, /\+.*return a \+ b \+ 1/);
+  const file = context.code.files.find((f) => f.path === 'tracked.mjs');
+  assert.ok(file.snippets.some((s) => s.name === 'calculateSum' && /return a \+ b/.test(s.text)));
+
+  const fitted = fitRuntimeContext(context, { maxChars: 900, agentsFull: '' });
+  assert.equal((fitted.code?.files || []).some((f) => f.snippets), false);
+});
+
+test('runtime writes usage and failure to the project ledgers, replacing on resume', async () => {
+  const dir = fixture();
+  const started = await runHybridRuntime({
+    target: dir,
+    goal: 'ledger loop',
+    executorSpec: 'cmd:node fake.mjs',
+    verificationCommand: 'node check.mjs',
+    maxSteps: 1,
+  });
+  assert.equal(started.status, 'stopped');
+  const usageFile = path.join(dir, '.agents/usage.jsonl');
+  let rows = fs.readFileSync(usageFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    .filter((r) => r.run === started.runId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].outcome, 'fail');
+  assert.equal(rows[0].role, 'executor');
+
+  const logDir = path.join(dir, '.agents/cache/session-logs');
+  const events = fs.readdirSync(logDir).flatMap((name) => fs.readFileSync(path.join(logDir, name), 'utf8')
+    .trim().split('\n').map((l) => JSON.parse(l)));
+  assert.ok(events.some((e) => e.id === `runtime-${started.runId}-max-steps` && e.type === 'failure'));
+
+  const resumed = await runHybridRuntime({
+    target: dir,
+    runId: started.runId,
+    resume: true,
+    goal: 'ledger loop',
+    maxSteps: 3,
+  });
+  assert.equal(resumed.status, 'done');
+  rows = fs.readFileSync(usageFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    .filter((r) => r.run === started.runId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].outcome, 'pass');
 });

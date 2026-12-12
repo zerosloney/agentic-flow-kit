@@ -526,6 +526,7 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 | R9-7 | 无 MCP 宿主容器纵深：sandbox 容器统一 `--init` / `--cap-drop ALL` / `no-new-privileges`；`sandbox enter` 提供硬化 `-it` 会话；doctor 对既无 hooks 也无 MCP 的宿主给 containment advisory | M | `src/install/sandbox.mjs`、`src/commands/sandbox.mjs`、`src/commands/doctor.mjs`、ADR `2026-12-12-sandbox-containment.md`、`tests/sandbox.test.mjs` | DONE |
 | R9-8 | L2 混合运行时：`flow-kit runtime run/status/list`，引擎拥有宏循环、上下文、验证回流、预算与断点；单步模型推理交给 `agent-executor` 的宿主 CLI；`--guard` 验证走共享 Guard Gateway；状态落 `.agents/cache/runtime/` | L | `src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、`src/cli/main.mjs`、ADR `2026-12-12-hybrid-runtime.md`、`tests/hybrid-runtime.test.mjs` | DONE |
 | R9-9 | 代码语义索引接入 runtime 上下文：`src/runtime/code-index.mjs` 提取符号与 import/require/use，按 goal token、变更文件、导入与反向引用排序取 Top 8；缓存 `.agents/cache/code-index.json` 按 mtime+size 增量复用；`context.code` 注入每次执行，超预算降级 Top 5 / 12 符号；`runtime run --code-index auto\|off` 可关闭 | M | `src/runtime/code-index.mjs`、`src/runtime/hybrid-runtime.mjs`、`src/commands/hybrid-runtime.mjs`、ADR `2026-12-12-code-index.md`、`tests/code-index.test.mjs` | DONE |
+| R9-10 | runtime 结果回流与修复上下文补全：终止时向 `.agents/usage.jsonl` 写 executor 用量（续跑按 run 覆盖，不重复计数），非 done 向 session-log 写去重 failure；`context.diff` 带 touchedFiles 的有界 diff，`context.code` 附命中符号的源码片段；`fitRuntimeContext` 固定裁剪顺序 | M | `src/runtime/run-ledger.mjs`、`src/runtime/hybrid-runtime.mjs`、`src/runtime/code-index.mjs`、ADR `2026-12-12-runtime-ledger.md`、`tests/hybrid-runtime.test.mjs` | DONE |
 
 验收：
 - `doctor --matrix`（含 `--json`）逐宿主输出能力与缺失项；enterprise 缺 write/shell 时 install 默认告警、doctor fail；`--require-guarantees` 时 install 拒装；standard 仅 advisory。
@@ -542,3 +543,5 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 - `runtime run` 在实现→验证失败→修复→验证通过的 fake executor 上闭环；maxSteps/成本预算停机并可续跑；验证命令拒绝 shell 元字符。
 - `runtime run --guard` 的验证经共享 Guard Gateway：策略拒绝时状态 blocked，审计落 `.agents/mcp-audit.jsonl`。
 - `runtime run` 的上下文含 `code`：Top 8 文件带符号、imports 与命中原因；`--code-index off` 时不含；`.agents/cache/code-index.json` 第二次运行复用未变更文件。
+- `runtime run` 终止后 `.agents/usage.jsonl` 有对应 `run` 的 executor 行；续跑后同一 run 仍只有一行且 outcome 更新；非 done 终止在 `.agents/cache/session-logs/` 留 `failure`（重复终止不重复追加）。
+- `context.diff` 覆盖 touchedFiles 的未提交改动（≤4000 字符）；`context.code.files[].snippets` 带命中符号的源码窗口；超预算时先丢片段、再缩 diff、再压历史和文件数。

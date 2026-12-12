@@ -748,3 +748,9 @@
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
 | 77 | runtime 上下文只有需求、验证命令和台账摘要，模型看不到“哪段代码和这个目标相关、谁引用了它”，只能靠 executor 自己全仓 grep | `src/runtime/code-index.mjs`、`src/runtime/hybrid-runtime.mjs` 的 `context.code`、`flow-kit runtime run --code-index auto\|off`、ADR `2026-12-12-code-index.md` | 索引提取 function/class/interface/type/enum/variable 与 import/require/use；按 goal token、变更文件、正向导入、反向引用排序取 Top 8；`.agents/cache/code-index.json` 按 mtime+size 增量复用；上下文超预算时降到 Top 5 文件 / 12 符号；`--code-index off` 关闭注入；`tests/code-index.test.mjs`、`tests/hybrid-runtime.test.mjs` 覆盖 | DONE |
+
+## AI-Native 完善批次七（2026-12-12，条目 78）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 78 | runtime 的结果只落 gitignore 的运行态缓存，evolve / dream / observability / session-log 看不到；修复步骤拿不到自己刚改出的 diff，也看不到命中符号的源码行 | `src/runtime/run-ledger.mjs`、`src/runtime/hybrid-runtime.mjs` 的 `context.diff` / `fitRuntimeContext`、`src/runtime/code-index.mjs` 的 `snippets`、ADR `2026-12-12-runtime-ledger.md` | 终止时 `.agents/usage.jsonl` 写 executor 行（run/model/outcome/tokens/cost），续跑按 run 覆盖不重复计数；非 done 向 session-log 写去重 failure；`context.diff` 覆盖 touchedFiles 且 ≤4000 字符；Top 文件命中符号带 ≤400 字符片段、总预算 ≤2400；裁剪顺序固定为片段→diff→历史/AGENTS→文件数；`tests/hybrid-runtime.test.mjs`、`tests/code-index.test.mjs` 覆盖 | DONE |
