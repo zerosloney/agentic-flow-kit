@@ -31,7 +31,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **原生运行与调度增强**：`workflow bridge` 归一化导入 Claude/ZCode/DSH 原生运行快照；`workflow verify-plan` 生成风险感知验证计划；`workflow schedule` 估算成本、时延与关键路径并推荐模型档位；`workflow approvals` 提供跨运行审批工作台。
 - **平台化控制面**：`platform snapshot/status` 聚合 Workspace 成员仓、DAG 运行、审批与事件链；`platform serve` 提供仅绑定 `127.0.0.1` 的零依赖 HTTP API，支持 Bearer Token 和审批操作。
 - **证据链**：确认台账（原话代录 + 对质）、独立复核落盘、verify 证据绑定 runId、Spec / Tasks / Verify 三件套（`check-spec-packages` 可入 CI）。
-- **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。行为评测 v2（`agent-eval`）支持 holdout 签名、多轮 `runs`、成本/时延字段与预算阈值，`agent-evaluator --runs` 聚合均值/方差。
+- **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。行为评测 v2（`agent-eval`）支持 holdout 签名、多轮 `runs`、成本/时延字段与预算阈值，`agent-evaluator --runs` 聚合均值/方差；`outcome-metrics` 汇总 Guard MCP 的放行/拒绝/fail-closed 计数。
 - **记忆与检索**：`session-log derive` 从验证/确认/复核台账派生经验事件（稳定 id 去重、密钥形态脱敏）；`kb-search --scope memory` 覆盖 ADR、术语表与决策地图。
 
 ### 工程治理：怎么管住

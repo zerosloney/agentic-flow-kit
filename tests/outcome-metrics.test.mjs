@@ -32,6 +32,11 @@ test('collects verification, eval, review and incident outcomes', () => {
     }),
     JSON.stringify({ ts: iso(now), signature: 'b', passRate: 0.6 }),
   ].join('\n') + '\n');
+  write(root, '.agents/mcp-audit.jsonl', [
+    JSON.stringify({ timestamp: iso(now), server: 'flow-kit-guard', tool: 'guard_write', decision: 'ALLOWED', reason: null }),
+    JSON.stringify({ timestamp: iso(now), server: 'flow-kit-guard', tool: 'guard_shell', decision: 'DENIED_POLICY', reason: 'denied' }),
+    JSON.stringify({ timestamp: iso(now), server: 'flow-kit-guard', tool: 'guard_write', decision: 'DENY', reason: 'hook exit 1' }),
+  ].join('\n') + '\n');
   write(root, 'workflow/incidents/outage.md', '---\n状态: open\n---\n# Outage\n');
   write(root, 'workflow/reviews.d/2026-11.md', '| 意见 | 结论 |\n|---|---|\n| x | 采纳 |\n| y | 拒绝 |\n');
 
@@ -45,6 +50,11 @@ test('collects verification, eval, review and incident outcomes', () => {
   assert.equal(m.evals.costUsd, 1.5);
   assert.equal(m.evals.latencyMs, 900000);
   assert.equal(m.evals.holdoutPassRate, 0.85);
+  assert.equal(m.mcp.total, 3);
+  assert.equal(m.mcp.allowed, 1);
+  assert.equal(m.mcp.denied, 2);
+  assert.equal(m.mcp.failClosed, 1);
+  assert.equal(m.mcp.byTool.guard_write, 2);
   assert.equal(m.incidents.open, 1);
   assert.equal(m.review.adopted, 1);
   assert.equal(m.review.rejected, 1);

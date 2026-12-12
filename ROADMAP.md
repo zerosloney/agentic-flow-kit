@@ -534,3 +534,4 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 - `flow-kit mcp guard` 的写 / 命令 / 提交在 hook 拒绝、hook 缺失、策略拒绝时 fail-closed；路径/cwd 逃逸与 shell 元字符被拒；每次调用写审计行。
 - `install/upgrade --guard-mcp` 向 MCP-capable 宿主注入 `flow-kit-guard`；`--no-guard-mcp` 摘除；doctor 对缺失/role 漂移判 fail，无 MCP 宿主告警。
 - `--guard-strict` 在 Claude 上 deny 原生写/命令工具并 allow guard MCP 工具；doctor 对严格条目缺失判 fail；无 strict 权限模型的宿主明确告警。
+- `outcome-metrics` 从 `.agents/mcp-audit.jsonl` 汇总 guard 放行/拒绝/fail-closed 计数；缺源显式列出。

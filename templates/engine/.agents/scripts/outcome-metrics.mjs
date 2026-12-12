@@ -11,6 +11,7 @@
 //   - 行为评测通过率与陈旧面（.agents/evals/results.jsonl）
 //   - 返工提交占比（git log，可选）
 //   - 派发报告预算超限月（workflow/delegations.d 分片正文字数，advisory）——计量单源
+//   - Guard MCP 审计：放行/拒绝/失败关闭计数（.agents/mcp-audit.jsonl，server=flow-kit-guard）
 //     = agg-delegations.reportBudgetStats（口径：月合计 vs 报告数×单报告预算，分片去空白字符，不造数）
 //
 // 输出：workflow/metrics/outcome.md；--json 输出机器可读。
@@ -157,6 +158,25 @@ export function collect(root, { days = 30, now = Date.now()} = {}) {
     holdoutPassRate: latestRecord?.holdoutPassRate ?? null,
   };
 
+  // 4.5) Guard MCP 审计：拒绝数与失败关闭是“强制力是否在生效”的直接信号。
+  const auditRows = readJsonl(path.join(root, '.agents', 'mcp-audit.jsonl'));
+  if (!auditRows.length) missing.push('.agents/mcp-audit.jsonl');
+  const guardRows = auditRows.filter((r) => r && r.server === 'flow-kit-guard' && within(r.timestamp, since));
+  const guardByTool = {};
+  let guardFailClosed = 0;
+  for (const row of guardRows) {
+    const tool = typeof row.tool === 'string' && row.tool ? row.tool : 'unknown';
+    guardByTool[tool] = (guardByTool[tool] || 0) + 1;
+    if (/hook missing|hook exit|not parseable|fail-closed/i.test(String(row.reason || ''))) guardFailClosed += 1;
+  }
+  out.mcp = {
+    total: guardRows.length,
+    allowed: guardRows.filter((r) => r.decision === 'ALLOWED').length,
+    denied: guardRows.filter((r) => r.decision !== 'ALLOWED').length,
+    failClosed: guardFailClosed,
+    byTool: guardByTool,
+  };
+
   // 5) 返工提交占比（可选：无 git 时省略——gitSubjects/reworkStats 单源，owner-digest 同源引用）
   const subjects = gitSubjects(root, since);
   if (subjects) out.rework = reworkStats(subjects);
@@ -180,6 +200,11 @@ export function collect(root, { days = 30, now = Date.now()} = {}) {
 
 export function renderMarkdown(m) {
   const fmt = (v) => (v == null ? '—' : `${v}%`);
+  const toolSummary = Object.entries(m.mcp?.byTool || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([tool]) => tool)
+    .join(', ') || '—';
   const lines = [
     `# 交付结果指标（近 ${m.days} 天）`,
     '',
@@ -190,6 +215,7 @@ export function renderMarkdown(m) {
     `| 验证通过率 | Leading | ${fmt(m.verification.passRate)}（${m.verification.pass}/${m.verification.recent} 次，均门数 ${m.verification.gateAvg ?? '—'}） |`,
     `| 行为评测陈旧面 | Leading | ${m.evals.stale}/${m.evals.signatures} 个签名过期；最新通过率 ${fmt(m.evals.lastPassRate)} |`,
     `| 行为评测成本 | Leading | runs ${m.evals.runs ?? '—'}；cost ${m.evals.costUsd == null ? '—' : `${m.evals.costUsd} USD`}；latency ${m.evals.latencyMs == null ? '—' : `${m.evals.latencyMs} ms`}；holdout ${m.evals.holdoutPassRate == null ? '—' : `${Math.round(m.evals.holdoutPassRate * 1000) / 10}%`} |`,
+    `| Guard MCP 拒绝 | Leading | ${m.mcp.denied}/${m.mcp.total} 次拒绝；fail-closed ${m.mcp.failClosed}；工具 ${toolSummary} |`,
     `| 复核采纳率 | Leading | ${fmt(m.review.adoptionRate)}（采纳 ${m.review.adopted} / 拒绝 ${m.review.rejected} / 误报 ${m.review.misreport}） |`,
     `| 返工提交占比 | Lagging | ${m.rework ? `${fmt(m.rework.rate)}（${m.rework.rework}/${m.rework.commits}）` : '—（无 git）'} |`,
     `| 派发报告预算超限 | Leading | ${m.reportBudget && m.reportBudget.budget != null ? `预算 ${m.reportBudget.budget} 字符（advisory）；delegations.d 分片正文超限 ${m.reportBudget.overCount}/${m.reportBudget.shards} 月${m.reportBudget.overMonths.length ? `（${m.reportBudget.overMonths.join('、')}）` : ''}（口径：月合计 vs 报告数×单报告预算，分片去空白字符）` : '—'} |`,
