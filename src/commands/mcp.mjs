@@ -156,7 +156,7 @@ Options:
 
 Start the zero-dependency guard MCP stdio server. Write / shell / commit go through MCP policy + the existing pre-write-check / pre-shell-check hooks; failures are closed.
 
-Tools: guard_write, guard_shell, guard_commit, guard_status
+Tools: guard_write, guard_patch, guard_delete, guard_shell, guard_commit, guard_status
 
 Options:
   --role <role>      Bind caller agent role (default: reviewer; read-only)
@@ -167,7 +167,7 @@ Options:
 
 启动零依赖 guard MCP stdio 服务端。写文件 / 执行命令 / 提交统一经 MCP 策略与既有 pre-write-check / pre-shell-check 判定；任何异常按拒绝处理。
 
-工具：guard_write、guard_shell、guard_commit、guard_status
+工具：guard_write、guard_patch、guard_delete、guard_shell、guard_commit、guard_status
 
 选项:
   --role <role>      绑定调用方角色（默认：reviewer，只读）

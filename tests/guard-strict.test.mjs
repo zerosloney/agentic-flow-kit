@@ -37,6 +37,8 @@ test('--guard-strict narrows Claude native tools and allows the guard MCP surfac
   }
   for (const entry of [
     'mcp__flow-kit-guard__guard_write',
+    'mcp__flow-kit-guard__guard_patch',
+    'mcp__flow-kit-guard__guard_delete',
     'mcp__flow-kit-guard__guard_shell',
     'mcp__flow-kit-guard__guard_commit',
     'mcp__flow-kit-guard__guard_status',

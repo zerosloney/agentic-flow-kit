@@ -138,6 +138,8 @@ export const HOSTS = {
         deny: ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash(*)'],
         allow: [
           'mcp__flow-kit-guard__guard_write',
+          'mcp__flow-kit-guard__guard_patch',
+          'mcp__flow-kit-guard__guard_delete',
           'mcp__flow-kit-guard__guard_shell',
           'mcp__flow-kit-guard__guard_commit',
           'mcp__flow-kit-guard__guard_status',

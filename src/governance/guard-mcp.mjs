@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { evaluateMcpCall, recordMcpAudit } from '../install/mcp-gateway.mjs';
 import { RUNTIME_HOOKS, RUNTIME_SCRIPTS, RUNTIME_ROOT, KIT_ROOT } from '../install/runtime-paths.mjs';
 import { readKitVersion } from '../install/version.mjs';
@@ -47,6 +48,46 @@ export const GUARD_TOOLS = Object.freeze([
     },
   },
   {
+    name: 'guard_patch',
+    description: 'Apply structured oldText/newText edits to one file through MCP policy + pre-write-check. Refuses missing/ambiguous matches.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['path', 'edits'],
+      properties: {
+        path: { type: 'string', description: 'Target-relative file path.' },
+        expectedSha256: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Optional precondition: current file SHA-256.' },
+        edits: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['oldText', 'newText'],
+            properties: {
+              oldText: { type: 'string', description: 'Exact text to replace; must occur once unless replaceAll is true.' },
+              newText: { type: 'string', description: 'Replacement text.' },
+              replaceAll: { type: 'boolean', description: 'Replace every occurrence (default false).' },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'guard_delete',
+    description: 'Delete one file through MCP policy + pre-write-check. Directories and protected paths are refused.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['path'],
+      properties: {
+        path: { type: 'string', description: 'Target-relative file path.' },
+        expectedSha256: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Optional precondition: current file SHA-256.' },
+      },
+    },
+  },
+  {
     name: 'guard_commit',
     description: 'Commit already-staged changes through MCP policy + pre-shell-check. Never stages or pushes.',
     inputSchema: {
@@ -67,6 +108,8 @@ export const GUARD_TOOLS = Object.freeze([
 
 const POLICY_TOOL = Object.freeze({
   guard_write: 'write_file',
+  guard_patch: 'write_file',
+  guard_delete: 'delete_file',
   guard_shell: 'execute_command',
   guard_commit: 'execute_command',
   guard_status: 'read_file',
@@ -197,6 +240,16 @@ function auditArgs(tool, args) {
   if (tool === 'guard_write') {
     return { path: args?.path, bytes: typeof args?.content === 'string' ? Buffer.byteLength(args.content, 'utf8') : 0 };
   }
+  if (tool === 'guard_patch') {
+    return {
+      path: args?.path,
+      edits: Array.isArray(args?.edits) ? args.edits.length : 0,
+      expectedSha256: args?.expectedSha256 ? 'set' : null,
+    };
+  }
+  if (tool === 'guard_delete') {
+    return { path: args?.path, expectedSha256: args?.expectedSha256 ? 'set' : null };
+  }
   if (tool === 'guard_shell') return { command: args?.command, cwd: args?.cwd || null };
   if (tool === 'guard_commit') {
     return { messageLength: typeof args?.message === 'string' ? args.message.length : 0 };
@@ -261,6 +314,106 @@ function guardWrite(target, args) {
     return { ok: false, reason: `write failed: ${err.message}` };
   }
   return { ok: true, decision: 'ALLOW', path: rel, bytes: Buffer.byteLength(content, 'utf8') };
+}
+
+function sha256Text(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function guardPatch(target, args) {
+  const relArg = String(args?.path || '').trim();
+  if (!relArg) return { ok: false, reason: 'path is required' };
+  const edits = Array.isArray(args?.edits) ? args.edits : [];
+  if (!edits.length) return { ok: false, reason: 'edits must be a non-empty array' };
+  let abs;
+  try {
+    abs = resolveInsideTarget(target, relArg);
+  } catch (err) {
+    return { ok: false, reason: err.message };
+  }
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+    return { ok: false, reason: `file not found: ${relArg}` };
+  }
+  let current;
+  try {
+    current = fs.readFileSync(abs, 'utf8');
+  } catch (err) {
+    return { ok: false, reason: `read failed: ${err.message}` };
+  }
+  if (args?.expectedSha256 && sha256Text(current) !== String(args.expectedSha256)) {
+    return { ok: false, reason: 'expectedSha256 does not match current file' };
+  }
+  let next = current;
+  for (let index = 0; index < edits.length; index += 1) {
+    const edit = edits[index] || {};
+    const oldText = edit.oldText;
+    const newText = edit.newText;
+    if (typeof oldText !== 'string' || !oldText) return { ok: false, reason: `edits[${index}].oldText is required` };
+    if (typeof newText !== 'string') return { ok: false, reason: `edits[${index}].newText must be a string` };
+    const count = next.split(oldText).length - 1;
+    if (count === 0) return { ok: false, reason: `edits[${index}].oldText not found` };
+    if (!edit.replaceAll && count > 1) {
+      return { ok: false, reason: `edits[${index}].oldText is ambiguous (${count} matches); pass replaceAll or a longer anchor` };
+    }
+    next = edit.replaceAll ? next.split(oldText).join(newText) : next.replace(oldText, newText);
+  }
+  if (next === current) return { ok: false, reason: 'edits produced no change' };
+  const rel = path.relative(targetReal(target), abs).split(path.sep).join('/');
+  const hook = runGuardHook(target, 'pre-write-check.cjs', {
+    tool_name: 'Write',
+    tool_input: { file_path: rel, content: next },
+    cwd: target,
+  });
+  if (hook.decision !== 'allow') return { ok: false, decision: 'DENY', reason: hook.reason };
+  try {
+    const tmp = `${abs}.guard-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, next, 'utf8');
+    fs.renameSync(tmp, abs);
+  } catch (err) {
+    return { ok: false, reason: `write failed: ${err.message}` };
+  }
+  return { ok: true, decision: 'ALLOW', path: rel, bytes: Buffer.byteLength(next, 'utf8'), edits: edits.length };
+}
+
+function guardDelete(target, args) {
+  const relArg = String(args?.path || '').trim();
+  if (!relArg) return { ok: false, reason: 'path is required' };
+  let abs;
+  try {
+    abs = resolveInsideTarget(target, relArg);
+  } catch (err) {
+    return { ok: false, reason: err.message };
+  }
+  if (!fs.existsSync(abs)) return { ok: false, reason: `file not found: ${relArg}` };
+  const stat = fs.statSync(abs);
+  if (!stat.isFile()) return { ok: false, reason: `target is not a file: ${relArg}` };
+  if (args?.expectedSha256) {
+    let current;
+    try {
+      current = fs.readFileSync(abs, 'utf8');
+    } catch (err) {
+      return { ok: false, reason: `read failed: ${err.message}` };
+    }
+    if (sha256Text(current) !== String(args.expectedSha256)) {
+      return { ok: false, reason: 'expectedSha256 does not match current file' };
+    }
+  }
+  const rel = path.relative(targetReal(target), abs).split(path.sep).join('/');
+  const hook = runGuardHook(target, 'pre-write-check.cjs', {
+    // pre-write-check 只对 edit/write 类工具名执行路径与执法面判定；删除复用写前门的
+    // 路径保护层（内容判据因无 content 自然跳过），避免复制受保护路径清单。
+    tool_name: 'Write',
+    llm_tool_name: 'Delete',
+    tool_input: { file_path: rel },
+    cwd: target,
+  });
+  if (hook.decision !== 'allow') return { ok: false, decision: 'DENY', reason: hook.reason };
+  try {
+    fs.rmSync(abs);
+  } catch (err) {
+    return { ok: false, reason: `delete failed: ${err.message}` };
+  }
+  return { ok: true, decision: 'ALLOW', path: rel, bytes: stat.size };
 }
 
 function guardShell(target, args) {
@@ -368,6 +521,8 @@ export function createGuardMcpServer({ target = process.cwd(), role = 'reviewer'
       let result;
       try {
         if (tool === 'guard_write') result = guardWrite(targetAbs, args);
+        else if (tool === 'guard_patch') result = guardPatch(targetAbs, args);
+        else if (tool === 'guard_delete') result = guardDelete(targetAbs, args);
         else if (tool === 'guard_shell') result = guardShell(targetAbs, args);
         else if (tool === 'guard_commit') result = guardCommit(targetAbs, args);
         else if (tool === 'guard_status') result = guardStatus(targetAbs, role);

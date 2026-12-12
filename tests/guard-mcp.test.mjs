@@ -52,7 +52,7 @@ test('guard MCP lists the mediated tool surface', async () => {
   const server = createGuardMcpServer({ target: root, role: 'coder' });
   const reply = await server.handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
   const names = reply.result.tools.map((tool) => tool.name).sort();
-  assert.deepEqual(names, ['guard_commit', 'guard_shell', 'guard_status', 'guard_write']);
+  assert.deepEqual(names, ['guard_commit', 'guard_delete', 'guard_patch', 'guard_shell', 'guard_status', 'guard_write']);
 });
 
 test('guard_write allows a normal file and denies protected paths / traversal', async () => {
@@ -175,4 +175,73 @@ test('guard_write rejects empty paths and directory targets without crashing', a
   const dir = payload(await call(server, 'guard_write', { path: 'src', content: 'x' }));
   assert.equal(dir.ok, false);
   assert.match(dir.reason, /directory/);
+});
+
+test('guard_patch applies structured edits, refuses ambiguity and protected paths', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'coder' });
+  const rel = 'src/patch.txt';
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), 'alpha beta alpha\n', 'utf8');
+
+  const ambiguous = payload(await call(server, 'guard_patch', {
+    path: rel, edits: [{ oldText: 'alpha', newText: 'gamma' }],
+  }));
+  assert.equal(ambiguous.ok, false);
+  assert.match(ambiguous.reason, /ambiguous/);
+
+  const ok = payload(await call(server, 'guard_patch', {
+    path: rel,
+    edits: [
+      { oldText: 'alpha', newText: 'gamma', replaceAll: true },
+      { oldText: 'beta', newText: 'delta' },
+    ],
+  }));
+  assert.equal(ok.ok, true);
+  assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), 'gamma delta gamma\n');
+
+  const stale = payload(await call(server, 'guard_patch', {
+    path: rel,
+    expectedSha256: '0'.repeat(64),
+    edits: [{ oldText: 'gamma', newText: 'x' }],
+  }));
+  assert.equal(stale.ok, false);
+  assert.match(stale.reason, /expectedSha256/);
+
+  const gatesText = fs.readFileSync(path.join(root, '.agents/hooks/gates.json'), 'utf8');
+  const anchor = gatesText.split(/\r?\n/).find((line) => line.includes('权限与 Hook')) || '_comment';
+  const protectedEdit = payload(await call(server, 'guard_patch', {
+    path: '.agents/hooks/gates.json',
+    edits: [{ oldText: anchor, newText: `${anchor} (edited)` }],
+  }));
+  assert.equal(protectedEdit.ok, false);
+  assert.match(protectedEdit.reason, /执法面|protected|deny|not found/i);
+});
+
+test('guard_delete removes one file but refuses protected paths, directories and hash mismatch', async () => {
+  const server = createGuardMcpServer({ target: root, role: 'coder' });
+  const rel = 'src/delete-me.txt';
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), 'bye\n', 'utf8');
+
+  const stale = payload(await call(server, 'guard_delete', { path: rel, expectedSha256: '0'.repeat(64) }));
+  assert.equal(stale.ok, false);
+  assert.match(stale.reason, /expectedSha256/);
+
+  const protectedDelete = payload(await call(server, 'guard_delete', { path: '.agents/hooks/gates.json' }));
+  assert.equal(protectedDelete.ok, false);
+  assert.equal(protectedDelete.decision, 'DENY');
+
+  const dir = payload(await call(server, 'guard_delete', { path: 'src' }));
+  assert.equal(dir.ok, false);
+  assert.match(dir.reason, /not a file/);
+
+  const ok = payload(await call(server, 'guard_delete', { path: rel }));
+  assert.equal(ok.ok, true);
+  assert.equal(fs.existsSync(path.join(root, rel)), false);
+});
+
+test('guard patch/delete audit rows do not copy file contents', () => {
+  const raw = fs.readFileSync(path.join(root, '.agents', 'mcp-audit.jsonl'), 'utf8');
+  assert.doesNotMatch(raw, /gamma delta gamma/);
+  assert.doesNotMatch(raw, /bye/);
 });

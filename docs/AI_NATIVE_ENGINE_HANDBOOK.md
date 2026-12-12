@@ -767,7 +767,7 @@ MCP 网关负责：
 
 内置工作流 MCP Server（`flow-kit mcp serve`）对外暴露只读 L0 工具（`dag_status`、`dag_plan_preview`、`ticket_distill`、`heal_diagnose`、`prescriptions_query`、`worktree_list`、`gate_check`）与受控 L1 写入/审批工具：`dag_approve` / `dag_reject` 严格限定为 `governor` 与 `orchestrator` 角色可用，`handoff_create` 拒绝所有只读角色且强制锁定发起角色防身份伪造。
 
-带外强制 MCP Server（`flow-kit mcp guard`）把写 / 命令 / 提交收进中介层：`guard_write`、`guard_shell`、`guard_commit` 分别复用 `pre-write-check` / `pre-shell-check` 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 `reviewer`（只读），写操作需显式 `--role coder` 或等价授权角色；`flow-kit mcp guard --print-config` 输出 `mcpServers` 接线片段；`install/upgrade --guard-mcp [--guard-role coder]` 自动向 MCP-capable 宿主注入该 server，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在有权限模型的宿主（当前 Claude）上 deny 原生 `Write` / `Edit` / `MultiEdit` / `NotebookEdit` / `Bash(*)`，只保留 guard MCP 入口；每次调用写 `.agents/mcp-audit.jsonl`。
+带外强制 MCP Server（`flow-kit mcp guard`）把写 / 命令 / 提交收进中介层：`guard_write`、`guard_patch`、`guard_delete`、`guard_shell`、`guard_commit` 分别复用 `pre-write-check` / `pre-shell-check` 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 `reviewer`（只读），写操作需显式 `--role coder` 或等价授权角色；`flow-kit mcp guard --print-config` 输出 `mcpServers` 接线片段；`install/upgrade --guard-mcp [--guard-role coder]` 自动向 MCP-capable 宿主注入该 server，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在有权限模型的宿主（当前 Claude）上 deny 原生 `Write` / `Edit` / `MultiEdit` / `NotebookEdit` / `Bash(*)`，只保留 guard MCP 入口；每次调用写 `.agents/mcp-audit.jsonl`。
 
 沙箱负责：
 
