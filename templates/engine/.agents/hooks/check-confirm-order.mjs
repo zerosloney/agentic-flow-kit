@@ -10,6 +10,7 @@
 //   draft 不算。工作区已改成 approved 但没暂存、HEAD 仍是 draft，也不算。
 // 豁免 A（L0 极简道）：消息体含非空 `L0: <判据>` 行（argv[2] = commit-msg 传入的消息文件）
 //   且暂存产品文件 ≤5（2026-11-10 档二：3→5）→ 放行，judgments 落账记 L0 计数；无消息文件参数时豁免不生效（fail-closed）。
+//   2026-12-13 收紧（BACKLOG #81）：含测试面 / 新增文件 / 新增 export 行一律不授 L0（判据单源 new-task.md §L0）。
 // 合并 / squash / rebase / cherry-pick 跳过：那是在收已经写过的树，不在这里重判顺序。
 //   合并的识别优先看 `--merge`，再看状态文件。
 // 产品路径单源 = .agents/config/project-faces.json（faces.mjs，四面 ui/code/tests/data）：
@@ -19,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LEDGER_REL } from '../scripts/judgment-ledger.mjs';
-import { isProductPath as faceIsProductPath, loadFaces } from '../scripts/faces.mjs';
+import { faceOf, isProductPath as faceIsProductPath, loadFaces } from '../scripts/faces.mjs';
 
 let FACES = null;
 let FACES_ERROR = null;
@@ -206,6 +207,26 @@ export function l0Judgement(msgFile) {
   try { return l0JudgementFromText(fs.readFileSync(msgFile, 'utf8')); } catch { return null; }
 }
 
+// L0 收紧（2026-12-13，BACKLOG #81）：豁免 A 只认机械微改。以下任一命中即拒绝 L0，
+// 转 L1 立 plan + approved：
+//   1) 暂存命中 tests 面 / 测试文件名——新增或修改测试扩大验收承诺面；
+//   2) 暂存含新增产品文件——新代码文件不是微改；
+//   3) diff 新增行是导出声明（export … / module.exports / exports.x）——扩展公开面或新函数不是微改。
+// 纯函数便于单测；faces 未配置时用测试路径启发式（只拒不放）。
+export const L0_EXPORT_RE = /^\s*(export\s|module\.exports\b|exports\.[A-Za-z_$])/;
+
+export function l0DenyReasons({ stagedFiles = [], newFiles = [], addedLines = [], faces = null } = {}) {
+  const reasons = [];
+  const testHits = faces && faces.configured
+    ? stagedFiles.filter((f) => faceOf(faces, f, ['tests']))
+    : stagedFiles.filter((f) => /(^|\/)(tests?|__tests__)\//i.test(f) || /\.(test|spec)\.[^/]+$/i.test(f));
+  if (testHits.length) reasons.push(`测试面或测试文件：${testHits.join(', ')}`);
+  if (newFiles.length) reasons.push(`新增文件：${newFiles.join(', ')}`);
+  const exportHits = addedLines.filter((line) => L0_EXPORT_RE.test(line));
+  if (exportHits.length) reasons.push(`新增导出：${exportHits[0].trim()}`);
+  return reasons;
+}
+
 // L0 放行落账：与 judgment-ledger recordRun 同行形（mode=commit-msg）；level=L0 为观测计数，
 // 非 WARN/BLOCK，不影响退役判据的「连续 6 月 = 0」口径（那是针对 hard 拒绝计数的）。fail-open。
 function recordL0(root, count, judgement) {
@@ -249,8 +270,13 @@ export function collectStagedCoverage() {
   const stagedAddedRaw = gitText(['diff', '--cached', '--name-only', '--diff-filter=ACMR']);
   const stagedAdded = new Set((stagedAddedRaw.status === 0 ? stagedAddedRaw.stdout : '')
     .split(/\r?\n/).filter(Boolean).map((f) => f.replace(/\\/g, '/')));
+  // L0 收紧：新增文件单列（--diff-filter=A）。读取失败 → null（L0 扫描 fail-closed）。
+  const stagedNewRaw = gitText(['diff', '--cached', '--name-only', '--diff-filter=A']);
+  const stagedNew = stagedNewRaw.status === 0
+    ? new Set(stagedNewRaw.stdout.split(/\r?\n/).filter(Boolean).map((f) => f.replace(/\\/g, '/')))
+    : null;
   const { docs, onDisk } = visibleDocs(stagedSet);
-  return { stagedFiles, products, stagedSet, stagedAdded, docs, onDisk };
+  return { stagedFiles, products, stagedSet, stagedAdded, stagedNew, docs, onDisk };
 }
 
 function main() {
@@ -270,7 +296,7 @@ function main() {
     console.error('check-confirm-order: 无法读取暂存列表，提交已阻止');
     process.exit(1);
   }
-  const { products, stagedAdded, docs, onDisk } = cov;
+  const { products, stagedAdded, stagedNew, docs, onDisk } = cov;
   if (products.length === 0) {
     console.log('SKIP: 先确认后改代码——未暂存产品路径');
     process.exit(0);
@@ -283,9 +309,22 @@ function main() {
   }
   const l0 = l0Judgement(msgFile);
   if (l0 && products.length <= L0_MAX) {
-    console.log(`放行（豁免 A · L0 极简道）：${products.length} 条产品路径 ≤${L0_MAX}，消息判据「${l0}」；L0 计数已落账`);
-    recordL0(process.cwd(), products.length, l0);
-    process.exit(0);
+    const newFiles = stagedNew === null ? null : [...stagedNew].filter((f) => isProductPath(f));
+    const diff = gitText(['diff', '--cached', '--unified=0', '--no-color', '--diff-filter=ACMR', '--', ...products]);
+    const addedLines = diff.status === 0
+      ? diff.stdout.split(/\r?\n/).filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+        .map((line) => line.slice(1))
+      : null;
+    const deny = newFiles === null || addedLines === null
+      ? ['暂存列表或 diff 读取失败（fail-closed）']
+      : l0DenyReasons({ stagedFiles: products, newFiles, addedLines, faces: FACES });
+    if (deny.length === 0) {
+      console.log(`放行（豁免 A · L0 极简道）：${products.length} 条产品路径 ≤${L0_MAX}，消息判据「${l0}」；L0 计数已落账`);
+      recordL0(process.cwd(), products.length, l0);
+      process.exit(0);
+    }
+    console.error('BLOCK: L0 判据收紧——以下命中不放行（转 L1：立 plan → confirm-doc 收到 approved 再提交）：');
+    for (const reason of deny) console.error(`- ${reason}`);
   }
   const { draftHits, unstagedApproved } = hints(uncovered, docs, onDisk);
   const shown = uncovered.slice(0, 20);
@@ -302,7 +341,7 @@ function main() {
     for (const d of unstagedApproved) console.error(`- ${d}`);
   }
   console.error('把路径写进 plan，跑 confirm-doc.mjs 收到 approved，并让该 plan 进入本次提交（或已经在 HEAD 里是 approved）；');
-  console.error('产品 ≤5 文件且未命中 L2/L3 的小改可走 L0 极简道：消息体加一行非空 `L0: <判据>`（见 new-task.md §L0）。');
+  console.error('L0 极简道只认用户明确认可、≤5 文件、且不含测试面 / 新增文件 / 新增 export 的机械微改：消息体加 `L0: <机械类别> · 用户认可「<原话>」`（见 new-task.md §L0）；否则转 L1。');
   // BACKLOG #58 ①：未配置产品面时全路径保守触发，文档/分片/凭证也被当产品路径——给出声明指引入口。
   if (FACES && FACES.configured === false) {
     console.error('   本项目没有 .agents/config/project-faces.json：提交门分不清产品路径，暂存的一切路径都按产品路径要求出现在 approved plan 正文——按 .agents/notes/project-configs.md 声明产品面（ui/code/tests/data）后，workflow 文档、确认分片与凭证不再被当作产品路径。');

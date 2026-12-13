@@ -75,8 +75,19 @@ After grading and before coding, copy the step titles of the chosen command into
 
 ## L0 Minimal Path
 
-Criteria: product surface ≤5 files, misses §1 L2/L3, no data-maintenance SQL execution, no new dependencies/build steps.
-Flow: grade → edit → `flow-kit run verify.mjs --face`/`--scope` green → single commit with `L0: <criterion>` in message body.
+Eligible only when all hold:
+- The user explicitly endorsed it as a small change that needs no plan (e.g. "just a typo", "pure formatting", "do this one directly"), and the wording can be carried on the `L0:` line;
+- product surface ≤5 files, misses §1 L2/L3, no data-maintenance SQL execution, no new dependencies/build steps;
+- the edit is mechanical: docs / comments / formatting / spelling / rename only, or a micro-fix that does not change existing behavior.
+
+Not L0 (any hit ⇒ at least L1: file a plan and get it approved before editing):
+- **new exports, public functions / types / constants, new code files, or added / changed tests** — these expand the behavioral and acceptance commitment surface;
+- any user-visible or I/O behavior change;
+- vague or blanket authorization ("follow the project workflow", "use your judgment", "ship it fast", "you decide");
+- using L0 to paper over a missing plan / confirmation chain.
+
+Flow: grade → edit → `flow-kit run verify.mjs --face`/`--scope` green → single commit with `L0: <mechanical category> · user said "<verbatim>"` in the message body.
+Machine face: the commit-msg gate denies L0 when staged paths hit tests, new files, or added `export` lines; if denied, switch to L1 instead of retuning the criterion.
 
 ## L1 Fast Track
 

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
-import { activePathOf, decide } from '../templates/engine/.agents/hooks/check-confirm-order.mjs';
+import { activePathOf, decide, l0DenyReasons } from '../templates/engine/.agents/hooks/check-confirm-order.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(KIT, 'templates', 'engine', '.agents', 'hooks', 'check-confirm-order.mjs');
@@ -193,4 +193,66 @@ test('activePathOf 映射归档路径；decide 按活跃路径判覆盖', () => 
   // notes 类型不映射，仍按原样判定
   assert.deepEqual(decide(['workflow/archive/2026-12/notes/x.md'], docs),
     { uncovered: ['workflow/archive/2026-12/notes/x.md'] });
+});
+
+// L0 收紧（BACKLOG #81）：L0 只认机械微改——测试面 / 新增文件 / 新增 export 一律不放行。
+// 纯函数：判定与 git 解耦，单测锁定负例。
+test('l0DenyReasons：机械微改放行，扩行为承诺面拒绝', () => {
+  const faces = { configured: true, ui: [], code: ['src/'], tests: ['test/'], data: [] };
+  const base = { stagedFiles: ['src/math.mjs'], newFiles: [], addedLines: ['// fix typo', 'return a - b;'], faces };
+  assert.deepEqual(l0DenyReasons(base), []);
+
+  assert.match(l0DenyReasons({ ...base, stagedFiles: ['src/math.mjs', 'test/math.test.mjs'] })[0], /测试面/);
+  assert.match(l0DenyReasons({ ...base, addedLines: ['export function slugify(s) {'] })[0], /新增导出/);
+  assert.match(l0DenyReasons({ ...base, newFiles: ['src/slug.mjs'] })[0], /新增文件/);
+  // module.exports / exports.x 同样是扩张公开面
+  assert.match(l0DenyReasons({ ...base, addedLines: ['module.exports = { a };'] })[0], /新增导出/);
+  // faces 未配置时按测试路径启发式拒绝（`test/`、`tests/`、*.test.*、*.spec.*）
+  assert.match(l0DenyReasons({ ...base, faces: { configured: false } , stagedFiles: ['test/x.mjs'] })[0], /测试/);
+  assert.match(l0DenyReasons({ ...base, faces: { configured: false }, stagedFiles: ['src/x.spec.ts'] })[0], /测试/);
+});
+
+function runL0(dir, judgement) {
+  write(dir, 'msg.txt', `feat: micro\n\nL0: ${judgement}\n`);
+  return spawnSync(process.execPath, [HOOK, path.join(dir, 'msg.txt')], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, FLOW_KIT_PROJECT_ROOT: dir, CHECK_LOOP_NO_LEDGER: '1' },
+  });
+}
+
+function facesRepo() {
+  const dir = repo();
+  write(dir, '.agents/config/project-faces.json', JSON.stringify({ code: ['src/'], tests: ['test/'] }));
+  git(dir, ['add', '.agents/config/project-faces.json']);
+  git(dir, ['commit', '-qm', 'faces']);
+  return dir;
+}
+
+test('L0 提交：新增测试文件被拒，纯注释微改放行', () => {
+  const dir = facesRepo();
+  write(dir, 'src/a.mjs', '// typo hear\nconst a = 1;\n');
+  git(dir, ['add', 'src/a.mjs']);
+  git(dir, ['commit', '-qm', 'src baseline']);
+  write(dir, 'src/a.mjs', '// typo here\nconst a = 1;\n');
+  git(dir, ['add', 'src/a.mjs']);
+  assert.equal(runL0(dir, '纯拼写 · 用户认可「改个错字」').status, 0);
+
+  const dir2 = facesRepo();
+  write(dir2, 'src/a.mjs', 'export const a = 1;\n');
+  write(dir2, 'test/a.test.mjs', 'import { test } from "node:test";\n');
+  git(dir2, ['add', 'src/a.mjs', 'test/a.test.mjs']);
+  const blocked = runL0(dir2, '新增单测 · 用户认可「直接改」');
+  assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+  assert.match(blocked.stderr, /L0 判据收紧/);
+  assert.match(blocked.stderr, /测试面|测试文件/);
+});
+
+test('L0 提交：新增导出被拒，即使没有新增文件', () => {
+  const dir = facesRepo();
+  write(dir, 'src/math.mjs', 'export function add(a, b) { return a + b; }\n');
+  git(dir, ['add', 'src/math.mjs']);
+  const blocked = runL0(dir, '纯逻辑 · 用户认可「按流程来」');
+  assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+  assert.match(blocked.stderr, /新增导出/);
 });

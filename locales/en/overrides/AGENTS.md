@@ -26,7 +26,7 @@ Jump to the corresponding command file by task type:
 
 | Task type | Command file | Responsibility |
 |---|---|---|
-| **L0 minimal** | `.agents/commands/new-task.md` | Fully machine-decidable micro-change; same fast lane as L1: edit → `verify --face`/`--scope` → one commit |
+| **L0 minimal** | `.agents/commands/new-task.md` | User-endorsed, mechanically decidable micro-change; same fast lane as L1: edit → `verify --face`/`--scope` → one commit |
 | **L1 fast lane** | `.agents/commands/new-task.md` | Classify, implement, `verify --scope`, close in one commit (open a skill only for standalone closeout). Do not open `stages.md` |
 | **New requirement / feature** | `.agents/commands/new-task.md` | L1 uses the fast lane; L2/L3 move to `stages.md` |
 | **L2/L3 staged flow** | `.agents/commands/stages.md` | Four chapters Plan→Design→Build→Test: intent → spec → plan + implementation → static gates → UI verification → independent review → closeout |

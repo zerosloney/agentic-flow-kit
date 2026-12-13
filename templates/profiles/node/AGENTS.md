@@ -26,7 +26,7 @@
 
 | 任务类型 | 指令文件 | 核心职责 |
 |---|---|---|
-| **L0 极简道** | `.agents/commands/new-task.md` | 全机器可判的极小改动，与 L1 同走快速道：改码 → `verify --face`/`--scope` → 单笔 commit |
+| **L0 极简道** | `.agents/commands/new-task.md` | 用户明确认可、机器可判的机械微改，与 L1 同走快速道：改码 → `verify --face`/`--scope` → 单笔 commit |
 | **L1 快速道** | `.agents/commands/new-task.md` | 定级、实现、`verify --scope`、单笔关单（仅独立关单场景开技能）。不打开 `stages.md` |
 | **新需求 / 功能** | `.agents/commands/new-task.md` | L1 走快速道；L2/L3 才进 `stages.md` |
 | **L2/L3 阶段流** | `.agents/commands/stages.md` | 四章 Plan→Design→Build→Test：立 intent → 起 spec → 起 plan + 实现 → 静态门 → UI 实测 → 独立复核 → 关单 |
