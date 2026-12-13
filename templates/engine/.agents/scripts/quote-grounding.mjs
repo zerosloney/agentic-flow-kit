@@ -96,6 +96,40 @@ export function normalizeQuote(s) {
     .replace(/[!-/:-@[-`{-~\u2000-\u206f\u3001-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/g, '');
 }
 
+// approvalIntent(quote)：R10-1b 加固（BACKLOG #81）——进入 approved 的委托引文必须表达
+// 「对这份计划的批准」，不能是计划生成前的工作请求。这里只做词面可证伪的窄集判别：
+//   · 明确批准词（批准/同意/认可/放行/确认）、就按/按这份计划、开始/开工、英文 approve/go ahead/ok；
+//   · 否定式（不批准/未确认）直接判无批准意图。
+// 不做语义猜测：引文是否有权授权仍靠 review 与独立复核；本函数只把「显然不是批准」挡在门外。
+const APPROVAL_PATTERNS = [
+  /批准|同意|认可|放行|确认/,
+  /就\s*按|照\s*(这|该|此)/,
+  /按\s*(这份|这个|该份|此)(计划|方案|文档|改动|版本|意图|spec|plan)/i,
+  /按\s*(这|该|此)(个|份)?\s*(执行|做|来|办|推进|关单)/,
+  /可以\s*(开始|做|干|执行|开工)/,
+  /^\s*(通过|可以|行|好|好的|没问题)[。！!.\s]*$/,
+  /(开始|开工|动手)\s*(吧|了)?\s*$/,
+  /\b(approve[sd]?|agreed?|confirm(s|ed)?|proceed|go\s+ahead|lgtm|sounds\s+good)\b/i,
+  /^\s*(ok|okay|yes)[.!。！\s]*$/i,
+];
+const DENY_PATTERNS = [
+  /不(批准|同意|认可|放行|确认)/,
+  /未(批准|同意|认可|确认)/,
+  /(别|不要|勿)(批准|同意|确认)/,
+];
+
+/** 返回命中的批准词（字符串）或 null；quote 为空 / 否定式 → null。 */
+export function approvalIntent(quote) {
+  const raw = String(quote ?? '').trim();
+  if (!raw) return null;
+  if (DENY_PATTERNS.some((re) => re.test(raw))) return null;
+  for (const re of APPROVAL_PATTERNS) {
+    const m = raw.match(re);
+    if (m) return m[0].trim();
+  }
+  return null;
+}
+
 // longestCommonAnchor(a, b)：最长公共**连续**子串长度（规范化入参，O(n*m) 时间 / O(min) 空间）。
 // 引文短（<200 字）、文档 ~40KB，单次确认一份文档，成本可忽略；取滚动一维 DP 避免二维分配。
 export function longestCommonAnchor(a, b) {

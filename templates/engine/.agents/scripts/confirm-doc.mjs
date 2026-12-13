@@ -50,6 +50,9 @@
 //         把同批文档一次确认——这是同一原话跨文档复用的唯一受控重来通道，替代手改状态行）
 //       flow-kit run confirm-doc.mjs <doc...> --delegated "<原话>" --memory m-<12 hex>[,m-<12 hex>]
 //         （确认行引用记忆 id；id 须存在于 .agents/memory/records.jsonl，落台账供注入/采纳度量）
+//       进入 approved（含 --reconfirm）的 --delegated 引文必须表达对这份计划的批准
+//         （批准/同意/就按这份计划…/开始/approve/go ahead/ok 等）；计划生成前的工作请求或
+//         任务描述会被拒绝——那是「让我做」，不是「批准这份计划」（R10-1b，BACKLOG #81）。
 //       台账写入形态：默认分片 .agents/confirmations.d/<doc>.jsonl；--no-shard 或 CONFIRM_SHARDED=0 写主台账
 //   多文档一次传入：TTY 模式天然逐份过目键入；--delegated 默认一次仅一份（2026-09-27
 //   confirm-gate-one-per-call：多份并录曾系统性塌掉 stages.md Build 章「逐件确认」三道门），L1 协作道可
@@ -69,7 +72,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { BATCH_HINT, confirmGateFor, doneGateFor, fixedGateFor, acceptanceEvidenceGate, ACCEPTANCE_SECTION_RE, incidentTrioGate, incidentFixGate, laneOfDoc, specConfirmed, planConfirmedFor, reviewLineFor, scopeGate, commitmentFingerprint, ledgerStateGate } from './stage-gates.mjs';
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
-import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote, normalizeQuote } from './quote-grounding.mjs';
+import { approvalIntent, groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote, normalizeQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
 import { readStore as readMemoryStore } from './memory-lifecycle.mjs';
 
@@ -204,6 +207,16 @@ export function fmLevel(nl) {
     if (m) return m[1].trim();
   }
   return '';
+}
+
+// 批准意图门（R10-1b 加固，BACKLOG #81）：进入 approved 的委托引文要的是用户对这份计划
+// 承诺面的明确认可，不是计划生成前的工作请求/任务描述。词面可证伪的窄集判别；否定式直接拒。
+function refuseNonApprovalQuote(doc, quote) {
+  if (approvalIntent(quote)) return false;
+  console.error(`❌ ${doc} 引文不构成对该计划的批准：${JSON.stringify(String(quote))}`);
+  console.error('   确认门要用户对承诺面的明确认可（如「就按这份计划做」「批准」「可以开始」），不是开工请求或任务描述。');
+  console.error('   请让用户给出明确批准原话后再调用；不要改写/拼接用户消息来凑判据。本份未落账、未写盘。');
+  return true;
 }
 
 const isMain = process.argv[1] && process.argv[1].endsWith('confirm-doc.mjs');
@@ -562,6 +575,10 @@ if (isMain) {
         continue;
       }
       if (refuseReusedQuote(doc)) continue;
+      if (refuseNonApprovalQuote(doc, delegatedQuote)) {
+        refused++;
+        continue;
+      }
       if (!famCache.has(doc)) famCache.set(doc, resolveFamilyTexts(root, doc));
       const grounding = groundQuote({
         quote: delegatedQuote, docText: text, familyTexts: famCache.get(doc),
@@ -872,6 +889,11 @@ if (isMain) {
       const low = lane === 'low';
       if (batchMode && !low) {
         console.error(`❌ ${doc} 泳道「${lane}」（级别「${lvl || '缺失'}」）不在协作道——--batch 批量代录仅限级别 L1；suspect（级别缺失/非法）须先补级别，L2/L3 防御道须逐份确认（本份未落账、未写盘）`);
+        refused++;
+        continue;
+      }
+      // 批准意图门（R10-1b 加固，BACKLOG #81）：进入 approved 的委托引文必须是明确认可。
+      if (target === 'approved' && refuseNonApprovalQuote(doc, delegatedQuote)) {
         refused++;
         continue;
       }
