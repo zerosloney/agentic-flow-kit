@@ -6,7 +6,9 @@
 //   workflow（流程留痕）：只搜 frontmatter + H1 + 指定节（背景 / 目标 / 根因 / 复盘三件套 / 验收标准 / 影响面），
 //     默认全状态可命中、活跃（draft/approved/open）排序 ×1.3 优先；输出带「节名 + 行号」便于节级读取。
 //   wiki（领域知识）：沿用 2026-09-21 降噪口径——默认跳过 .json/.csv、*.visual-check.* 与 >180KB bulk 文件。
-//   两侧排序均为 命中数/√文件KB（防大文件靠体量霸榜）；`-n` 为每语料展示上限。
+//   排序为 BM25（零依赖；CJK 二元组，workflow 活跃 ×1.3）；`-n` 为每语料展示上限。
+//   --eval <file>：同一批查询对比 legacy（命中数/√KB）与 BM25 的 hit@k；无可判查询时
+//   显式输出 insufficient-data（--json 机读）。
 // 结构缓存（2026-09-23 intent kb-search-structure-cache）：可检索子集预提取进 .agents/cache/kb-index.json，
 //   按 [mtimeMs,size] 逐文件失效，口径指纹变化整份作废；匹配/排序/输出路径不变（三路输出与冷扫逐字节一致）；
 //   缓存任何读写异常静默回退全扫。`--include-generated` 走纯扫（bulk 文件不入缓存）。
@@ -44,6 +46,10 @@ const USAGE = `用法: flow-kit run kb-search.mjs [选项] <词1> [词2 ...]（�
   --rebuild 忽略现有缓存重建后回写
   --stats 阶段耗时与缓存命中打到 stderr（stdout 不变；也可设 KB_SEARCH_STATS=1）
   --no-telemetry                 不记录命中遥测（默认把展示命中追加到 .agents/cache/kb-usage.jsonl）
+  --eval <文件>                   hit@k 评测：JSON 数组或 {queries:[{query,expected:[路径]}]}；
+                                  同一批查询分别按 legacy 与 BM25 取前 k 比对，无可判查询输出 insufficient-data
+  --k <N>                         hit@k 的 k，默认 5（仅 --eval）
+  --json                          评测结果机读输出（仅 --eval）
   --help                         打印本说明
 
 退出码：0 正常（含无命中）；1 参数错误（无词 / 词内空白 / 未知选项 / 非法枚举值）`;
@@ -64,6 +70,9 @@ let rebuild = false;
 let stats = process.env.KB_SEARCH_STATS === '1'; // --stats：阶段耗时与缓存命中打到 stderr，stdout 不变
 let filesRaw = ''; // --files <路径,...>：文件关联 OR 词元
 let noTelemetry = false; // --no-telemetry：测试注入/批量脚本跳过命中遥测
+let evalPath = ''; // --eval <file>：hit@k 评测（legacy 排序 vs BM25，同一批查询）
+let evalK = 5; // --k <N>：hit@k 的 k（默认 5）
+let jsonEval = false; // --json：评测结果机读（仅 --eval）
 const words = [];
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
@@ -80,6 +89,9 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--stats') stats = true;
   else if (a === '--no-telemetry') noTelemetry = true;
   else if (a === '--files') filesRaw = args[++i] || '';
+  else if (a === '--eval') evalPath = args[++i] || '';
+  else if (a === '--k') evalK = Number(args[++i]) || 5;
+  else if (a === '--json') jsonEval = true;
   else if (a === '--help' || a === '-h') { console.log(USAGE); process.exit(0); }
   else words.push(a);
 }
@@ -97,10 +109,10 @@ const marks = {};
 const counts = { wf: 0, wiki: 0, hit: 0, miss: 0 };
 let cacheDirty = false;
 let cacheWrote = false;
-if (!words.length && !anyWords.length) { console.error(USAGE); process.exit(1); }
+if (!words.length && !anyWords.length && !evalPath) { console.error(USAGE); process.exit(1); }
 // 空 query 校验（board-kb-p1）：空字符串词 includes('') 恒真 → 全量命中噪声（实测 109 文件命中）——参数错误
 const qWords = words.map((w) => w.trim()).filter(Boolean);
-if (!qWords.length && !anyWords.length) { console.error(`检索词不能为空（纯空白/空串）\n\n${USAGE}`); process.exit(1); }
+if (!evalPath && !qWords.length && !anyWords.length) { console.error(`检索词不能为空（纯空白/空串）\n\n${USAGE}`); process.exit(1); }
 // 词内空白拦截（2026-10-09 P3-1）：`kb-search "托盘 导入"`（带引号单参数）此前静默 0 命中——
 // 会被当「无同类历史」采信进 incident 回路（假阴性）。词内含空白 = 参数错误 fail-loud；
 // 空格短语检索本就不受支持（拆词 AND 命中面是短语的超集），无损失面。
@@ -198,6 +210,50 @@ function matchWords(lines, words, anyWords = []) {
   const shown = [...new Map(lines.map((x) => [x.ln, x])).values()].sort((a, b) => a.ln - b.ln).slice(0, 3);
   return { total, shown };
 }
+
+// ---- BM25 排序（R10-3，零依赖）：候选集不变（沿用 matchWords 的 AND/OR 命中面），只换排序。
+// CJK 用二元组（无分词器依赖）；ASCII/数字按词。文档长度 = 可检索行 token 总数；
+// workflow 的活跃 ×1.3 是既有业务先验，保留为得分乘子。
+function tokenizeTerms(text) {
+  const out = [];
+  const re = /[\p{Script=Han}]+|[a-z0-9_]+/gu;
+  for (const m of String(text).toLowerCase().matchAll(re)) {
+    const t = m[0];
+    if (/[a-z0-9_]/.test(t[0]) || t.length === 1) out.push(t);
+    else for (let i = 0; i < t.length - 1; i++) out.push(t.slice(i, i + 2));
+  }
+  return out;
+}
+
+function bm25Rank(results, terms, k1 = 1.2, b = 0.75) {
+  const n = results.length;
+  if (!n) return results;
+  const q = [...new Set(terms.filter(Boolean))];
+  const df = new Map(q.map((t) => [t, 0]));
+  for (const r of results) {
+    const seen = new Set(r._terms);
+    for (const t of q) if (seen.has(t)) df.set(t, df.get(t) + 1);
+  }
+  const lens = results.map((r) => r._terms.length);
+  const avg = lens.reduce((a, x) => a + x, 0) / n || 1;
+  results.forEach((r, i) => {
+    const tf = new Map();
+    for (const t of r._terms) tf.set(t, (tf.get(t) || 0) + 1);
+    let score = 0;
+    for (const t of q) {
+      const f = tf.get(t) || 0;
+      if (!f) continue;
+      const idf = Math.log(1 + (n - df.get(t) + 0.5) / (df.get(t) + 0.5));
+      score += idf * (f * (k1 + 1)) / (f + k1 * (1 - b + b * (lens[i] / avg)));
+    }
+    r.score = score * r._boost;
+    delete r._terms;
+    delete r._boost;
+  });
+  return results.sort((a, b2) => b2.score - a.score || b2.legacyScore - a.legacyScore || a.file.localeCompare(b2.file));
+}
+
+const bm25Terms = () => tokenizeTerms([...words, ...anyWords].join(' '));
 
 // ---- 结构缓存：可检索子集预提取，[mtimeMs,size] 两元组逐文件失效，指纹变即整份作废 ----
 // 键 = <检索根 cwd>::<相对路径>（多语料根共存一文件，fixture 临时目录天然隔离）；读写任何异常静默回退全扫。
@@ -332,15 +388,18 @@ function searchWorkflow(words) {
       if (!hits) continue;
       const kb = e.st[1] / 1024;
       const active = ACTIVE_STATUS.includes(status);
+      const legacyScore = (hits.total / Math.sqrt(Math.max(kb, 0.1))) * (active ? 1.3 : 1);
       results.push({
         file: `${rel}/${f}`, title: e.title || '', status, level: meta['级别'] || '—', module,
         total: hits.total, shown: hits.shown, kb,
-        score: (hits.total / Math.sqrt(Math.max(kb, 0.1))) * (active ? 1.3 : 1),
+        score: legacyScore, legacyScore,
+        _terms: tokenizeTerms(e.lines.map((x) => x.line).join('\n')),
+        _boost: active ? 1.3 : 1,
       });
       }
     }
   }
-  return results.sort((a, b) => b.score - a.score);
+  return bm25Rank(results, bm25Terms());
 }
 
 // ---- wiki 检索（口径同 2026-09-21 降噪版 wiki-search）----
@@ -376,10 +435,16 @@ function searchWiki(words) {
       const hits = matchWords(e.lines.filter((x) => words.some((w) => x.line.includes(w)) || anyWords.some((w) => x.line.includes(w))), words, anyWords);
       if (!hits) continue;
       const kb = size / 1024;
-      results.push({ file: key, total: hits.total, shown: hits.shown, kb, score: hits.total / Math.sqrt(Math.max(kb, 0.1)) });
+      const legacyScore = hits.total / Math.sqrt(Math.max(kb, 0.1));
+      results.push({
+        file: key, total: hits.total, shown: hits.shown, kb,
+        score: legacyScore, legacyScore,
+        _terms: tokenizeTerms(e.lines.map((x) => x.line).join('\n')),
+        _boost: 1,
+      });
     }
   }
-  return { results: results.sort((a, b) => b.score - a.score), skipped };
+  return { results: bm25Rank(results, bm25Terms()), skipped };
 }
 
 // ---- memory 检索：ADR / 决策地图 / 术语表（长期记忆，不走四类状态机）----
@@ -413,19 +478,114 @@ function searchMemory(words) {
     if (!hits) continue;
     const kb = Buffer.byteLength(text, 'utf8') / 1024;
     const rel = p.replace(/\\/g, '/').replace(/^workflow\//, '');
+    const legacyScore = hits.total / Math.sqrt(Math.max(kb, 0.1));
     results.push({
       file: rel, title, status: meta['状态'] || '',
       total: hits.total, shown: hits.shown, kb,
-      score: hits.total / Math.sqrt(Math.max(kb, 0.1)),
+      score: legacyScore, legacyScore,
+      _terms: tokenizeTerms(lines.map((x) => x.line).join('\n')),
+      _boost: 1,
     });
   }
-  return results.sort((a, b) => b.score - a.score);
+  return bm25Rank(results, bm25Terms());
 }
 
 // ---- 输出 ----
 const top = (arr) => (limit ? arr.slice(0, limit) : arr);
 let anyHits = 0;
 const usedDocs = []; // 实际展示的命中文档（workflow/ 与 wiki/ 前缀相对路径），供命中遥测
+
+// ---- hit@k 评测（R10-3）：同一批查询分别按 legacy 排序与 BM25 排序取前 k，
+// 与期望路径集合比对；没有一组「有 expected 且有命中」的查询时显式 insufficient-data。
+function evalCorpora(queryWords) {
+  const all = [];
+  if (scope === 'workflow' || scope === 'all') {
+    for (const r of searchWorkflow(queryWords)) all.push({ ...r, repoPath: `workflow/${r.file}` });
+  }
+  if (scope === 'wiki' || scope === 'all') {
+    for (const r of searchWiki(queryWords).results) all.push({ ...r, repoPath: `wiki/${r.file}` });
+  }
+  if (scope === 'memory' || scope === 'all') {
+    for (const r of searchMemory(queryWords)) all.push({ ...r, repoPath: `workflow/${r.file}` });
+  }
+  return all;
+}
+
+function evaluateLegacyAndBm25(file, k) {
+  const spec = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));
+  const queries = Array.isArray(spec) ? spec : (Array.isArray(spec?.queries) ? spec.queries : []);
+  const rows = [];
+  let evaluated = 0;
+  for (const item of queries) {
+    const queryWords = Array.isArray(item?.query)
+      ? item.query.map(String)
+      : String(item?.query || '').split(/\s+/).filter(Boolean);
+    const expected = (Array.isArray(item?.expected) ? item.expected : [])
+      .map((x) => String(x).replace(/\\/g, '/').replace(/^\.\//, ''));
+    const all = evalCorpora(queryWords);
+    const legacyTop = [...all]
+      .sort((a, b) => b.legacyScore - a.legacyScore || a.repoPath.localeCompare(b.repoPath))
+      .slice(0, k).map((r) => r.repoPath);
+    const bm25Top = [...all]
+      .sort((a, b) => b.score - a.score || a.repoPath.localeCompare(b.repoPath))
+      .slice(0, k).map((r) => r.repoPath);
+    let status = 'ok';
+    if (!expected.length) status = 'no-expected';
+    else if (!all.length) status = 'no-hits';
+    const legacyHit = status === 'ok' && legacyTop.some((p) => expected.includes(p));
+    const bm25Hit = status === 'ok' && bm25Top.some((p) => expected.includes(p));
+    if (status === 'ok') evaluated += 1;
+    rows.push({
+      query: queryWords.join(' '), expected, status,
+      legacy: { top: legacyTop, hit: legacyHit },
+      bm25: { top: bm25Top, hit: bm25Hit },
+    });
+  }
+  const rate = (hitCount) => (evaluated ? Math.round((hitCount / evaluated) * 1000) / 10 : null);
+  const legacyHits = rows.filter((r) => r.legacy.hit).length;
+  const bm25Hits = rows.filter((r) => r.bm25.hit).length;
+  const legacy = { hits: legacyHits, hitAtK: rate(legacyHits) };
+  const bm25 = { hits: bm25Hits, hitAtK: rate(bm25Hits) };
+  return {
+    status: evaluated ? 'ok' : 'insufficient-data',
+    k,
+    queries: queries.length,
+    evaluated,
+    legacy,
+    bm25: { ...bm25, delta: evaluated ? Math.round((bm25.hitAtK - legacy.hitAtK) * 10) / 10 : null },
+    rows,
+  };
+}
+
+function renderEvalReport(report) {
+  if (report.status === 'insufficient-data') {
+    return `[kb-eval] insufficient-data：${report.queries} 条查询里没有一条同时具备 expected 与命中（k=${report.k}）`;
+  }
+  const out = [`[kb-eval] k=${report.k} 查询 ${report.queries} / 可判 ${report.evaluated}：` +
+    `legacy hit@${report.k} ${report.legacy.hitAtK}%（${report.legacy.hits}/${report.evaluated}），` +
+    `BM25 hit@${report.k} ${report.bm25.hitAtK}%（${report.bm25.hits}/${report.evaluated}，delta ${report.bm25.delta > 0 ? '+' : ''}${report.bm25.delta}）`];
+  for (const row of report.rows) {
+    const mark = row.status === 'ok' ? `${row.legacy.hit ? 'L✓' : 'L✗'} ${row.bm25.hit ? 'B✓' : 'B✗'}` : row.status;
+    out.push(`- [${mark}] ${row.query} → legacy[${row.legacy.top.join(', ')}] / BM25[${row.bm25.top.join(', ')}]`);
+  }
+  return out.join('\n');
+}
+
+if (evalPath) {
+  if (!Number.isInteger(evalK) || evalK < 1) {
+    console.error(`--k 须为正整数（现 ${evalK}）\n\n${USAGE}`);
+    process.exit(1);
+  }
+  let report;
+  try {
+    report = evaluateLegacyAndBm25(evalPath, evalK);
+  } catch (err) {
+    console.error(`❌ 评测文件读取/解析失败：${err.message}`);
+    process.exit(1);
+  }
+  console.log(jsonEval ? JSON.stringify(report, null, 2) : renderEvalReport(report));
+  process.exit(0);
+}
 
 if (scope === 'workflow' || scope === 'all') {
  const tWf = performance.now();
@@ -474,7 +634,7 @@ if (scope === 'memory' || scope === 'all') {
 }
 
 console.log(`\n${anyHits ? `合计 ${anyHits} 个文件命中（${words.join(' AND ')}）` : `无命中（${words.join(' AND ')}）`}` +
-  `；排序：命中数/√文件KB${scope === 'memory' ? '；memory = ADR / glossary / decision-maps' : (scope === 'workflow' ? '' : '（workflow 侧活跃 ×1.3）')}` +
+  `；排序：BM25（零依赖）${scope === 'memory' ? '；memory = ADR / glossary / decision-maps' : (scope === 'workflow' ? '（活跃 ×1.3）' : '（workflow 侧活跃 ×1.3）')}` +
   (scope === 'all' ? '；`--scope` 限定语料、`--status all` 显式全量' : ''));
 
 recordUsage(usedDocs); // 命中遥测（--no-telemetry 跳过；失败静默）

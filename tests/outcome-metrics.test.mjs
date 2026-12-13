@@ -105,3 +105,44 @@ test('aggregates runtime states and runtime usage ledger rows', () => {
   assert.equal(Math.round(m.runtime.usage.costUsd * 100) / 100, 0.15);
   assert.match(renderMarkdown(m), /Runtime 完成率 \| Leading \| 50%/);
 });
+
+test('memory injection hit rate and adoption rate come from records, hits and confirmations', () => {
+  const root = tmp();
+  const rec = (id, text, state) => ({ id, key: text, text, state, source: { kind: 'manual', ref: '' }, refs: [], tags: [], hits: 0 });
+  write(root, '.agents/memory/records.jsonl', [
+    JSON.stringify(rec('m-aaaaaaaaaaaa', '先复现失败测试', 'active')),
+    JSON.stringify(rec('m-bbbbbbbbbbbb', '提交前跑全量测试', 'active')),
+    JSON.stringify(rec('m-cccccccccccc', '候选记忆', 'candidate')),
+  ].join('\n') + '\n');
+  write(root, '.agents/cache/memory-hits.jsonl', [
+    JSON.stringify({ ts: iso(now), query: '测试', results: [{ id: 'm-aaaaaaaaaaaa', kind: 'memory', origin: 'local' }] }),
+    JSON.stringify({ ts: iso(now), query: '候选', results: [{ id: 'm-cccccccccccc', kind: 'memory', origin: 'local' }] }),
+  ].join('\n') + '\n');
+  write(root, '.agents/confirmations.d/demo.jsonl', [
+    JSON.stringify({ ts: iso(now), doc: 'workflow/plans/demo.md', stage: 'approved', memory: ['m-aaaaaaaaaaaa'] }),
+    JSON.stringify({ ts: iso(now), doc: 'workflow/plans/demo.md', stage: 'done', memory: ['m-bbbbbbbbbbbb'] }),
+    JSON.stringify({ ts: iso(now), doc: 'workflow/plans/demo.md', stage: 'draft', memory: ['m-cccccccccccc'] }),
+  ].join('\n') + '\n');
+
+  const m = collect(root, { days: 30, now: now.getTime() });
+  assert.equal(m.memory.injectedActive, 2);
+  assert.equal(m.memory.hitIds, 1);
+  assert.equal(m.memory.injectionHitRate, 50);
+  assert.equal(m.memory.citedIds, 2);
+  assert.equal(m.memory.adoptedIds, 2);
+  assert.equal(m.memory.adoptionRate, 100);
+  assert.deepEqual(m.memory.insufficient, []);
+  const md = renderMarkdown(m);
+  assert.match(md, /记忆注入命中率/);
+  assert.match(md, /记忆采纳率/);
+});
+
+test('memory metrics report insufficient-data instead of zero when nothing is injected', () => {
+  const root = tmp();
+  const m = collect(root, { days: 30 });
+  assert.equal(m.memory.injectedActive, 0);
+  assert.equal(m.memory.injectionHitRate, null);
+  assert.equal(m.memory.adoptionRate, null);
+  assert.ok(m.memory.insufficient.includes('no-injected-memory'));
+  assert.match(renderMarkdown(m), /insufficient-data|数据不足/);
+});

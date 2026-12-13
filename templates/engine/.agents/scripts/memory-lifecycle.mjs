@@ -325,7 +325,8 @@ export function renderInjectedBlock(records, cfg = DEFAULT_CONFIG) {
   for (const record of active) {
     const text = record.text.replace(/\s+/g, ' ').trim();
     const ref = record.source.ref || record.refs[0] || '';
-    lines.push(`- ${text}${ref ? `（来源：${ref}）` : ''}`);
+    // id 前置：注入层是 agent 主要入口，带上 id 才能在 confirm-doc --memory 里被引用（R10-3）。
+    lines.push(`- [${record.id}] ${text}${ref ? `（来源：${ref}）` : ''}`);
   }
   lines.push(end);
   return lines.join('\n');
@@ -963,7 +964,7 @@ function main() {
       else {
         for (const r of res.results) {
           const origin = r.origin === 'local' ? '' : `${r.origin} · `;
-          console.log(`${r.score}  [${r.kind}] ${origin}${r.ref}`);
+          console.log(`${r.score}  [${r.kind}] ${r.id} · ${origin}${r.ref}`);
           console.log(`     ${r.text.replace(/\s+/g, ' ').slice(0, 160)}`);
         }
       }

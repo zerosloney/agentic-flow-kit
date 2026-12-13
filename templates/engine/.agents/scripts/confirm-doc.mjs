@@ -23,7 +23,9 @@
 // 台账：.agents/confirmations.d/<doc 基名>.jsonl 分片（入 git、追加式；2026-10-12 起为默认写入口径，
 //   --no-shard / CONFIRM_SHARDED=0 可回退主台账 .agents/confirmations.jsonl）——每行 {ts, doc, stage,
 //   fingerprint(64位), prev, source:"tty"|"chat-delegated"|"chat-delegated-revert",
-//   quote?(仅委托行), batch, seq, of, policyVersion}。撤销注记行 stage=revert-draft、fingerprint="n/a"。
+//   quote?(仅委托行), batch, seq, of, policyVersion, memory?}。撤销注记行 stage=revert-draft、fingerprint="n/a"。
+//   memory（R10-3，纯增字段）：本次确认引用的记忆 id 数组（--memory m-<12 hex>，校验记录存在）；
+//   供 outcome-metrics 计算注入命中率 / 采纳率。
 //   policyVersion（BACKLOG 33 任务级规范版本归属，2026-11-18 起纯增字段、历史行不回填）：确认时刻的
 //   kit 规范版本，单源 = policy.mjs loadKitPolicy（装户 engine.json 的 policyVersion，缺失/不在表内回退 1）。
 //   分片按 doc 命名：跨端确认不同 doc 写不同文件，从根上消除「每合并必冲突 + 手工重建」；同一 doc 被
@@ -46,6 +48,8 @@
 //       flow-kit run confirm-doc.mjs <doc> --revert --delegated "<该次放行原话>"（脚本化撤销：approved → draft，
 //         台账追加 stage=revert-draft / fingerprint=n/a / source=chat-delegated-revert；撤销后可用 --batch
 //         把同批文档一次确认——这是同一原话跨文档复用的唯一受控重来通道，替代手改状态行）
+//       flow-kit run confirm-doc.mjs <doc...> --delegated "<原话>" --memory m-<12 hex>[,m-<12 hex>]
+//         （确认行引用记忆 id；id 须存在于 .agents/memory/records.jsonl，落台账供注入/采纳度量）
 //       台账写入形态：默认分片 .agents/confirmations.d/<doc>.jsonl；--no-shard 或 CONFIRM_SHARDED=0 写主台账
 //   多文档一次传入：TTY 模式天然逐份过目键入；--delegated 默认一次仅一份（2026-09-27
 //   confirm-gate-one-per-call：多份并录曾系统性塌掉 stages.md Build 章「逐件确认」三道门），L1 协作道可
@@ -67,6 +71,7 @@ import { BATCH_HINT, confirmGateFor, doneGateFor, fixedGateFor, acceptanceEviden
 import { loadKitPolicy, latestFreshVerifyLine } from './policy.mjs';
 import { groundQuote, resolveFamilyTexts, GROUND_ANCHOR_MIN, MAX_DELEGATED_QUOTE, findReusedDelegatedQuote, normalizeQuote } from './quote-grounding.mjs';
 import { loadFaces, isProductPath } from './faces.mjs';
+import { readStore as readMemoryStore } from './memory-lifecycle.mjs';
 
 // freshVerify(root)：返回 24h 窗口内最新绿行对象（判定单源 policy.latestFreshVerifyLine）。只读，
 // 台账缺失/不可读一律 null（=无凭证，advisory 层 fail-open）。返回对象而非布尔是为了比对绿行的
@@ -212,6 +217,7 @@ if (isMain) {
   let strictQuote = false; // 引文接地收硬（--strict-quote）：接地不成立即拒绝落账（默认 advisory）
   let reconfirmMode = false; // 重新确认（--reconfirm）：approved 档承诺面被改写后用户重新点头——不推进状态，只重录指纹
   let revertMode = false; // 脚本化撤销（--revert，R10-1）：approved → draft，用户原话授权的可审计回退，替代手改状态行
+  const memoryRaw = []; // --memory <id[,id]>（R10-3）：本次确认引用的记忆 id，落台账供注入命中/采纳度量
   // 分片台账为默认写入口径（ledger-shard-default）：确认行进 .agents/confirmations.d/<doc 基名>.jsonl，
   // 跨端/跨 worktree 确认不同 doc 时写不同文件，从根上消除「每合并必冲突 + 手工重建仪式」；
   // 同一 doc 被两端并发确认时由 .gitattributes 的 merge=jsonl-union 驱动取并集。
@@ -223,12 +229,12 @@ if (isMain) {
   // --root / --delegated / --to 的值由后一个参数消费（不参与判定），其余为布尔开关。
   const KNOWN_OPTIONS = new Set([
     '--root', '--delegated', '--to',
-    '--auto', '--batch', '--strict-quote', '--reconfirm', '--revert', '--shard', '--no-shard',
+    '--auto', '--batch', '--strict-quote', '--reconfirm', '--revert', '--shard', '--no-shard', '--memory',
   ]);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i].startsWith('--') && !KNOWN_OPTIONS.has(argv[i])) {
       console.error(`❌ 未知选项：${argv[i]}`);
-      console.error('用法：flow-kit run confirm-doc.mjs <doc...> [--delegated "<用户对话原话>" | --auto] [--batch] [--strict-quote] [--reconfirm] [--revert] [--to superseded|cancelled] [--root <仓库根>] [--no-shard]');
+      console.error('用法：flow-kit run confirm-doc.mjs <doc...> [--delegated "<用户对话原话>" | --auto] [--batch] [--strict-quote] [--reconfirm] [--revert] [--to superseded|cancelled] [--memory <m-id[,m-id]>] [--root <仓库根>] [--no-shard]');
       process.exit(2);
     }
     if (argv[i] === '--root') root = path.resolve(argv[++i]);
@@ -241,7 +247,31 @@ if (isMain) {
     else if (argv[i] === '--revert') revertMode = true;
     else if (argv[i] === '--shard') shardMode = true;
     else if (argv[i] === '--no-shard') shardMode = false;
+    else if (argv[i] === '--memory') memoryRaw.push(argv[++i] ?? '');
     else docs.push(argv[i].replace(/\\/g, '/'));
+  }
+  // --memory（R10-3）：只接受 memory-lifecycle 生成的 id，并校验记录存在——伪造 id 会污染
+  // outcome-metrics 的注入命中/采纳口径，故 fail-closed；字段本身纯增，不带旗标时台账字节不变。
+  const memoryIds = [...new Set(memoryRaw
+    .flatMap((raw) => String(raw).split(','))
+    .map((id) => id.trim())
+    .filter(Boolean))];
+  if (memoryRaw.length) {
+    if (!memoryIds.length) {
+      console.error('用法：--memory 需要至少一个 id（m-<12 hex>；先 flow-kit run memory-lifecycle.mjs list 查）');
+      process.exit(1);
+    }
+    const badFormat = memoryIds.filter((id) => !/^m-[0-9a-f]{12}$/.test(id));
+    if (badFormat.length) {
+      console.error(`用法：--memory 只接受 memory-lifecycle 生成的 id（m-<12 hex>）：${badFormat.join(', ')}`);
+      process.exit(1);
+    }
+    const known = new Set(readMemoryStore(root).records.map((r) => r.id));
+    const unknown = memoryIds.filter((id) => !known.has(id));
+    if (unknown.length) {
+      console.error(`❌ --memory 引用不存在的记忆 id：${unknown.join(', ')}——先 memory-lifecycle add / promote，或去掉 --memory`);
+      process.exit(1);
+    }
   }
   if (argv.includes('--shard') && argv.includes('--no-shard')) {
     console.error('用法：--shard 与 --no-shard 互斥——分片已是默认写入口径，显式回退主台账只需 --no-shard');
@@ -385,6 +415,8 @@ if (isMain) {
   // 「这个任务按哪版规范确认过」的直接判定依据。单源 = policy.mjs loadKitPolicy（装户
   // .agents/config/engine.json 的 policyVersion，缺失/不在表内回退 1）；进程内只读一次。
   const policyVersion = loadKitPolicy(root).policyVersion;
+  // 台账引用字段（R10-3）：不带 --memory 时为空对象——存量行/无引用调用的 JSON 字节不变。
+  const memoryField = memoryIds.length ? { memory: memoryIds } : {};
   // 应答来源（**仅测试用**注入，见 CONFIRM_DOC_TEST_ANSWERS）：TTY 多文档路径的 batch/seq/of 是并录
   // 审计的判别基础，必须可端到端验证；而 spawnSync 的管道 stdin 是「写完即关」，readline 会在第二个
   // question 注册前吞掉后续行、且 stdin 已 EOF → 第 2 份必然挂住（**不是无 TTY 的限制**，是管道 EOF；
@@ -512,6 +544,7 @@ if (isMain) {
         source: 'chat-delegated-revert', quote: delegatedQuote,
         batch, seq, of: docs.length,
         policyVersion,
+        ...memoryField,
       }, { shard: shardMode });
       console.log(`↩ ${doc} approved → draft（撤销已落账：revert-draft；之后可用 --batch 把同批文档一次确认）`);
       confirmed++;
@@ -563,6 +596,7 @@ if (isMain) {
         // 「全行 brief 批次豁免」才成立；漏写会让 --batch --reconfirm 被误报「确认并录」。
         ...(lane === 'low' ? { brief: true } : {}),
         policyVersion, // 规范版本归属（BACKLOG 33，单源 loadKitPolicy）：确认时刻 kit 规范版本
+        ...memoryField,
       }, { shard: shardMode });
       console.log(`✓ ${doc} 重新确认（状态仍为 approved；内容指纹 ${rfp.slice(0, 16)}，承诺面指纹 ${rcommit}）`);
       confirmed++;
@@ -824,6 +858,7 @@ if (isMain) {
         source: `ai-auto-trust-L${trustConfig.level}`, quote: `AI 自治放行 (Trust Level ${trustConfig.level})`,
         batch, seq, of: docs.length,
         policyVersion, // 规范版本归属（BACKLOG 33，单源 loadKitPolicy）：确认时刻 kit 规范版本
+        ...memoryField,
       }, { shard: shardMode });
       console.log(`✓ ${doc} ${st} → ${target}（指纹 ${fp.slice(0, 16)}，AI 自治已记账：source=ai-auto-trust-L${trustConfig.level}）`);
       confirmed++;
@@ -873,6 +908,7 @@ if (isMain) {
         // 检查 15 并录审计对全 brief 批次豁免「确认并录」告警
         ...(low ? { brief: true } : {}),
         policyVersion, // 规范版本归属（BACKLOG 33，单源 loadKitPolicy）：确认时刻 kit 规范版本
+        ...memoryField,
       }, { shard: shardMode });
       console.log(low
         ? `✓ ${doc} ${st} → ${target} [${lvl} 协作道/异步审计]（指纹 ${fp.slice(0, 16)}）`
@@ -898,6 +934,7 @@ if (isMain) {
       source: 'tty',
       batch, seq, of: docs.length, // 调用事实（形态无关：TTY 多文档天然逐件过目，of>1 不构成违规）
       policyVersion, // 规范版本归属（BACKLOG 33，单源 loadKitPolicy）：确认时刻 kit 规范版本
+      ...memoryField,
     }, { shard: shardMode });
     console.log(`✓ ${doc} → ${target}（指纹 ${fp.slice(0, 16)}，台账已记）`);
     confirmed++;

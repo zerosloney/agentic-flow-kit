@@ -13,6 +13,8 @@
 //   - 派发报告预算超限月（workflow/delegations.d 分片正文字数，advisory）——计量单源
 //   - Guard MCP 审计：放行/拒绝/失败关闭计数（.agents/mcp-audit.jsonl，server=flow-kit-guard）
 //     = agg-delegations.reportBudgetStats（口径：月合计 vs 报告数×单报告预算，分片去空白字符，不造数）
+//   - 记忆注入命中率 / 采纳率（R10-3）：活跃注入记忆 vs 查询命中（memory-hits.jsonl）与
+//     确认台账引用（confirm-doc --memory）；全量口径，缺源时显式 insufficient，不把 0 当结论
 //
 // 输出：workflow/metrics/outcome.md；--json 输出机器可读。
 // 诚实边界：只聚合已有台账；缺源在报告末尾单列，不造数、不把 0 当“很好”。
@@ -23,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { reportBudgetStats } from './agg-delegations.mjs';
+import { readStore as readMemoryStore } from './memory-lifecycle.mjs';
 
 export function readText(file) {
   try {
@@ -214,6 +217,53 @@ export function collect(root, { days = 30, now = Date.now()} = {}) {
   };
   if (!runtimeStates.length && !usageRows.length) missing.push('.agents/cache/runtime/');
 
+  // 4.7) 记忆注入效果（R10-3）：全量口径，不受 --days 限制——注入层是当前状态，命中/引用是累计事实。
+  //     注入命中率 = 被查询命中过的活跃注入记忆 / 活跃注入记忆；
+  //     采纳率 = 在 approved/done/fixed/closed 确认行被引用的活跃注入记忆 / 活跃注入记忆。
+  const memFile = path.join(root, '.agents', 'memory', 'records.jsonl');
+  const memRows = (() => {
+    try {
+      return readMemoryStore(root).records;
+    } catch {
+      return [];
+    }
+  })();
+  if (!fs.existsSync(memFile)) missing.push('.agents/memory/records.jsonl');
+  const injectedIds = new Set(memRows.filter((r) => r && r.state === 'active').map((r) => r.id));
+  const hitIds = new Set();
+  for (const row of readJsonl(path.join(root, '.agents', 'cache', 'memory-hits.jsonl'))) {
+    for (const hit of Array.isArray(row?.results) ? row.results : []) {
+      if (hit && injectedIds.has(hit.id)) hitIds.add(hit.id);
+    }
+  }
+  const ledgerRows = readJsonl(path.join(root, '.agents', 'confirmations.jsonl'));
+  const shardDir = path.join(root, '.agents', 'confirmations.d');
+  for (const name of listFiles(shardDir, /\.jsonl$/)) ledgerRows.push(...readJsonl(path.join(shardDir, name)));
+  const citedIds = new Set();
+  const adoptedIds = new Set();
+  const ADOPTING = new Set(['approved', 'done', 'fixed', 'closed']);
+  for (const row of ledgerRows) {
+    if (!row || !Array.isArray(row.memory)) continue;
+    for (const id of row.memory) {
+      if (!injectedIds.has(id)) continue;
+      citedIds.add(id);
+      if (ADOPTING.has(row.stage)) adoptedIds.add(id);
+    }
+  }
+  const insufficient = [];
+  if (!injectedIds.size) insufficient.push('no-injected-memory');
+  if (!hitIds.size) insufficient.push('no-memory-hits');
+  if (!citedIds.size) insufficient.push('no-memory-citations');
+  out.memory = {
+    injectedActive: injectedIds.size,
+    hitIds: hitIds.size,
+    injectionHitRate: pct(hitIds.size, injectedIds.size),
+    citedIds: citedIds.size,
+    adoptedIds: adoptedIds.size,
+    adoptionRate: pct(adoptedIds.size, injectedIds.size),
+    insufficient,
+  };
+
   // 5) 返工提交占比（可选：无 git 时省略——gitSubjects/reworkStats 单源，owner-digest 同源引用）
   const subjects = gitSubjects(root, since);
   if (subjects) out.rework = reworkStats(subjects);
@@ -255,6 +305,8 @@ export function renderMarkdown(m) {
     `| Guard MCP 拒绝 | Leading | ${m.mcp.denied}/${m.mcp.total} 次拒绝；fail-closed ${m.mcp.failClosed}；工具 ${toolSummary} |`,
     `| Runtime 完成率 | Leading | ${fmt(m.runtime?.passRate)}（done ${m.runtime?.done ?? 0}/${m.runtime?.runs ?? 0} runs，steps ${m.runtime?.steps ?? 0}；verification selected ${m.runtime?.verification?.selected ?? 0} / fallback-full ${m.runtime?.verification?.['fallback-full'] ?? 0}；tokens ${m.runtime?.usage?.tokens ?? 0}；cost ${m.runtime?.usage?.costUsd ?? 0} USD） |`,
     `| 复核采纳率 | Leading | ${fmt(m.review.adoptionRate)}（采纳 ${m.review.adopted} / 拒绝 ${m.review.rejected} / 误报 ${m.review.misreport}） |`,
+    `| 记忆注入命中率 | Leading | ${fmt(m.memory.injectionHitRate)}（命中 ${m.memory.hitIds}/${m.memory.injectedActive} 条活跃注入记忆${m.memory.insufficient.length ? `；insufficient-data：${m.memory.insufficient.join(', ')}` : ''}） |`,
+    `| 记忆采纳率 | Leading | ${fmt(m.memory.adoptionRate)}（审批/关单行引用 ${m.memory.adoptedIds}/${m.memory.injectedActive}；任意确认行引用 ${m.memory.citedIds}） |`,
     `| 返工提交占比 | Lagging | ${m.rework ? `${fmt(m.rework.rate)}（${m.rework.rework}/${m.rework.commits}）` : '—（无 git）'} |`,
     `| 派发报告预算超限 | Leading | ${m.reportBudget && m.reportBudget.budget != null ? `预算 ${m.reportBudget.budget} 字符（advisory）；delegations.d 分片正文超限 ${m.reportBudget.overCount}/${m.reportBudget.shards} 月${m.reportBudget.overMonths.length ? `（${m.reportBudget.overMonths.join('、')}）` : ''}（口径：月合计 vs 报告数×单报告预算，分片去空白字符）` : '—'} |`,
     `| 未关闭事故 | Lagging | ${m.incidents.open}/${m.incidents.total} |`,

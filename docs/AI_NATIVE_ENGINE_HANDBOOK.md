@@ -1249,15 +1249,19 @@ flow-kit run --list
 # 执行脚本
 flow-kit run pipeline-run.mjs status --run <run-id>
 flow-kit run confirm-doc.mjs <doc> --delegated "<用户原话>"
+flow-kit run confirm-doc.mjs <doc> --delegated "<用户原话>" --memory m-xxxxxxxxxxxx
 flow-kit run verify.mjs --scope
 flow-kit run kb-search.mjs "GDPR"
 flow-kit run kb-search.mjs --scope memory "中介层"
+flow-kit run kb-search.mjs --eval tmp/kb-eval.json --k 5 --json
 flow-kit run gen-workflow-index.mjs --check
 
 # Hook 诊断
 flow-kit hook --list
 flow-kit hook --help
 ```
+
+`kb-search.mjs` 默认按 BM25 排序（CJK 二元组、零依赖）；`--eval <file> --k N` 对同一批查询分别按 legacy（命中数/√KB）与 BM25 取前 k 比对，没有可判查询时显式输出 `insufficient-data`。`confirm-doc --memory m-…` 把记忆引用写入确认台账，`outcome-metrics` 据此输出注入命中率与采纳率。
 
 Hook 诊断还支持 `check`、`status`、`test` 子命令，用于检查接线、查看状态和注入测试 payload。
 
