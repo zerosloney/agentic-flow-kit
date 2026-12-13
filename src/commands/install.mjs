@@ -20,7 +20,9 @@ import { scanGateConfigs } from '../install/gate-summary.mjs';
 import { buildVars } from '../render/tokens.mjs';
 import { HOST_NAMES, HOSTS, resolveHost, canonicalHostName } from '../hosts/registry.mjs';
 import { GUARD_MCP_SERVER_NAME, stripMcpFromRoot } from '../install/mcp.mjs';
-import { requiredGuarantees, missingGuarantees } from '../install/guarantees.mjs';
+import {
+  formatGuaranteeMatrix, guaranteeMatrix, hostsNeedingAnchor, missingGuarantees, requiredGuarantees,
+} from '../install/guarantees.mjs';
 import { cliProbeAllowed } from '../models/probe.mjs';
 import { detectHosts } from '../hosts/detect.mjs';
 import { configureGit, HOOKS_PATH, isGitRepo, readLocalHooksPath } from '../git/config.mjs';
@@ -706,6 +708,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
   let gitConfigured = false;
   const userHooks = [];
   let migrationCleanup = null;
+  const guaranteesState = guaranteeMatrix(hostSet, tier);
   if (!dryRun) {
     const beforeDerived = { ...result.files };
     const derived = new Set(previous?.derived || []);
@@ -854,6 +857,15 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
     } else {
       emit(t('install.gateConfigured'));
     }
+    // 保证矩阵（ADR 2026-12-12-guarantee-matrix）：与 doctor --matrix 同源，装完即见宿主实际强度。
+    emit(t('install.guaranteeMatrix', { tier: guaranteesState.tier }));
+    emit(formatGuaranteeMatrix(guaranteesState));
+    const anchorHosts = hostsNeedingAnchor(guaranteesState);
+    if (anchorHosts.length) {
+      emit(t('install.guaranteeAnchor', { hosts: anchorHosts.join(', ') }));
+    }
+    // 2026-12-13 裁决：standard 档保持纯业务 CI，密钥扫描只给安装期 advisory（enterprise 才默认阻断）。
+    if (!hardened) emit(t('install.secretsAdvisory'));
   }
 
   if (asJson) {
@@ -886,6 +898,7 @@ function runInstallUnlocked({ args, t, lang, hosts, planHosts = hosts, categorie
         },
       } : {}),
       hosts: hostSet,
+      guarantees: guaranteesState,
       detectedHosts,
       mcp: mcpEnabled,
       devcontainer: devcontainerEnabled,

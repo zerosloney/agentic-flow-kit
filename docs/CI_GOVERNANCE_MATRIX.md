@@ -7,7 +7,7 @@
 | 档位 | CI 阻断策略 |
 | --- | --- |
 | `lean` | 默认不生成 CI；显式 `--ci` 时按 standard 策略渲染 |
-| `standard` | 纯业务 CI：`verify --product` 阻断业务构建/单测与代码门 + 依赖锁定/版本锁定/action SHA 固定/最小权限；所有引擎策略、安全门（`secrets-scan` / `sbom-license` / `devcontainer-decl`）与证据/交付链仅 `enterprise` 启用 |
+| `standard` | 纯业务 CI：`verify --product` 阻断业务构建/单测与代码门 + 依赖锁定/版本锁定/action SHA 固定/最小权限；密钥扫描不默认阻断（安装摘要与 doctor 给出 advisory），其余引擎策略、安全门（`sbom-license` / `devcontainer-decl`）与证据/交付链仅 `enterprise` 启用 |
 | `enterprise` | 全量门禁：所有已配置且受支持的引擎/安全/产品门禁均阻断；行为评测使用 `--strict`；含统一证据包与交付证明链；未配置/不适用项仍跳过 |
 
 `evidence-archive` 始终是 best-effort 归档，不属于质量门禁判定。`policy-review` 复用 `policy.json` 中的常驻资产数量上限、`rule-budgets.txt` 的字节预算与 `mechanism-registry.md` 的处置期限；退役候选仍由月度对账裁决，脚本只把已进入「待退役」或复评到期的机制变成强制待办。
@@ -33,7 +33,7 @@
 | `policy-review` 策略面与退役闭环（`policy check` + `policy review --check`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
 | `local-gates-audit` 本地门禁接线审计（`check-local-gates`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
 | `behavior-eval` 行为评测凭证检查（`agent-eval check`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
-| `secrets-scan` 密钥扫描（`check-secrets.mjs`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
+| `secrets-scan` 密钥扫描（`check-secrets.mjs`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用；standard 不阻断，安装摘要与 doctor 提示为 advisory |
 | `sbom-license` SBOM 与许可证策略（`sbom-license.mjs --check`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
 | `devcontainer-decl` 开发容器声明检查（`check-devcontainer.mjs`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |
 | `pipeline-state` 流水线状态闭合（`check-pipeline-state`） | 门禁 | 未启用 | 未启用 | 未启用 | 仅 enterprise 启用 |

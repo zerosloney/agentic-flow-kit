@@ -83,6 +83,14 @@ export function guaranteeMatrix(hosts = Object.keys(HOSTS), tier = 'standard') {
   return { tier: normalizeTierName(tier), required, rows };
 }
 
+/** 缺少宿主级写前/命令保证的宿主：这些能力只能由 git hooks + CI 在提交/流水线边界等价锚定。 */
+export function hostsNeedingAnchor(matrix) {
+  const rows = Array.isArray(matrix) ? matrix : (matrix?.rows || []);
+  return rows
+    .filter((row) => row.guarantees && (!row.guarantees.write || !row.guarantees.shell))
+    .map((row) => row.host);
+}
+
 export function summarizeGaps(rows) {
   return rows
     .filter((row) => row.missing.length)

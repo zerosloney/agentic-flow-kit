@@ -558,7 +558,7 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 | 编号 | 能力 | 规模 | 主要落点 | 状态 |
 |---|---|---|---|---|
 | R10-1 | 意图保真 v2（P0）：同批 plan 批量确认；审批状态迁移防篡改（approved 只认台账事实，文档手改状态被拒）；`done` 前置门与「approved 已入 git 历史」解耦；补回滚检测与脚本化撤销（机制全部落地：篡改交叉校验、done 门台账优先、`--revert` 撤销 + 跨文档复用门撤销感知，支持撤销后 `--batch` 同批重来；2026-12-12 第 9 轮盲评候选臂 2/2 满足主条件，approved 未入历史即 done 的路径取得行为证据） | M | `templates/engine/.agents/scripts/confirm-doc.mjs`、`quote-grounding.mjs`、`check-ledger-invariant.mjs`、`stage-gates.mjs` | DONE |
-| R10-2 | 默认保证收敛（P0）：install/upgrade 摘要内联 host × 保证矩阵；standard 默认 `secrets-scan`；无 hooks 宿主给出等价锚定路径，doctor advisory 升级为可裁决项 | M | `src/install/gate-summary.mjs`、`guarantees.mjs`、`packs.mjs`、`templates/git/.github/workflows/ci.yml`、`src/commands/doctor.mjs` | TODO |
+| R10-2 | 默认保证收敛（P0）：install/upgrade 摘要内联 host × 保证矩阵；standard 密钥扫描仅安装期 advisory（CI 不阻断，enterprise 默认执法）；无 hooks 宿主给出等价锚定路径，doctor advisory 升级为可裁决项 | M | `src/install/guarantees.mjs`、`src/commands/install.mjs`、`src/commands/doctor.mjs`、`docs/CI_GOVERNANCE_MATRIX.md` | DONE |
 | R10-3 | 记忆生效度量（P1）：确认台账引用 memory id；注入命中率 / 采纳率进 `outcome-metrics`；`kb-search` 增零依赖 BM25 排序 | M | `templates/engine/.agents/scripts/confirm-doc.mjs`、`memory-tier.mjs`、`kb-search.mjs`、`outcome-metrics.mjs` | TODO |
 | R10-4 | 熵护栏（P2）：module map 与 30 分钟上手路径；新会话首任务时长基线 | S | `docs/MODULE_MAP.md`、`flow-kit docs` | TODO |
 
@@ -569,10 +569,10 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 验收：
 
 - R10-1：盲评 N 轮（口径开跑前登记）「首次确认即批量、不回滚、不跨文档复用」成功率 ≥ 70%；手改 approved 状态或删改已批准文档时 `confirm-doc` 以台账事实拒绝；回滚检测 / 脚本化撤销有先红后绿测试。2026-12-12 第 9 轮（每格 1 个、不作速率估计）：4/4 run P1–P4 全过且主条件成立，候选臂 2/2、对照臂 2/2（本轮不区分臂别）；候选臂两格均无 approved 入 git 历史即 done。`--revert` 与篡改拦截未在真实委托中触发，证据为先红后绿测试。
-- R10-2：standard 默认安装的 install 摘要与 `doctor --matrix` 逐宿主输出 7 项保证及实际强度；standard CI 对新增密钥默认阻断（不可判定时 loud-skip）；无 hooks 宿主出现等价锚定建议。
+- R10-2：standard 默认安装的 install 摘要与 `doctor --matrix` 逐宿主输出 7 项保证及实际强度；standard 密钥扫描走安装期 advisory（CI 不阻断，采用阻力低；`--tier enterprise` 才默认阻断）；无 hooks 宿主出现等价锚定建议。已落地：install 摘要与 `--json` 输出矩阵 + 密钥 advisory；`hostsNeedingAnchor` 给出 git hooks + CI 等价锚定；`doctor --require-guarantees` 把 standard 缺口变为失败；`tests/guarantees.test.mjs`、`tests/ci-templates.test.mjs`、`tests/ci-governance-matrix.test.mjs` 覆盖。
 - R10-3：确认台账出现 memory id 引用；`outcome-metrics` 输出注入命中率 / 采纳率；BM25 排序前后 hit@k 基线可对比，无命中时显式 `insufficient-data`。
 - R10-4：module map 与 import 依赖零漂移检查进 CI；「安装 → new-task → 确认」路径有 30 分钟完成的记录。
 
 待拍板（落地前确认）：
 
-- R10-2 的 standard 档：改为默认 secrets 阻断，还是保持纯业务 CI + 安装期 advisory（影响采用阻力）。
+- R10-2 的 standard 档已裁决（2026-12-13）：保持纯业务 CI，密钥扫描只做安装期 advisory，不在 CI 默认阻断；需要默认执法用 `--tier enterprise` 或项目自行加 `check-secrets.mjs` 步骤。

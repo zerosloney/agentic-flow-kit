@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import {
-  formatGuaranteeMatrix, guaranteeMatrix, hostGuarantees, missingGuarantees, requiredGuarantees,
+  formatGuaranteeMatrix, guaranteeMatrix, hostGuarantees, hostsNeedingAnchor, missingGuarantees, requiredGuarantees,
 } from '../src/install/guarantees.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,6 +63,46 @@ test('matrix formats every host and marks missing required guarantees', () => {
   assert.match(text, /trae\s+-\s+Y/);
   assert.match(text, /trae\s+-\s+Y.*write/);
   assert.match(text, /codex\s+-\s+-.*write\+shell/);
+});
+
+test('hosts needing an external anchor derive from missing write/shell guarantees', () => {
+  const matrix = guaranteeMatrix(['claude', 'trae', 'codex'], 'standard');
+  assert.deepEqual(hostsNeedingAnchor(matrix), ['trae', 'codex']);
+});
+
+test('standard install summary prints the guarantee matrix and an anchor hint', () => {
+  const dir = tmpRepo();
+  const r = run(['install', '--agent', 'claude', '--agent', 'trae', '--stack', 'node', '--tier', 'standard', '--target', '.'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /保证矩阵（tier=standard/);
+  assert.match(r.stdout, /^claude\s+Y/m);
+  assert.match(r.stdout, /^trae\s+-\s+Y/m);
+  assert.match(r.stdout, /等价锚定：trae/);
+  assert.match(r.stdout, /密钥扫描：standard 档 CI 默认不阻断/);
+});
+
+test('install --json exposes the guarantee matrix', () => {
+  const dir = tmpRepo();
+  const r = run(['install', '--agent', 'trae', '--stack', 'node', '--target', '.', '--json'], dir);
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.guarantees.tier, 'standard');
+  const row = out.guarantees.rows.find((item) => item.host === 'trae');
+  assert.equal(row.guarantees.write, false);
+  assert.equal(row.guarantees.shell, true);
+});
+
+test('doctor --require-guarantees turns standard guarantee gaps into failures', () => {
+  const dir = tmpRepo();
+  assert.equal(run(['install', '--agent', 'claude', '--agent', 'trae', '--stack', 'node', '--target', '.'], dir).status, 0);
+
+  const advisory = run(['doctor', '--target', '.'], dir);
+  assert.equal(advisory.status, 0, advisory.stderr);
+  assert.match(advisory.stdout, /guarantee-anchor trae.*等价锚定：git hooks/);
+
+  const strict = run(['doctor', '--require-guarantees', '--target', '.'], dir);
+  assert.notEqual(strict.status, 0);
+  assert.match(strict.stdout + strict.stderr, /trae.*write|write.*trae/);
 });
 
 test('install: standard warns on missing write gate but still installs', () => {

@@ -229,7 +229,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 
 - 产物三层切分：包内参考手册（`PACKAGED_DOCS` / `PACKAGED_ONLY_RELS`）不再写入任何档位的目标项目，用户通过 `src/commands/docs.mjs`（`flow-kit docs [topic]`）按项目或 CLI 语言阅读。
 - `lean`（别名 `solo`）：默认 `packs: []`，不生成 CI，仅保留本地引擎核心门禁。
-- `standard`（默认，别名 `team`）：默认 `packs: []`，生成纯业务 CI（`verify --product`，仅跑业务构建/单测与代码门；不含引擎策略、安全门与证据归档链）。
+- `standard`（默认，别名 `team`）：默认 `packs: []`，生成纯业务 CI（`verify --product`，仅跑业务构建/单测与代码门）；密钥扫描不默认阻断，只在安装摘要给 advisory（enterprise 才默认扫）；不含其余引擎策略、安全门与证据归档链。
 - `enterprise` / `--hardened`：默认 `packs: []`（扩展能力包仍通过 `--pack` 按需开启），CI 跑全量引擎/安全门禁（`verify --full`、策略复评、`agent-eval --strict`、secrets/SBOM/devcontainer、记忆审计与统一证据/交付证明链），并按 registry `hardening.level` 分级加固——`managed`（claude）替换 `settings.hardened.json`（sandbox、MCP/权限 managed-only 键，权限数组由 `gates.json` 基线 + `hardened` 追加项编译覆盖，该文件**不**作为独立文件安装）；`permissions`（qwen / qoder / commandcode）编译 hardened 权限项；`hooks`（codebuddy / trae / zcode）只有命令门禁；`none`（opencode / pi / cline）无可配置面。`hardening.settings` 声明的文件作为宿主主配置替换源，不独立安装。
 - `tier`、`packs` 与 `hardened` 写入 manifest 并经 `replay.mjs` 重放；`isHostTemplateIncluded` 由 `plan.mjs` 与 `doctor.mjs` 共用，避免宿主壳体检口径漂移。hardened 时额外写 `manifest.enterprise`（`posture`、每宿主级别、`gaps`、`proofChain`、`policyChecks`，默认档不写该字段）。`doctor` 显示档位、能力包、实际姿态、宿主矩阵与缺口（advisory），核对证明链（agent-eval / outcome-metrics / pipeline-state）与策略面（`.githooks` / CI / permissions），并继续报告 CI 缺失、宿主能力缺口（无 hooks / 无 modelField）、模型漂移和 manifest 漂移。
 

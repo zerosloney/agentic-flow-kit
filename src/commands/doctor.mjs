@@ -20,7 +20,7 @@ import { ROLE_NAMES, readInjectedModels, readLocalModelRoles } from '../models/r
 import { resolveTarget } from '../install/target.mjs';
 import { readKitVersion, kitVersionDrift } from '../install/version.mjs';
 import { computeEnterprise, GIT_HOOKS, PROOF_CHAIN_FILES } from './install.mjs';
-import { formatGuaranteeMatrix, guaranteeMatrix } from '../install/guarantees.mjs';
+import { formatGuaranteeMatrix, guaranteeMatrix, hostsNeedingAnchor } from '../install/guarantees.mjs';
 import { verifySbom } from './sbom.mjs';
 import { parseJsonc } from '../rules/jsonc.mjs';
 import { splitWaivers } from '../rules/model.mjs';
@@ -899,9 +899,11 @@ export function doctorCommand({ args, t }) {
       console.log(`\n${t('doctor.guaranteeMatrix', { tier: guarantees.tier })}`);
       console.log(formatGuaranteeMatrix(guarantees));
     }
+    // --require-guarantees 把 standard 的 advisory 变成可裁决失败（install 同旗标）。
+    const requireGuarantees = flag(args, 'require-guarantees') || tier === 'enterprise';
     for (const row of guarantees.rows) {
       if (!row.missing.length) continue;
-      if (tier === 'enterprise') {
+      if (requireGuarantees) {
         add(false, `guarantee-required ${row.host}`, t('doctor.guaranteeRequired', {
           host: row.host,
           tier,
@@ -913,6 +915,15 @@ export function doctorCommand({ args, t }) {
           tier,
           capabilities: row.missing.join(', '),
         }), '', { warn: true });
+      }
+    }
+    // 无宿主级写前/命令保证：给出等价锚定（git hooks + CI），而不是只报缺口。
+    const anchorHosts = hostsNeedingAnchor(guarantees);
+    if (anchorHosts.length) {
+      const message = t('doctor.guaranteeAnchor', { hosts: anchorHosts.join(', ') });
+      if (flag(args, 'matrix') && !asJson) console.log(message);
+      if (tier !== 'enterprise' && !flag(args, 'matrix')) {
+        add(true, `guarantee-anchor ${anchorHosts.join(',')}`, message, '', { warn: true });
       }
     }
   }
