@@ -47,6 +47,8 @@ node tools/extract-from-project.mjs --project <project> [--dry-run]
 node tools/make-en-host-overrides.mjs
 node tools/make-en-host-overrides.mjs --check   # CI：英文覆盖缺失/过期/孤儿
 node tools/lint-templates.mjs                   # CI：frontmatter / i18n / 运行态污染 / hosts×tiers×langs 渲染矩阵
+node tools/module-map.mjs --check               # CI：docs/MODULE_MAP.md 与 import 依赖零漂移
+node tools/module-map.mjs --write               # 改了 import 后重建模块地图托管块
 node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 ```
 
@@ -236,6 +238,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 ## AI-Native 治理面（引擎模板）
 
 - 行为评测：`flow-kit run agent-eval`（实现随包）；敏感面在 `.agents/config/agent-eval.json`，凭证是 `.agents/evals/results.jsonl`（内容签名，不是提交号）。
+- 确认门引文：`confirm-doc` 的 delegated 引文进入 approved（含 `--reconfirm`）必须表达对计划的批准（批准 / 同意 / 就按这份计划 / 开始 / approve / go ahead / ok 等）；计划生成前的工作请求会被拒绝（BACKLOG #81）。
 - 多智能体接力（handoff）：信封验签 + 指令面检查（SECRET_LEAK 硬拒；SUSPICIOUS_DIRECTIVE 计 warnings，verify 文本输出与 hud 看板均可见并计入 warned 聚合）。
 - 经验与记忆：`session-log.mjs`（运行态日志）、`memory-wiki.mjs`（生成 `wiki/_memory/`）、`memory-tier.mjs`（200 行 / 25KB 注入层）、`path-lease.mjs`（单写者租约）。
 - 记忆生命周期：`memory-lifecycle.mjs` 确定性状态机（candidate / active / dormant / retired / superseded；记录 `.agents/memory/records.jsonl`，迁移审计 `.agents/memory/audit.jsonl`）：`decay` 只依赖 `now - max(lastHitAt, createdAt)`；`conflict` 按来源权威 rank → 时间 → id 裁决并保留双方来源；`promote` 只替换注入层 `memory:auto:begin/end` 托管块，写前用 `memory-tiers.json` 预算预检（超限不落状态）；`query` 统一检索记录 / claims / incidents / papercuts / 联邦仓库并写回 `.agents/cache/memory-hits.jsonl`；`report --check` 在预算溢出、托管块陈旧或未消解冲突时退出 1。口径 `.agents/config/memory-lifecycle.json`（schema `schemas/memory-lifecycle.schema.json`）；CI advisory。

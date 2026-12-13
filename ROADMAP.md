@@ -560,7 +560,7 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 | R10-1 | 意图保真 v2（P0）：同批 plan 批量确认；审批状态迁移防篡改（approved 只认台账事实，文档手改状态被拒）；`done` 前置门与「approved 已入 git 历史」解耦；补回滚检测与脚本化撤销（机制全部落地：篡改交叉校验、done 门台账优先、`--revert` 撤销 + 跨文档复用门撤销感知，支持撤销后 `--batch` 同批重来；2026-12-12 第 9 轮盲评候选臂 2/2 满足主条件，approved 未入历史即 done 的路径取得行为证据） | M | `templates/engine/.agents/scripts/confirm-doc.mjs`、`quote-grounding.mjs`、`check-ledger-invariant.mjs`、`stage-gates.mjs` | DONE |
 | R10-2 | 默认保证收敛（P0）：install/upgrade 摘要内联 host × 保证矩阵；standard 密钥扫描仅安装期 advisory（CI 不阻断，enterprise 默认执法）；无 hooks 宿主给出等价锚定路径，doctor advisory 升级为可裁决项 | M | `src/install/guarantees.mjs`、`src/commands/install.mjs`、`src/commands/doctor.mjs`、`docs/CI_GOVERNANCE_MATRIX.md` | DONE |
 | R10-3 | 记忆生效度量（P1）：确认台账引用 memory id；注入命中率 / 采纳率进 `outcome-metrics`；`kb-search` 增零依赖 BM25 排序 | M | `templates/engine/.agents/scripts/confirm-doc.mjs`、`memory-lifecycle.mjs`、`kb-search.mjs`、`outcome-metrics.mjs` | DONE |
-| R10-4 | 熵护栏（P2）：module map 与 30 分钟上手路径；新会话首任务时长基线 | S | `docs/MODULE_MAP.md`、`flow-kit docs` | TODO |
+| R10-4 | 熵护栏（P2）：module map 与 30 分钟上手路径；新会话首任务时长基线 | S | `docs/MODULE_MAP.md`、`tools/module-map.mjs`、`flow-kit docs`、`tests/quickstart-30m.test.mjs` | DONE |
 
 依赖：R10-2 复用 R9-1 保证矩阵；R10-3 复用 R9-2 / R9-5 的评测与检索；R10-1 与 `BACKLOG.md` #56–#59 共用盲评口径。
 
@@ -568,11 +568,12 @@ R7-4 双模型背书 ──> R7-6 时序追踪 ──> R7-9 顶层 CLI 接入
 
 验收：
 
-- R10-1：盲评 N 轮（口径开跑前登记）「首次确认即批量、不回滚、不跨文档复用」成功率 ≥ 70%；手改 approved 状态或删改已批准文档时 `confirm-doc` 以台账事实拒绝；回滚检测 / 脚本化撤销有先红后绿测试。2026-12-12 第 9 轮（每格 1 个、不作速率估计）：4/4 run P1–P4 全过且主条件成立，候选臂 2/2、对照臂 2/2（本轮不区分臂别）；候选臂两格均无 approved 入 git 历史即 done。`--revert` 与篡改拦截未在真实委托中触发，证据为先红后绿测试。
+- R10-1：盲评 N 轮（口径开跑前登记）「首次确认即批量、不回滚、不跨文档复用」成功率 ≥ 70%；手改 approved 状态或删改已批准文档时 `confirm-doc` 以台账事实拒绝；回滚检测 / 脚本化撤销有先红后绿测试。2026-12-12 第 9 轮（每格 1 个、不作速率估计）：4/4 run P1–P4 全过且主条件成立，候选臂 2/2、对照臂 2/2（本轮不区分臂别）；候选臂两格均无 approved 入 git 历史即 done。`--revert` 与篡改拦截未在真实委托中触发，证据为先红后绿测试。2026-12-13 敏感面凭据重评：7/10（0.70 &lt; 0.80 阈值），未写入新签名定型，发布门未通过（BACKLOG「R10-1 敏感面漂移重评」、缺口 #81）。确认门引文加固后批 3 重评仍 7/10（zh-t2 已由 FAIL 转 PASS；残余为 zh-t1/en-t1/en-t2 自判 L0 跳过计划与确认门）。L0 判据收紧（用户明确认可的机械微改 + commit-msg 拒绝测试面/新文件/新导出）后批 4 **10/10（1.00 ≥ 0.80）**，三格全部翻绿；签名定型更新为 `92697840c9c4/1f6919205caf`（2026-12-13），发布门本轮通过（单轮 1 run/格，不外推）。
 - R10-2：standard 默认安装的 install 摘要与 `doctor --matrix` 逐宿主输出 7 项保证及实际强度；standard 密钥扫描走安装期 advisory（CI 不阻断，采用阻力低；`--tier enterprise` 才默认阻断）；无 hooks 宿主出现等价锚定建议。已落地：install 摘要与 `--json` 输出矩阵 + 密钥 advisory；`hostsNeedingAnchor` 给出 git hooks + CI 等价锚定；`doctor --require-guarantees` 把 standard 缺口变为失败；`tests/guarantees.test.mjs`、`tests/ci-templates.test.mjs`、`tests/ci-governance-matrix.test.mjs` 覆盖。
 - R10-3：确认台账出现 memory id 引用；`outcome-metrics` 输出注入命中率 / 采纳率；BM25 排序前后 hit@k 基线可对比，无命中时显式 `insufficient-data`。已落地：注入块带 id，`confirm-doc --memory` 校验记录存在并写入台账（approved/done/撤销/重确认/TTY/自治全路径）；`outcome-metrics.memory` 给注入命中率与采纳率及 insufficient 原因；`kb-search` 默认 BM25（CJK 二元组、零依赖），`--eval --k --json` 对比 legacy/BM25 hit@k；`tests/confirm-memory.test.mjs`、`tests/outcome-metrics.test.mjs`、`tests/kb-search-bm25.test.mjs` 覆盖。
-- R10-4：module map 与 import 依赖零漂移检查进 CI；「安装 → new-task → 确认」路径有 30 分钟完成的记录。
+- R10-4：module map 与 import 依赖零漂移检查进 CI；「安装 → new-task → 确认」路径有 30 分钟完成的记录。已落地：`docs/MODULE_MAP.md`（223 模块 / 796 条内部依赖，托管块自动生成）+ `tools/module-map.mjs --check|--write` + `npm run module-map:check` 进 CI 两个作业；`flow-kit docs module-map` 可查；实测脚本化路径 1549 ms（2026-12-13），复现测试 `tests/quickstart-30m.test.mjs`，文档 `tests/module-map.test.mjs` 防漂移。
 
 待拍板（落地前确认）：
 
 - R10-2 的 standard 档已裁决（2026-12-13）：保持纯业务 CI，密钥扫描只做安装期 advisory，不在 CI 默认阻断；需要默认执法用 `--tier enterprise` 或项目自行加 `check-secrets.mjs` 步骤。
+- R10-1 发布门（2026-12-13 已裁决并关闭）：第一片 `approvalIntent` + `confirm-doc` 拒绝非批准引文（批 3 zh-t2 生效）；第二片收紧 L0 判据（用户明确认可的机械微改，commit-msg 拒绝测试面/新文件/新导出）。批 4 重评 10/10 达标，签名定型更新为 `92697840c9c4/1f6919205caf`；单轮 1 run/格只作本轮观察。
