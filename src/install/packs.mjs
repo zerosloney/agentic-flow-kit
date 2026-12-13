@@ -146,6 +146,13 @@ export const PACKAGED_DOCS = Object.freeze([
     zh: '先确认后改码顺序红线与修复窗口细则',
     en: 'Confirm-before-code order discipline & fix-task window',
   },
+  {
+    id: 'module-map',
+    rel: 'docs/MODULE_MAP.md',
+    source: 'kit',
+    zh: '模块地图、import 依赖零漂移检查与 30 分钟上手路径',
+    en: 'Module map, import-dependency drift check, and 30-minute onboarding path',
+  },
 ]);
 
 /**

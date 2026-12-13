@@ -5,12 +5,14 @@ import { PACKAGED_DOCS } from '../install/packs.mjs';
 import { KIT_ROOT } from '../install/runtime-paths.mjs';
 import { parseDirectives } from '../render/tokens.mjs';
 
-function resolveDocPath(rel, lang) {
+function resolveDocPath(doc, lang) {
+  // source:'kit' = 包仓自带文档（docs/），不随安装落盘，也没有语言覆盖镜像。
+  if (doc.source === 'kit') return path.join(KIT_ROOT, doc.rel);
   if (lang && lang !== 'zh-CN') {
-    const override = path.join(KIT_ROOT, 'locales', lang, 'overrides', rel);
+    const override = path.join(KIT_ROOT, 'locales', lang, 'overrides', doc.rel);
     if (fs.existsSync(override)) return override;
   }
-  return path.join(KIT_ROOT, 'templates', 'engine', rel);
+  return path.join(KIT_ROOT, 'templates', 'engine', doc.rel);
 }
 
 // 文档是无安装语境的参考：只剥掉条件标记行、保留块内内容，不按档位/能力包裁剪。
@@ -67,7 +69,7 @@ export async function docsCommand({ args, t, lang }) {
     throw err;
   }
 
-  const abs = resolveDocPath(doc.rel, lang);
+  const abs = resolveDocPath(doc, lang);
   const content = stripDirectiveMarkers(fs.readFileSync(abs, 'utf8'));
   if (asJson) {
     console.log(JSON.stringify({

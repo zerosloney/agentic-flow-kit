@@ -92,6 +92,7 @@ jobs:
       - run: npm run check:i18n
       - run: npm run lint:templates
       - run: npm run policy:check
+      - run: npm run module-map:check
       - run: npm run changelog -- --check
       - run: npm run devcontainer:check
       - run: npm pack --dry-run
@@ -120,6 +121,7 @@ jobs:
       - run: npm run check:i18n
       - run: npm run lint:templates
       - run: npm run policy:check
+      - run: npm run module-map:check
       - run: npm run changelog -- --check
       - run: npm run devcontainer:check
       - run: npm pack --dry-run
