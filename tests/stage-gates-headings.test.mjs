@@ -145,3 +145,126 @@ test('laneOfDoc and draftGateFor: L0 fast-track allows low-lane bypass as self-e
   assert.equal(gateRes.entry.level, 'L0');
 });
 
+// ---- BACKLOG #82：commitmentFingerprint 独立证据/留痕子行、破折号/加粗、英文关单与有序勾选归一 ----
+
+test('BACKLOG #82：独立子行证据/留痕（含加粗）与破折号形态在 approved 后新增/改写，承诺面指纹不变', () => {
+  const before = [
+    '---',
+    '状态: approved',
+    '级别: L1',
+    '日期: 2026-12-13',
+    '---',
+    '# PLAN — demo',
+    '',
+    '## 改动面',
+    '- src/a.js: 修边界',
+    '',
+    '## 任务拆解',
+    '- [ ] 1. 实现修复',
+    '  - 留痕：（勾选时回填 commit SHA）',
+    '',
+    '## 验收标准',
+    '- [ ] 单元测试通过',
+    '1. [ ] 回归用例通过',
+  ].join('\n');
+
+  const after = [
+    '---',
+    '状态: done',
+    '级别: L1',
+    '日期: 2026-12-13',
+    '确认指纹: deadbeef12345678',
+    '---',
+    '# PLAN — demo',
+    '',
+    '## 改动面',
+    '- src/a.js: 修边界',
+    '',
+    '## 任务拆解',
+    '- [x] 1. 实现修复',
+    '  - 留痕：abc1234',
+    '  - **证据**：node --test tests/a.test.mjs',
+    '',
+    '## 验收标准',
+    '- [x] 单元测试通过 — 证据：commit abc1234',
+    '  - 证据：npm test 10/10',
+    '1. [x] 回归用例通过',
+  ].join('\n');
+
+  assert.equal(commitmentFingerprint(after), commitmentFingerprint(before));
+});
+
+test('BACKLOG #82：英文计划/规格关单动作（Evidence/Trace/Confirmation/Review/Status 表格列）指纹不变', () => {
+  const before = [
+    '---',
+    '状态: approved',
+    '级别: L2',
+    '日期: 2026-12-13',
+    '---',
+    '# PLAN — en-demo',
+    '',
+    '## Scope',
+    '- src/b.js: add validation',
+    '',
+    '## Acceptance',
+    '- [ ] Validation passes',
+    '- [ ] Error reported (Evidence: pending), with exit 2',
+    '',
+    '| Criterion | Evidence | Status |',
+    '|---|---|---|',
+    '| Invalid input fails |  | Pending |',
+    '',
+    '## Confirmation',
+    '- Confirmation result: pending',
+  ].join('\n');
+
+  const after = [
+    '---',
+    '状态: done',
+    '级别: L2',
+    '日期: 2026-12-13',
+    '---',
+    '# PLAN — en-demo',
+    '',
+    '## Scope',
+    '- src/b.js: add validation',
+    '',
+    '## Acceptance',
+    '- [x] Validation passes (Evidence: npm test)',
+    '  - Evidence: tests/b.test.mjs',
+    '  - Trace: deadbeef',
+    '- [x] Error reported, with exit 2',
+    '',
+    '| Criterion | Evidence | Status |',
+    '|---|---|---|',
+    '| Invalid input fails | tests/b.test.mjs | Covered |',
+    '',
+    '## Confirmation',
+    '- Confirmation result: approved (2026-12-13)',
+    '- Confirmation time: 2026-12-13',
+    '- Confirmation-gate record: reviewed',
+    '- Independent review: pass (Review context: ctx-1)',
+  ].join('\n');
+
+  assert.equal(commitmentFingerprint(after), commitmentFingerprint(before));
+});
+
+test('BACKLOG #82 负例：英文 Status Code 列及目标/判据/新增非证据行改动仍触发指纹变化', () => {
+  const baseTable = [
+    '| Criterion | Evidence | Status Code |',
+    '|---|---|---|',
+    '| Input check | npm test | E400 |',
+  ].join('\n');
+  const changedCode = [
+    '| Criterion | Evidence | Status Code |',
+    '|---|---|---|',
+    '| Input check | npm test | E422 |',
+  ].join('\n');
+  assert.notEqual(commitmentFingerprint(changedCode), commitmentFingerprint(baseTable));
+
+  const basePlan = '# PLAN — x\n\n## Scope\n- src/a.js: fix\n\n## Acceptance\n- [ ] Check passes\n';
+  assert.notEqual(commitmentFingerprint(`${basePlan}- Added new requirement\n`), commitmentFingerprint(basePlan));
+  assert.notEqual(commitmentFingerprint(basePlan.replace('src/a.js: fix', 'src/b.js: fix')), commitmentFingerprint(basePlan));
+  assert.notEqual(commitmentFingerprint(basePlan.replace('Check passes', 'Check passes with new API')), commitmentFingerprint(basePlan));
+});
+

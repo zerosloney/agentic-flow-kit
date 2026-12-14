@@ -44,29 +44,38 @@ export const BATCH_HINT = 'ℹ️  确认提示：这句用户原话若同时覆
 //   ①' 剔 frontmatter「状态:」行（状态机自有字段——draft→approved→done 是合法推进，不是承诺变更；
 //      不剔会把每次状态推进误判为承诺改写）
 //   ② 剔 frontmatter「确认结果:」「确认时间:」（L3 spec 关单前置回填）
-//   ③ 剔复核行（行首「- 复核:」「- 独立复核:」或含「复核上下文：」）——复核锚改写属关单前置动作
-//   ③b 剔确认记录行（行首「- 确认结果:」「- 确认时间:」）——确认记录非承诺（frontmatter 同名键见②）
-//   ④ 勾选态归一：`- [x]`/`- [X]` → `- [ ]`（勾验收是关单动作，不是承诺变更）
-//   ⑤ 剔证据尾注：`（证据：…）`/`(证据:…)` 整段，及行内首个「证据：」至行尾
-//   ⑤' 表格证据列置空：表头含「证据」的列，数据行单元格内容置空（保留全部分隔符与列数；表头与
+//   ③ 剔复核行（行首「- 复核:」「- 独立复核:」/ 英文「- Review:」「- Independent review:」「- Review conclusion:」或含「复核上下文：」/「Review context:」）——复核锚改写属关单前置动作
+//   ③b 剔确认记录行（行首「- 确认结果:」「- 确认时间:」「- 确认门记录:」及英文对应行）——确认记录非承诺（frontmatter 同名键见②）
+//   ④ 勾选态归一：`- [x]`/`- [X]`/`1. [x]` → `[ ]`（勾验收是关单动作，不是承诺变更）
+//   ⑤ 剔证据尾注：`（证据：…）`/`(证据:…)`/`(Evidence: ...)` 整段，及行内/独立子行「证据：」/「**证据**：」/「Evidence:」至行尾（剥除后仅剩列表前缀的独立证据子行整行剔除）
+//   ⑤' 表格证据列置空：表头含「证据」/「Evidence」或精确等于「状态」/「Status」的列，数据行单元格内容置空（保留全部分隔符与列数；表头与
 //      分隔行原样保留——列的存在与命名属承诺面）——spec 验收判据表把证据写在独立列、单元格内无
 //      「证据：」token，仅回填证据列曾被判承诺改写（issue #67，2026-11-17）；行内形态（⑤）不动
-//   ⑥ 剔留痕尾注：行内首个「留痕：」至行尾（任务项实现留痕回填属关单动作，与证据尾注同口径；
-//      papercut 2026-10-30「留痕行漂移」）
+//   ⑥ 剔留痕尾注：行内/独立子行首个「留痕：」/「**留痕**：」/「Trace:」至行尾（任务项实现留痕回填属关单动作，与证据尾注同口径；
+//      剥除后仅剩列表前缀的独立留痕子行整行剔除；papercut 2026-10-30「留痕行漂移」、BACKLOG #82）
 // 诚实边界：承诺若被藏进证据括号或复核行，机器看不见——不宣称通道关闭（同本模块信任边界声明口径）。
 // ⑤ 实现注（2026-10-29 根修 papercuts 2026-10-29 行「stage-gates 归一漏」）：剥段按括号配对深度——
 //   证据段内嵌括号时旧正则 [^（）()]* 不匹配，回落「截断至证据：」留下悬空开括号 → 归一漂移 → 关单被误拒。
+const EVIDENCE_RE = /(?:\*{1,2})?证据(?:\*{1,2})?\s*[：:]|(?:^|(?<=[\s（(—–\-，,、；;*|]))(?:\*{1,2})?evidence(?:\*{1,2})?\s*[：:]/i;
+const TRACE_RE = /(?:\*{1,2})?留痕(?:\*{1,2})?\s*[：:]|(?:^|(?<=[\s（(—–\-，,、；;*|]))(?:\*{1,2})?(?:audit\s+)?trace(?:\*{1,2})?\s*[：:]/i;
+const TRAILING_SEP_RE = /(?:[，,、；;：:]|\s+[-—–|])\s*$/;
+
 const stripEvidenceSegment = (l) => {
-  const idx = l.search(/证据[：:]/);
+  const idx = l.search(EVIDENCE_RE);
   if (idx < 0) return l;
-  // 自「证据：」向前找紧邻开括号：先遇闭括号 = 证据不在括号组内（裸「证据：…」）→ 剥至行尾
+  // 自「证据：」/「Evidence:」向前找紧邻开括号：先遇闭括号 = 证据不在括号组内（裸形态）→ 剥至行尾
   let open = -1;
   for (let i = idx - 1; i >= 0; i--) {
     const c = l[i];
     if (c === '）' || c === ')') break;
     if (c === '（' || c === '(') { open = i; break; }
   }
-  if (open < 0) return l.slice(0, idx).replace(/[，,、；;]\s*$/, ''); // 裸形态连带剥前导逗号/顿号
+  if (open < 0) return l.slice(0, idx).replace(TRAILING_SEP_RE, ''); // 裸形态连带剥前导分隔符
+  const dropPrecedingSpace = (rest) => (
+    open > 0 && /\s/.test(l[open - 1]) && /^[.,;!?，。；！？）)]/.test(rest)
+      ? l.slice(0, open - 1) + rest
+      : l.slice(0, open) + rest
+  );
   // 深度配对剥整组（全/半角同 family 计数；未配对至行尾 → 剥开括号起至行尾，不留悬空）
   let depth = 0;
   for (let i = open; i < l.length; i++) {
@@ -74,7 +83,7 @@ const stripEvidenceSegment = (l) => {
     if (c === '（' || c === '(') depth++;
     else if (c === '）' || c === ')') {
       depth--;
-      if (depth === 0) return l.slice(0, open) + l.slice(i + 1);
+      if (depth === 0) return dropPrecedingSpace(l.slice(i + 1));
     }
   }
   return l.slice(0, open);
@@ -98,7 +107,7 @@ const stripEvidenceColumns = (lines) => {
   for (let i = 0; i < out.length - 1; i++) {
     if (!isTableLine(out[i]) || !isSepRow(out[i + 1])) continue;
     const header = out[i].replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
-    const normCols = header.map((c, idx) => (c.includes('证据') || c === '状态' ? idx : -1)).filter((idx) => idx >= 0);
+    const normCols = header.map((c, idx) => (c.includes('证据') || c === '状态' || /\bevidence\b/i.test(c) || /^status$/i.test(c) ? idx : -1)).filter((idx) => idx >= 0);
     if (!normCols.length) continue;
     let j = i + 2;
     for (; j < out.length && isTableLine(out[j]); j++) {
@@ -126,13 +135,15 @@ export function commitmentFingerprint(text) {
       if (/^状态:/.test(l)) continue;
       if (/^(确认结果|确认时间):/.test(l)) continue;
     }
-    if (/^\s*[-*]\s*(独立复核|复核)\s*[：:]/.test(l) || l.includes('复核上下文：')) continue;
-    if (/^\s*[-*]\s*(确认结果|确认时间)\s*[：:]/.test(l)) continue;
+    if (/^\s*[-*]\s*(?:独立复核|复核|independent\s+review|review(?:\s+conclusion)?)\s*[：:]/i.test(l) || l.includes('复核上下文：') || /\breview\s+context\s*[：:]/i.test(l)) continue;
+    if (/^\s*[-*]\s*(?:确认结果|确认时间|确认门记录|confirmation\s+result|confirmation\s+time|confirmation-gate\s+record)\s*[：:]/i.test(l)) continue;
+    const beforeStrip = l;
     let prev;
     do { prev = l; l = stripEvidenceSegment(l); } while (l !== prev); // 一行多段证据循环剥净
-    const lk = l.search(/留痕[：:]/);
-    if (lk >= 0) l = l.slice(0, lk);
-    l = l.replace(/^(\s*[-*]\s*)\[[xX]\]/, '$1[ ]');
+    const lk = l.search(TRACE_RE);
+    if (lk >= 0) l = l.slice(0, lk).replace(TRAILING_SEP_RE, '');
+    if (l !== beforeStrip && (!l.trim() || /^\s*(?:[-*]|\d+[.)])\s*$/.test(l))) continue;
+    l = l.replace(/^(\s*(?:[-*]|\d+[.)])\s*)\[[xX]\]/, '$1[ ]');
     l = l.replace(/\s+$/, '');
     if (!l.trim()) continue;
     out.push(l);

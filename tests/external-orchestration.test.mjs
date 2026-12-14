@@ -70,6 +70,34 @@ test('check-loop --rev reports missing engine assets in the target commit tree',
   assert.doesNotMatch(r.stderr, /未安装引擎资产/);
 });
 
+test('check-loop --range reports missing engine assets in the target range head tree', () => {
+  const dir = makeTmp('flow-kit-range-tree-');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# range tree fixture\n');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  spawnSync('git', ['add', '.'], { cwd: dir });
+  const c1 = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base without assets'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(c1.status, 0, c1.stderr);
+  const rev1 = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+
+  fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), '# changelog\n');
+  spawnSync('git', ['add', '.'], { cwd: dir });
+  const c2 = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'second without assets'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(c2.status, 0, c2.stderr);
+  const rev2 = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+
+  fs.mkdirSync(path.join(dir, '.agents', 'config'), { recursive: true });
+  fs.copyFileSync(path.join(KIT, 'templates', 'engine', '.agents', 'config', 'workflow-enums.txt'), path.join(dir, '.agents', 'config', 'workflow-enums.txt'));
+  spawnSync('git', ['add', '.'], { cwd: dir });
+  const c3 = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'add engine assets'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(c3.status, 0, c3.stderr);
+
+  const r = run(['run', 'check-loop.mjs', '--range', rev1, rev2], dir);
+  assert.equal(r.status, 0, `exit ${r.status}\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /该提交的树不含引擎资产/);
+  assert.match(r.stderr, /\.agents\/ 未入库/);
+  assert.doesNotMatch(r.stderr, /未安装引擎资产/);
+});
+
 test('bare host repo: verify-wiki-consistency skips without wiki dir', () => {
   const dir = bareRepo();
   const r = run(['run', 'verify-wiki-consistency.mjs', '--root', dir], dir);

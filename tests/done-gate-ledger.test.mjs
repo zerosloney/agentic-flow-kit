@@ -196,3 +196,50 @@ test('集成：confirm-doc 批准后手改状态为 done，再确认被 R3 tampe
   const after = fs.readFileSync(shard, 'utf8').trim().split('\n').filter(Boolean).length;
   assert.equal(after, before, '被拒的确认不得写台账');
 });
+
+test('集成（BACKLOG #82）：approved 后勾选任务并回填独立证据子行与英文 Evidence，无需 --reconfirm 即可直接 done', () => {
+  const root = repo();
+  const doc = [
+    '---',
+    '状态: draft',
+    '级别: L1',
+    '日期: 2026-12-13',
+    '---',
+    '# PLAN — closeout-norm',
+    '',
+    '## 改动面',
+    '- src/a.js: 最小实现',
+    '',
+    '## 任务拆解',
+    '- [ ] 1. 实现逻辑',
+    '  - 留痕：（勾选时回填）',
+    '',
+    '## 验收标准',
+    '- [ ] 1. 功能就绪',
+    '- [ ] 2. Tests pass',
+    '',
+    '## 确认与复核',
+    '- Confirmation result: pending',
+    '',
+  ].join('\n');
+  const abs = write(root, REL, doc);
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-qm', 'c0: draft']);
+
+  const approve = spawnSync(process.execPath, [BIN, 'run', 'confirm-doc.mjs', '--', REL, '--delegated', '批准：按这份计划执行', '--root', root], { cwd: root, encoding: 'utf8' });
+  assert.equal(approve.status, 0, `${approve.stdout}\n${approve.stderr}`);
+
+  const approved = fs.readFileSync(abs, 'utf8');
+  const checkedOut = approved
+    .replace('- [ ] 1. 实现逻辑', '- [x] 1. 实现逻辑')
+    .replace('  - 留痕：（勾选时回填）', '  - 留痕：deadbeef\n  - **证据**：node --test tests/a.test.mjs\n  - Evidence: npm test')
+    .replace('- [ ] 1. 功能就绪', '- [x] 1. 功能就绪\n  - 证据：node --test tests/a.test.mjs')
+    .replace('- [ ] 2. Tests pass', '- [x] 2. Tests pass（证据：npm test）')
+    .replace('- Confirmation result: pending', '- Confirmation result: approved (2026-12-13)\n- Confirmation-gate record: reviewed');
+  fs.writeFileSync(abs, checkedOut);
+
+  const done = spawnSync(process.execPath, [BIN, 'run', 'confirm-doc.mjs', '--', REL, '--delegated', '确认已完成，可以关单', '--root', root], { cwd: root, encoding: 'utf8' });
+  const out = `${done.stdout}\n${done.stderr}`;
+  assert.equal(done.status, 0, out);
+  assert.match(fs.readFileSync(abs, 'utf8'), /^状态: done$/m);
+});
