@@ -476,6 +476,8 @@ export function recordMcpAudit(target, entry) {
     reason: entry.reason || null,
     durationMs: Number.isInteger(entry.durationMs) ? entry.durationMs : 0,
     tokens: Number.isInteger(entry.tokens) ? entry.tokens : 0,
+    ...(typeof entry.runId === 'string' && entry.runId ? { runId: entry.runId } : {}),
+    ...(Number.isInteger(entry.step) && entry.step > 0 ? { step: entry.step } : {}),
   };
 
   fs.appendFileSync(auditFile, `${JSON.stringify(record)}\n`, 'utf8');
@@ -520,6 +522,8 @@ export function queryMcpAudit(target, options = {}) {
     server,
     tool,
     decision,
+    runId,
+    step,
     limit = 100,
   } = options;
 
@@ -579,6 +583,8 @@ export function queryMcpAudit(target, options = {}) {
     if (server && item.server !== server) continue;
     if (tool && item.tool !== tool) continue;
     if (decision && item.decision !== decision) continue;
+    if (runId && item.runId !== runId) continue;
+    if (step != null && item.step !== step) continue;
 
     if (entries.length < limit) {
       entries.push(item);

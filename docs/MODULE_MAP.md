@@ -43,8 +43,8 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 ## 自动生成区
 
 <!-- module-map:begin -->
-- modules: 223 · internal edges: 796 · external bare: 0 · unresolved: 0 · outside: 0
-- graph sha256: 612638586c98ba60
+- modules: 223 · internal edges: 800 · external bare: 0 · unresolved: 0 · outside: 0
+- graph sha256: 6b69a3b1bc05f11f
 
 | 层 | 模块数 |
 |---|---|
@@ -228,7 +228,7 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 | src/rules/run-tree.mjs | rules | src/rules/process-tree.mjs |
 | src/rules/yaml.mjs | rules | src/rules/errors.mjs |
 | src/runtime/code-index.mjs | runtime | — |
-| src/runtime/hybrid-runtime.mjs | runtime | src/runtime/code-index.mjs<br>src/runtime/run-ledger.mjs<br>src/runtime/verify-plan.mjs<br>src/workflow/agent-executor.mjs |
+| src/runtime/hybrid-runtime.mjs | runtime | src/install/mcp-gateway.mjs<br>src/runtime/code-index.mjs<br>src/runtime/run-ledger.mjs<br>src/runtime/verify-plan.mjs<br>src/workflow/agent-executor.mjs |
 | src/runtime/run-ledger.mjs | runtime | — |
 | src/runtime/runtime-stats.mjs | runtime | — |
 | src/runtime/verify-plan.mjs | runtime | — |
@@ -239,7 +239,7 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 | src/skills/tiers.mjs | skills | src/install/frontmatter.mjs<br>src/skills/lock.mjs |
 | src/tui/ansi.mjs | tui | — |
 | src/tui/flows.mjs | tui | src/commands/add-host.mjs<br>src/commands/doctor.mjs<br>src/commands/install.mjs<br>src/commands/remove-host.mjs<br>src/commands/upgrade.mjs<br>src/hosts/detect.mjs<br>src/hosts/registry.mjs<br>src/i18n.mjs<br>src/install/manifest.mjs<br>src/install/packs.mjs<br>src/install/profiles.mjs<br>src/install/stack-registry.mjs<br>src/models/probe.mjs<br>src/models/resolve.mjs<br>src/render/tokens.mjs<br>src/tui/ansi.mjs<br>src/tui/prompts.mjs |
-| src/tui/hud.mjs | tui | src/governance/probes.mjs<br>src/install/manifest.mjs<br>src/install/metrics.mjs<br>src/install/version.mjs<br>src/skills/eval-harness.mjs<br>src/tui/ansi.mjs |
+| src/tui/hud.mjs | tui | src/governance/probes.mjs<br>src/install/manifest.mjs<br>src/install/mcp-gateway.mjs<br>src/install/metrics.mjs<br>src/install/version.mjs<br>src/runtime/hybrid-runtime.mjs<br>src/runtime/runtime-stats.mjs<br>src/skills/eval-harness.mjs<br>src/tui/ansi.mjs |
 | src/tui/prompts.mjs | tui | src/tui/ansi.mjs<br>src/tui/screen.mjs<br>src/tui/widgets.mjs |
 | src/tui/screen.mjs | tui | src/tui/ansi.mjs |
 | src/tui/widgets.mjs | tui | src/tui/ansi.mjs |

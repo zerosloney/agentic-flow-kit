@@ -274,3 +274,36 @@ test('shared guard gateway enforces a per-run quota and audits quota denials', (
   const audit = fs.readFileSync(path.join(root, '.agents', 'mcp-audit.jsonl'), 'utf8');
   assert.match(audit, /"decision":"DENIED_QUOTA"/);
 });
+
+test('shared guard gateway stamps runId and step from context or runtime env on every audit row', () => {
+  const gateway = createGuardGateway({ target: root, role: 'coder', quota: { maxCalls: 1 } });
+  gateway.setContext({ runId: 'run-ctx-1', step: 2 });
+  assert.equal(gateway.call('guard_write', { path: 'src/ctx-1.txt', content: 'ok' }).ok, true);
+  assert.equal(gateway.call('guard_write', { path: 'src/ctx-2.txt', content: 'no' }).decision, 'DENIED_QUOTA');
+
+  const prevRun = process.env.FLOW_KIT_RUNTIME_RUN_ID;
+  const prevStep = process.env.FLOW_KIT_RUNTIME_STEP;
+  try {
+    process.env.FLOW_KIT_RUNTIME_RUN_ID = 'run-env-2';
+    process.env.FLOW_KIT_RUNTIME_STEP = '3';
+    const envGw = createGuardGateway({ target: root, role: 'coder' });
+    assert.equal(envGw.call('guard_write', { path: 'src/env-3.txt', content: 'ok' }).ok, true);
+  } finally {
+    if (prevRun === undefined) delete process.env.FLOW_KIT_RUNTIME_RUN_ID;
+    else process.env.FLOW_KIT_RUNTIME_RUN_ID = prevRun;
+    if (prevStep === undefined) delete process.env.FLOW_KIT_RUNTIME_STEP;
+    else process.env.FLOW_KIT_RUNTIME_STEP = prevStep;
+  }
+
+  const lines = fs.readFileSync(path.join(root, '.agents', 'mcp-audit.jsonl'), 'utf8')
+    .trim().split('\n').map((l) => JSON.parse(l));
+  const ctxRows = lines.filter((r) => r.runId === 'run-ctx-1');
+  assert.equal(ctxRows.length, 2);
+  assert.equal(ctxRows[0].step, 2);
+  assert.equal(ctxRows[1].step, 2);
+  assert.equal(ctxRows[1].decision, 'DENIED_QUOTA');
+
+  const envRows = lines.filter((r) => r.runId === 'run-env-2');
+  assert.equal(envRows.length, 1);
+  assert.equal(envRows[0].step, 3);
+});

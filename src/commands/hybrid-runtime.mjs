@@ -2,9 +2,11 @@ import { flag } from '../cli/args.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { createGuardGateway } from '../governance/guard-mcp.mjs';
 import {
+  collectRunGuardTrace,
   listRuntimeStates,
   readRuntimeState,
   renderRuntimeReport,
+  renderRuntimeTrace,
   runHybridRuntime,
 } from '../runtime/hybrid-runtime.mjs';
 import { loadVerifyPlan } from '../runtime/verify-plan.mjs';
@@ -111,11 +113,34 @@ export async function runtimeCommand({ args, t }) {
 
   if (sub === 'status') {
     const runId = typeof args.run === 'string' ? args.run : null;
-    if (!runId) throw bad(t('runtime.runRequired'));
+    if (!runId) throw bad(t('runtime.runRequired', { sub: 'status' }));
     const state = readRuntimeState(target, runId);
     if (!state) throw bad(t('runtime.runNotFound', { run: runId }));
     if (flag(args, 'json')) console.log(JSON.stringify(state, null, 2));
     else process.stdout.write(renderRuntimeReport(state));
+    return 0;
+  }
+
+  if (sub === 'trace') {
+    const runId = typeof args.run === 'string' ? args.run : null;
+    if (!runId) throw bad(t('runtime.runRequired', { sub: 'trace' }));
+    const state = readRuntimeState(target, runId);
+    if (!state) throw bad(t('runtime.runNotFound', { run: runId }));
+    const trace = collectRunGuardTrace(target, runId);
+    if (flag(args, 'json')) {
+      console.log(JSON.stringify({
+        runId: state.runId,
+        status: state.status,
+        stopReason: state.stopReason || null,
+        goal: state.goal,
+        executor: state.executor,
+        guard: state.guard || null,
+        steps: state.steps,
+        trace,
+      }, null, 2));
+    } else {
+      process.stdout.write(renderRuntimeTrace(state, trace));
+    }
     return 0;
   }
 

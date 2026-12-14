@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { buildCodeIndex, queryCodeIndex } from './code-index.mjs';
 import { recordRuntimeLedgers } from './run-ledger.mjs';
 import { parseSelectorOutput } from './verify-plan.mjs';
+import { queryMcpAudit } from '../install/mcp-gateway.mjs';
 import {
   createAgentExecutorAdapter,
   tokenizeCommandLine,
@@ -403,9 +404,14 @@ export async function runHybridRuntime({
       executor: null,
       meta: { step: stepNo, maxSteps },
     };
+    if (toolGateway?.setContext) toolGateway.setContext({ runId: id, step: stepNo });
     const receipt = await adapter(node, {
       runId: id,
       attempts: stepNo,
+      extraEnv: {
+        FLOW_KIT_RUNTIME_RUN_ID: id,
+        FLOW_KIT_RUNTIME_STEP: String(stepNo),
+      },
       ticket: {
         goal: state.goal,
         step: stepNo,
@@ -419,6 +425,18 @@ export async function runHybridRuntime({
         ],
       },
     });
+    const attachStepGuardTrace = (stepObj) => {
+      const stepTrace = collectRunGuardTrace(targetAbs, id, { step: stepObj.index });
+      if (stepTrace.summary.calls > 0) {
+        stepObj.guardTrace = {
+          calls: stepTrace.summary.calls,
+          allowed: stepTrace.summary.allowed,
+          denied: stepTrace.summary.denied,
+          tools: Object.keys(stepTrace.summary.byTool),
+          denials: stepTrace.summary.denials,
+        };
+      }
+    };
     const usage = normalizeUsage(receipt);
     sumUsage(state.usage, usage);
     const step = {
@@ -434,6 +452,7 @@ export async function runHybridRuntime({
       executor: receipt.executorMeta || null,
       at: new Date().toISOString(),
     };
+    attachStepGuardTrace(step);
     state.steps.push(step);
     state.updatedAt = new Date().toISOString();
     writeRuntimeState(targetAbs, state);
@@ -455,6 +474,7 @@ export async function runHybridRuntime({
     verification.reason = selection.reason || null;
     if (selection.mode === 'selected') verification.selectedFrom = changedFiles.slice(0, 20);
     state.lastVerification = verification;
+    attachStepGuardTrace(step);
     if (toolGateway?.usage) {
       const q = toolGateway.usage();
       state.guard = {
@@ -499,6 +519,15 @@ export async function runHybridRuntime({
     failure: ledger.failure.action,
     ...(ledger.failure.id ? { failureId: ledger.failure.id } : {}),
   };
+  const fullTrace = collectRunGuardTrace(targetAbs, id);
+  if (fullTrace.summary.calls > 0) {
+    state.guardTraceSummary = {
+      calls: fullTrace.summary.calls,
+      allowed: fullTrace.summary.allowed,
+      denied: fullTrace.summary.denied,
+      byTool: fullTrace.summary.byTool,
+    };
+  }
   const file = writeRuntimeState(targetAbs, state);
   return { ...state, statePath: file };
 }
@@ -513,6 +542,13 @@ export function renderRuntimeReport(state) {
   lines.push(`- steps: ${state.steps.length}`);
   lines.push(`- tokens: ${state.usage.totalTokens}；cost: ${state.usage.costUsd} USD`);
   if (state.codeIndex?.enabled) lines.push(`- code index: ${state.codeIndex.fileCount} files`);
+  if (state.guard || state.guardTraceSummary) {
+    const gt = state.guardTraceSummary;
+    const roleStr = state.guard?.role ? `role=${state.guard.role}` : 'guard';
+    const quotaStr = state.guard?.maxCalls != null ? `；quota ${state.guard.calls || 0}/${state.guard.maxCalls}` : '';
+    const traceStr = gt ? `；trace ${gt.calls} calls (allowed ${gt.allowed}, denied ${gt.denied})` : '';
+    lines.push(`- guard: ${roleStr}${quotaStr}${traceStr}`);
+  }
   if (state.ledger?.usage === 'written') lines.push(`- ledger: usage.jsonl（${state.status === 'done' ? 'pass' : 'fail'}）${state.ledger.failure === 'written' ? '；session-log failure' : ''}`);
   if (state.lastVerification) {
     const v = state.lastVerification;
@@ -527,7 +563,77 @@ export function renderRuntimeReport(state) {
   lines.push('| # | action | ok | summary | touched |');
   lines.push('|---|---|---|---|---|');
   for (const step of state.steps) {
-    lines.push(`| ${step.index} | ${step.action} | ${step.ok ? 'Y' : 'N'} | ${String(step.summary || step.error || '').replace(/\|/g, '\\|').slice(0, 120)} | ${(step.touchedFiles || []).join(', ')} |`);
+    const guardSuffix = step.guardTrace?.calls ? ` [guard:${step.guardTrace.calls}/${step.guardTrace.denied}deny]` : '';
+    lines.push(`| ${step.index} | ${step.action} | ${step.ok ? 'Y' : 'N'} | ${String(step.summary || step.error || '').replace(/\|/g, '\\|').slice(0, 120)}${guardSuffix} | ${(step.touchedFiles || []).join(', ')} |`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function collectRunGuardTrace(target, runId, { step = null, limit = 500 } = {}) {
+  if (!runId) {
+    return { events: [], summary: { calls: 0, allowed: 0, denied: 0, byTool: {}, denials: [] } };
+  }
+  const { entries } = queryMcpAudit(target, {
+    days: 0,
+    server: 'flow-kit-guard',
+    runId,
+    ...(step != null ? { step } : {}),
+    limit,
+  });
+  const events = [...entries].reverse();
+  let allowed = 0;
+  let denied = 0;
+  const byTool = {};
+  const denials = [];
+  for (const entry of events) {
+    const tool = String(entry.tool || 'unknown');
+    byTool[tool] = (byTool[tool] || 0) + 1;
+    if (entry.decision === 'ALLOWED') {
+      allowed += 1;
+    } else {
+      denied += 1;
+      denials.push({
+        step: entry.step ?? null,
+        tool,
+        decision: entry.decision || 'DENIED',
+        reason: entry.reason || null,
+        timestamp: entry.timestamp,
+      });
+    }
+  }
+  return {
+    events,
+    summary: { calls: events.length, allowed, denied, byTool, denials },
+  };
+}
+
+export function renderRuntimeTrace(state, trace) {
+  const lines = [];
+  lines.push(`# Runtime Trace — ${state.runId}`);
+  lines.push('');
+  lines.push(`- goal: ${state.goal}`);
+  lines.push(`- executor: \`${state.executor}\``);
+  lines.push(`- status: **${state.status}**${state.stopReason ? ` (${state.stopReason})` : ''}`);
+  const summary = trace?.summary || { calls: 0, allowed: 0, denied: 0, byTool: {}, denials: [] };
+  lines.push(`- guard calls: ${summary.calls} (allowed ${summary.allowed}, denied ${summary.denied})`);
+  if (state.steps.length) {
+    lines.push('', '| step | action | ok | guard calls | denied | tools |');
+    lines.push('|---|---|---|---|---|---|');
+    for (const step of state.steps) {
+      const gt = step.guardTrace || { calls: 0, denied: 0, tools: [] };
+      lines.push(`| ${step.index} | ${step.action} | ${step.ok ? 'Y' : 'N'} | ${gt.calls} | ${gt.denied} | ${(gt.tools || []).join(', ') || '—'} |`);
+    }
+  }
+  const events = trace?.events || [];
+  if (!events.length) {
+    lines.push('', '（无 Guard MCP 审计轨迹）');
+    return `${lines.join('\n')}\n`;
+  }
+  lines.push('', '| time | step | tool | decision | detail |');
+  lines.push('|---|---|---|---|---|');
+  for (const ev of events) {
+    const detail = String(ev.reason || ev.argsSummary || '').replace(/\|/g, '\\|').slice(0, 120);
+    lines.push(`| ${ev.timestamp || '—'} | ${ev.step ?? '—'} | ${ev.tool || '—'} | ${ev.decision || '—'} | ${detail} |`);
   }
   return `${lines.join('\n')}\n`;
 }

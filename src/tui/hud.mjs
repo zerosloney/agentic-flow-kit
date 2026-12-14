@@ -5,6 +5,9 @@ import { readKitVersion } from '../install/version.mjs';
 import { runGovernanceProbes, toGateVerdict } from '../governance/probes.mjs';
 import { findSkillDatasets } from '../skills/eval-harness.mjs';
 import { computeAiDoraMetrics } from '../install/metrics.mjs';
+import { queryMcpAudit } from '../install/mcp-gateway.mjs';
+import { listRuntimeStates } from '../runtime/hybrid-runtime.mjs';
+import { computeRuntimeStats } from '../runtime/runtime-stats.mjs';
 import { box, cyan, green, red, yellow, bold, dim } from './ansi.mjs';
 
 function collectHudDagSummary(absTarget) {
@@ -48,6 +51,35 @@ function collectHudDagSummary(absTarget) {
     budgetDegraded: Boolean(budgetState?.degraded),
     budgetExceeded: Boolean(budgetState?.exceeded),
     selfHealRecovered,
+  };
+}
+
+function collectHudRuntimeSummary(absTarget) {
+  const states = listRuntimeStates(absTarget);
+  const guardAudit = queryMcpAudit(absTarget, { days: 7, server: 'flow-kit-guard', limit: 2000 });
+  if (!states.length && !guardAudit.entries.length) return null;
+  const stats = computeRuntimeStats(states);
+  const sorted = [...states].sort((a, b) => String(a.updatedAt || a.startedAt || '').localeCompare(String(b.updatedAt || b.startedAt || '')));
+  const latest = sorted[sorted.length - 1] || null;
+  let guardAllowed = 0;
+  let guardDenied = 0;
+  for (const entry of guardAudit.entries) {
+    if (entry.decision === 'ALLOWED') guardAllowed += 1;
+    else guardDenied += 1;
+  }
+  return {
+    totalRuns: stats.runs,
+    passRate: stats.passRate,
+    byStatus: stats.byStatus,
+    latestRunId: latest?.runId || null,
+    latestStatus: latest?.status || null,
+    latestGoal: latest?.goal || null,
+    latestSteps: Array.isArray(latest?.steps) ? latest.steps.length : 0,
+    totalTokens: stats.usage.totalTokens,
+    totalCostUsd: stats.usage.costUsd,
+    guardCalls: guardAudit.entries.length,
+    guardAllowed,
+    guardDenied,
   };
 }
 
@@ -164,6 +196,7 @@ export function gatherHudState(target, t, { cache = null, now = Date.now(), ttlM
     skills: skillsBenchmark,
     dora: doraMetrics,
     dag: collectHudDagSummary(absTarget),
+    runtime: collectHudRuntimeSummary(absTarget),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -272,6 +305,25 @@ export function renderHudView(state, t) {
     ];
     out.push('');
     out.push(...box(bold('⚡ DAG Pipeline & Budget'), dagLines));
+  }
+
+  // Panel 7 (Optional): L2 Hybrid Runtime & Guard MCP
+  if (state.runtime) {
+    const rt = state.runtime;
+    const passStr = rt.passRate != null
+      ? (rt.passRate >= 80 ? green(`${rt.passRate}%`) : yellow(`${rt.passRate}%`))
+      : dim('N/A');
+    const latestStatus = rt.latestStatus
+      ? (rt.latestStatus === 'done' ? green(rt.latestStatus) : (rt.latestStatus === 'blocked' ? red(rt.latestStatus) : yellow(rt.latestStatus)))
+      : dim('none');
+    const guardDeniedStr = rt.guardDenied > 0 ? red(`${rt.guardDenied} denied`) : green('0 denied');
+    const rtLines = [
+      `Runs       : ${bold(rt.totalRuns)} total (done ${green(rt.byStatus.done)} / stopped ${yellow(rt.byStatus.stopped)} / blocked ${red(rt.byStatus.blocked)})  ${dim('│')}  Pass: ${passStr}`,
+      `Latest     : ${rt.latestRunId ? `${bold(rt.latestRunId)} [${latestStatus}, ${rt.latestSteps} steps]` : dim('none')}  ${dim('│')}  Usage: ${bold(rt.totalTokens)} tok ($${rt.totalCostUsd.toFixed(4)})`,
+      `Guard MCP  : ${bold(rt.guardCalls)} calls (7d)  ${dim('│')}  Allowed: ${green(rt.guardAllowed)}  ${dim('│')}  Denied: ${guardDeniedStr}`,
+    ];
+    out.push('');
+    out.push(...box(bold('🤖 L2 Hybrid Runtime & Guard MCP'), rtLines));
   }
 
   // 底部提示

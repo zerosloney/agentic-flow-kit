@@ -257,7 +257,16 @@ function auditArgs(tool, args) {
   return {};
 }
 
-function auditCall(target, { role, tool, level, decision, reason, args, started }) {
+function resolveAuditContext(explicit = null) {
+  const runIdRaw = explicit?.runId ?? process.env.FLOW_KIT_RUNTIME_RUN_ID;
+  const stepRaw = explicit?.step ?? process.env.FLOW_KIT_RUNTIME_STEP;
+  const runId = typeof runIdRaw === 'string' && runIdRaw.trim() ? runIdRaw.trim() : null;
+  const stepNum = stepRaw == null || stepRaw === '' ? null : Number(stepRaw);
+  const step = Number.isInteger(stepNum) && stepNum > 0 ? stepNum : null;
+  return { runId, step };
+}
+
+function auditCall(target, { role, tool, level, decision, reason, args, started, runId = null, step = null }) {
   try {
     recordMcpAudit(target, {
       role,
@@ -268,6 +277,8 @@ function auditCall(target, { role, tool, level, decision, reason, args, started 
       reason,
       args: auditArgs(tool, args),
       durationMs: Date.now() - started,
+      ...(runId ? { runId } : {}),
+      ...(step ? { step } : {}),
     });
   } catch {
     /* 审计失败不改变动作结果；guard 主路径已在决策上 fail-closed */
@@ -484,11 +495,12 @@ function guardStatus(target, role) {
   };
 }
 
-export function executeGuardCall(target, role, tool, args = {}) {
+export function executeGuardCall(target, role, tool, args = {}, context = null) {
   const started = Date.now();
+  const ctx = resolveAuditContext(context);
   const verdict = authorize(target, role, tool, args);
   if (!verdict.allowed) {
-    auditCall(target, { role, tool, level: verdict.level, decision: verdict.decision, reason: verdict.reason, args, started });
+    auditCall(target, { role, tool, level: verdict.level, decision: verdict.decision, reason: verdict.reason, args, started, ...ctx });
     return { ok: false, decision: verdict.decision, reason: verdict.reason, level: verdict.level };
   }
   let result;
@@ -511,6 +523,7 @@ export function executeGuardCall(target, role, tool, args = {}) {
     reason: result.reason || result.error || null,
     args,
     started,
+    ...ctx,
   });
   return result;
 }
@@ -518,27 +531,32 @@ export function executeGuardCall(target, role, tool, args = {}) {
 // 引擎侧共享网关：runtime / MCP server 共用同一套策略、hook 与审计。
 // quota：每次 run 的调用上限（maxCalls + 已用量 used）；用尽后 fail-closed 为 DENIED_QUOTA，
 // 仍写审计行；每次调用（含被配额拒绝）都计数，避免“拒绝不算数”的绕过。
-export function createGuardGateway({ target = process.cwd(), role = 'reviewer', quota = null } = {}) {
+export function createGuardGateway({ target = process.cwd(), role = 'reviewer', quota = null, context = null } = {}) {
   const targetAbs = path.resolve(target);
   const limit = quota?.maxCalls == null ? null : Math.max(0, Math.floor(Number(quota.maxCalls)));
   let used = Math.max(0, Math.floor(Number(quota?.used) || 0));
   let denied = 0;
+  let currentContext = context;
   return {
     target: targetAbs,
     role,
     usage: () => ({ maxCalls: limit, used, denied }),
-    call: (tool, args = {}) => {
+    setContext: (next) => {
+      currentContext = next;
+    },
+    call: (tool, args = {}, callContext = null) => {
+      const ctx = resolveAuditContext(callContext || currentContext);
       if (limit != null && used >= limit) {
         used += 1;
         denied += 1;
         const reason = `guard quota exhausted: ${used}/${limit} calls`;
         auditCall(targetAbs, {
-          role, tool, level: 'quota', decision: 'DENIED_QUOTA', reason, args, started: Date.now(),
+          role, tool, level: 'quota', decision: 'DENIED_QUOTA', reason, args, started: Date.now(), ...ctx,
         });
         return { ok: false, decision: 'DENIED_QUOTA', reason };
       }
       used += 1;
-      return executeGuardCall(targetAbs, role, tool, args);
+      return executeGuardCall(targetAbs, role, tool, args, ctx);
     },
   };
 }

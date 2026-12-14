@@ -391,3 +391,44 @@ test('createHud injects streams and the non-TTY path writes to the injected stdo
   assert.ok(chunks.length >= 1);
   assert.ok(String(chunks.join('')).includes('hud'), 'snapshot must render via injected stdout');
 });
+
+test('gatherHudState and renderHudView expose L2 Hybrid Runtime & Guard MCP panel when data exists', () => {
+  const emptyDir = makeTmp('flow-kit-hud-runtime-empty-');
+  const emptyState = gatherHudState(emptyDir, t);
+  assert.equal(emptyState.runtime, null);
+  assert.doesNotMatch(renderHudView(emptyState, t), /L2 Hybrid Runtime & Guard MCP/);
+
+  const dir = makeTmp('flow-kit-hud-runtime-');
+  fs.mkdirSync(path.join(dir, '.agents', 'cache', 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.agents', 'cache', 'runtime', 'rt-1.json'), JSON.stringify({
+    version: 1,
+    runId: 'rt-1',
+    goal: 'add runtime panel',
+    executor: 'claude',
+    status: 'done',
+    startedAt: new Date(Date.now() - 2000).toISOString(),
+    updatedAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+    steps: [{ index: 1, action: 'implement', ok: true }],
+    usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costUsd: 0.025 },
+    lastVerification: { ok: true, mode: 'full' },
+  }), 'utf8');
+  fs.writeFileSync(path.join(dir, '.agents', 'mcp-audit.jsonl'), [
+    JSON.stringify({ timestamp: new Date().toISOString(), server: 'flow-kit-guard', tool: 'guard_write', decision: 'ALLOWED', runId: 'rt-1', step: 1 }),
+    JSON.stringify({ timestamp: new Date().toISOString(), server: 'flow-kit-guard', tool: 'guard_shell', decision: 'DENY', runId: 'rt-1', step: 1 }),
+  ].join('\n') + '\n', 'utf8');
+
+  const state = gatherHudState(dir, t);
+  assert.ok(state.runtime);
+  assert.equal(state.runtime.totalRuns, 1);
+  assert.equal(state.runtime.latestRunId, 'rt-1');
+  assert.equal(state.runtime.guardCalls, 2);
+  assert.equal(state.runtime.guardAllowed, 1);
+  assert.equal(state.runtime.guardDenied, 1);
+
+  const view = stripAnsi(renderHudView(state, t));
+  assert.match(view, /L2 Hybrid Runtime & Guard MCP/);
+  assert.match(view, /rt-1/);
+  assert.match(view, /2 calls \(7d\)/);
+  assert.match(view, /1 denied/);
+});

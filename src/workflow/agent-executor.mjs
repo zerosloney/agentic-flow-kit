@@ -873,12 +873,20 @@ export function createAgentExecutorAdapter(
       },
     };
 
+    const passthroughEnv = {};
+    if (ctx.extraEnv && typeof ctx.extraEnv === 'object') {
+      for (const [k, v] of Object.entries(ctx.extraEnv)) {
+        if (typeof k === 'string' && k && typeof v === 'string' && v) passthroughEnv[k] = v;
+      }
+    }
+
     const childEnv = buildWorkflowChildEnv({
       target: absTarget,
       baseEnv: process.env,
       executorKind: activeSpec.kind,
       sandboxConfig,
       extraEnv: {
+        ...passthroughEnv,
         FLOW_KIT_DAG_RUN: String(ctx.runId || ''),
         FLOW_KIT_NODE_ID: String(node.id || ''),
         FLOW_KIT_NODE_ROLE: dispatchMeta.canonicalRole,

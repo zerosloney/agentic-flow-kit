@@ -11,7 +11,7 @@
 | **手动阶段流（默认主推）** | `new-task` + `stages` 提示词流（辅助：`flow-kit workflow check/new/scope/handoff`） | 日常交互式 L0–L3 开发、人类对话确认驱动、多步探索与架构决策 | `workflow/{intents,specs,plans,incidents}/` + `.agents/confirmations.d/` | 与单仓自动状态机**二选一、禁混用** |
 | **单仓自动状态机** | `flow-kit pipeline start / step`（底层：`flow-kit run pipeline-run.mjs`） | 需要停机点分流（工单 / 人件门 / `onFail` 重试）的单任务自动推进 | `workflow/tasks/<task>/` | 与手动阶段流隔离，不混读活跃目录 |
 | **声明式多智能体 DAG** | `flow-kit workflow dag` / `compile` | 多节点并行 Fork/Join、隔离 Worktree 三方仲裁、跨宿主 IR 编译（Claude/ZCode/DSH） | `.agents/cache/dag-runs/<run-id>.json` + `.agents/cache/dag-worktrees/` | 可通过 `dag-ci-bridge` 聚合到 CI 摘要 |
-| **L2 混合运行时** | `flow-kit runtime run / status / list` | 由引擎接管宏循环、代码符号索引、多命令/影响面选测验证、Guard Gateway 配额与预算断点，单步推理交给宿主 CLI | `.agents/cache/runtime/` + `.agents/usage.jsonl` | 底层调度 `agent-executor`，共享 Guard Gateway |
+| **L2 混合运行时** | `flow-kit runtime run / status / trace / list` | 由引擎接管宏循环、代码符号索引、多命令/影响面选测验证、Guard Gateway 配额与单步审计轨迹归因（并联动 `flow-kit hud` 看板），单步推理交给宿主 CLI | `.agents/cache/runtime/` + `.agents/usage.jsonl` + `.agents/mcp-audit.jsonl` | 底层调度 `agent-executor`，共享 Guard Gateway |
 
 ## 治理与供应链命令
 

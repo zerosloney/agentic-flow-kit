@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { createGuardGateway } from '../src/governance/guard-mcp.mjs';
 import {
@@ -495,4 +495,60 @@ test('runtime CLI validates --guard-max-calls and records the quota', () => {
   const state = JSON.parse(ok.stdout);
   assert.equal(state.guard.maxCalls, 1);
   assert.equal(state.guard.calls, 1);
+});
+
+test('runtime attributes step guard trace via env and serves runtime trace CLI', async () => {
+  const dir = makeTmp('flow-kit-runtime-trace-');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  const guardMcpUrl = pathToFileURL(path.join(KIT, 'src', 'governance', 'guard-mcp.mjs')).href;
+  fs.writeFileSync(path.join(dir, 'step-with-guard.mjs'), `
+import fs from 'node:fs';
+import { createGuardGateway } from ${JSON.stringify(guardMcpUrl)};
+let raw = '';
+process.stdin.on('data', (d) => raw += d).on('end', () => {
+  const env = JSON.parse(raw);
+  const gw = createGuardGateway({ target: ${JSON.stringify(dir)}, role: 'coder' });
+  const r = gw.call('guard_write', { path: 'src/out.txt', content: 'step=' + process.env.FLOW_KIT_RUNTIME_STEP });
+  console.log(JSON.stringify({
+    ok: r.ok,
+    summary: 'wrote via guard in step ' + env.ticket.step,
+    touchedFiles: ['src/out.txt'],
+    seenEnv: {
+      runId: process.env.FLOW_KIT_RUNTIME_RUN_ID || null,
+      step: process.env.FLOW_KIT_RUNTIME_STEP || null,
+    },
+  }));
+});
+`, 'utf8');
+  fs.writeFileSync(path.join(dir, 'verify-out.mjs'), "import fs from 'node:fs'; process.exit(fs.existsSync('src/out.txt') ? 0 : 1);\n", 'utf8');
+
+  const gateway = createGuardGateway({ target: dir, role: 'coder', quota: { maxCalls: 5 } });
+  const state = await runHybridRuntime({
+    target: dir,
+    goal: 'trace step guard calls',
+    executorSpec: 'cmd:node step-with-guard.mjs',
+    verificationCommand: 'node verify-out.mjs',
+    maxSteps: 2,
+    toolGateway: gateway,
+  });
+  assert.equal(state.status, 'done');
+  assert.equal(state.steps[0].guardTrace.calls, 2);
+  assert.equal(state.steps[0].guardTrace.allowed, 2);
+  assert.equal(state.steps[0].guardTrace.denied, 0);
+  assert.deepEqual(state.steps[0].guardTrace.tools, ['guard_write', 'guard_shell']);
+  assert.equal(state.guardTraceSummary.calls, 2);
+
+  const traceJson = run(['runtime', 'trace', '--run', state.runId, '--json', '--target', dir], dir);
+  assert.equal(traceJson.status, 0, traceJson.stderr);
+  const parsed = JSON.parse(traceJson.stdout);
+  assert.equal(parsed.runId, state.runId);
+  assert.equal(parsed.trace.events.length, 2);
+  assert.equal(parsed.trace.events[0].runId, state.runId);
+  assert.equal(parsed.trace.events[0].step, 1);
+
+  const traceHuman = run(['runtime', 'trace', '--run', state.runId, '--target', dir], dir);
+  assert.equal(traceHuman.status, 0, traceHuman.stderr);
+  assert.match(traceHuman.stdout, /Runtime Trace/);
+  assert.match(traceHuman.stdout, /guard_write/);
+  assert.match(traceHuman.stdout, /guard_shell/);
 });
