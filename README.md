@@ -35,6 +35,15 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **观测**：usage 凭证采集（`PostToolUse(Agent)` 观测腿，缺字段零写入）、observability 聚合、门禁墙钟预算（advisory，数据驱动退役）。行为评测 v2（`agent-eval`）支持 holdout 签名、多轮 `runs`、成本/时延字段与预算阈值，`agent-evaluator --runs` 聚合均值/方差；`outcome-metrics` 汇总 Guard MCP 的放行/拒绝/fail-closed 计数。
 - **记忆与检索**：`session-log derive` 从验证/确认/复核台账派生经验事件（稳定 id 去重、密钥形态脱敏）；`kb-search --scope memory` 覆盖 ADR、术语表与决策地图。
 
+#### 执行面选择（按需选用，避免混用）
+
+| 执行面 | 推荐入口 | 适用场景与状态落点 |
+|---|---|---|
+| 手动阶段流（默认主推） | `new-task` + `stages`（辅助：`flow-kit workflow check\|new\|scope`） | 日常交互式 L0–L3 开发；状态落 `workflow/{intents,specs,plans,incidents}/` |
+| 单仓自动状态机 | `flow-kit pipeline start \| step`（底层 `flow-kit run pipeline-run.mjs`） | 需停机点分流与 `onFail` 重试；落 `workflow/tasks/<task>/`（与手动流互斥） |
+| 声明式多智能体 DAG | `flow-kit workflow dag` / `compile` | 多节点并行、隔离 Worktree 仲裁或跨宿主 IR 编译；落 `.agents/cache/dag-runs/` |
+| L2 混合运行时 | `flow-kit runtime run \| status \| list` | 引擎接管宏循环、符号索引上下文与 Guard 配额；落 `.agents/cache/runtime/` |
+
 ### 工程治理：怎么管住
 
 - **声明式规则引擎**（`rules`）：多层规则继承与覆盖，单源审计常驻面体积与条目数预算，防止上下文与规范膨胀。

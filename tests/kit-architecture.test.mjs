@@ -288,3 +288,34 @@ test('repository architecture: role definitions originate from src/kernel/role-r
   }
   assert.deepEqual(offenders, [], `Duplicate GLOBAL_FORBIDDEN_PATHS outside kernel/role-registry.cjs: ${offenders.join(', ')}`);
 });
+
+test('repository architecture: CLAUDE.md and AGENTS.md stay within resident context budgets', () => {
+  const budgets = [
+    { rel: 'CLAUDE.md', maxBytes: 20000 },
+    { rel: 'AGENTS.md', maxBytes: 8000 },
+  ];
+  for (const { rel, maxBytes } of budgets) {
+    const abs = path.join(KIT_ROOT, rel);
+    const raw = fs.readFileSync(abs, 'utf8');
+    const rawBytes = Buffer.byteLength(raw, 'utf8');
+    const lfBytes = Buffer.byteLength(raw.replace(/\r\n/g, '\n'), 'utf8');
+    assert.ok(lfBytes <= maxBytes, `${rel} LF bytes (${lfBytes}) exceeds budget ${maxBytes}`);
+    assert.ok(rawBytes <= maxBytes, `${rel} raw bytes (${rawBytes}) exceeds budget ${maxBytes}`);
+  }
+});
+
+test('repository architecture: CLAUDE.md doc pointers resolve to existing files', () => {
+  const text = fs.readFileSync(path.join(KIT_ROOT, 'CLAUDE.md'), 'utf8');
+  const refs = [...new Set([...text.matchAll(/`(docs\/[^`\s]+\.md)`/g)].map((m) => m[1]))];
+  for (const expected of [
+    'docs/MODULE_MAP.md',
+    'docs/dev/install-pipeline.md',
+    'docs/dev/workflow-and-governance.md',
+    'docs/dev/engine-templates.md',
+  ]) {
+    assert.ok(refs.includes(expected), `CLAUDE.md must reference ${expected}`);
+  }
+  for (const rel of refs) {
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, rel)), `CLAUDE.md references missing doc: ${rel}`);
+  }
+});
