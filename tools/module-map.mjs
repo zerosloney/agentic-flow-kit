@@ -21,6 +21,7 @@ const END = '<!-- module-map:end -->';
 const SCAN_DIRS = ['src', 'bin'];
 
 const norm = (p) => String(p).replace(/\\/g, '/');
+const normalizeEol = (s) => String(s).replace(/\r\n/g, '\n');
 
 export function parseImports(text) {
   const specs = new Set();
@@ -157,9 +158,12 @@ function main(argv) {
     console.error(`缺少 ${DOC_REL}——先创建文档并放入托管块标记`);
     return 1;
   }
-  const drift = !current.includes(BEGIN) || !current.includes(END);
-  const expected = drift ? null : replaceBlock(current, block);
-  const matches = !drift && expected === current;
+  const eol = current.includes('\r\n') ? '\r\n' : '\n';
+  const currentLf = normalizeEol(current);
+  const drift = !currentLf.includes(BEGIN) || !currentLf.includes(END);
+  const expectedLf = drift ? null : replaceBlock(currentLf, block);
+  const expected = expectedLf === null ? null : (eol === '\r\n' ? expectedLf.replace(/\n/g, '\r\n') : expectedLf);
+  const matches = !drift && expectedLf === currentLf;
   const problems = [
     ...graph.unresolved.map((x) => `无法解析：${x}`),
     ...graph.outside.map((x) => `超出扫描面：${x}`),

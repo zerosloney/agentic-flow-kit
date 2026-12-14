@@ -77,3 +77,18 @@ test('flow-kit docs serves the module map topic', () => {
   assert.match(out.content, /# 模块地图与 30 分钟上手/);
   assert.match(out.content, /module-map:begin/);
 });
+
+test('CRLF line endings in MODULE_MAP.md pass --check and preserve CRLF on --write', () => {
+  const root = fixture();
+  const docPath = path.join(root, 'docs/MODULE_MAP.md');
+  fs.writeFileSync(docPath, fs.readFileSync(docPath, 'utf8').replace(/\n/g, '\r\n'));
+
+  const wrote = run(['--write', '--root', root], KIT);
+  assert.equal(wrote.status, 0, wrote.stderr);
+  const afterWrite = fs.readFileSync(docPath, 'utf8');
+  assert.ok(afterWrite.includes('\r\n'), '--write should preserve CRLF line endings');
+  assert.ok(!/[^\r]\n/.test(afterWrite), 'should not mix LF into CRLF document');
+
+  const check = run(['--check', '--root', root], KIT);
+  assert.equal(check.status, 0, check.stderr);
+});
