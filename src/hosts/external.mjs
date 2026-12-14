@@ -15,7 +15,7 @@ const SKILL_MODES = new Set(['native', 'shared', 'index']);
 const HOOK_FORMATS = new Set(['json']);
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 export const HOST_DEFINITION_KEYS = [
-  'name', 'dir', 'label', 'tracked', 'rootMemory', 'detect', 'templates', 'skillMeta',
+  'name', 'dir', 'label', 'tracked', 'rootMemory', 'rootRels', 'detect', 'templates', 'skillMeta',
   'commands', 'agents', 'skills', 'hooks', 'permissions', 'hardening', 'mcp', 'modelProbe', 'workflow',
 ];
 const ALLOWED_KEYS = new Set(HOST_DEFINITION_KEYS);
@@ -175,6 +175,7 @@ function normalizeHooks(raw, field, bad) {
 
 const PERMISSION_TOOLS = new Set(['shell', 'read', 'web']);
 const PERMISSION_SYNTAX = new Set(['colon', 'space']);
+const PERMISSION_FORMATS = new Set(['buckets', 'map']);
 
 function normalizePermissions(raw, field, bad) {
   if (raw == null) return null;
@@ -183,6 +184,8 @@ function normalizePermissions(raw, field, bad) {
     if (!isRelPath(raw.file) || raw.file.includes('/')) bad(`\`${field}.file\` must be a file name`);
   }
   if (raw.container != null && !isString(raw.container)) bad(`\`${field}.container\` must be a string`);
+  if (raw.format != null && !PERMISSION_FORMATS.has(raw.format)) bad(`\`${field}.format\` must be one of: buckets, map`);
+  if (raw.strictOnly != null && typeof raw.strictOnly !== 'boolean') bad(`\`${field}.strictOnly\` must be a boolean`);
   if (raw.syntax != null && !PERMISSION_SYNTAX.has(raw.syntax)) bad(`\`${field}.syntax\` must be one of: colon, space`);
   if (raw.tool != null && !isString(raw.tool)) bad(`\`${field}.tool\` must be a string`);
   const tools = raw.tools == null ? ['shell'] : stringList(raw.tools, `${field}.tools`, bad);
@@ -197,13 +200,24 @@ function normalizePermissions(raw, field, bad) {
     if (!PERMISSION_TOOLS.has(tool)) bad(`\`${field}.extraAllow[${i}].tool\` must be shell/read/web`);
     return { tool, pat: item.pat };
   });
+  let guardStrict = null;
+  if (raw.guardStrict != null) {
+    if (!isObject(raw.guardStrict)) bad(`\`${field}.guardStrict\` must be an object`);
+    guardStrict = {
+      deny: stringList(raw.guardStrict.deny, `${field}.guardStrict.deny`, bad),
+      allow: stringList(raw.guardStrict.allow, `${field}.guardStrict.allow`, bad),
+    };
+  }
   return {
     ...(raw.file ? { file: raw.file } : {}),
     ...(raw.container ? { container: raw.container } : {}),
+    ...(raw.format ? { format: raw.format } : {}),
+    ...(raw.strictOnly ? { strictOnly: true } : {}),
     syntax: raw.syntax || 'colon',
     tool: raw.tool || 'Bash',
     tools,
     ...(normalizedExtra.length ? { extraAllow: normalizedExtra } : {}),
+    ...(guardStrict ? { guardStrict } : {}),
   };
 }
 
@@ -270,6 +284,8 @@ export function validateHostDefinition(raw, file, t) {
   if (raw.rootMemory != null && (!isString(raw.rootMemory) || /[\\/]/.test(raw.rootMemory))) {
     bad('`rootMemory` must be a file name at the project root');
   }
+  const rootRels = stringList(raw.rootRels, 'rootRels', bad);
+  if (rootRels.some((rel) => !isRelPath(rel))) bad('`rootRels` entries must be relative paths');
   const detect = stringList(raw.detect, 'detect', bad);
   if (detect.some((rel) => !isRelPath(rel))) bad('`detect` entries must be relative paths');
 
@@ -302,6 +318,7 @@ export function validateHostDefinition(raw, file, t) {
     label: raw.label || raw.name,
     tracked: raw.tracked === true,
     ...(raw.rootMemory ? { rootMemory: raw.rootMemory } : {}),
+    ...(rootRels.length ? { rootRels } : {}),
     ...(detect.length ? { detect } : {}),
     commands: normalizeCommands(raw.commands, 'commands', bad),
     agents: normalizeAgents(raw.agents, 'agents', bad),

@@ -79,7 +79,7 @@
 
 - MCP：`src/install/mcp.mjs` 只补缺失同名 server、不覆盖用户内容；Qwen `settings.json` 与静态模板同路径，文件不存在时以静态模板打底。
 - Hooks：`src/install/hooks.mjs` 生成 `merge-host` 条目（优先级 31），只替换托管条目、保留用户 hook；`doctor` 与安装共用 `readGatesSpecs`。
-- 权限：`src/install/permissions.mjs` 按 `manifest.managedPermissions` 替换上次托管项、保留用户条目；不支持的 `tool` 类别编译结果带 `unsupported`。
+- 权限：`src/install/permissions.mjs` 按 `manifest.managedPermissions` 替换上次托管项、保留用户条目（支持 `buckets` 数组模型与 OpenCode `map` 键值模型及 `strictOnly` 按需严格门）；不支持的 `tool` 类别编译结果带 `unsupported`；`--guard-strict` 现覆盖 `claude` / `qwen` / `opencode`。
 - 开发容器：`src/install/devcontainer.mjs` 的生成器与运行时门 `check-devcontainer.mjs` 同表、必须同步；`tools/devcontainer-build.mjs` 静态层零 docker、构建层缺失 docker 时 fail-closed 退出 2。
 - 技能分发：`skills.mode` 为 `native`（宿主目录指针壳）/ `shared`（读 `.agents/skills`）/ `index`（索引文件）。
 - 模板维护门：`npm run lint:templates`（`tools/lint-templates.mjs`）；新增模板或宿主能力时先跑它，故意破坏模板必须能失败。

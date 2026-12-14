@@ -268,21 +268,20 @@ function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, gua
     if (!hookConfig && !permissionConfig) continue;
     const fileName = permissionConfig?.file || h?.hooks?.file;
     if (!fileName) continue;
-    const compiledPermissions = permissionSpec && permissionConfig
-      ? compilePermissions(permissionSpec, permissionConfig, { stacks, hardened })
-      : null;
-    if (guardStrict && permissionConfig?.guardStrict && compiledPermissions) {
-      for (const bucket of ['allow', 'deny']) {
-        const extra = permissionConfig.guardStrict[bucket] || [];
-        compiledPermissions[bucket] = [...new Set([...(compiledPermissions[bucket] || []), ...extra])];
-      }
-    }
-    if (!(hookConfig && hookSpec?.length) && !compiledPermissions) continue;
     const rel = hostTargetRel(host, fileName);
+    const normalizedRel = rel.replace(/\\/g, '/');
+    const prevPerms = managedPermissions[normalizedRel] || null;
+    const hasPrevPerms = Boolean(prevPerms && ['allow', 'deny', 'ask'].some((b) => Array.isArray(prevPerms[b]) && prevPerms[b].length));
+    const shouldCompilePerms = permissionSpec && permissionConfig
+      && (!permissionConfig.strictOnly || guardStrict || hasPrevPerms);
+    const compiledPermissions = shouldCompilePerms
+      ? compilePermissions(permissionSpec, permissionConfig, { stacks, hardened, guardStrict })
+      : null;
+    if (!(hookConfig && hookSpec?.length) && !compiledPermissions) continue;
     const baseEntry = plan.find((entry) => entry.targetRel === rel && entry.kind === 'file');
     const entry = {
       srcAbs: null,
-      targetRel: rel.replace(/\\/g, '/'),
+      targetRel: normalizedRel,
       category: 'host',
       priority: 31,
       kind: 'merge-host',
@@ -290,7 +289,7 @@ function addHostConfigEntries({ plan, target, hosts, lang, stacks, hardened, gua
       hookConfig,
       permissionSpec: compiledPermissions,
       permissionConfig,
-      previousPermissions: managedPermissions[rel] || null,
+      previousPermissions: prevPerms,
       getText: (vars) => {
         const abs = path.join(target, rel);
         const exists = fs.existsSync(abs);

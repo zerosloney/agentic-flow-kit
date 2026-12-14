@@ -28,6 +28,11 @@
       "pattern": "^[^/\\\\]+$",
       "description": "项目根记忆文件名（如 \"CLAUDE.md\"）；仅当宿主使用根级记忆文件时设置。"
     },
+    "rootRels": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "项目根级配置文件名白名单（与 rootMemory 并列，放项目根而非宿主点目录）。"
+    },
     "detect": {
       "type": "array",
       "items": { "type": "string" },
@@ -141,6 +146,8 @@
       "properties": {
         "file": { "type": "string", "description": "权限所在文件（默认沿用 hooks.file）。" },
         "container": { "type": "string", "description": "permissions 容器键，默认 permissions。" },
+        "format": { "enum": ["buckets", "map"], "default": "buckets", "description": "容器形态：buckets 为 {allow,deny,ask} 数组（默认），map 为 {tool: 'allow'|'deny'|'ask'} 键值映射。" },
+        "strictOnly": { "type": "boolean", "default": false, "description": "仅在 --guard-strict 启用时编译 guardStrict 条目，普通安装不写入权限容器。" },
         "syntax": { "enum": ["colon", "space"], "description": "shell 规则通配形式：Tool(cmd:*) / Tool(cmd *)。" },
         "tool": { "type": "string", "description": "shell 工具名，如 Bash / Shell。" },
         "tools": {

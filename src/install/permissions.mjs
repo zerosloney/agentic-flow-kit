@@ -7,6 +7,7 @@ import { isObject } from '../kernel/is-object.mjs';
 // 宿主不支持的 tool 类别不静默丢弃：编译结果带 unsupported，供 doctor 告警。
 const TOOL_KINDS = new Set(['shell', 'read', 'web']);
 const BUCKETS = ['allow', 'deny', 'ask'];
+const isMapFormat = (cfg) => cfg?.format === 'map';
 
 function normalizeEntries(raw) {
   if (raw == null) return [];
@@ -60,9 +61,20 @@ function stackAllow(stack) {
   return (STACK_SHELL[stack] || []).map((pat) => ({ tool: 'shell', pat }));
 }
 
-// 编译成宿主 permissions 数组。extraAllow 是宿主特有的白名单项（如 Shell(dir *)）。
+// 编译成宿主 permissions 数组或键值映射。extraAllow 是宿主特有的白名单项（如 Shell(dir *)）。
 // stacks 为多栈声明序列（首个为主栈）；栈白名单取各栈并集，按声明顺序拼接。
-export function compilePermissions(spec, cfg, { stack = 'empty', stacks = null, hardened = false } = {}) {
+export function compilePermissions(spec, cfg, { stack = 'empty', stacks = null, hardened = false, guardStrict = false } = {}) {
+  if (cfg?.strictOnly) {
+    if (!guardStrict || !cfg.guardStrict) {
+      return { allow: [], deny: [], ask: [], unsupported: [] };
+    }
+    return {
+      allow: [...new Set(cfg.guardStrict.allow || [])],
+      deny: [...new Set(cfg.guardStrict.deny || [])],
+      ask: [],
+      unsupported: [],
+    };
+  }
   const extras = hardened ? spec.hardened : { allow: [], deny: [], ask: [] };
   const list = stacks?.length ? stacks : [stack];
   const stackExtras = list.flatMap(stackAllow);
@@ -92,6 +104,11 @@ export function compilePermissions(spec, cfg, { stack = 'empty', stacks = null, 
       result[bucket].push(value);
     }
   }
+  if (guardStrict && cfg?.guardStrict) {
+    for (const bucket of ['allow', 'deny']) {
+      result[bucket] = [...new Set([...result[bucket], ...(cfg.guardStrict[bucket] || [])])];
+    }
+  }
   return result;
 }
 
@@ -102,6 +119,21 @@ export function stripManagedPermissions(root, recorded, cfg) {
   const target = root[key];
   if (!isObject(target)) return false;
   let changed = false;
+  if (isMapFormat(cfg)) {
+    for (const bucket of BUCKETS) {
+      for (const item of recorded[bucket] || []) {
+        if (Object.prototype.hasOwnProperty.call(target, item) && target[item] === bucket) {
+          delete target[item];
+          changed = true;
+        }
+      }
+    }
+    if (!Object.keys(target).length) {
+      delete root[key];
+      changed = true;
+    }
+    return changed;
+  }
   for (const bucket of BUCKETS) {
     if (!Array.isArray(target[bucket])) continue;
     const managed = new Set(recorded[bucket] || []);
@@ -137,7 +169,40 @@ function container(root, cfg) {
 // reset=true 用于文件尚不存在、以静态宿主模板打底的场景：模板条目属于工具自身，直接替换。
 export function mergePermissionsIntoRoot(root, compiled, cfg, previousManaged = null, { reset = false } = {}) {
   if (!isObject(root) || !compiled) return false;
+  const key = cfg.container || 'permissions';
+  const hadKey = Object.prototype.hasOwnProperty.call(root, key);
   const target = container(root, cfg);
+  if (isMapFormat(cfg)) {
+    const desiredMap = {};
+    // allow → ask → deny 顺序写入，确保 deny 优先级最高。
+    for (const bucket of ['allow', 'ask', 'deny']) {
+      for (const item of compiled[bucket] || []) desiredMap[item] = bucket;
+    }
+    const prevKeys = new Set([
+      ...(previousManaged?.allow || []),
+      ...(previousManaged?.deny || []),
+      ...(previousManaged?.ask || []),
+    ]);
+    const next = reset ? {} : { ...target };
+    if (!reset) {
+      for (const prevKey of prevKeys) {
+        if (!(prevKey in desiredMap)) delete next[prevKey];
+      }
+    }
+    Object.assign(next, desiredMap);
+    const changed = JSON.stringify(target) !== JSON.stringify(next);
+    if (!Object.keys(next).length) {
+      delete root[key];
+      return hadKey;
+    }
+    if (changed) {
+      for (const existingKey of Object.keys(target)) {
+        if (!(existingKey in next)) delete target[existingKey];
+      }
+      Object.assign(target, next);
+    }
+    return changed;
+  }
   let changed = false;
   for (const bucket of BUCKETS) {
     const current = Array.isArray(target[bucket]) ? [...target[bucket]] : [];
@@ -160,6 +225,22 @@ export function permissionDrift(root, compiled, cfg, previousManaged = null) {
   const target = isObject(root) ? root[cfg.container || 'permissions'] : null;
   const missing = [];
   const stale = [];
+  if (isMapFormat(cfg)) {
+    const obj = isObject(target) ? target : {};
+    const desiredKeys = new Set();
+    for (const bucket of BUCKETS) {
+      for (const item of compiled[bucket] || []) {
+        desiredKeys.add(item);
+        if (obj[item] !== bucket) missing.push(`${bucket}:${item}`);
+      }
+    }
+    for (const bucket of BUCKETS) {
+      for (const item of previousManaged?.[bucket] || []) {
+        if (obj[item] === bucket && !desiredKeys.has(item)) stale.push(`${bucket}:${item}`);
+      }
+    }
+    return { missing, stale };
+  }
   for (const bucket of BUCKETS) {
     const actual = Array.isArray(target?.[bucket]) ? target[bucket] : [];
     const desired = compiled[bucket] || [];
@@ -169,4 +250,27 @@ export function permissionDrift(root, compiled, cfg, previousManaged = null) {
       .map((item) => `${bucket}:${item}`));
   }
   return { missing, stale };
+}
+
+export function guardStrictDrift(root, cfg) {
+  if (!cfg?.guardStrict) return [];
+  const target = isObject(root) ? root[cfg.container || 'permissions'] : null;
+  const missing = [];
+  if (isMapFormat(cfg)) {
+    const obj = isObject(target) ? target : {};
+    for (const key of ['deny', 'allow']) {
+      for (const entry of cfg.guardStrict[key] || []) {
+        if (obj[entry] !== key) missing.push(`${key}:${entry}`);
+      }
+    }
+    return missing;
+  }
+  const bucket = isObject(target) ? target : {};
+  for (const key of ['deny', 'allow']) {
+    const actual = Array.isArray(bucket[key]) ? bucket[key] : [];
+    for (const entry of cfg.guardStrict[key] || []) {
+      if (!actual.includes(entry)) missing.push(`${key}:${entry}`);
+    }
+  }
+  return missing;
 }

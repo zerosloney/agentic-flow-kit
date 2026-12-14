@@ -58,7 +58,7 @@ export function hostGuarantees(hostName) {
     // 非矩阵列的判定依据：用于区分「无 hooks」与「有 hooks 但缺 matcher」。
     hooks,
     userHooks,
-    permissions: Boolean(host.permissions),
+    permissions: Boolean(host.permissions && !host.permissions.strictOnly),
     hardening: host.hardening?.level || 'none',
   };
 }

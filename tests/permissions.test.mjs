@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { compilePermissions, mergePermissionsIntoRoot, parsePermissionSpec } from '../src/install/permissions.mjs';
+import { compilePermissions, guardStrictDrift, mergePermissionsIntoRoot, parsePermissionSpec, permissionDrift, stripManagedPermissions } from '../src/install/permissions.mjs';
 import { HOSTS } from '../src/hosts/registry.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -222,4 +222,29 @@ test('a non-object permissions container fails closed instead of being overwritt
     );
     assert.deepEqual(root, { permissions: bad }, 'user content must be untouched');
   }
+});
+
+test('map-format permissions merge, drift, guardStrictDrift, and stripManagedPermissions cleanly', () => {
+  const cfg = HOSTS.opencode.permissions;
+  const compiled = compilePermissions(spec(), cfg, { stack: 'node', guardStrict: true });
+  assert.deepEqual(compiled.deny, ['edit', 'bash']);
+  assert.ok(compiled.allow.includes('flow-kit-guard_guard_write'));
+
+  const root = { permission: { webfetch: 'ask' } };
+  assert.equal(mergePermissionsIntoRoot(root, compiled, cfg, null), true);
+  assert.equal(root.permission.webfetch, 'ask');
+  assert.equal(root.permission.edit, 'deny');
+  assert.equal(root.permission['flow-kit-guard_guard_write'], 'allow');
+  assert.deepEqual(permissionDrift(root, compiled, cfg, compiled), { missing: [], stale: [] });
+  assert.deepEqual(guardStrictDrift(root, cfg), []);
+
+  // 篡改后可检出 missing + guardStrictDrift
+  root.permission.edit = 'allow';
+  assert.deepEqual(permissionDrift(root, compiled, cfg, compiled).missing, ['deny:edit']);
+  assert.deepEqual(guardStrictDrift(root, cfg), ['deny:edit']);
+
+  // 恢复并按 previousManaged 摘除，用户键保留
+  root.permission.edit = 'deny';
+  assert.equal(stripManagedPermissions(root, compiled, cfg), true);
+  assert.deepEqual(root, { permission: { webfetch: 'ask' } });
 });

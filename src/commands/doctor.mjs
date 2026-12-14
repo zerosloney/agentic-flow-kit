@@ -15,7 +15,7 @@ import { inspectUserHookEntry } from '../install/user-hooks.mjs';
 import { listBaselines } from '../install/baseline.mjs';
 import { RULE_FAMILIES } from '../install/gate-summary.mjs';
 import { buildAttestation, writeAttestation } from '../install/attest.mjs';
-import { compilePermissions, permissionDrift } from '../install/permissions.mjs';
+import { compilePermissions, guardStrictDrift, parsePermissionSpec, permissionDrift } from '../install/permissions.mjs';
 import { ROLE_NAMES, readInjectedModels, readLocalModelRoles } from '../models/resolve.mjs';
 import { resolveTarget } from '../install/target.mjs';
 import { readKitVersion, kitVersionDrift } from '../install/version.mjs';
@@ -328,7 +328,9 @@ export function doctorCommand({ args, t }) {
         if (!entry || typeof entry !== 'object') {
           add(false, `guard mcp ${host}`, t('doctor.guardMcpMissing', { server: GUARD_MCP_SERVER_NAME, path: h.mcp.file }));
         } else {
-          const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
+          const args = Array.isArray(entry.args)
+            ? entry.args.map(String)
+            : (Array.isArray(entry.command) ? entry.command.map(String) : []);
           const roleIdx = args.indexOf('--role');
           const installedRole = roleIdx >= 0 ? args[roleIdx + 1] : '';
           const expectedRole = String(manifest.guardMcp.role || 'coder');
@@ -430,22 +432,24 @@ export function doctorCommand({ args, t }) {
       }
     }
 
-    // 权限编译：声明了但宿主没有 permissions 能力时给 advisory，不静默丢弃。
-    if (permissionDeclared && !h.permissions) {
+    // 权限编译：声明了通用 permissions 但宿主没有该能力时给 advisory，不静默丢弃。
+    const hasGeneralPermissions = Boolean(h.permissions && !h.permissions.strictOnly);
+    if (permissionDeclared && !hasGeneralPermissions) {
       add(true, `guarantee ${host}`, t('doctor.guaranteeGap', { host, capability: 'permissions' }), '', { warn: true });
     }
-    if (h.permissions && permissionSpec) {
-      const permRel = hostTargetRel(host, h.permissions.file || h.hooks?.file || 'settings.json');
+    const permRel = h.permissions ? hostTargetRel(host, h.permissions.file || h.hooks?.file || 'settings.json').replace(/\\/g, '/') : null;
+    const shouldCheckPermissions = Boolean(
+      h.permissions
+      && permissionSpec
+      && (!h.permissions.strictOnly || manifest?.guardMcp?.strict || manifest?.managedPermissions?.[permRel]),
+    );
+    if (shouldCheckPermissions) {
       const compiled = compilePermissions(permissionSpec, h.permissions, {
         stack: manifest?.stack || 'empty',
         stacks: manifest?.stacks || null,
         hardened: Boolean(manifest?.hardened),
+        guardStrict: Boolean(manifest?.guardMcp?.strict),
       });
-      if (manifest?.guardMcp?.strict && h.permissions.guardStrict) {
-        for (const bucket of ['allow', 'deny']) {
-          compiled[bucket] = [...new Set([...(compiled[bucket] || []), ...(h.permissions.guardStrict[bucket] || [])])];
-        }
-      }
       if (compiled.unsupported.length) {
         const list = compiled.unsupported.map((item) => `${item.tool}:${item.pat}`).join(', ');
         add(true, `permissions ${host} unsupported`, t('doctor.permissionsUnsupported', { host, list }), '', { warn: true });
@@ -476,19 +480,11 @@ export function doctorCommand({ args, t }) {
       if (!h.permissions?.guardStrict) {
         add(true, `guard strict ${host}`, t('doctor.guardStrictUnsupported', { host }), '', { warn: true });
       } else {
-        const permRel = hostTargetRel(host, h.permissions.file || h.hooks?.file || 'settings.json');
         const abs = path.join(target, permRel);
         if (fs.existsSync(abs)) {
           try {
             const root = JSON.parse(fs.readFileSync(abs, 'utf8'));
-            const bucket = root?.[h.permissions.container || 'permissions'] || {};
-            const missing = [];
-            for (const key of ['deny', 'allow']) {
-              const actual = Array.isArray(bucket[key]) ? bucket[key] : [];
-              for (const entry of h.permissions.guardStrict[key] || []) {
-                if (!actual.includes(entry)) missing.push(`${key}:${entry}`);
-              }
-            }
+            const missing = guardStrictDrift(root, h.permissions);
             if (missing.length) {
               add(false, `guard strict ${host}`, t('doctor.guardStrictMissing', {
                 path: permRel, entries: missing.join(', '),

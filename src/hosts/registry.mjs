@@ -165,6 +165,7 @@ export const HOSTS = {
     label: 'OpenCode',
     tracked: false,
     detect: ['opencode.json', 'opencode.jsonc'],
+    rootRels: ['opencode.json'],
     commands: { dir: 'commands', ext: '.md' },
     // 省略 model = 继承父级；不写 inherit 值
     agents: { dir: 'agents', ext: '.md', modelField: 'model', inheritValue: null },
@@ -172,6 +173,23 @@ export const HOSTS = {
     hooks: null,
     // OpenCode 根配置使用 mcp 容器，local 命令是数组、env 字段名为 environment
     mcp: { file: 'opencode.json', format: 'opencode' },
+    permissions: {
+      file: 'opencode.json',
+      container: 'permission',
+      format: 'map',
+      strictOnly: true,
+      guardStrict: {
+        deny: ['edit', 'bash'],
+        allow: [
+          'flow-kit-guard_guard_write',
+          'flow-kit-guard_guard_patch',
+          'flow-kit-guard_guard_delete',
+          'flow-kit-guard_guard_shell',
+          'flow-kit-guard_guard_commit',
+          'flow-kit-guard_guard_status',
+        ],
+      },
+    },
     hardening: { level: 'none' },
     modelProbe: { configs: ['~/.config/opencode/opencode.json'], env: ['OPENCODE_MODEL'], cli: [] },
   },
@@ -195,8 +213,25 @@ export const HOSTS = {
         command: { form: 'cli', template: 'flow-kit hook {hook}' },
       },
     },
-    // Qwen Code 在 .qwen/settings.json 使用 mcpServers 容器
-    permissions: { container: 'permissions', syntax: 'space', tool: 'Bash', tools: ['shell'], extraAllow: [{ tool: 'shell', pat: 'dir' }] },
+    // Qwen Code 在 .qwen/settings.json 使用 mcpServers 容器与 permissions.{allow,deny,ask}
+    permissions: {
+      container: 'permissions',
+      syntax: 'space',
+      tool: 'Bash',
+      tools: ['shell'],
+      extraAllow: [{ tool: 'shell', pat: 'dir' }],
+      guardStrict: {
+        deny: ['write_file', 'edit', 'replace', 'multiedit', 'run_shell_command', 'shell', 'Bash(*)'],
+        allow: [
+          'mcp__flow-kit-guard__guard_write',
+          'mcp__flow-kit-guard__guard_patch',
+          'mcp__flow-kit-guard__guard_delete',
+          'mcp__flow-kit-guard__guard_shell',
+          'mcp__flow-kit-guard__guard_commit',
+          'mcp__flow-kit-guard__guard_status',
+        ],
+      },
+    },
     hardening: { level: 'permissions' },
     mcp: { file: '.qwen/settings.json', format: 'claude' },
     modelProbe: { configs: ['~/.qwen/settings.json'], env: ['QWEN_MODEL'], cli: [] },

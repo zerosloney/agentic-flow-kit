@@ -223,11 +223,16 @@ export function applyPlan({ plan, vars, manifest, dryRun, force, log, baseline =
     }
     if (entry.mcpNames) nextMcp[entry.targetRel] = entry.mcpNames;
     if (entry.permissionSpec) {
-      nextManagedPermissions[entry.targetRel] = {
-        allow: [...entry.permissionSpec.allow],
-        deny: [...entry.permissionSpec.deny],
-        ask: [...entry.permissionSpec.ask],
-      };
+      const hasManaged = ['allow', 'deny', 'ask'].some((b) => entry.permissionSpec[b]?.length);
+      if (hasManaged) {
+        nextManagedPermissions[entry.targetRel] = {
+          allow: [...entry.permissionSpec.allow],
+          deny: [...entry.permissionSpec.deny],
+          ask: [...entry.permissionSpec.ask],
+        };
+      } else {
+        delete nextManagedPermissions[entry.targetRel];
+      }
     }
 
     // Hook / MCP 配置以“合并”为语义：用户对文件的其它修改不影响托管条目，
