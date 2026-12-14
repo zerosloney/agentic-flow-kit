@@ -2,6 +2,37 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.18.0]
+
+### 新增
+
+- feat(workflow): 收紧 L0 判据并对扩面提交拒绝 L0 豁免（R10-1c）
+- feat(confirm): 进入 approved 的委托引文必须表达计划批准意图（R10-1b）
+- feat(docs): 模块地图零漂移检查与 30 分钟上手路径（R10-4）
+- feat(memory): 记忆引用落台账、注入效果度量与 BM25 检索
+- feat(install): 安装摘要输出保证矩阵与密钥 advisory
+- feat(confirm): 意图保真 v2 — done 门台账优先、篡改交叉校验与脚本化撤销
+- feat(runtime): 聚合运行指标并给 guard 加每 run 配额
+- feat(runtime): 验证计划支持多命令与影响面选测
+- feat(runtime): 运行结果回流台账并补全修复上下文
+- feat(runtime): 代码符号索引接入运行时上下文
+- feat(runtime): Guard Gateway 接入运行时验证
+- feat(runtime): L2 混合运行时（宏循环/上下文/验证/预算/续跑）
+- feat(sandbox): 容器纵深与无 MCP 宿主 containment
+- feat(metrics): 汇总 Guard MCP 审计拒绝与 fail-closed
+- feat(guard): guard_patch / guard_delete 与 strict allow 扩展
+- feat(guard): --guard-strict 原生工具收窄与 doctor 对账
+- feat(ai-native): 保证矩阵、评测 v2、evolve 闭环与 guard MCP 接线
+
+### 修复
+
+- fix(tools): module-map 归一化换行符以兼容 Windows CRLF
+- fix(confirm): 补齐承诺面指纹勾选与证据归一口径并收口 #82/#67
+
+### 文档
+
+- docs: 同步 R10-1 发布门关闭与 R10-4 落地状态
+
 ## [2.17.6]
 
 ### 修复
