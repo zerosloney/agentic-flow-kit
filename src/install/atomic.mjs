@@ -23,3 +23,13 @@ export function writeAtomicSync(file, text, mode = null) {
   }
   if (mode != null) ensureModeSync(file, mode);
 }
+
+// 读 JSON 单源（方案层）：解析失败带上文件路径，避免损坏数据以裸 SyntaxError 逃逸。
+export function readJsonSync(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`invalid JSON: ${file} (${err.message})`);
+  }
+}
