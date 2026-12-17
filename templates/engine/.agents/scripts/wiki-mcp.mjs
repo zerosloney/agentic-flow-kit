@@ -2,6 +2,7 @@
 // 零依赖 MCP stdio server：只读检索 wiki/ 与 .agents/（记忆、决策、技能、配置）。
 // 供 install 生成的宿主 MCP 配置引用；不联网、不写盘。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -93,7 +94,7 @@ let TOOL_POLICY = null;
 try {
   const policyFile = process.env.FLOW_KIT_MCP_TOOL_POLICY;
   if (policyFile && fs.existsSync(policyFile)) {
-    const parsed = JSON.parse(fs.readFileSync(policyFile, 'utf8'));
+    const parsed = readJsonSync(policyFile);
     if (parsed?.toolPolicy?.mode === 'allow' && parsed?.toolPolicy?.servers?.[SERVER_NAME]) {
       TOOL_POLICY = new Set(parsed.toolPolicy.servers[SERVER_NAME]);
     }

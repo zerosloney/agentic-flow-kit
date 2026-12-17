@@ -14,7 +14,13 @@ import { readJsonOrNull, readJsonSync } from '../src/install/atomic.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_ROOTS = ['src', 'bin', 'tools', 'templates/engine'];
-const JSON_SCAN_PATHS = ['src', 'bin', 'tools'];
+// 技能脚本会被复制进目标项目、必须自包含，不纳入包内读取单源的扫描面。
+const JSON_SCAN_PATHS = [
+  'src', 'bin', 'tools',
+  'templates/engine/.agents/scripts',
+  'templates/engine/.agents/hooks',
+];
+const JSON_HELPERS = new Set(['src/install/atomic.mjs', 'templates/engine/.agents/scripts/json-file.mjs']);
 const BASELINE_REL = 'tests/fixtures/source-hygiene-baseline.json';
 const EMPTY_CATCH = /catch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
 // 同一条语句内（或相邻两行、中间无分号）直接读文件再解析。
@@ -102,6 +108,20 @@ test('tools with a parseArgs wrapper route through the shared parser', () => {
   assert.deepEqual(problems, [], `请改用 src/cli/tool-args.mjs 的 parseToolArgs：${problems.join(', ')}`);
 });
 
+test('no same-line JSON.parse(fs.readFileSync(...)) in runtime scripts (zero-baseline rule)', () => {
+  const problems = [];
+  for (const root of ['templates/engine/.agents/scripts', 'templates/engine/.agents/hooks']) {
+    const absRoot = path.join(KIT, root);
+    if (!fs.existsSync(absRoot)) continue;
+    for (const file of walkFiles(absRoot)) {
+      const rel = relOf(file);
+      if (JSON_HELPERS.has(rel)) continue;
+      if (/JSON\.parse\(\s*fs\.readFileSync/.test(fs.readFileSync(file, 'utf8'))) problems.push(rel);
+    }
+  }
+  assert.deepEqual(problems, [], `裸 JSON 读取改用 readJsonSync：${problems.join(', ')}`);
+});
+
 test('tool CLIs parse flags through a shared parser', () => {
   assert.equal(hasInlineArgParse("const argv = process.argv.slice(2); if (argv.includes('--json')) {}"), true);
   assert.equal(hasInlineArgParse('const a = process.argv[i + 1];'), true);
@@ -156,12 +176,12 @@ test('new JSON file reads go through readJsonSync', (t) => {
 
   const problems = [];
   for (const [rel, lines] of added) {
-    if (rel === 'src/install/atomic.mjs') continue; // 统一入口自身的实现
+    if (JSON_HELPERS.has(rel)) continue; // 统一入口自身的实现
     if (hasBareJsonRead(lines)) problems.push(rel);
   }
   assert.deepEqual(
     problems,
     [],
-    `新增裸 JSON.parse(readFileSync(...))：${problems.join(', ')}；请改用 src/install/atomic.mjs 的 readJsonSync`,
+    `新增裸 JSON.parse(readFileSync(...))：${problems.join(', ')}；请改用 readJsonSync（src/install/atomic.mjs 或 scripts/json-file.mjs）`,
   );
 });

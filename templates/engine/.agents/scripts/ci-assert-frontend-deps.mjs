@@ -7,6 +7,7 @@
 // 判据：动态根据目标目录下 package.json 声明的工具依赖检查 node_modules 与 node_modules/.bin 入口。
 // 退出码：0 齐全或无须检查；1 缺失（打印可操作的修法）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -30,7 +31,7 @@ if (!fs.existsSync(pkgPath)) {
 
 let pkgJson = {};
 try {
-  pkgJson = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  pkgJson = readJsonSync(pkgPath);
 } catch (e) {
   console.error(`[ci-assert-frontend-deps] ❌ package.json 解析失败: ${e.message}`);
   process.exit(1);

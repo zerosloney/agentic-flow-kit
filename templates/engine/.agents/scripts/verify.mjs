@@ -80,6 +80,7 @@
 //       磁盘态的确定函数，漂移原地重生成自愈（复检确认），失败才红；并行会话在途立档不再误伤关单 verify。
 
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -166,7 +167,7 @@ const GATE_CONFIG_SUMMARY = (() => {
     })();
     const present = files.filter((f) => fs.existsSync(path.join(ROOT, f)));
     for (const f of present) {
-      try { JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')); } catch (e) {
+      try { readJsonSync(path.join(ROOT, f)); } catch (e) {
         console.error(t(`[verify] 配置错误：${f}——门禁配置失守（JSON 解析失败：${e.message}）——拒绝运行`, `[verify] config error: ${f} — gate config is broken (JSON parse failed: ${e.message}) — refusing to run`, ROOT));
         process.exit(2);
       }
@@ -297,7 +298,7 @@ const fixtureGates = (cmd) => [
 const STACK_WARNINGS = [];
 const STACKS = (() => {
   try {
-    const options = JSON.parse(fs.readFileSync('.agents/config/engine.json', 'utf8')).options || {};
+    const options = readJsonSync('.agents/config/engine.json').options || {};
     if (options.stacks?.length) return options.stacks;
     if (options.stack) return [options.stack];
   } catch (err) {
@@ -354,7 +355,7 @@ const whenItem = (w, folder) => {
     const keys = w.slice(4).split('.').filter(Boolean);
     if (!keys.length) return false;
     let pkg;
-    try { pkg = JSON.parse(fs.readFileSync(path.join(ROOT, folder, 'package.json'), 'utf8')); } catch { return false; }
+    try { pkg = readJsonSync(path.join(ROOT, folder, 'package.json')); } catch { return false; }
     let cur = pkg;
     for (const k of keys) {
       if (cur == null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, k)) return false;
@@ -510,7 +511,7 @@ const pushProduct = (id, name, cmd) => {
 };
 if (STACKS.includes('node') || STACKS.includes('typescript')) {
   try {
-    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+    const pkg = readJsonSync('package.json');
     const hasTest = GATES.some((g) => g.id === 'node-test' || g.id === 'ts-test' || g.cmd === 'npm test');
     if (pkg.scripts && pkg.scripts.test && !hasTest) {
       pushProduct('node-test', 'Node tests', 'npm test');
@@ -560,7 +561,7 @@ if (STACKS.includes('cpp')) {
 // 门禁成本预算（gate-budget 2026-10-22）：advisory——超限只告警不阻断；连续两月超限由 owner
 // 裁决降档/退役一门（一进一出）。配置缺失/非法 = 不告警（fail-open，观测面不挡裁决面）。
 const readGateConfig = (root) => {
-  try { return JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'gate-budgets.json'), 'utf8')); } catch { return {}; }
+  try { return readJsonSync(path.join(root, '.agents', 'config', 'gate-budgets.json')); } catch { return {}; }
 };
 const readGateBudget = (root, key) => gateBudgetFromConfig(readGateConfig(root), key);
 

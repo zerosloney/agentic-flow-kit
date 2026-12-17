@@ -14,8 +14,11 @@ function tmpKit() {
   const dir = makeTmp('flow-kit-i18n-');
   fs.cpSync(path.join(KIT, 'templates', 'hosts'), path.join(dir, 'templates', 'hosts'), { recursive: true });
   fs.cpSync(path.join(KIT, 'locales', 'en', 'overrides'), path.join(dir, 'locales', 'en', 'overrides'), { recursive: true });
-  // 工具 import ../src/hosts/registry.mjs（rootMemory 单源），tmp kit 需带上同形 src 树。
+  // 工具 import ../src/hosts/registry.mjs（rootMemory 单源）与 ../src/cli/tool-args.mjs，
+  // tmp kit 需带上同形 src 树。
   fs.cpSync(path.join(KIT, 'src', 'hosts'), path.join(dir, 'src', 'hosts'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'src', 'cli'), { recursive: true });
+  fs.copyFileSync(path.join(KIT, 'src', 'cli', 'tool-args.mjs'), path.join(dir, 'src', 'cli', 'tool-args.mjs'));
   fs.mkdirSync(path.join(dir, 'tools'), { recursive: true });
   fs.copyFileSync(TOOL, path.join(dir, 'tools', 'make-en-host-overrides.mjs'));
   return dir;

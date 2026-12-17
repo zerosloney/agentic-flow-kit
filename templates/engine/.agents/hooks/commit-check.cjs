@@ -8,6 +8,7 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readJsonSync } = require('../scripts/json-file.cjs');
 
 process.chdir(process.env.FLOW_KIT_PROJECT_ROOT || path.resolve(__dirname, '../..'));
 
@@ -24,7 +25,7 @@ if (RANGE && (RANGE.length < 2 || !/^[0-9a-f]{4,40}$/i.test(RANGE[0]) || !/^[0-9
 
 let config;
 try {
-  config = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+  config = readJsonSync(CONFIG);
 } catch (e) {
   if (e.code === 'ENOENT') {
     console.log('SKIP: 未配置 .agents/hooks/commit-check.config.json（builds/checks/pushTests 全跳过）');

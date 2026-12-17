@@ -6,6 +6,7 @@
 //   逐字节等价比对）改窄接口，勿顺手重构。
 
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -314,7 +315,7 @@ const addedDates = (() => {
   const cacheFile = path.join(ROOT, '.agents', 'cache', 'added-dates.json');
   let cached = null;
   try {
-    const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    const c = readJsonSync(cacheFile);
     if (c && c.root === ROOT && typeof c.head === 'string' && c.head && c.dates && typeof c.dates === 'object') cached = c;
   } catch { /* 无缓存/损坏 → 全量重建 */ }
   const m = new Map(cached ? Object.entries(cached.dates) : []);

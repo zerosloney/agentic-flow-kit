@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectStagedCoverage, coveringDocs, l0Judgement, isMergeLike } from './check-confirm-order.mjs';
+import { readJsonSync } from '../scripts/json-file.mjs';
 
 const RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'commit-msg-rules.json');
 const msgFile = process.argv[2];
@@ -52,7 +53,7 @@ try { msg = fs.readFileSync(msgFile, 'utf8'); } catch { /* 读不到按空消息
 
 let boundaryTpl = '(^|[^A-Za-z0-9-])<slug>($|[^A-Za-z0-9-])';
 try {
-  const rules = JSON.parse(fs.readFileSync(RULES, 'utf8'));
+  const rules = readJsonSync(RULES);
   if (rules.planSlugRe) boundaryTpl = rules.planSlugRe;
 } catch { /* 模板读不到用内联默认（advisory 期不 fail-closed） */ }
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -12,6 +12,7 @@
  */
 
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -345,7 +346,7 @@ export function resolveModulePath(fromFilePath, specifier, root, existsSyncFn = 
 function readPackageDependencyNames(root) {
   const names = new Set();
   try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const pkg = readJsonSync(path.join(root, 'package.json'));
     for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
       for (const name of Object.keys(pkg[field] || {})) names.add(name);
     }

@@ -11,6 +11,7 @@
 // 用法：
 //   flow-kit run check-pipeline-state.mjs [--json] [--file <path>]
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 
 const DEFAULT_FILE = process.env.FLOW_KIT_RUNTIME_SCRIPTS
@@ -90,7 +91,7 @@ function main(argv, rootFallback, runtimeScripts, log, logErr) {
   }
   let config;
   try {
-    config = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+    config = readJsonSync(cfgFile);
   } catch (e) {
     logErr(`✗ pipeline.json 解析失败：${e.message}`);
     return 2;

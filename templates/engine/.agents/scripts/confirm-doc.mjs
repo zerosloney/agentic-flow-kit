@@ -65,6 +65,7 @@
 // 测试面（2026-11-18 部分回归）：tasks 路径与 policyVersion 字段有 spawn 级测试兜底
 //   （kit 仓 tests/confirm-doc-tasks-path.test.mjs、tests/confirm-doc-policy-version.test.mjs）；其余形态仍无。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
@@ -337,7 +338,7 @@ if (isMain) {
   let trustConfig = null;
   if (autoMode) {
     try {
-      trustConfig = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'trust-mode.json'), 'utf8'));
+      trustConfig = readJsonSync(path.join(root, '.agents', 'trust-mode.json'));
     } catch { trustConfig = { enabled: false, level: 0 }; }
     if (!trustConfig.enabled || ![1, 2].includes(trustConfig.level)) {
       console.error('❌ AI 自治未开启或等级非法（.agents/trust-mode.json enabled=false 或 level∉[1,2]）——跑 flow-kit run trust-mode.mjs --enable --level <1|2> 开启');
@@ -380,7 +381,7 @@ if (isMain) {
     // incidents 排除由主循环自治门照常执行）；不满足则维持原拒绝（fail-closed，Standard/Strict 不隐式）。
     let implicitTrust = null;
     try {
-      implicitTrust = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'trust-mode.json'), 'utf8'));
+      implicitTrust = readJsonSync(path.join(root, '.agents', 'trust-mode.json'));
     } catch { implicitTrust = { enabled: false, level: 0 }; }
     if (implicitTrust.enabled && implicitTrust.level === 2 && docs.length === 1 && !toTarget) {
       autoMode = true;

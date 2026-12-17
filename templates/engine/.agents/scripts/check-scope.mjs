@@ -16,6 +16,7 @@
 //   --staged 仅比对暂存区。
 // 沿革：2026-10-09 立档（缺口实证=检查 8 单向交集不拦夹带）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -72,7 +73,7 @@ const MANIFEST_REL = '.agents/install-manifest.json';
 export function loadWhitelist(root) {
   let managed = [];
   try {
-    managed = Object.keys(JSON.parse(fs.readFileSync(path.join(root, MANIFEST_REL), 'utf8')).files || {});
+    managed = Object.keys(readJsonSync(path.join(root, MANIFEST_REL)).files || {});
   } catch {
     // 无 manifest / 不可解析：按未装 kit 处理
   }

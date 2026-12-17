@@ -3,6 +3,7 @@
 // （既有项目与全部中文安装行为不变）。引擎脚本一律经本模块取名，禁止再硬编码中文字面量。
 // 读取失败 / 非法一律回退缺省；不缓存——脚本短生命周期，每次读一次文件即可。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 
 export const WIKI_NAME_DEFAULTS = Object.freeze({
@@ -20,7 +21,7 @@ export function loadWikiNames(root = process.cwd()) {
   const names = { ...WIKI_NAME_DEFAULTS, generated: [...WIKI_GENERATED_DEFAULTS] };
   let cfg;
   try {
-    cfg = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'engine.json'), 'utf8'));
+    cfg = readJsonSync(path.join(root, '.agents', 'config', 'engine.json'));
   } catch {
     return names;
   }

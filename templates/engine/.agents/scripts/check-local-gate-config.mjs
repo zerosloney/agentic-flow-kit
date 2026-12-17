@@ -20,6 +20,7 @@
 // 测试面已随引擎减重退役（2026-10-28，owner 决策），本脚本现无测试兜底
 
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isCi } from './ci-provider.mjs';
@@ -66,7 +67,7 @@ const missingHooks = hooks.filter((h) => !fs.existsSync(path.join(root, '.githoo
 // 栈条件化（与 check-local-gates.mjs 同口径）：engine.json 缺失/坏 → 未声明栈，不按 dotnet 执法。
 const STACKS = (() => {
   try {
-    const options = JSON.parse(fs.readFileSync(path.join(root, '.agents/config/engine.json'), 'utf8')).options || {};
+    const options = readJsonSync(path.join(root, '.agents/config/engine.json')).options || {};
     const list = options.stacks?.length ? options.stacks : (options.stack ? [options.stack] : []);
     if (list.length) return list;
   } catch { /* 忽略 engine.json 缺省 */ }

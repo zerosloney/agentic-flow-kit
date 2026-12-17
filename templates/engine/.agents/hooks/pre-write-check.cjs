@@ -36,6 +36,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { readJsonSync } = require('../scripts/json-file.cjs');
 // 角色能力与读写边界单源（内核层：src/kernel/role-registry.cjs）。
 const {
   STRICT_READONLY_ROLE_SET,
@@ -309,7 +310,7 @@ if (!unlocked && canonicalRole) {
     let customContracts = null;
     if (contractsPath) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(contractsPath, 'utf8'));
+        const parsed = readJsonSync(contractsPath);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           deny(`多智能体契约配置损坏：${contractsPath} 必须为 JSON 对象（fail-closed 拒绝写入 ${rel}）。`);
         }
@@ -388,7 +389,7 @@ try {
   const marker = path.join(root, '.agents', 'cache', 'fix-task.json');
   if (!unlocked && (TEST_PATH_RE.test(rel) || TEST_PATH_RE.test(realRel)) && fs.existsSync(marker)) {
     let task = null;
-    try { task = JSON.parse(fs.readFileSync(marker, 'utf8')); } catch { task = null; }
+    try { task = readJsonSync(marker); } catch { task = null; }
     if (task && task.active !== false) {
       const existed = fs.existsSync(abs);
       const spellings = new Set([rel, realRel]);

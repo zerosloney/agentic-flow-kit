@@ -19,6 +19,7 @@
 //   --staged 只扫暂存区新增行；--range 只扫给定范围新增行；缺省 = 全部 git 跟踪文件
 // 退出码：0 无泄漏；1 发现泄漏；2 配置/参数失守
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,7 @@ const DEFAULT_ROOT = path.resolve(process.env.FLOW_KIT_PROJECT_ROOT || path.join
 const ACCEPTED_FILE = [/(?:^|\/)appsettings(?:\.[\w-]+)?\.json$/i];
 const readStacks = (root) => {
   try {
-    const options = JSON.parse(fs.readFileSync(path.join(root, '.agents/config/engine.json'), 'utf8')).options || {};
+    const options = readJsonSync(path.join(root, '.agents/config/engine.json')).options || {};
     return options.stacks?.length ? options.stacks : (options.stack ? [options.stack] : []);
   } catch { return []; }
 };
@@ -53,7 +54,7 @@ const SKIP_PATH = [
 export { matchLine };
 
 export const loadBaselineFiles = (file) => {
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const raw = readJsonSync(file);
   const set = new Set();
   for (const e of Array.isArray(raw) ? raw : []) {
     if (e && typeof e.File === 'string') set.add(e.File.replace(/\\/g, '/'));

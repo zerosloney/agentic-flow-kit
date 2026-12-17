@@ -9,6 +9,7 @@
 //   不读 orchestration-runs.jsonl（宿主 AI 自报态，非验证态）；纯只读观测层，不启动/推进/中止 run。
 import http from 'node:http';
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
@@ -958,7 +959,7 @@ export async function handleBoardRequest(req, res) {
       const p = path.join(ROOT, '.agents', 'config', 'pipeline.json');
       if (!fs.existsSync(p)) return sendJson(res, 404, { error: 'pipeline.json 不存在' });
       try {
-        const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
+        const cfg = readJsonSync(p);
         return sendJson(res, 200, { ok: true, config: cfg });
       } catch (e) {
         return sendJson(res, 500, { error: `读取 pipeline.json 失败: ${e.message}` });

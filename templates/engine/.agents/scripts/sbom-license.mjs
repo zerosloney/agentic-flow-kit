@@ -30,6 +30,7 @@
 //              按活体违规裁决退出（CI / verify 门用）
 //   --report = SBOM 另写一份到指定目录（artifact 归档），主判定不变
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -70,7 +71,7 @@ if (unknownArgs.length) {
 
 function readJson(abs) {
   try {
-    return JSON.parse(fs.readFileSync(abs, 'utf8'));
+    return readJsonSync(abs);
   } catch {
     return null;
   }

@@ -12,6 +12,7 @@
 //   node .agents/scripts/arena-run.mjs <command> [options]
 // 零运行时依赖，纯 Node.js 内置模块（node:fs, node:path, node:child_process）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +70,7 @@ export function readArenaMeta(root, topic) {
     err.code = 'ARENA_NOT_FOUND';
     throw err;
   }
-  return JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  return readJsonSync(jsonPath);
 }
 
 export function writeArenaMeta(root, topic, data) {
@@ -125,7 +126,7 @@ export function initArena({ root: explicitRoot, topic, arms = ['plan-a', 'plan-b
   const jsonPath = getArenaJsonPath(root, topic);
 
   if (fs.existsSync(jsonPath) && !force) {
-    const existing = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+    const existing = readJsonSync(jsonPath);
     if (existing.status === 'open') {
       throw new Error(`arena-run: 主题 "${topic}" 正在进行中。请先 cleanup，或加 --force 强制覆盖。`);
     }
@@ -200,7 +201,7 @@ export function listArenaTopics(explicitRoot) {
       const jsonFile = path.join(arenaBase, entry.name, 'arena.json');
       if (fs.existsSync(jsonFile)) {
         try {
-          const data = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
+          const data = readJsonSync(jsonFile);
           topics.push({
             topic: entry.name,
             status: data.status,
@@ -271,7 +272,7 @@ export function evalArena({ root: explicitRoot, topic, testCmd, timeoutMs = 1200
     if (!command) {
       if (fs.existsSync(path.join(armDir, 'package.json'))) {
         try {
-          const pkg = JSON.parse(fs.readFileSync(path.join(armDir, 'package.json'), 'utf8'));
+          const pkg = readJsonSync(path.join(armDir, 'package.json'));
           if (pkg.scripts?.test) command = 'npm test';
         } catch {
           /* arm 的 package.json 坏读时回默认命令 */

@@ -3,6 +3,7 @@
 // engine.json 缺 policyVersion、或版本不在表内：回退版本 1（不启用版本 2 的 approved 锚）。
 // audit 不在本表：缺省视为全量检查（已装仓库与无配置的测试夹具）；init 新装显式写 false。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -209,7 +210,7 @@ export const POLICIES = {
 export function loadKitPolicy(root) {
   let raw = null;
   try {
-    raw = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'engine.json'), 'utf8'));
+    raw = readJsonSync(path.join(root, '.agents', 'config', 'engine.json'));
   } catch { /* 无 kit 或不可解析 */ }
   const requested = raw && Number.isInteger(raw.policyVersion) ? raw.policyVersion : 1;
   const policyVersion = Object.prototype.hasOwnProperty.call(POLICIES, requested) ? requested : 1;

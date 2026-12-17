@@ -16,6 +16,7 @@
 //   默认 = 改写所有命中声明为单源真值（打印逐处变更）；--check = 漂移 exit 1（供门禁/CI）。
 // 测试兜底：tests/gen-narrative-claims.test.mjs（2026-11-27 补：来源降级整类跳过、毒化缓存按门表重建）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -93,7 +94,7 @@ export function collectSources(root, scriptsDir = process.env.FLOW_KIT_RUNTIME_S
     const h = createHash('sha256').update(verifySrc).digest('hex');
     const table = gateTableCounts(verifySrc);
     try {
-      const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      const c = readJsonSync(cacheFile);
       const tableOk = Boolean(table)
         && c.engine === table.engine
         && c.all >= table.base;

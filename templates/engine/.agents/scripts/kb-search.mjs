@@ -15,6 +15,7 @@
 // 测试面已随引擎减重退役（2026-10-28，owner 决策），本脚本现无测试兜底
 // 模块词表：.agents/config/workflow-modules.txt（--module 取值校验，单源）
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -282,7 +283,7 @@ const touched = new Set();
 const tCache0 = performance.now();
 if (cacheUsable) {
  try {
- const j = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+ const j = readJsonSync(CACHE_FILE);
  cache = j && j.fp === CFG_FP && j.files && typeof j.files === 'object' ? j.files : {};
  } catch { cache = {}; }
  if (rebuild) { cache = {}; cacheDirty = true; }
@@ -512,7 +513,7 @@ function evalCorpora(queryWords) {
 }
 
 function evaluateLegacyAndBm25(file, k) {
-  const spec = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));
+  const spec = readJsonSync(path.resolve(file));
   const queries = Array.isArray(spec) ? spec : (Array.isArray(spec?.queries) ? spec.queries : []);
   const rows = [];
   let evaluated = 0;

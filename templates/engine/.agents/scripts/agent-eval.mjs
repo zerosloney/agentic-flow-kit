@@ -33,6 +33,7 @@
 //
 // 退出码：check 通过 0；无凭证/过期/不达标 1（--advisory 时仍为 0 并打 WARN；--strict 恒阻断）。
 import fs from 'node:fs';
+import { readJsonOrNull, readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
@@ -68,17 +69,10 @@ export const DEFAULT_CONFIG = {
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.agents/cache', '.agents/tmp', 'tmp']);
 
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-}
 
 export function loadConfig(root) {
   const file = path.join(root, '.agents', 'config', 'agent-eval.json');
-  const raw = readJson(file);
+  const raw = readJsonOrNull(file);
   return { ...DEFAULT_CONFIG, ...(raw || {}) };
 }
 
@@ -229,7 +223,7 @@ const tsEpoch = (ts) => {
 export function skillPassRates(root, cfg = loadConfig(root)) {
   let rows = [];
   try {
-    const log = JSON.parse(fs.readFileSync(path.join(root, cfg.evalLog), 'utf8'));
+    const log = readJsonSync(path.join(root, cfg.evalLog));
     rows = Array.isArray(log?.entries) ? log.entries : [];
   } catch {
     rows = readResults(root, cfg);
@@ -299,7 +293,7 @@ export function evaluate(root, { now = Date.now(), only = null } = {}) {
 export function writeEvalLog(root, rel, entry) {
   if (!rel) return null;
   const file = path.join(root, rel);
-  const existing = readJson(file);
+  const existing = readJsonOrNull(file);
   const entries = Array.isArray(existing?.entries) ? existing.entries.slice(-199) : [];
   entries.push(entry);
   const log = { version: 1, updatedAt: entry.ts, entries };

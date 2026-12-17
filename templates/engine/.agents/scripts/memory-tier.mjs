@@ -14,6 +14,7 @@
 //   flow-kit run memory-tier.mjs audit
 //   flow-kit run memory-tier.mjs suggest [--days 90] [--min 3]
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { localDateOf } from './local-date.mjs';
 
@@ -26,7 +27,7 @@ export const DEFAULT_CONFIG = {
 export function loadConfig(root) {
   const file = path.join(root, '.agents', 'config', 'memory-tiers.json');
   try {
-    return { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+    return { ...DEFAULT_CONFIG, ...readJsonSync(file) };
   } catch {
     return DEFAULT_CONFIG;
   }

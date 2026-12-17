@@ -14,6 +14,7 @@
 //   2026-11-27：--verify 追加「config 现值 vs 末行 to」对质——直接手改配置而不写审计行即失败。
 //   .agents/trust-mode.json 属本机运行态，不应随仓库共享（.gitignore.engine 增补由 kit 模板 owner 处理）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -26,7 +27,7 @@ const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 function readConfig() {
   try {
-    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    return readJsonSync(CONFIG_PATH);
   } catch {
     return { enabled: false, level: 0, name: 'Strict', enabledAt: null };
   }

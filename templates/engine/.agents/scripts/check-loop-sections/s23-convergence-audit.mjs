@@ -19,6 +19,7 @@ import {
   versionGreater, fmStatus, bindingSha256, readdirOrNull, isDirectoryOrNull,
 } from '../check-loop-kit.mjs';
 import { STACK_TEST_COMMANDS } from './regr-evidence-vocab.mjs';
+import { readJsonOrNull } from '../json-file.mjs';
 
 // 与 s21 命令面同源的声明白名单（advisory 档：文本命中即认）。hard 档不再凭命中放行。
 // 边界修复（2026-11-03）：词首加 (?<![\w.@\-\\/]) 负向断言——证据路径 `.agents/skills/verify-ui/features/*.md`
@@ -38,9 +39,6 @@ const BUILTIN_GATE_CMDS = ['npm run build', 'npm test', 'npm run test', 'dotnet 
 const escapeCmdRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const cmdToRe = (cmd) => cmd.trim().split(/\s+/).map(escapeCmdRe).join('\\s+');
 const firstCmdToken = (cmd) => String(cmd || '').trim().split(/\s+/)[0] || '';
-const readJsonOrNull = (abs) => {
-  try { return JSON.parse(fs.readFileSync(abs, 'utf8')); } catch { return null; }
-};
 
 function dynamicGateCommands(root) {
   const out = new Set();

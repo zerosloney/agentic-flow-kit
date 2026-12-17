@@ -18,6 +18,7 @@
 'use strict';
 
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { ROOT, MAP_PATH, loadMap, mapDirs, mapRunner } from './test-impact-lib.mjs';
 
@@ -46,7 +47,7 @@ if (mapIdx >= 0 && !mapArg) {
 // 骨架态（映射未登记：namespace/areas/paths 均空）= 项目尚未启用影响面选测：明确 SKIP（exit 0）。
 // 读取/解析失败不在此处报错——静默落到下方 loadMap，由它给出统一口径的错误。
 try {
-  const skeleton = JSON.parse(fs.readFileSync(mapArg || MAP_PATH, 'utf8'));
+  const skeleton = readJsonSync(mapArg || MAP_PATH);
   const isEmpty =
     skeleton && typeof skeleton === 'object' && !Array.isArray(skeleton)
     && !String(skeleton.namespace || '').trim()

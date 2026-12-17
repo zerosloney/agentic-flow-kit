@@ -11,6 +11,7 @@
 // 退出码：0 通过或跳过；1 声明违规；2 策略文件损坏。
 // 用法：flow-kit run check-devcontainer.mjs [--json]
 import fs from 'node:fs';
+import { readJsonOrNull, readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -58,7 +59,7 @@ const STACK_NEEDS_NODE = { dotnet: true, rust: true, go: true, java: true, pytho
 
 // 安装 manifest 里的 stack 是这里的唯一事实来源（manifest 缺失时退到 empty）。
 function readStack() {
-  const m = readJson(path.join(ROOT, '.agents', 'install-manifest.json'));
+  const m = readJsonOrNull(path.join(ROOT, '.agents', 'install-manifest.json'));
   return m && typeof m.stack === 'string' ? m.stack : 'empty';
 }
 
@@ -70,20 +71,13 @@ if (unknownArgs.length) {
   process.exit(2);
 }
 
-function readJson(abs) {
-  try {
-    return JSON.parse(fs.readFileSync(abs, 'utf8'));
-  } catch {
-    return null;
-  }
-}
 
 function loadPolicy() {
   const abs = path.join(ROOT, POLICY_REL);
   if (!fs.existsSync(abs)) return { ...DEFAULT_POLICY };
   let raw;
   try {
-    raw = JSON.parse(fs.readFileSync(abs, 'utf8'));
+    raw = readJsonSync(abs);
   } catch (err) {
     console.error(`check-devcontainer: ${POLICY_REL} 无法解析（${err.message}）——策略失守，按违规处理。`);
     process.exit(2);
@@ -185,7 +179,7 @@ function main() {
   const stack = readStack();
   let doc = null;
   try {
-    doc = JSON.parse(fs.readFileSync(jsonAbs, 'utf8'));
+    doc = readJsonSync(jsonAbs);
   } catch (err) {
     problems.push(`${JSON_REL}: ${err.message}`);
   }

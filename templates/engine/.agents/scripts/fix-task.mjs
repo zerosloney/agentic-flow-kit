@@ -9,6 +9,7 @@
 //   flow-kit run fix-task.mjs status
 //   flow-kit run fix-task.mjs stop
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 
 export function markerFile(root) {
@@ -30,7 +31,7 @@ export function startFixTask(root, { id = '', allowedTests = [], now = new Date(
 
 export function readFixTask(root) {
   try {
-    return JSON.parse(fs.readFileSync(markerFile(root), 'utf8'));
+    return readJsonSync(markerFile(root));
   } catch {
     return null;
   }

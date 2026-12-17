@@ -17,6 +17,7 @@
 //   与本门自愈写盘无读写交集，不存在顺序/幂等冲突。
 // 用法：flow-kit run check-engine-artifacts.mjs
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -53,7 +54,7 @@ const sha256Text = (text) => createHash('sha256').update(text, 'utf8').digest('h
 // 纯生成内容同样是「真实的生成物」，不按手工内容保护。manifest 读不到/无记录一律按否处理。
 const isInstalledOutput = (artifact) => {
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, MANIFEST_REL), 'utf8'));
+    const manifest = readJsonSync(path.join(ROOT, MANIFEST_REL));
     const expected = manifest?.files?.[artifact];
     if (typeof expected !== 'string' || !expected) return false;
     return sha256Text(fs.readFileSync(path.join(ROOT, artifact), 'utf8')) === expected;
@@ -65,7 +66,7 @@ const isInstalledOutput = (artifact) => {
 const isArtifactEnabled = (artifact) => {
   if (fs.existsSync(path.join(ROOT, artifact))) return true;
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, MANIFEST_REL), 'utf8'));
+    const manifest = readJsonSync(path.join(ROOT, MANIFEST_REL));
     if (manifest?.files && typeof manifest.files === 'object' && !(artifact in manifest.files)) {
       return false;
     }

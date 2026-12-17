@@ -23,6 +23,7 @@
 //   - 成本只在行内 costUsd 或 config.pricing 可换算时计入；否则记 unpricedCalls，不按 0 计费。
 //   - 报告 JSON 去掉 generatedAt 后应与输入一一对应，可直接重算（--baseline 即依赖这一点）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -48,7 +49,7 @@ function readText(file) {
 
 function readJson(file, fallback = null) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return readJsonSync(file);
   } catch {
     return fallback;
   }

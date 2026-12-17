@@ -5,6 +5,7 @@
 //   flow-kit run steering.mjs resolve --model opus [--json]
 //   flow-kit run steering.mjs show
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 
 export const DEFAULT = {
@@ -24,7 +25,7 @@ const LEAN = /(^|[-/])(haiku|mini|flash|small|nano)([-/.]|$)/i;
 
 export function loadConfig(root) {
   try {
-    return { ...DEFAULT, ...JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'steering.json'), 'utf8')) };
+    return { ...DEFAULT, ...readJsonSync(path.join(root, '.agents', 'config', 'steering.json')) };
   } catch {
     return DEFAULT;
   }

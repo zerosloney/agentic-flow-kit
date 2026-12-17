@@ -4,6 +4,7 @@
 // 任何失败都 exit 0：缺令牌、HTTP 非 200、空列表、第一父不是 sha → stderr advisory，
 // 泳道门退回 HEAD~1。不在这里访问网络以外的副作用。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import { spawnSync } from 'node:child_process';
 import { ciPushBefore } from './check-lane-surface.mjs';
 import { detectCiProvider, writeCiEnv, CI_PROVIDERS } from './ci-provider.mjs';
@@ -27,7 +28,7 @@ const loadAzureChanges = async () => {
   const file = argOf('--changes-file');
   if (file) {
     try {
-      return JSON.parse(fs.readFileSync(file, 'utf8'));
+      return readJsonSync(file);
     } catch (e) {
       advisory(`读取 --changes-file 失败：${e.message}`);
       return null;

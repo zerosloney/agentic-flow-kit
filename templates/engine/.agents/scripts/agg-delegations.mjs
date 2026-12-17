@@ -24,6 +24,7 @@
  *       单报告预算会对多报告月结构性误报（PR #53 评审遗留）。
  */
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -368,7 +369,7 @@ function loadDispatchConfig(root = ROOT) {
   const file = path.join(root, '.agents', 'config', 'dispatch.json');
   let cfg = null;
   try {
-    cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    cfg = readJsonSync(file);
   } catch {
     return { budget: null, configMissing: true };
   }

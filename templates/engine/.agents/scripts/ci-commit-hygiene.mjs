@@ -14,6 +14,7 @@
 //   ③ 推送构建：CI_PUSH_BEFORE；取不到 advisory 退回 HEAD~1（同泳道门退回口径）。
 // 本地测试可 --base <revision> 显式指定。违规 exit 1 并逐条列出（hash + message + 违规原因）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +27,7 @@ let types = [];
 let exemptRe = null;
 let typeRe = null;
 try {
-  const rules = JSON.parse(fs.readFileSync(RULES, 'utf8'));
+  const rules = readJsonSync(RULES);
   types = rules.types;
   exemptRe = new RegExp(rules.exemptPrefix);
   typeRe = new RegExp('^(' + rules.types.join('|') + ')' + rules.typeSuffix);

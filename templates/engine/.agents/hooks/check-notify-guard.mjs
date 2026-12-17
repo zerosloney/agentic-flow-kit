@@ -16,6 +16,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { t } from '../scripts/lang.mjs';
+import { readJsonSync } from '../scripts/json-file.mjs';
 
 const CONFIG = '.agents/hooks/notify-guard.json';
 
@@ -49,7 +50,7 @@ const arr = (v, key) => {
 
 let cfg = {};
 try {
-  cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+  cfg = readJsonSync(CONFIG);
 } catch (e) {
   failConfig(`不是合法 JSON（${e.message}）`);
 }

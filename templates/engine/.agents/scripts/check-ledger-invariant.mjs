@@ -130,6 +130,7 @@
 // 用法：node check-ledger-invariant.mjs [--root <仓库根>] [--staged]
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import {
@@ -310,7 +311,7 @@ const liCacheTrusted = () => {
 const liCacheHead = () => {
   if (!liCacheTrusted()) return null;
   try {
-    const c = JSON.parse(fs.readFileSync(LI_CACHE, 'utf8'));
+    const c = readJsonSync(LI_CACHE);
     if (c && c.v === 1 && c.root === ROOT && c.baseline === HISTORY_BASELINE && c.scriptHash === _liScriptHash && typeof c.head === 'string' && c.head) return c.head;
   } catch { /* 无缓存/损坏 → 全量 */ }
   return null;
@@ -509,7 +510,7 @@ const historyIndex = () => {
     let cached = null;
     if (idxTrusted && head) {
       try {
-        const c = JSON.parse(fs.readFileSync(LI_IDX_CACHE, 'utf8'));
+        const c = readJsonSync(LI_IDX_CACHE);
         if (c && c.v === 1 && c.root === ROOT && c.scriptHash === _liScriptHash && typeof c.head === 'string' && c.head && c.index && typeof c.index === 'object') cached = c;
       } catch { /* 无缓存/损坏 → 全量 */ }
     }

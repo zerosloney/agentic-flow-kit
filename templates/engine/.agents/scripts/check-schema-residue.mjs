@@ -34,6 +34,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { t as tr } from './lang.mjs';
 import { loadWikiNames } from './wiki-names.mjs';
@@ -55,7 +56,7 @@ if (!conn && appsettingsArg) {
   const file = path.resolve(root, appsettingsArg);
   let json;
   try {
-    json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    json = readJsonSync(file);
   } catch {
     console.error(tr(`[schema-residue] ❌ appsettings 读不了或非合法 JSON：${file}`, `[schema-residue] ❌ appsettings unreadable or not valid JSON: ${file}`));
     process.exit(2);
@@ -82,7 +83,7 @@ if (exemptFile) {
   const file = path.resolve(root, exemptFile);
   let list;
   try {
-    list = JSON.parse(fs.readFileSync(file, 'utf8'));
+    list = readJsonSync(file);
   } catch {
     console.error(tr(`[schema-residue] ❌ 豁免文件读不了或非合法 JSON：${file}`, `[schema-residue] ❌ exempt file unreadable or not valid JSON: ${file}`));
     process.exit(2);

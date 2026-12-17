@@ -17,6 +17,7 @@
 //   5) 语言随 manifest.language：en 仓注入英文，与安装语言一致；读不到 manifest 即非 flow-kit 仓。
 const fs = require('node:fs');
 const path = require('node:path');
+const { readJsonSync } = require('../scripts/json-file.cjs');
 
 const LOCAL_REL = path.join('.agents', 'config', 'session-context.local.json');
 const MANIFEST_REL = path.join('.agents', 'install-manifest.json');
@@ -50,7 +51,7 @@ function findRoot(start) {
 
 function readJson(file) {
   try {
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const value = readJsonSync(file);
     return value && typeof value === 'object' ? value : null;
   } catch {
     return null;

@@ -20,6 +20,7 @@
 // 测试：锚表测试面已随引擎减重退役（2026-10-28，owner 决策）；门禁清单节测试见
 //   tests/gen-effective-policy.test.mjs（临时目录 fixture + 增删门双向核对 + --check 漂移）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { POLICIES, loadKitPolicy, renderPolicySection, parseMechanismRegistry } from './policy.mjs';
@@ -108,7 +109,7 @@ const cell = (text) => String(text).replace(/\r?\n/g, ' ').replace(/\|/g, '\\|')
 
 function renderGateChecklistSection(root) {
   let cfg = null;
-  try { cfg = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'config', 'policy.json'), 'utf8')); } catch { return []; }
+  try { cfg = readJsonSync(path.join(root, '.agents', 'config', 'policy.json')); } catch { return []; }
   if (!cfg || typeof cfg !== 'object' || typeof cfg.registry !== 'string') return [];
   let registryText = '';
   try {

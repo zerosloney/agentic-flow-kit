@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { t } from '../scripts/lang.mjs';
+import { readJsonSync } from '../scripts/json-file.mjs';
 
 const CONFIG = '.agents/hooks/audit-fields.json';
 const KEYS = ['fields', 'ext', 'allowFiles', 'allowLines'];
@@ -61,7 +62,7 @@ const failConfig = (msg) => {
 if (!fs.existsSync(CONFIG)) skip();
 let config;
 try {
-  config = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
+  config = readJsonSync(CONFIG);
 } catch (err) {
   failConfig(t(`${CONFIG} 不是合法 JSON（${err.message}）`, `${CONFIG} is not valid JSON (${err.message})`));
 }

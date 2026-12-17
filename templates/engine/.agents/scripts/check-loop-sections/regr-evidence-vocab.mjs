@@ -14,6 +14,7 @@
 //     测试命令按 .agents/config/engine.json 的 options.stacks 追加；product-gates*.json 与
 //     commit-check.config.json 的命令首段也纳入。配置读取失败一律回退基座（fail-open）。
 import fs from 'node:fs';
+import { readJsonOrNull } from '../json-file.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -47,14 +48,6 @@ const BASE_PARTS = [
 
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const readJson = (abs) => {
-  try {
-    return JSON.parse(fs.readFileSync(abs, 'utf8'));
-  } catch {
-    return null;
-  }
-};
-
 const readdirOrEmpty = (abs) => {
   try {
     return fs.readdirSync(abs);
@@ -67,7 +60,7 @@ const firstToken = (cmd) => String(cmd || '').trim().split(/\s+/)[0] || '';
 
 /** engine.json options.stacks（缺省 []；读取失败按空处理）。 */
 const engineStacks = (root) => {
-  const cfg = readJson(path.join(root, '.agents', 'config', 'engine.json'));
+  const cfg = readJsonOrNull(path.join(root, '.agents', 'config', 'engine.json'));
   const stacks = cfg && cfg.options && Array.isArray(cfg.options.stacks) ? cfg.options.stacks : [];
   return stacks.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim().toLowerCase());
 };
@@ -78,7 +71,7 @@ const productGateCommands = (root) => {
   const out = [];
   for (const name of readdirOrEmpty(dir)) {
     if (name !== 'product-gates.json' && !/^product-gates\..+\.json$/.test(name)) continue;
-    const gate = readJson(path.join(dir, name));
+    const gate = readJsonOrNull(path.join(dir, name));
     for (const entry of (gate && Array.isArray(gate.gates) ? gate.gates : [])) {
       if (entry && typeof entry.cmd === 'string') out.push(entry.cmd);
     }
@@ -88,7 +81,7 @@ const productGateCommands = (root) => {
 
 /** commit-check.config.json 的 pushTests/builds 命令（数组项可为字符串或 {command}）。 */
 const commitCheckCommands = (root) => {
-  const cfg = readJson(path.join(root, '.agents', 'hooks', 'commit-check.config.json'));
+  const cfg = readJsonOrNull(path.join(root, '.agents', 'hooks', 'commit-check.config.json'));
   if (!cfg) return [];
   const out = [];
   for (const key of ['pushTests', 'builds']) {

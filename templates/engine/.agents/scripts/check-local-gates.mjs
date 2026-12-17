@@ -12,6 +12,7 @@
 
 import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import os from 'node:os';
 
@@ -20,7 +21,7 @@ const fix = process.argv.includes('--fix');
 // engine.json 缺失/坏 → 视为未声明栈（跳过栈相关项，由 doctor 报安装面问题），不再默认按 dotnet 执法。
 const STACKS = (() => {
   try {
-    const options = JSON.parse(fs.readFileSync('.agents/config/engine.json', 'utf8')).options || {};
+    const options = readJsonSync('.agents/config/engine.json').options || {};
     return options.stacks?.length ? options.stacks : (options.stack ? [options.stack] : []);
   } catch { return []; }
 })();
@@ -155,7 +156,7 @@ const localGatesPath = path.join('.agents', 'config', 'local-gates.json');
 let localGates = null;
 if (fs.existsSync(localGatesPath)) {
   try {
-    localGates = JSON.parse(fs.readFileSync(localGatesPath, 'utf8'));
+    localGates = readJsonSync(localGatesPath);
   } catch (e) {
     check(false, 'local-gates.json 可解析', `解析失败：${e.message}`, null);
   }
@@ -217,7 +218,7 @@ if (piHostAbsent) {
 } else {
   let piTrusted = false;
   try {
-    const trust = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.pi', 'agent', 'trust.json'), 'utf8'));
+    const trust = readJsonSync(path.join(os.homedir(), '.pi', 'agent', 'trust.json'));
     piTrusted = Object.keys(trust).some((k) => trust[k] === true && path.resolve(k) === path.resolve(process.cwd()));
   } catch { /* 无 trust 文件 = 未确认 */ }
   console.log(piTrusted
@@ -261,7 +262,7 @@ if (!fs.existsSync('.commandcode')) {
   console.log(`  [WARN] Command Code 宿主接线不完整：缺 ${CC_SETTINGS}（宿主钩子会静默失效）`);
 } else {
   let cc = null;
-  try { cc = JSON.parse(fs.readFileSync(CC_SETTINGS, 'utf8')); } catch { /* 解析失败按失配处理 */ }
+  try { cc = readJsonSync(CC_SETTINGS); } catch { /* 解析失败按失配处理 */ }
   const groups = cc && cc.hooks && Array.isArray(cc.hooks.PreToolUse) ? cc.hooks.PreToolUse : [];
   const wired = (matcherRe, gateFile) => groups.some((g) => g && typeof g.matcher === 'string' && matcherRe.test(g.matcher)
     && Array.isArray(g.hooks) && g.hooks.some((h) => h && typeof h.command === 'string' && h.command.includes(gateFile)));
@@ -296,7 +297,7 @@ if (!fs.existsSync('.claude')) {
   console.log(`  [WARN] Claude Code 宿主接线不完整，缺：${claudeMissing.join('、')}（写前门 / 命令门 / 阶段路由 / 角色委派在 Claude 会话下静默缺失；权威源在 .agents/，本机重建即可）`);
 } else {
   let cs = null;
-  try { cs = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8')); } catch { /* 解析失败按失配处理 */ }
+  try { cs = readJsonSync(CLAUDE_SETTINGS); } catch { /* 解析失败按失配处理 */ }
   const groups = cs && cs.hooks && Array.isArray(cs.hooks.PreToolUse) ? cs.hooks.PreToolUse : [];
   const wired = (matcherRe, gateFile) => groups.some((g) => g && typeof g.matcher === 'string' && matcherRe.test(g.matcher)
     && Array.isArray(g.hooks) && g.hooks.some((h) => h && typeof h.command === 'string' && h.command.includes(gateFile)));
@@ -347,7 +348,7 @@ const KNOWN_HOST_DIRS = {
   antigravity: '.gemini',
 };
 let manifestHosts = null;
-try { manifestHosts = JSON.parse(fs.readFileSync('.agents/install-manifest.json', 'utf8')).hosts; } catch { /* 无 manifest = 整段跳过 */ }
+try { manifestHosts = readJsonSync('.agents/install-manifest.json').hosts; } catch { /* 无 manifest = 整段跳过 */ }
 if (Array.isArray(manifestHosts)) {
   const unmanaged = Object.entries(KNOWN_HOST_DIRS)
     .filter(([, dir]) => fs.existsSync(dir))

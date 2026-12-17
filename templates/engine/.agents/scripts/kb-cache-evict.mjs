@@ -7,6 +7,7 @@
 // 测试面已随引擎减重退役（2026-10-28，owner 决策），本脚本现无测试兜底
 // 用法：kb-cache-evict.mjs [--files-from <path>] [--cache <path>]；二者缺省时读 stdin 与默认缓存。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,7 +40,7 @@ const files = [...new Set(
 if (!files.length) process.exit(0);
 
 let j;
-try { j = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { process.exit(0); }
+try { j = readJsonSync(cacheFile); } catch { process.exit(0); }
 if (!j || !j.files || typeof j.files !== 'object') process.exit(0);
 
 let removed = 0;

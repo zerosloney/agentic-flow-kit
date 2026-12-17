@@ -32,6 +32,7 @@
 // 退出码：0 通过/成功；1 门禁失败；2 用法/IO/数据错误。
 
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -126,7 +127,7 @@ process.chdir(ROOT);
 
 function readJson(file, def = null) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return readJsonSync(file);
   } catch {
     return def;
   }

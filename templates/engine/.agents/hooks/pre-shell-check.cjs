@@ -29,6 +29,7 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { readJsonSync } = require('../scripts/json-file.cjs');
 // 只读角色契约单源（与 src/governance/agent-gateway.mjs 共用，禁止在本门内重复实现）。
 const {
   READONLY_ROLE_SET,
@@ -510,7 +511,7 @@ try {
   const gatesFile = process.env.FLOW_KIT_PROJECT_ROOT
     ? path.join(process.env.FLOW_KIT_PROJECT_ROOT, '.agents', 'hooks', 'gates.json')
     : path.join(__dirname, 'gates.json');
-  gates = JSON.parse(fs.readFileSync(gatesFile, 'utf8'));
+  gates = readJsonSync(gatesFile);
 } catch (e) {
   console.error(`[pre-shell-check] gates.json 不可读，已回退内置清单：${e.message}`);
 }

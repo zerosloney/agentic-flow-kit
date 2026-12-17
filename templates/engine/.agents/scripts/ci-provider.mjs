@@ -1,6 +1,7 @@
 // ci-provider.mjs — 基础设施 CI 提供商抽象与基线探测
 // 统一支持 GitHub Actions / GitLab CI / Azure Pipelines / 通用 CI
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import { spawnSync } from 'node:child_process';
 import { ciPushBefore } from './check-lane-surface.mjs';
 
@@ -41,7 +42,7 @@ export const CI_PROVIDERS = {
       const eventPath = env.GITHUB_EVENT_PATH;
       if (eventPath && fs.existsSync(eventPath)) {
         try {
-          const event = JSON.parse(fs.readFileSync(eventPath, 'utf8'));
+          const event = readJsonSync(eventPath);
           if (event.pull_request?.base?.sha && /^[0-9a-f]{40}$/i.test(event.pull_request.base.sha)) {
             return { before: event.pull_request.base.sha.toLowerCase(), reason: 'ok (github pr base sha)' };
           }

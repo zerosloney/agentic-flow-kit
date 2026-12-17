@@ -15,6 +15,7 @@
 // 用法：
 //   flow-kit run evolve.mjs [--days 30] [--out workflow/evolution/<date>.md] [--propose] [--json]
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -67,7 +68,7 @@ function fingerprint(subject) {
 
 function loadState() {
   try {
-    const state = JSON.parse(fs.readFileSync(path.join(ROOT, STATE_REL), 'utf8'));
+    const state = readJsonSync(path.join(ROOT, STATE_REL));
     if (state && typeof state.seen === 'object' && state.seen) return state;
   } catch {
     /* 无状态 / 坏状态：从空开始，不阻塞 */

@@ -33,6 +33,7 @@
 // （--face backend|frontend|docs、审计凭证）零变化。未配置 faces = 空面清单（不裁单边门，保守全跑）；
 // 配置解析失败 throw（调用方 fail-closed exit 2，不得静默）。
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadFaces } from './faces.mjs';
@@ -84,7 +85,7 @@ export function readProductGateEntries(root) {
   for (const file of files) {
     const rel = path.posix.join('.agents', 'config', file);
     let raw;
-    try { raw = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); } catch (e) {
+    try { raw = readJsonSync(path.join(dir, file)); } catch (e) {
       throw new Error(`配置错误：${rel}——项目产品门配置失守（JSON 解析失败：${e.message}）`);
     }
     const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' && Array.isArray(raw.gates) ? raw.gates : null);

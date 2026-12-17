@@ -40,6 +40,7 @@
 // 退出码：0 正常；1 预算溢出 / 注入块陈旧 / 未消解冲突（仅 --check）/ 数据损坏；2 用法。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { auditBudget, loadConfig as loadTierConfig, measureText, suggestPromotions } from './memory-tier.mjs';
 
@@ -74,7 +75,7 @@ function merge(base, over) {
 export function loadConfig(root) {
   const file = path.join(root, '.agents', 'config', 'memory-lifecycle.json');
   try {
-    return merge(DEFAULT_CONFIG, JSON.parse(fs.readFileSync(file, 'utf8')));
+    return merge(DEFAULT_CONFIG, readJsonSync(file));
   } catch {
     return DEFAULT_CONFIG;
   }

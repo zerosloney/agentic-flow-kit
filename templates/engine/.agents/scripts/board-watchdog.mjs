@@ -1,5 +1,6 @@
 // board-watchdog.mjs — 看板看门狗巡检与熔断状态机
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { sanitizeExecEnv } from './execution-guardrails.mjs';
@@ -205,7 +206,7 @@ export async function executeCircuitBreak(runId, options = {}) {
 
   let run;
   try {
-    run = JSON.parse(fs.readFileSync(abs, 'utf8'));
+    run = readJsonSync(abs);
   } catch (e) {
     throw new Error(`读取 run 文件失败: ${e.message}`);
   }

@@ -32,6 +32,7 @@
 // 阶段产物契约（R3-5）：`.agents/config/pipeline.json` 的 stageArtifacts 逐阶段校验产物存在且非空。
 // 测试面：tests/pipeline-executor.test.mjs（引擎外包测试，本脚本仍不内嵌测试）
 import fs from 'node:fs';
+import { readJsonSync } from './json-file.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -240,7 +241,7 @@ function runFileOf(ctx, runId) { return path.join(ctx.runsDir, `${runId}.json`);
 function loadRun(ctx, runId) {
   const f = runFileOf(ctx, runId);
   if (!fs.existsSync(f)) return null;
-  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+  try { return readJsonSync(f); } catch { return null; }
 }
 
 function saveRun(ctx, run) {
@@ -959,7 +960,7 @@ export function checkRuntimeDefenseGate(root) {
   const cfgFile = path.join(root, '.agents', 'config', 'runtime-defense.json');
   if (fs.existsSync(cfgFile)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+      const parsed = readJsonSync(cfgFile);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config = parsed;
     } catch {
       /* 配置损坏时沿用默认（熔断/隔离启用） */
@@ -970,7 +971,7 @@ export function checkRuntimeDefenseGate(root) {
   if (fs.existsSync(circuitFile)) {
     let circuit;
     try {
-      circuit = JSON.parse(fs.readFileSync(circuitFile, 'utf8'));
+      circuit = readJsonSync(circuitFile);
     } catch {
       circuit = undefined;
     }
@@ -999,7 +1000,7 @@ export function checkRuntimeDefenseGate(root) {
   if (fs.existsSync(taintFile)) {
     let ledger;
     try {
-      ledger = JSON.parse(fs.readFileSync(taintFile, 'utf8'));
+      ledger = readJsonSync(taintFile);
     } catch {
       ledger = undefined;
     }
@@ -2360,7 +2361,7 @@ export function manifestPristine(ctx) {
   const pristine = new Set();
   let manifest;
   try {
-    manifest = JSON.parse(fs.readFileSync(path.join(ctx.root, '.agents', 'install-manifest.json'), 'utf8'));
+    manifest = readJsonSync(path.join(ctx.root, '.agents', 'install-manifest.json'));
   } catch {
     return pristine;
   }
