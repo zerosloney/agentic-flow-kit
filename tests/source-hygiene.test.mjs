@@ -87,7 +87,7 @@ test('tools with a parseArgs wrapper route through the shared parser', () => {
   const problems = [];
   for (const name of fs.readdirSync(toolsDir).filter((n) => n.endsWith('.mjs'))) {
     const source = fs.readFileSync(path.join(toolsDir, name), 'utf8');
-    // 用原始源码 + 行首锚点：arch-guard 的 stripComments 会被行注释里的 `src/*.mjs` 误判为块注释起点。
+    // 用原始源码 + 行首锚点：注释里提到 parseArgs 不会被误判，无需依赖注释剥离。
     if (/^\s*function\s+parseArgs\b/m.test(source) && !/from\s+['"]\.\.\/src\/cli\/tool-args\.mjs['"]/.test(source)) {
       problems.push(name);
     }

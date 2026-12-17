@@ -105,13 +105,98 @@ export function matchGlob(pattern, filePath) {
   return globToRegExp(pat).test(p);
 }
 
+const REGEX_AFTER_CHAR = new Set(['(', ',', '=', ':', ';', '{', '}', '[', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>']);
+const REGEX_AFTER_WORD = new Set(['return', 'case', 'throw', 'typeof', 'instanceof', 'in', 'of', 'delete', 'void', 'new', 'yield', 'await', 'else', 'do']);
+
+// `/` 是正则还是除号：按前一个有效 token 判定（标准启发式，覆盖常见表达式边界）。
+function regexMayStart(source, index) {
+  let i = index - 1;
+  while (i >= 0 && /\s/.test(source[i])) i -= 1;
+  if (i < 0) return true;
+  const ch = source[i];
+  if (REGEX_AFTER_CHAR.has(ch)) return true;
+  if (!/[A-Za-z0-9_$]/.test(ch)) return false;
+  let j = i;
+  while (j >= 0 && /[A-Za-z0-9_$]/.test(source[j])) j -= 1;
+  return REGEX_AFTER_WORD.has(source.slice(j + 1, i + 1));
+}
+
+// 去注释（JS 族）：字符串/模板/正则内容原样保留，避免把行注释里的 `src/*.mjs`
+// 当成块注释起点而吞掉后续 import；注释字符替换为空格并保留换行。
 export function stripComments(source, ext) {
   if (ext === '.py') {
     return source.replace(/#.*$/gm, '');
   }
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '');
+  let out = '';
+  let i = 0;
+  let quote = null;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && next !== undefined) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n' && source[i] !== '\r') i += 1;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        out += source[i] === '\n' || source[i] === '\r' ? source[i] : ' ';
+        i += 1;
+      }
+      i += 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && regexMayStart(source, i)) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < source.length) {
+        const c = source[j];
+        if (c === '\\') {
+          j += 2;
+          continue;
+        }
+        if (c === '[') inClass = true;
+        else if (c === ']') inClass = false;
+        else if (c === '/' && !inClass) {
+          closed = true;
+          break;
+        } else if (c === '\n' || c === '\r') break;
+        j += 1;
+      }
+      if (closed) {
+        out += source.slice(i, j + 1);
+        i = j + 1;
+        while (i < source.length && /[a-z]/i.test(source[i])) {
+          out += source[i];
+          i += 1;
+        }
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 export function extractImportsDetailed(source, ext) {

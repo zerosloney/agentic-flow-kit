@@ -84,6 +84,27 @@ test('extractImports extracts multi-language imports and ignores comments', () =
   assert.ok(goImports.includes('myproject/domain'));
 });
 
+test('stripComments does not let comment markers inside strings/line comments swallow code', () => {
+  const source = [
+    "// 输入 = 变更的 src/*.mjs 文件",
+    "import { A } from './a.mjs';",
+    "const url = 'https://example.com/x';",
+    "const tpl = `/* keep */`;",
+    'const re = /[/*]/g;',
+    'const ratio = a / b;',
+    'const tail = 1; // gone',
+  ].join('\n');
+  const clean = stripComments(source, '.mjs');
+  assert.match(clean, /import \{ A \} from '.\/a\.mjs';/);
+  assert.ok(clean.includes('https://example.com/x'));
+  assert.ok(clean.includes('`/* keep */`'));
+  assert.ok(clean.includes('/[/*]/g'));
+  assert.ok(clean.includes('const ratio = a / b;'));
+  assert.ok(clean.includes('const tail = 1;'));
+  assert.ok(!clean.includes('gone'));
+  assert.ok(!clean.includes('src/*.mjs'));
+});
+
 test('resolveImportPath resolves relative and index paths accurately', () => {
   const tmp = makeTmp();
   fs.mkdirSync(path.join(tmp, 'src', 'domain'), { recursive: true });
