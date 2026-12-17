@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 
 const bool = (label) => ({ kind: 'boolean', expected: true, label });
 const minInt = (minimum, label) => ({ kind: 'integer', minimum, label });
@@ -93,15 +94,24 @@ function usage() {
 }
 
 function main(argv = process.argv.slice(2)) {
-  let file = null;
-  let json = false;
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--file') file = argv[++i] || null;
-    else if (argv[i] === '--json') json = true;
-    else if (argv[i] === '--help' || argv[i] === '-h') {
-      console.log('用法: node tools/check-platform-governance.mjs --file <evidence.json> [--json]');
-      return 0;
-    } else usage();
+  let opts;
+  try {
+    opts = parseToolArgs(argv, {
+      defaults: { file: null, json: false, help: false },
+      booleans: ['json', 'help'],
+      values: ['file'],
+      aliases: { '-h': '--help' },
+      unknown: 'throw',
+      positional: 'throw',
+      missingValue: 'throw',
+    });
+  } catch {
+    usage();
+  }
+  const { file, json } = opts;
+  if (opts.help) {
+    console.log('用法: node tools/check-platform-governance.mjs --file <evidence.json> [--json]');
+    return 0;
   }
   if (!file) usage();
   const abs = path.resolve(file);

@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 import { checkDevcontainer } from '../src/install/devcontainer.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -24,16 +25,18 @@ const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
 const ALL_STACKS = ['dotnet', 'node', 'typescript', 'rust', 'go', 'java', 'python', 'cpp', 'empty'];
 const BUILD_TIMEOUT_MS = 25 * 60 * 1000;
 
-const argv = process.argv.slice(2);
-const flag = (name) => argv.includes(`--${name}`);
-const value = (name) => {
-  const i = argv.indexOf(`--${name}`);
-  return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null;
-};
-const jsonOut = flag('json');
-const dryRun = flag('dry-run');
-const noRun = flag('no-run');
-const stacksArg = value('stacks') || process.env.FLOW_KIT_DC_STACKS || 'node';
+const opts = parseToolArgs(process.argv.slice(2), {
+  defaults: { json: false, 'dry-run': false, 'no-run': false, stacks: null },
+  booleans: ['json', 'dry-run', 'no-run'],
+  values: ['stacks'],
+  unknown: 'ignore',
+  positional: 'ignore',
+  missingValue: 'ignore',
+});
+const jsonOut = opts.json;
+const dryRun = opts['dry-run'];
+const noRun = opts['no-run'];
+const stacksArg = opts.stacks || process.env.FLOW_KIT_DC_STACKS || 'node';
 const buildStacks = stacksArg.split(',').map((s) => s.trim()).filter(Boolean).filter((s) => ALL_STACKS.includes(s));
 if (!buildStacks.length) {
   console.error(`devcontainer-build: --stacks 取值非法（可选：${ALL_STACKS.join(' / ')}）`);

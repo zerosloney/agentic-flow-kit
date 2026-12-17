@@ -6,16 +6,21 @@
 // 用法：node tools/extract-from-project.mjs --project <项目根> [--dry-run]
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 
 const KIT = path.resolve(import.meta.dirname, '..');
 // kit 独立于项目仓：项目根由 --project / AGENTIC_FLOW_PROJECT 指定，缺省当前工作目录。
-const argProject = (() => {
-  const i = process.argv.indexOf('--project');
-  return i >= 0 ? process.argv[i + 1] : '';
-})();
-const ROOT = path.resolve(argProject || process.env.AGENTIC_FLOW_PROJECT || process.cwd());
+const opts = parseToolArgs(process.argv.slice(2), {
+  defaults: { project: '', 'dry-run': false },
+  booleans: ['dry-run'],
+  values: ['project'],
+  unknown: 'ignore',
+  positional: 'ignore',
+  missingValue: 'ignore',
+});
+const ROOT = path.resolve(opts.project || process.env.AGENTIC_FLOW_PROJECT || process.cwd());
 const T = path.join(KIT, 'templates');
-const dry = process.argv.includes('--dry-run');
+const dry = opts['dry-run'];
 let copied = 0;
 
 const cp = (srcRel, destRel) => {

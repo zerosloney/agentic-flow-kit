@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 import { treeSignature, loadConfig, DEFAULT_CONFIG } from '../templates/engine/.agents/scripts/agent-eval.mjs';
 
 const KIT = path.resolve(import.meta.dirname, '..');
@@ -83,10 +84,6 @@ export function decideAction({ baseline, zhSig = null, enSig = null, now = Date.
   return { verdict, actionNeeded: drift || stale, drift, stale, ageDays, zhMatch, enMatch };
 }
 
-function argValue(flag) {
-  const i = process.argv.indexOf(flag);
-  return i >= 0 ? process.argv[i + 1] : '';
-}
 
 function installFresh(langArgs, label) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-fresh-'));
@@ -102,10 +99,18 @@ function installFresh(langArgs, label) {
   return tmp;
 }
 
-function main() {
-  const jsonMode = process.argv.includes('--json');
-  const backlogPath = path.resolve(KIT, argValue('--backlog') || 'BACKLOG.md');
-  const checkPair = argValue('--check');
+function main(argv = process.argv.slice(2)) {
+  const opts = parseToolArgs(argv, {
+    defaults: { json: false, backlog: null, check: null },
+    booleans: ['json'],
+    values: ['backlog', 'check'],
+    unknown: 'ignore',
+    positional: 'ignore',
+    missingValue: 'ignore',
+  });
+  const jsonMode = opts.json;
+  const backlogPath = path.resolve(KIT, opts.backlog || 'BACKLOG.md');
+  const checkPair = opts.check || '';
 
   let baseline;
   try {

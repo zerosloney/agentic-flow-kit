@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 import { parseFrontmatter } from '../src/install/frontmatter.mjs';
 import { buildPlan, isRuntimeEnginePath, listAllInstallableTargets } from '../src/install/plan.mjs';
 import { PACKS, packForPath } from '../src/install/packs.mjs';
@@ -529,17 +530,23 @@ function printReport(result) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const argv = process.argv.slice(2);
+  const opts = parseToolArgs(process.argv.slice(2), {
+    defaults: { check: null, json: false, 'no-overrides': false },
+    booleans: ['json', 'no-overrides'],
+    values: ['check'],
+    unknown: 'ignore',
+    positional: 'ignore',
+    missingValue: 'ignore',
+  });
   // --check <a,b>：只跑指定检查面；缺省跑默认检查面。
-  const checkIdx = argv.indexOf('--check');
-  const checks = checkIdx === -1
+  const checks = opts.check == null
     ? null
-    : (argv[checkIdx + 1] || '').split(',').map((name) => name.trim()).filter(Boolean);
+    : String(opts.check).split(',').map((name) => name.trim()).filter(Boolean);
   const result = runLint({
-    external: !argv.includes('--no-overrides'),
+    external: !opts['no-overrides'],
     ...(checks && checks.length ? { checks } : {}),
   });
-  if (argv.includes('--json')) {
+  if (opts.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
     printReport(result);

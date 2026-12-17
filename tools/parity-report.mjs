@@ -5,14 +5,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 import { HOSTS } from '../src/hosts/registry.mjs';
 
 const KIT = path.resolve(import.meta.dirname, '..');
 // kit 独立于项目仓：项目根由 --project / AGENTIC_FLOW_PROJECT 指定，缺省当前工作目录。
-const argProject = (() => {
-  const i = process.argv.indexOf('--project');
-  return i >= 0 ? process.argv[i + 1] : '';
-})();
+const argProject = parseToolArgs(process.argv.slice(2), {
+  defaults: { project: '' },
+  values: ['project'],
+  unknown: 'ignore',
+  positional: 'ignore',
+  missingValue: 'ignore',
+}).project;
 const ROOT = path.resolve(argProject || process.env.AGENTIC_FLOW_PROJECT || process.cwd());
 const T = path.join(KIT, 'templates');
 
