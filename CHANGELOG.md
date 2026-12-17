@@ -2,6 +2,24 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.20.0]
+
+### 修复
+
+- fix(governance): 六个安全/证据面静默失败改为显式或 fail-closed
+- fix(arch-guard): 去注释改为词法扫描，避免行注释吞掉后续代码
+- fix(runtime): 断点状态原子落盘并显式报损坏
+
+### 其他
+
+- refactor(engine): 交付脚本 JSON 读取收敛到 json-file 单源
+- refactor(hygiene): 存量裸 catch 清零，卫生门切换零基线
+- refactor(tools): 收尾内联 argv 解析并启用零基线卫生门
+- refactor(tools): 六个工具的内联 argv 解析迁到 parseToolArgs
+- refactor(workflow): 收敛子进程终止与工具参数解析
+- refactor(install): 收敛 delivery JSON 读取并迁移测试临时目录
+- test: 新增源码卫生门，拦新增裸 catch 与裸 JSON 读取
+
 ## [2.19.0]
 
 ### 新增

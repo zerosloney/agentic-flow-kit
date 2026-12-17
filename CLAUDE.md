@@ -62,7 +62,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 | 文档 | 覆盖内容 |
 |---|---|
 | `AGENTS.md` | 开发命令、硬性约定、测试与发版序列 |
-| `docs/MODULE_MAP.md` | `src/` + `bin/` 模块依赖图（223 模块 / 零漂移）与 30 分钟上手路径 |
+| `docs/MODULE_MAP.md` | `src/` + `bin/` 模块依赖图（224 模块 / 零漂移）与 30 分钟上手路径 |
 | `docs/dev/install-pipeline.md` | 安装管线细节、包内运行时、工件证据、技能分发、Workspace、宿主/模型/档位/泛化面 |
 | `docs/dev/workflow-and-governance.md` | 工作流执行面收敛、治理与供应链命令、DAG 引擎（`src/workflow/`）、运行时防御（`src/governance/`） |
 | `docs/dev/engine-templates.md` | 引擎模板治理面（行为评测、记忆生命周期、BM25、代码四门、pipeline-run、证明与交付健康链） |
