@@ -121,9 +121,13 @@ test('CLI mcp policy outputs gateway policy and role details', () => {
 });
 
 test('CLI mcp unknown subcommand fails with usage hint', () => {
+  // 用法行单源在 locales 的 error.mcpUsage；子命令列表此后新增（serve/guard）不再使本断言漂移
+  const mcpUsage = JSON.parse(
+    fs.readFileSync(path.join(KIT, 'locales', 'zh-CN', 'installer.json'), 'utf8'),
+  )['error.mcpUsage'];
   const r = run(['mcp', 'unknown_cmd']);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /flow-kit mcp <audit\|check-call\|policy\|stats>/);
+  assert.ok(r.stderr.includes(mcpUsage), `stderr 缺少用法提示: ${r.stderr}`);
 });
 
 test('CLI mcp policy tolerates hand-written roles with missing or non-array allow/deny', () => {
