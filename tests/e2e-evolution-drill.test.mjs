@@ -15,9 +15,9 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 
 // 引入 8 大核心演进模块
+import { makeTmp } from './helpers/tmp.mjs';
 import {
   buildEndorsementToken,
   writeEndorsementToken,
@@ -68,7 +68,7 @@ describe('全套机制联合演练（8 大演进方向完整闭环验证）', ()
 
   beforeEach(() => {
     // 建立临时测试主工作区
-    drillRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-drill-root-'));
+    drillRoot = makeTmp('flow-kit-drill-root-');
 
     // 初始化基础目录结构与源代码
     const srcDir = path.join(drillRoot, 'src');

@@ -3,17 +3,10 @@ import path from 'node:path';
 import { canonical, sha256 } from './notary.mjs';
 import { EVIDENCE_VERSION, verifyEvidenceBundle } from './evidence.mjs';
 import { ATTEST_SCHEMA } from './attest.mjs';
+import { readJsonOrNull } from './atomic.mjs';
 
 export const DELIVERY_ATTEST_SCHEMA = 'flow-kit-delivery-attest/v1';
 const PLATFORMS = new Set(['local', 'github', 'azure', 'gitlab']);
-
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return null;
-  }
-}
 
 function artifactRel(target, file) {
   const abs = path.resolve(target, file);
@@ -46,7 +39,7 @@ function collectArtifacts(target, files, problems) {
 
 function installationInfo(target, file, problems) {
   if (!file) return null;
-  const proof = readJson(path.resolve(target, file));
+  const proof = readJsonOrNull(path.resolve(target, file));
   if (!proof || proof.schema !== ATTEST_SCHEMA) {
     problems.push(`安装证明无效: ${file}`);
     return null;
@@ -83,7 +76,7 @@ export function buildDeliveryAttestation({
     problems.push(error.message);
   }
 
-  const manifestSubject = evidence ? readJson(path.join(resolvedEvidenceDir, 'evidence.json'))?.subject || {} : {};
+  const manifestSubject = evidence ? readJsonOrNull(path.join(resolvedEvidenceDir, 'evidence.json'))?.subject || {} : {};
   const normalizedSubject = {
     platform: PLATFORMS.has(subject.platform) ? subject.platform : (manifestSubject.platform || 'local'),
     ref: subject.ref ?? manifestSubject.ref ?? null,
@@ -140,7 +133,7 @@ export function verifyDeliveryAttestation({
   artifacts = [],
   installAttestation = null,
 } = {}) {
-  const proof = readJson(path.resolve(target, proofPath));
+  const proof = readJsonOrNull(path.resolve(target, proofPath));
   if (!proof || proof.schema !== DELIVERY_ATTEST_SCHEMA) {
     return { ok: false, problems: ['交付证明无效或 schema 不受支持'], proof: null, expected: null };
   }

@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
 import { stripComments } from '../src/install/arch-guard.mjs';
-import { readJsonSync } from '../src/install/atomic.mjs';
+import { readJsonOrNull, readJsonSync } from '../src/install/atomic.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_ROOTS = ['src', 'bin', 'tools', 'templates/engine'];
@@ -84,9 +84,15 @@ test('bare empty catch is registered in the baseline', (t) => {
 
 test('new JSON file reads go through readJsonSync', (t) => {
   assert.deepEqual(readJsonSync(path.join(KIT, 'package.json')).name, 'agentic-flow-kit');
-  const bad = path.join(makeTmp('flow-kit-json-sync-'), 'bad.json');
+  const dir = makeTmp('flow-kit-json-sync-');
+  const bad = path.join(dir, 'bad.json');
   fs.writeFileSync(bad, '{', 'utf8');
   assert.throws(() => readJsonSync(bad), /invalid JSON: .*bad\.json/);
+  assert.equal(readJsonOrNull(bad), null);
+  assert.equal(readJsonOrNull(path.join(dir, 'missing.json')), null);
+  const bom = path.join(dir, 'bom.json');
+  fs.writeFileSync(bom, '\uFEFF{"ok":true}', 'utf8');
+  assert.deepEqual(readJsonSync(bom), { ok: true });
 
   const since = process.env.FLOW_KIT_HYGIENE_SINCE || 'origin/main';
   const base = spawnSync('git', ['rev-parse', '--verify', '--quiet', since], { cwd: KIT, encoding: 'utf8' });

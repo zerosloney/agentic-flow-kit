@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { makeTmp } from './helpers/tmp.mjs';
 
 import {
   readInstalledAt,
@@ -55,7 +56,7 @@ import { hashSkillDir, readLock, writeLock } from '../src/skills/lock.mjs';
 // ---- 临时目录与写文件helpers ----
 
 function mkTmp(prefix = 'flow-kit-core-unit-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  return makeTmp(prefix);
 }
 
 function withTmp(fn, prefix) {

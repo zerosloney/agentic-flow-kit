@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -79,7 +78,7 @@ test('cli: optimize-skill --extract 进入提取命令', () => {
 });
 
 test('cli: shadow-run --keep 留下影子目录并记下任务', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fk-shadow-'));
+  const root = makeTmp('fk-shadow-');
   fs.writeFileSync(path.join(root, 'keep.txt'), 'ok');
   const run = spawnSync(process.execPath, [BIN, 'shadow-run', '--root', root, '--task', 'probe', '--max-steps', '10', '--keep'], { encoding: 'utf8' });
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
@@ -381,7 +380,7 @@ test('headless-driver: clean 保留 24h 内活跃工作区并报告 skipped', ()
 });
 
 test('cli: shadow-run --target=<dir> 等号形式同样被消费', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fk-shadow-eq-'));
+  const root = makeTmp('fk-shadow-eq-');
   const run = spawnSync(process.execPath, [BIN, 'shadow-run', `--target=${root}`, '--clean', '--json'], { encoding: 'utf8' });
   fs.rmSync(root, { recursive: true, force: true });
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
@@ -391,7 +390,7 @@ test('cli: shadow-run --target=<dir> 等号形式同样被消费', () => {
 });
 
 test('cli: timeline --target=<dir> 等号形式同样被消费', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fk-timeline-eq-'));
+  const root = makeTmp('fk-timeline-eq-');
   const run = spawnSync(process.execPath, [BIN, 'timeline', `--target=${root}`, '--list', '--run', 'missing-run'], { encoding: 'utf8' });
   fs.rmSync(root, { recursive: true, force: true });
   assert.equal(run.status, 0, run.stderr);
@@ -400,7 +399,7 @@ test('cli: timeline --target=<dir> 等号形式同样被消费', () => {
 });
 
 test('cli: eval --target=<dir> 等号形式同样被消费', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fk-eval-eq-'));
+  const root = makeTmp('fk-eval-eq-');
   const run = spawnSync(process.execPath, [BIN, 'eval', `--target=${root}`, '--benchmark', '--json'], { encoding: 'utf8' });
   fs.rmSync(root, { recursive: true, force: true });
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
@@ -410,7 +409,7 @@ test('cli: eval --target=<dir> 等号形式同样被消费', () => {
 });
 
 test('cli: optimize-skill --root=<dir> 等号形式同样被消费', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fk-optimize-eq-'));
+  const root = makeTmp('fk-optimize-eq-');
   const run = spawnSync(process.execPath, [BIN, 'optimize-skill', `--root=${root}`, '--skill', 'eval', '--extract'], { encoding: 'utf8' });
   fs.rmSync(root, { recursive: true, force: true });
   assert.equal(run.status, 0, run.stderr);

@@ -2,10 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { makeTmp } from "./helpers/tmp.mjs";
 import { listTestFiles, loadDurations, buildShards } from "../tools/test-shard.mjs";
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,7 +14,7 @@ const REAL_DURATIONS = path.join(KIT, "tools", "test-durations.json");
 
 /** 临时仓库根：建 <root>/tests 并写入指定测试文件名（内容不参与本工具逻辑）。 */
 function makeRoot(names = []) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fk-shard-"));
+  const root = makeTmp("fk-shard-");
   const testsDir = path.join(root, "tests");
   fs.mkdirSync(testsDir, { recursive: true });
   for (const name of names) fs.writeFileSync(path.join(testsDir, name), "", "utf8");

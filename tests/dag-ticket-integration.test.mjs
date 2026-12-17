@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { makeTmp } from './helpers/tmp.mjs';
 import { DagEngine, RUN_STATUS, NODE_STATUS } from '../src/workflow/dag-engine.mjs';
 import { TICKET_STATUS, PERSPECTIVES, TicketRouter } from '../src/workflow/ticket-router.mjs';
 
 function makeTmpDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'dag-ticket-integ-'));
+  return makeTmp('dag-ticket-integ-');
 }
 
 test('DagEngine + Ticket: full pipeline execution produces tickets with distilled context', async () => {

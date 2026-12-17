@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { canonical, sha256 } from './notary.mjs';
 import { readDeliveryRecords } from './delivery-record.mjs';
-import { writeAtomicSync } from './atomic.mjs';
+import { readJsonOrNull, writeAtomicSync } from './atomic.mjs';
 import { acquireLock } from './lock.mjs';
 
 export const DELIVERY_OBSERVATION_SCHEMA = 'flow-kit-delivery-observation/v1';
@@ -99,14 +99,6 @@ function validObservation(row) {
   return true;
 }
 
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return null;
-  }
-}
-
 function readMetricsInput(target, inputFile) {
   const empty = {
     metrics: { errorRate: null, p95LatencyMs: null, availability: null },
@@ -197,7 +189,7 @@ export function readDeliveryObservations(target) {
 export function loadDeliveryHealthConfig(target) {
   const file = path.join(target, DELIVERY_HEALTH_REL);
   if (!fs.existsSync(file)) return { thresholds: DEFAULT_THRESHOLDS, problems: [] };
-  const config = readJson(file);
+  const config = readJsonOrNull(file);
   if (!hasExactKeys(config, ['version', 'thresholds']) || config.version !== 1
     || !hasExactKeys(config.thresholds, THRESHOLD_KEYS)) {
     return { thresholds: DEFAULT_THRESHOLDS, problems: ['delivery-health.json 配置无效'] };

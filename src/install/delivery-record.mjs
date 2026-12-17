@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { canonical, sha256 } from './notary.mjs';
 import { DELIVERY_ATTEST_SCHEMA, verifyDeliveryProofIntegrity } from './delivery-attest.mjs';
-import { writeAtomicSync } from './atomic.mjs';
+import { readJsonOrNull, writeAtomicSync } from './atomic.mjs';
 import { acquireLock } from './lock.mjs';
 
 export const DELIVERY_RECORD_SCHEMA = 'flow-kit-delivery-record/v1';
@@ -11,14 +11,6 @@ export const DELIVERY_RECORD_STATUSES = Object.freeze(['succeeded', 'failed', 'r
 export const DELIVERY_LEDGER_REL = '.agents/delivery/deployments.jsonl';
 
 const PROMOTION_PATHS = Object.freeze({ test: 'staging', staging: 'production' });
-
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return null;
-  }
-}
 
 function ledgerFile(target) {
   return path.join(target, DELIVERY_LEDGER_REL);
@@ -61,7 +53,7 @@ function appendDeliveryRecord(target, record) {
 }
 
 export function loadDeliveryProof(target, proofPath) {
-  const proof = readJson(path.resolve(target, proofPath));
+  const proof = readJsonOrNull(path.resolve(target, proofPath));
   const problems = proof ? verifyDeliveryProofIntegrity(proof) : ['交付证明无效或 schema 不受支持'];
   return { proof, problems };
 }

@@ -5,7 +5,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { makeTmp } from './helpers/tmp.mjs';
 
 import {
   loadPipelineConfig,
@@ -20,7 +20,7 @@ describe('Unit 1: 流水线配置严格加载 (Fail-Closed)', () => {
   let configDir = null;
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-config-test-'));
+    tmpRoot = makeTmp('pipeline-config-test-');
     configDir = path.join(tmpRoot, '.agents', 'config');
     fs.mkdirSync(configDir, { recursive: true });
   });

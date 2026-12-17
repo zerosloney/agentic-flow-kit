@@ -5,7 +5,7 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { makeTmp } from './helpers/tmp.mjs';
 
 import {
   DRIVER_STATUS,
@@ -117,7 +117,7 @@ describe('Unit 2: 防死循环与熔断预算控制器', () => {
   });
 
   test('checkStopSignal 能够检测到外部停机信号文件', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-signal-test-'));
+    const tmpDir = makeTmp('stop-signal-test-');
     try {
       assert.equal(checkStopSignal(tmpDir).stop, false);
 
@@ -137,7 +137,7 @@ describe('Unit 3: 影子工作区隔离与试跑调度', () => {
   let tmpRoot = null;
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-driver-test-'));
+    tmpRoot = makeTmp('shadow-driver-test-');
     fs.writeFileSync(path.join(tmpRoot, 'index.js'), 'console.log("hello");', 'utf8');
   });
 

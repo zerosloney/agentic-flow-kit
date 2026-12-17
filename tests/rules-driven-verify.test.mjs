@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { makeTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -16,7 +16,7 @@ function scriptUrl(name) {
 }
 
 function makeTmpDir(prefix = 'rules-verify-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  return makeTmp(prefix);
 }
 
 test('rules-loader: parseYamlSimple and findProjectRulesFile', async () => {

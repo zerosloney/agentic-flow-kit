@@ -43,8 +43,8 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 ## 自动生成区
 
 <!-- module-map:begin -->
-- modules: 223 · internal edges: 802 · external bare: 0 · unresolved: 0 · outside: 0
-- graph sha256: cbfec03036274575
+- modules: 223 · internal edges: 803 · external bare: 0 · unresolved: 0 · outside: 0
+- graph sha256: 021bdafd2b489cd7
 
 | 层 | 模块数 |
 |---|---|
@@ -165,7 +165,7 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 | src/install/baseline.mjs | install | src/install/atomic.mjs<br>src/install/manifest.mjs<br>src/kernel/index.mjs |
 | src/install/board-port.mjs | install | — |
 | src/install/ci-adopt.mjs | install | src/install/manifest.mjs |
-| src/install/delivery-attest.mjs | install | src/install/attest.mjs<br>src/install/evidence.mjs<br>src/install/notary.mjs |
+| src/install/delivery-attest.mjs | install | src/install/atomic.mjs<br>src/install/attest.mjs<br>src/install/evidence.mjs<br>src/install/notary.mjs |
 | src/install/delivery-check.mjs | install | src/install/delivery-observe.mjs<br>src/install/delivery-record.mjs |
 | src/install/delivery-observe.mjs | install | src/install/atomic.mjs<br>src/install/delivery-record.mjs<br>src/install/lock.mjs<br>src/install/notary.mjs |
 | src/install/delivery-record.mjs | install | src/install/atomic.mjs<br>src/install/delivery-attest.mjs<br>src/install/lock.mjs<br>src/install/notary.mjs |

@@ -2,15 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { makeTmp } from './helpers/tmp.mjs';
 import { DagEngine, NODE_STATUS, RUN_STATUS } from '../src/workflow/dag-engine.mjs';
 import { FAILURE_CATEGORIES, HEALING_STATUS, readSelfHealingRecords } from '../src/workflow/self-healing.mjs';
 import { recordCircuitFailure, resetCircuit } from '../src/governance/runtime-defense.mjs';
 import { PRESCRIPTION_STORE_REL } from '../src/workflow/prescription-flywheel.mjs';
 
 function createTempWorkspace() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'afk-dag-heal-'));
+  const tmp = makeTmp('afk-dag-heal-');
   const dotGit = path.join(tmp, '.git');
   fs.mkdirSync(dotGit, { recursive: true });
   fs.writeFileSync(path.join(dotGit, 'HEAD'), 'ref: refs/heads/main\n', 'utf-8');

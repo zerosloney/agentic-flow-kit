@@ -5,10 +5,10 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { makeTmp } from './helpers/tmp.mjs';
 import {
   KNOWN_DEFECT_PATTERNS,
   extractDefectPatterns,
@@ -307,7 +307,7 @@ describe('Unit 4: 安全应用、一键回滚与端到端工作流', () => {
   let tmpRoot = null;
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-opt-test-root-'));
+    tmpRoot = makeTmp('skill-opt-test-root-');
   });
 
   afterEach(() => {

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { makeTmp } from './helpers/tmp.mjs';
 import {
   TICKET_STATUS,
   PERSPECTIVES,
@@ -18,7 +18,7 @@ import {
 } from '../src/workflow/ticket-router.mjs';
 
 function makeTmpDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'ticket-router-test-'));
+  return makeTmp('ticket-router-test-');
 }
 
 test('stripAnsi: removes ANSI color codes and leaves plain text', () => {

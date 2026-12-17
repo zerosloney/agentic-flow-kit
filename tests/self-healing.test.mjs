@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { makeTmp } from './helpers/tmp.mjs';
 import {
   FAILURE_CATEGORIES,
   HEALING_STATUS,
@@ -223,7 +223,7 @@ test('HealingPlanGenerator and HealingSubgraphInjector: generate plans and build
 });
 
 test('saveHealingRecord and readSelfHealingRecords: persists records atomically and loads them back', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'afk-heal-test-'));
+  const tmpDir = makeTmp('afk-heal-test-');
   try {
     const record1 = {
       targetNodeId: 'node-a',

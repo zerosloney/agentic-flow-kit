@@ -5,10 +5,10 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { makeTmp } from './helpers/tmp.mjs';
 import {
   TIMELINE_EVENT_TYPES,
   TIMELINE_STATUS,
@@ -29,7 +29,7 @@ describe('Unit 1: 时序事件流契约与追加记录器', () => {
   let tmpRoot = null;
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'timeline-test-root-'));
+    tmpRoot = makeTmp('timeline-test-root-');
   });
 
   afterEach(() => {
@@ -188,7 +188,7 @@ describe('Unit 3: 快照差异对质与离线复盘包导出', () => {
   let tmpRoot = null;
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'timeline-export-root-'));
+    tmpRoot = makeTmp('timeline-export-root-');
   });
 
   afterEach(() => {
@@ -337,7 +337,7 @@ describe('Unit 5: 损坏 JSONL 行的局部跳过与丢失告警', () => {
   const runId = 'run-corrupt';
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'timeline-corrupt-'));
+    tmpRoot = makeTmp('timeline-corrupt-');
   });
 
   afterEach(() => {
@@ -438,7 +438,7 @@ describe('Unit 6: runId 白名单阻断路径逃逸（2026-11-29 修复批次）
   let tmpRoot = null;
 
   beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'timeline-runid-'));
+    tmpRoot = makeTmp('timeline-runid-');
   });
 
   afterEach(() => {
