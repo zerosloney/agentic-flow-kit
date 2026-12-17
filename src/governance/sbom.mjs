@@ -66,7 +66,7 @@ function getGitMetadata(target) {
 /**
  * 采集工作区所有提示词与规范规则文件 (Prompts / Rules)
  */
-export function collectPromptRules(target) {
+export function collectPromptRules(target, { onError = () => {} } = {}) {
   const components = [];
   const candidateFiles = [...rootMemoryFiles(), '.agents/config/rules.json'];
 
@@ -84,7 +84,9 @@ export function collectPromptRules(target) {
           sizeBytes: Buffer.byteLength(text, 'utf8'),
           scope: rel.startsWith('.agents') ? 'governance' : 'root-instruction',
         });
-      } catch {}
+      } catch (err) {
+        onError(rel.replace(/\\/g, '/'), err);
+      }
     }
   }
 
@@ -98,19 +100,25 @@ export function collectPromptRules(target) {
           if (entry.isFile() && (entry.name.endsWith('.md') || entry.name.endsWith('.json'))) {
             const abs = path.join(dir, entry.name);
             const rel = path.relative(target, abs).replace(/\\/g, '/');
-            const text = fs.readFileSync(abs, 'utf8');
-            components.push({
-              id: `prompt:${rel.replace(/[\\/]/g, '_')}`,
-              type: 'prompt-rule',
-              name: entry.name,
-              path: rel,
-              digest: sha256Text(text),
-              sizeBytes: Buffer.byteLength(text, 'utf8'),
-              scope: 'custom-rule',
-            });
+            try {
+              const text = fs.readFileSync(abs, 'utf8');
+              components.push({
+                id: `prompt:${rel.replace(/[\\/]/g, '_')}`,
+                type: 'prompt-rule',
+                name: entry.name,
+                path: rel,
+                digest: sha256Text(text),
+                sizeBytes: Buffer.byteLength(text, 'utf8'),
+                scope: 'custom-rule',
+              });
+            } catch (err) {
+              onError(rel, err);
+            }
           }
         }
-      } catch {}
+      } catch (err) {
+        onError(path.relative(target, dir).replace(/\\/g, '/'), err);
+      }
     }
   }
 
@@ -120,7 +128,7 @@ export function collectPromptRules(target) {
 /**
  * 采集工作区已安装的技能组件 (Skills)
  */
-export function collectSkills(target) {
+export function collectSkills(target, { onError = () => {} } = {}) {
   const skillsDir = path.join(target, '.agents', 'skills');
   const components = [];
   if (!fs.existsSync(skillsDir) || !fs.statSync(skillsDir).isDirectory()) {
@@ -151,7 +159,9 @@ export function collectSkills(target) {
             if (/\b(fetch|http|axios|curl|wget)\b/i.test(raw)) permissions.push('net:egress');
             if (/\b(fs\.|writeFile|mkdir|unlink|rm\s+-rf)\b/i.test(raw)) permissions.push('fs:write');
             if (/\b(exec|spawn|run_command|shell)\b/i.test(raw)) permissions.push('process:exec');
-          } catch {}
+          } catch (err) {
+            onError(path.relative(target, skillMd).replace(/\\/g, '/'), err);
+          }
         } else {
           // 若无 SKILL.md，计算目录全量哈希
           digest = `sha256:${sha256(Buffer.from(skillName, 'utf8'))}`;
@@ -168,7 +178,9 @@ export function collectSkills(target) {
                 scriptFiles.push(s);
               }
             }
-          } catch {}
+          } catch (err) {
+            onError(path.relative(target, scriptsDir).replace(/\\/g, '/'), err);
+          }
         }
 
         components.push({
@@ -183,7 +195,9 @@ export function collectSkills(target) {
         });
       }
     }
-  } catch {}
+  } catch (err) {
+    onError(path.relative(target, skillsDir).replace(/\\/g, '/'), err);
+  }
 
   return components.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -231,7 +245,7 @@ export function collectMcpServices(target) {
 /**
  * 采集模型配置与运行时防御策略组件 (Model Roles & Runtime Config)
  */
-export function collectModelConfigs(target) {
+export function collectModelConfigs(target, { onError = () => {} } = {}) {
   const components = [];
   const configFiles = [
     { name: 'model-roles', rel: '.agents/config/model-roles.json', type: 'model-config' },
@@ -252,7 +266,9 @@ export function collectModelConfigs(target) {
           path: cfg.rel,
           digest: sha256Text(raw),
         });
-      } catch {}
+      } catch (err) {
+        onError(cfg.rel, err);
+      }
     }
   }
 
@@ -263,10 +279,12 @@ export function collectModelConfigs(target) {
  * 构建全量确定性 A-SBOM 对象
  */
 export function buildAsbom(target, options = {}) {
-  const promptRules = collectPromptRules(target);
-  const skills = collectSkills(target);
+  const collectionErrors = [];
+  const onError = (file, err) => collectionErrors.push({ path: String(file), message: err?.message || String(err) });
+  const promptRules = collectPromptRules(target, { onError });
+  const skills = collectSkills(target, { onError });
   const mcpServices = collectMcpServices(target);
-  const modelConfigs = collectModelConfigs(target);
+  const modelConfigs = collectModelConfigs(target, { onError });
 
   const components = [
     ...promptRules,
@@ -300,9 +318,11 @@ export function buildAsbom(target, options = {}) {
         skillsCount: skills.length,
         mcpServicesCount: mcpServices.length,
         modelConfigsCount: modelConfigs.length,
+        collectionErrors: collectionErrors.length,
       },
     },
     components,
+    collectionErrors,
     rootDigest,
   };
 }
@@ -345,6 +365,8 @@ export function verifyAsbomIntegrity(target) {
       valid: false,
       missingAsbom: true,
       reason: 'No A-SBOM found in workspace',
+      collectionErrors: [],
+      recordedCollectionErrors: [],
       drifts: [],
       added: [],
       missing: [],
@@ -383,11 +405,16 @@ export function verifyAsbomIntegrity(target) {
   }
 
   const rootDigestMatched = recorded.rootDigest === liveAsbom.rootDigest;
-  const valid = drifts.length === 0 && added.length === 0 && missing.length === 0 && rootDigestMatched;
+  const collectionErrors = liveAsbom.collectionErrors || [];
+  const recordedCollectionErrors = recorded.collectionErrors || [];
+  const valid = drifts.length === 0 && added.length === 0 && missing.length === 0
+    && rootDigestMatched && collectionErrors.length === 0 && recordedCollectionErrors.length === 0;
 
   return {
     valid,
     missingAsbom: false,
+    collectionErrors,
+    recordedCollectionErrors,
     drifts,
     added,
     missing,

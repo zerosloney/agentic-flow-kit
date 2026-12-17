@@ -199,3 +199,18 @@ test('exportAsbom identifiers are deterministic for identical content', () => {
   const spdxB = exportAsbom(b, { format: 'spdx' });
   assert.equal(spdxA.documentNamespace, spdxB.documentNamespace);
 });
+
+test('collectors report unreadable components instead of silently dropping them', () => {
+  const dir = makeTmp('flow-kit-sbom-collect-');
+  fs.mkdirSync(path.join(dir, 'AGENTS.md')); // 目录冒充文件：exists 为真，读取抛 EISDIR
+
+  const errors = [];
+  const components = collectPromptRules(dir, { onError: (file, err) => errors.push({ file, message: err.message }) });
+  assert.deepEqual(components, []);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].file, 'AGENTS.md');
+
+  const asbom = buildAsbom(dir);
+  assert.equal(asbom.collectionErrors.length, 1);
+  assert.equal(asbom.metadata.summary.collectionErrors, 1);
+});

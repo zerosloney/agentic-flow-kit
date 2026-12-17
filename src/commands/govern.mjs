@@ -33,7 +33,7 @@ import {
   initDefaultAgentContracts,
   enforceAgentBoundary,
   auditWorkspaceAgentGateway,
-  queryGatewayAudit,
+  queryGatewayAuditReport,
 } from '../governance/agent-gateway.mjs';
 import { box, bold, cyan, dim, green, red, yellow } from '../tui/ansi.mjs';
 
@@ -619,17 +619,24 @@ export async function governCommand({ args, t, lang = 'zh-CN' }) {
     if (action === 'audit') {
       const limit = Number(args.limit) || 20;
       const violationsOnly = flag(args, 'violations');
-      const events = queryGatewayAudit(target, { limit, violationsOnly });
+      const report = queryGatewayAuditReport(target, { limit, violationsOnly });
+      const events = report.entries;
       if (isJson) {
-        console.log(JSON.stringify({ command: 'govern gateway audit', events }, null, 2));
-      } else if (events.length === 0) {
-        console.log(green(`✓ ${t('govern.gatewayAuditEmpty') || '多智能体网关审计日志中暂无越权或异常事件'}`));
+        console.log(JSON.stringify({ command: 'govern gateway audit', events, auditHealth: { skipped: report.skipped, error: report.error } }, null, 2));
       } else {
-        console.log(cyan(bold(`─── 多智能体网关审计流水 (最近 ${events.length} 条) ───`)));
-        for (const ev of events) {
-          const mark = ev.allowed === false ? red('[BLOCK]') : green('[ALLOW]');
-          console.log(`${mark} ${dim(ev.timestamp)} [${ev.role || 'unknown'}] -> ${ev.filePath || ''} (${ev.action || ''})`);
-          if (ev.reason) console.log(`       ${dim('↳')} ${red(ev.reason)}`);
+        if (report.skipped > 0 || report.error) {
+          const detail = report.error ? `读取失败: ${report.error}` : `损坏 ${report.skipped} 行`;
+          console.log(yellow(`⚠ ${t('govern.gatewayAuditDegraded') || '网关审计日志不完整'}：${detail}`));
+        }
+        if (events.length === 0) {
+          console.log(green(`✓ ${t('govern.gatewayAuditEmpty') || '多智能体网关审计日志中暂无越权或异常事件'}`));
+        } else {
+          console.log(cyan(bold(`─── 多智能体网关审计流水 (最近 ${events.length} 条) ───`)));
+          for (const ev of events) {
+            const mark = ev.allowed === false ? red('[BLOCK]') : green('[ALLOW]');
+            console.log(`${mark} ${dim(ev.timestamp)} [${ev.role || 'unknown'}] -> ${ev.filePath || ''} (${ev.action || ''})`);
+            if (ev.reason) console.log(`       ${dim('↳')} ${red(ev.reason)}`);
+          }
         }
       }
       return 0;

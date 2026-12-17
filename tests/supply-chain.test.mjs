@@ -207,3 +207,33 @@ test('readTrustStore fails closed on corrupt JSON instead of permissive defaults
     (err) => err && err.code === 'TRUST_STORE_CORRUPT',
   );
 });
+
+test('poison scan records unreadable directories and blocks the skill', () => {
+  const tmp = makeTmp('flow-kit-poison-');
+  const skillDir = path.join(tmp, '.agents', 'skills', 'skill');
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# clean', 'utf8');
+
+  const original = fs.readdirSync;
+  fs.readdirSync = (target, options) => {
+    if (String(target) === skillDir) {
+      const err = new Error('EACCES: permission denied');
+      err.code = 'EACCES';
+      throw err;
+    }
+    return original(target, options);
+  };
+  try {
+    const audit = scanSkillForPoison(skillDir);
+    assert.equal(audit.clean, false);
+    assert.equal(audit.errors.length, 1);
+    assert.match(audit.errors[0].message, /EACCES/);
+
+    const verified = verifySkillSupplyChain(tmp, 'skill');
+    assert.equal(verified.safe, false);
+    assert.match(verified.blockReason, /Poison scan incomplete/);
+    assert.equal(verified.scanErrors.length, 1);
+  } finally {
+    fs.readdirSync = original;
+  }
+});

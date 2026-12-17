@@ -21,6 +21,7 @@ import {
   detectAgentOscillation,
   auditWorkspaceAgentGateway,
   queryGatewayAudit,
+  queryGatewayAuditReport,
 } from '../src/governance/agent-gateway.mjs';
 // 只读角色契约单源（CJS）：ESM 默认导入同时覆盖 Node 22.0–22.11 与 26。
 import readonlyRoles from '../src/governance/readonly-roles.cjs';
@@ -420,4 +421,20 @@ test('readonly-roles: gateway exports and DEFAULT_AGENT_CONTRACTS stay in sync w
     assert.ok(DEFAULT_AGENT_CONTRACTS.roles[role], `missing contract role ${role}`);
   }
   assert.deepEqual([...READONLY_AGENT_ROLES].sort(), [...noWriteRoles, ...whitelistRoles].sort());
+});
+
+test('gateway audit report counts malformed lines instead of hiding them', () => {
+  const dir = makeTmp('flow-kit-gateway-audit-');
+  const log = path.join(dir, '.agents', 'runtime', 'agent-gateway-audit.jsonl');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, [
+    JSON.stringify({ timestamp: 't1', allowed: false, role: 'coder', filePath: 'a.mjs', action: 'write' }),
+    '{ broken json',
+  ].join('\n'), 'utf8');
+
+  const report = queryGatewayAuditReport(dir, { limit: 10 });
+  assert.equal(report.entries.length, 1);
+  assert.equal(report.skipped, 1);
+  assert.equal(report.error, null);
+  assert.equal(queryGatewayAudit(dir, { limit: 10 }).length, 1);
 });

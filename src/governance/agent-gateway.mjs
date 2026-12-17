@@ -182,12 +182,13 @@ export function recordGatewayEvent(target, event) {
 /**
  * 查询网关审计日志
  */
-export function queryGatewayAudit(target, { limit = 50, violationsOnly = false } = {}) {
+export function queryGatewayAuditReport(target, { limit = 50, violationsOnly = false } = {}) {
   const absLog = path.join(target, AGENT_AUDIT_LOG_REL);
-  if (!fs.existsSync(absLog)) return [];
+  if (!fs.existsSync(absLog)) return { entries: [], skipped: 0, error: null };
   try {
     const lines = fs.readFileSync(absLog, 'utf8').trim().split(/\r?\n/).filter(Boolean);
     const entries = [];
+    let skipped = 0;
     for (let i = lines.length - 1; i >= 0 && entries.length < limit; i--) {
       try {
         const item = JSON.parse(lines[i]);
@@ -195,12 +196,18 @@ export function queryGatewayAudit(target, { limit = 50, violationsOnly = false }
           continue;
         }
         entries.push(item);
-      } catch {}
+      } catch {
+        skipped += 1;
+      }
     }
-    return entries;
-  } catch {
-    return [];
+    return { entries, skipped, error: null };
+  } catch (err) {
+    return { entries: [], skipped: 0, error: err.message };
   }
+}
+
+export function queryGatewayAudit(target, options) {
+  return queryGatewayAuditReport(target, options).entries;
 }
 
 /**
@@ -480,17 +487,20 @@ export function auditWorkspaceAgentGateway(target) {
     };
   }
 
-  const { valid, issues, warnings } = validateAgentContractsConfig(contracts);
+  const { valid, issues, warnings: contractWarnings } = validateAgentContractsConfig(contracts);
 
-  // 查询近期违规事件
-  const recentViolations = queryGatewayAudit(target, { limit: 10, violationsOnly: true });
+  // 查询近期违规事件；日志损坏/不可读必须显式进入告警，不能把证据缺失当成“零违规”。
+  const auditReport = queryGatewayAuditReport(target, { limit: 10, violationsOnly: true });
+  const warnings = [...contractWarnings];
+  if (auditReport.skipped > 0) warnings.push(`gateway audit log: ${auditReport.skipped} malformed line(s) skipped`);
+  if (auditReport.error) warnings.push(`gateway audit log unreadable: ${auditReport.error}`);
 
   return {
     configured: true,
     valid,
     issues,
     warnings,
-    violations: recentViolations,
+    violations: auditReport.entries,
     deadlockFound: false,
     contracts,
   };

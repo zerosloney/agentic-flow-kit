@@ -151,15 +151,17 @@ export function isSignerAllowed(target, fingerprint) {
  */
 export function scanSkillForPoison(skillDir) {
   const findings = [];
+  const errors = [];
   if (!fs.existsSync(skillDir) || !fs.statSync(skillDir).isDirectory()) {
-    return { clean: true, findings };
+    return { clean: true, findings, errors };
   }
 
   function scanFile(filePath) {
     let content = '';
     try {
       content = fs.readFileSync(filePath, 'utf8');
-    } catch {
+    } catch (err) {
+      errors.push({ path: path.relative(skillDir, filePath).replace(/\\/g, '/'), message: err.message });
       return;
     }
 
@@ -195,14 +197,17 @@ export function scanSkillForPoison(skillDir) {
           }
         }
       }
-    } catch {}
+    } catch (err) {
+      errors.push({ path: path.relative(skillDir, currentDir).replace(/\\/g, '/') || '.', message: err.message });
+    }
   }
 
   walk(skillDir);
 
   return {
-    clean: findings.length === 0,
+    clean: findings.length === 0 && errors.length === 0,
     findings,
+    errors,
   };
 }
 
@@ -220,6 +225,8 @@ export function verifySkillSupplyChain(target, skillName, { trustStore = null } 
       safe: false,
       reason: 'Skill not found',
       poisonFindings: [],
+      scanErrors: [],
+      signatureError: null,
       signed: false,
       trusted: false,
     };
@@ -227,6 +234,7 @@ export function verifySkillSupplyChain(target, skillName, { trustStore = null } 
 
   // 1. 扫描恶意投毒
   const poisonAudit = scanSkillForPoison(skillDir);
+  const scanErrors = poisonAudit.errors || [];
   const hasCriticalPoison = poisonAudit.findings.some((f) => f.severity === 'critical');
 
   // 2. 检查数字签名
@@ -235,6 +243,7 @@ export function verifySkillSupplyChain(target, skillName, { trustStore = null } 
   let trusted = false;
   let signerFingerprint = null;
   let signatureValid = false;
+  let signatureError = null;
 
   if (fs.existsSync(sigFile)) {
     const sigObj = readSignatureFile(sigFile);
@@ -261,18 +270,23 @@ export function verifySkillSupplyChain(target, skillName, { trustStore = null } 
               trusted = store.allowedSigners.some((s) => s.fingerprint === signerFingerprint);
             }
           }
-        } catch {}
+        } catch (err) {
+          signatureError = err.message;
+        }
       }
     }
   }
 
-  // 判定总体是否通过
-  let safe = !hasCriticalPoison;
+  // 判定总体是否通过：扫描不完整视同不安全，不得因读取失败把投毒面当成 clean。
+  let safe = !hasCriticalPoison && scanErrors.length === 0;
   let blockReason = null;
 
   if (hasCriticalPoison) {
     safe = false;
     blockReason = `Critical prompt injection or covert exfiltration pattern detected (${poisonAudit.findings.length} findings)`;
+  } else if (scanErrors.length > 0) {
+    safe = false;
+    blockReason = `Poison scan incomplete: ${scanErrors.map((e) => `${e.path}: ${e.message}`).join('; ')}`;
   } else if (store.enforceSignedSkills) {
     if (!signed || !signatureValid) {
       safe = false;
@@ -292,6 +306,8 @@ export function verifySkillSupplyChain(target, skillName, { trustStore = null } 
     safe,
     blockReason,
     poisonFindings: poisonAudit.findings,
+    scanErrors,
+    signatureError,
     signed,
     signatureValid,
     signerFingerprint,
@@ -322,7 +338,13 @@ export function auditWorkspaceSupplyChain(target) {
           }
         }
       }
-    } catch {}
+    } catch (err) {
+      problems.push(`Skills directory unreadable: ${err.message}`);
+    }
+  }
+
+  if (asbomAudit.collectionErrors?.length) {
+    problems.push(`A-SBOM collection incomplete: ${asbomAudit.collectionErrors.length} read error(s)`);
   }
 
   if (!asbomAudit.valid) {

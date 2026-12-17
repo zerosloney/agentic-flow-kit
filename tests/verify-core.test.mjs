@@ -2,6 +2,7 @@
 // verify.mjs 主体（16 门编排、git/fs 取证）仍由 spawn 测试覆盖；此处只钉纯判据边界。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,21 @@ import { parseCounts, gateBudgetFromConfig } from '../templates/engine/.agents/s
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+const VERIFY = path.join(KIT, 'templates', 'engine', '.agents', 'scripts', 'verify.mjs');
+
+test('verify: stack detection degradation is loud, missing engine.json is not', () => {
+  const absentDir = makeTmp('flow-kit-verify-stack-');
+  const absent = spawnSync(process.execPath, [VERIFY, '--help'], { cwd: absentDir, encoding: 'utf8' });
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.doesNotMatch(absent.stderr, /engine\.json 读取失败/);
+  assert.match(absent.stderr, /未识别技术栈/);
+
+  const brokenDir = makeTmp('flow-kit-verify-stack-broken-');
+  fs.mkdirSync(path.join(brokenDir, '.agents', 'config', 'engine.json'), { recursive: true });
+  const broken = spawnSync(process.execPath, [VERIFY, '--help'], { cwd: brokenDir, encoding: 'utf8' });
+  assert.equal(broken.status, 0, broken.stderr);
+  assert.match(broken.stderr, /engine\.json 读取失败/);
+});
 
 test('verify-core: parseCounts 优先取「断言合计」汇总行', () => {
   const out = 'noise\n合计: PASS 3 / FAIL 1\n断言合计 PASS 10 / FAIL 2\n';

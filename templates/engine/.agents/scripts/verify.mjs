@@ -294,16 +294,22 @@ const fixtureGates = (cmd) => [
 // Stack profile（agentic-flow-kit 通用化）：基础门表里的 product 门是 dotnet/Vue 专用。
 // 其余栈只保留 engine + security + wiki 门，再按栈追加一条产品测试门。
 // 多栈（options.stacks）按并集执法：任一栈命中即保留/追加；旧安装无 stacks 字段走单栈回退。
+const STACK_WARNINGS = [];
 const STACKS = (() => {
   try {
     const options = JSON.parse(fs.readFileSync('.agents/config/engine.json', 'utf8')).options || {};
     if (options.stacks?.length) return options.stacks;
     if (options.stack) return [options.stack];
-  } catch {}
+  } catch (err) {
+    // 文件不存在是合法回退路径（后续按规则/目录探测），只有存在但坏读才告警。
+    if (err.code !== 'ENOENT') STACK_WARNINGS.push(`engine.json 读取失败：${err.message}`);
+  }
   try {
     const fromRules = detectStackFromRules(ROOT);
     if (fromRules.length) return fromRules;
-  } catch {}
+  } catch (err) {
+    STACK_WARNINGS.push(`规则栈探测失败：${err.message}`);
+  }
   const detected = [];
   if (fs.existsSync('package.json')) detected.push('node');
   if (fs.existsSync('Cargo.toml')) detected.push('rust');
@@ -314,7 +320,10 @@ const STACKS = (() => {
   try {
     const files = fs.readdirSync(ROOT);
     if (files.some((f) => f.endsWith('.sln') || f.endsWith('.csproj'))) detected.push('dotnet');
-  } catch {}
+  } catch (err) {
+    STACK_WARNINGS.push(`根目录扫描失败：${err.message}`);
+  }
+  if (!detected.length) STACK_WARNINGS.push('未识别技术栈，按 dotnet 默认门表执行');
   return detected.length ? detected : ['dotnet'];
 })();
 if (!STACKS.includes('dotnet')) {
@@ -664,6 +673,10 @@ function usageText() {
 
 async function run() {
   const argv = process.argv.slice(2);
+  // 栈探测降级必须显式可见：静默回退会让“少跑了哪些栈门”无从追溯。
+  for (const warning of STACK_WARNINGS) {
+    console.error(t(`[verify] ⚠️ WARN 栈探测降级：${warning}`, `[verify] ⚠️ WARN stack detection degraded: ${warning}`, ROOT));
+  }
   // 2026-11-06：此前 --help 是未知旗标——被静默忽略后照常解析档位并开跑全量门（敲 help 反付一次全量税）。
   // 帮助必须是最便宜的路径：早于一切 git 解析与门表装配。
   if (argv.includes('--help') || argv.includes('-h')) {

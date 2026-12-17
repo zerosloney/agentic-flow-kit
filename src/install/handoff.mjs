@@ -188,13 +188,17 @@ export function createHandoffEnvelope({
           allFindings.push({ type: 'ARTIFACT_SECRET', name: `${normRel} contains ${f.name}` });
         }
       }
-    } catch {}
+    } catch (err) {
+      // 扫描失败不得当成“干净”：工件可能携带凭证，按硬拒记录。
+      allFindings.push({ type: 'ARTIFACT_SCAN_FAILED', name: `${normRel}: ${err.message}` });
+    }
 
     artifactEntries.push(info);
   }
 
   // 只对凭证类发现硬拒；SUSPICIOUS_DIRECTIVE 仅作为告警保留在信封中。
-  if (allFindings.some((f) => f.type === 'SECRET_LEAK' || f.type === 'SECRET_FILE' || f.type === 'ARTIFACT_SECRET')) {
+  if (allFindings.some((f) => f.type === 'SECRET_LEAK' || f.type === 'SECRET_FILE'
+    || f.type === 'ARTIFACT_SECRET' || f.type === 'ARTIFACT_SCAN_FAILED')) {
     const details = allFindings.map((f) => `${f.type}: ${f.name}`).join('; ');
     const err = new Error(`Context contamination detected: ${details}`);
     err.code = 'CONTEXT_TAINTED';

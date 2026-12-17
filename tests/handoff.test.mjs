@@ -609,3 +609,26 @@ test('handoff artifact path check rejects a symlink that escapes the target', ()
     /escapes target directory|Artifact not found or invalid/,
   );
 });
+
+test('artifact scan failure rejects the envelope instead of passing', () => {
+  const dir = makeTmp('flow-kit-handoff-scan-');
+  fs.writeFileSync(path.join(dir, 'artifact.txt'), 'clean content', 'utf8');
+
+  const original = fs.readFileSync;
+  let allowHashRead = true;
+  fs.readFileSync = (target, ...rest) => {
+    if (String(target).endsWith('artifact.txt')) {
+      if (!allowHashRead) throw new Error('EACCES: denied');
+      allowHashRead = false;
+    }
+    return original(target, ...rest);
+  };
+  try {
+    assert.throws(
+      () => createHandoffEnvelope({ target: dir, fromRole: 'coder', toRole: 'reviewer', artifacts: ['artifact.txt'] }),
+      (err) => err.code === 'CONTEXT_TAINTED' && /ARTIFACT_SCAN_FAILED/.test(err.message),
+    );
+  } finally {
+    fs.readFileSync = original;
+  }
+});

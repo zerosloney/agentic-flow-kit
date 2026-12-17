@@ -183,7 +183,9 @@ export function getGitBaseSha(ctx, run) {
     if (p.status === 0 && p.stdout) {
       return p.stdout.trim();
     }
-  } catch {}
+  } catch (err) {
+    console.error(`[pipeline-run] WARN git rev-parse 基线失败: ${err.message}`);
+  }
   return null;
 }
 
@@ -1237,7 +1239,9 @@ function stopGateFail(ctx, run, stage, problems, exitHint, opts = {}) {
       const failedCategories = analysis?.category ? [analysis.category] : [];
       const updated = recordFeedback(list, { appliedIds, succeeded: false, failedCategories });
       savePrescriptions(ctx, updated);
-    } catch {}
+    } catch (err) {
+      console.error(`[pipeline-run] WARN 处方失败反馈写入失败: ${err.message}`);
+    }
   }
   run.workOrder = null;
   run.stopType = 'gate-fail';
@@ -1273,7 +1277,9 @@ function stopDone(ctx, run) {
       const updated = recordFeedback(list, { appliedIds, succeeded: true });
       savePrescriptions(ctx, updated);
     }
-  } catch {}
+  } catch (err) {
+    console.error(`[pipeline-run] WARN 完成后处理失败（复盘/处方反馈）: ${err.message}`);
+  }
   emit(run, { type: 'done' });
   emit(run, { type: 'stop', stopType: 'done' });
   saveRun(ctx, run);
@@ -1952,7 +1958,9 @@ export function inspectArtifact(ctx, run, target) {
           }
         }
       }
-    } catch {}
+    } catch (err) {
+      return { ok: false, type: 'risk', error: `风险拦截产物扫描失败: ${err.message}` };
+    }
     return { ok: false, type: 'risk', error: '未发现 risk-intercept.md 风险拦截产物文档' };
   }
 
@@ -2437,7 +2445,9 @@ export function isRuntimeOrManaged(ctx, file) {
     try {
       const content = fs.readFileSync(path.join(ctx.root, file), 'utf8');
       if (content.includes('# >>> agentic-flow-kit')) return true;
-    } catch {}
+    } catch {
+      /* 读失败按非托管处理：宁可多判计划外范围，不误放行 */
+    }
   }
   return false;
 }
@@ -3068,7 +3078,7 @@ async function advance(ctx, run, opt) {
         if (process.stdin.isTTY) {
           process.stdout.write('  按回车键继续执行门禁...');
           const buf = Buffer.alloc(1);
-          try { fs.readSync(0, buf, 0, 1); } catch {}
+          try { fs.readSync(0, buf, 0, 1); } catch { /* 交互等待失败不阻断门禁 */ }
           console.log('');
         }
       }
@@ -3593,7 +3603,7 @@ if (isMain) {
         process.stdout.write('\x1b[?25h');
       }
       if (process.stdin.isTTY && process.stdin.setRawMode) {
-        try { process.stdin.setRawMode(false); } catch {}
+        try { process.stdin.setRawMode(false); } catch { /* 恢复终端失败不阻断退出 */ }
         process.stdin.pause();
       }
     };
