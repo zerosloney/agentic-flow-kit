@@ -1,25 +1,4 @@
 {
-  "note": "裸 catch {} 存量台账（阶段 0，2026-12-17）。规则只拦新增：新文件出现裸 catch、或既有文件计数超过 max 即失败。修存量后下调 max 或删除条目；理由必须说明“为什么这里可以不处理失败”，涉及安全/证据面的标注待收口。",
-  "files": {
-    "src/commands/bundle.mjs": { "max": 1, "reason": "临时目录清理失败忽略，不影响产物" },
-    "src/commands/doctor.mjs": { "max": 1, "reason": "可选 product 规则读取失败按未配置处理" },
-    "src/commands/rules.mjs": { "max": 3, "reason": "package.json / install-manifest / product-gates 为可选来源，读失败按缺省" },
-    "src/commands/sbom.mjs": { "max": 2, "reason": "usage jsonl 坏行跳过；tool policy 缺失按未声明" },
-    "src/commands/workflow/docs.mjs": { "max": 1, "reason": "首个非注释行提取失败忽略" },
-    "src/commands/workflow/import.mjs": { "max": 1, "reason": "首个非注释行提取失败忽略" },
-    "src/governance/posture.mjs": { "max": 2, "reason": "CI 文件枚举与 kit 版本读取失败降级" },
-    "src/governance/probes/touches.mjs": { "max": 2, "reason": "探针目录不可读按无触达处理" },
-    "src/install/atomic.mjs": { "max": 1, "reason": "清理 tmp 文件失败忽略" },
-    "src/install/notary.mjs": { "max": 1, "reason": "私钥导出公钥指纹失败忽略，指纹保持缺省" },
-    "src/install/policy-diff.mjs": { "max": 1, "reason": "临时目录清理失败忽略" },
-    "src/tui/hud.mjs": { "max": 7, "reason": "展示层快照、模型角色、技能计数读取失败按缺省展示" },
-    "src/workflow/dag/exec.mjs": { "max": 4, "reason": "终止进程树 best-effort：SIGTERM/SIGKILL/taskkill 失败忽略，进程可能已自行退出" },
-    "src/workflow/dag-engine.mjs": { "max": 1, "reason": "stat run 文件失败按未知 mtime 处理" },
-    "src/workflow/prescription-flywheel.mjs": { "max": 1, "reason": "损坏处方库备份失败忽略，主流程已记录告警" },
-    "templates/engine/.agents/scripts/arena-run.mjs": { "max": 1, "reason": "arm package.json 读取失败回默认测试命令" },
-    "templates/engine/.agents/scripts/board-watchdog.mjs": { "max": 1, "reason": "stop signal 文件读取失败忽略" },
-    "templates/engine/.agents/scripts/ensure-board.mjs": { "max": 2, "reason": "浏览器启动与 kill 旧进程为 best-effort" },
-    "templates/engine/.agents/scripts/touch-set.mjs": { "max": 1, "reason": "handoff sheet 构建失败回退到原对象" },
-    "templates/engine/.agents/scripts/workflow-board-server.mjs": { "max": 4, "reason": "watcher close/error 为 best-effort 清理" }
-  }
+  "note": "裸 catch {} 存量台账：2026-12-17 已清零。规则改为零基线——任何裸 catch 即失败；必须写成 catch { /* 理由 */ } 或显式处理失败。",
+  "files": {}
 }

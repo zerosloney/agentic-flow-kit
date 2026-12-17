@@ -271,7 +271,9 @@ export function loadPrescriptionFile(filePath) {
       const corruptBackup = `${filePath}.corrupt-${Date.now()}`;
       fs.renameSync(filePath, corruptBackup);
       console.warn(`[prescription-flywheel] prescription store is corrupt; backed up to ${corruptBackup}: ${err.message}`);
-    } catch {}
+    } catch {
+      /* 备份失败不影响返回空列表，损坏文件保留原处待人工处理 */
+    }
     return [];
   }
 }

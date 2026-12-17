@@ -560,7 +560,9 @@ function runWatchdogTicker() {
       broadcast('watchdog-alert', status);
     }
     lastWatchdogAlertCount = currentAlertCount;
-  } catch {}
+  } catch {
+    /* 巡检失败不打断看板循环，下个 tick 重试 */
+  }
 }
 setInterval(runWatchdogTicker, 15000).unref();
 // 统一监听回调：workflow/ 文档 + pipeline-runs/ 执行器 run 文件任一变化 → 500ms 防抖广播 changed
@@ -585,9 +587,9 @@ function watchLedger(file) {
   try {
     w = fs.watch(file, (evt) => {
       onWatchChange();
-      if (evt === 'rename') { try { w.close(); } catch { } setTimeout(() => watchLedger(file), 300); }
+      if (evt === 'rename') { try { w.close(); } catch { /* watcher 可能已关闭 */ } setTimeout(() => watchLedger(file), 300); }
     });
-    w.on('error', () => { try { w.close(); } catch { } });
+    w.on('error', () => { try { w.close(); } catch { /* watcher 已失效，close 失败忽略 */ } });
   } catch { /* 暂缺：不挂，台账生成后进程重启再挂 */ }
 }
 // 可选缓存目录监听（如 dag-runs / dag-worktrees）：目录暂缺不触发 watchdead
@@ -595,8 +597,8 @@ function watchOptionalDir(dir) {
   if (!fs.existsSync(dir)) return;
   try {
     const w = fs.watch(dir, { recursive: true }, onWatchChange);
-    w.on('error', () => { try { w.close(); } catch { } });
-  } catch { /* ignore */ }
+    w.on('error', () => { try { w.close(); } catch { /* watcher 已失效，close 失败忽略 */ } });
+  } catch { /* 可选目录暂缺：不挂 watcher */ }
 }
 // 25s 心跳：防半开连接；顺带清理已断开的 client
 setInterval(() => { for (const res of sseClients) { if (res.destroyed) sseClients.delete(res); else res.write(': ping\n\n'); } }, 25000).unref();

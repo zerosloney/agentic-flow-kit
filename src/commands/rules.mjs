@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { flag } from '../cli/args.mjs';
+import { readJsonOrNull } from '../install/atomic.mjs';
 import { splitWaivers } from '../rules/model.mjs';
 import { loadModel, PROJECT_CANDIDATES } from '../rules/load.mjs';
 import { recordPluginStatus } from '../rules/plugin-status.mjs';
@@ -34,21 +35,19 @@ function findLegacyFiles(root) {
         found.push(`.agents/config/${g}`);
       }
     }
-  } catch {}
+  } catch {
+    /* 可选 product-gates 目录：读取失败按未配置处理 */
+  }
   return found;
 }
 
 function detectProjectMeta(root) {
   let name = path.basename(root);
   let stack = null;
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    if (pkg.name) name = pkg.name;
-  } catch {}
-  try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'install-manifest.json'), 'utf8'));
-    if (manifest.stack) stack = manifest.stack;
-  } catch {}
+  const pkg = readJsonOrNull(path.join(root, 'package.json'));
+  if (pkg?.name) name = pkg.name;
+  const manifest = readJsonOrNull(path.join(root, '.agents', 'install-manifest.json'));
+  if (manifest?.stack) stack = manifest.stack;
   return { name, stack };
 }
 

@@ -16,7 +16,9 @@ export function hasAiAssets(target) {
     try {
       const entries = fs.readdirSync(skillsDir, { withFileTypes: true });
       if (entries.some((e) => e.isDirectory())) return true;
-    } catch {}
+    } catch {
+      /* 技能目录不可读按无触达，探针不因可读性误报 */
+    }
   }
 
   // 2. 提示词与指令文件
@@ -31,7 +33,9 @@ export function hasAiAssets(target) {
       try {
         const stats = fs.statSync(absD);
         if (stats.isDirectory() && fs.readdirSync(absD).length > 0) return true;
-      } catch {}
+      } catch {
+        /* 目录不可读按无触达，探针不因可读性误报 */
+      }
     }
   }
 

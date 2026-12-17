@@ -13,7 +13,9 @@ function resolveDefaultModule(target, parsed) {
         .map((l) => l.trim())
         .filter((l) => l && !l.startsWith('#'));
       if (lines.length > 0) return lines[0];
-    } catch {}
+    } catch {
+      /* 首行提取失败回退默认 pipeline 模块 */
+    }
   }
   return 'pipeline';
 }

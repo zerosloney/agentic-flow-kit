@@ -152,7 +152,9 @@ export function signPayload({ payload, privateKeyPem, algorithm = 'ed25519', tar
   try {
     const pub = crypto.createPublicKey(privateKeyPem).export({ type: 'spki', format: 'pem' });
     publicKeyFingerprint = computePublicKeyFingerprint(pub);
-  } catch {}
+  } catch {
+    /* 密钥格式不支持导出公钥时指纹留空，不阻断签名 */
+  }
 
   return {
     schema: NOTARY_SCHEMA,

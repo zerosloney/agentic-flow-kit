@@ -18,7 +18,7 @@ export function writeAtomicSync(file, text, mode = null) {
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, file);
   } catch (err) {
-    try { fs.unlinkSync(tmp); } catch {}
+    try { fs.unlinkSync(tmp); } catch { /* 清理失败不覆盖原始错误（err 继续上抛） */ }
     throw err;
   }
   if (mode != null) ensureModeSync(file, mode);

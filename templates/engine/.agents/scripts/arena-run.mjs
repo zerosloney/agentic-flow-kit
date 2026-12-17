@@ -273,7 +273,9 @@ export function evalArena({ root: explicitRoot, topic, testCmd, timeoutMs = 1200
         try {
           const pkg = JSON.parse(fs.readFileSync(path.join(armDir, 'package.json'), 'utf8'));
           if (pkg.scripts?.test) command = 'npm test';
-        } catch {}
+        } catch {
+          /* arm 的 package.json 坏读时回默认命令 */
+        }
       } else if (fs.existsSync(path.join(armDir, 'Cargo.toml'))) {
         command = 'cargo test';
       } else if (fs.existsSync(path.join(armDir, 'pyproject.toml')) || fs.existsSync(path.join(armDir, 'pytest.ini'))) {

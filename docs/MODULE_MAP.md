@@ -43,8 +43,8 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 ## 自动生成区
 
 <!-- module-map:begin -->
-- modules: 224 · internal edges: 803 · external bare: 0 · unresolved: 0 · outside: 0
-- graph sha256: 0acd1d5f51c70dbc
+- modules: 224 · internal edges: 804 · external bare: 0 · unresolved: 0 · outside: 0
+- graph sha256: bfccba7d5aa4f9c9
 
 | 层 | 模块数 |
 |---|---|
@@ -103,7 +103,7 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 | src/commands/prune.mjs | commands | src/cli/args.mjs<br>src/commands/diff.mjs<br>src/i18n.mjs<br>src/install/baseline.mjs<br>src/install/lock.mjs<br>src/install/manifest.mjs<br>src/install/path-guard.mjs<br>src/install/references.mjs<br>src/install/target.mjs |
 | src/commands/remove-host.mjs | commands | src/cli/args.mjs<br>src/cli/exit.mjs<br>src/commands/install.mjs<br>src/commands/prune.mjs<br>src/commands/replay.mjs<br>src/git/config.mjs<br>src/hosts/registry.mjs<br>src/i18n.mjs<br>src/install/apply.mjs<br>src/install/baseline.mjs<br>src/install/ci-adopt.mjs<br>src/install/hooks.mjs<br>src/install/lock.mjs<br>src/install/manifest.mjs<br>src/install/mcp.mjs<br>src/install/path-guard.mjs<br>src/install/permissions.mjs<br>src/install/plan.mjs<br>src/install/target.mjs<br>src/install/user-hooks.mjs<br>src/install/version.mjs<br>src/models/resolve.mjs<br>src/render/tokens.mjs |
 | src/commands/replay.mjs | commands | src/install/packs.mjs |
-| src/commands/rules.mjs | commands | src/cli/args.mjs<br>src/rules/evaluate.mjs<br>src/rules/load.mjs<br>src/rules/model.mjs<br>src/rules/plugin-status.mjs<br>src/rules/yaml.mjs |
+| src/commands/rules.mjs | commands | src/cli/args.mjs<br>src/install/atomic.mjs<br>src/rules/evaluate.mjs<br>src/rules/load.mjs<br>src/rules/model.mjs<br>src/rules/plugin-status.mjs<br>src/rules/yaml.mjs |
 | src/commands/runtime-helpers.mjs | commands | src/install/runtime-paths.mjs |
 | src/commands/runtime.mjs | commands | src/commands/hook.mjs<br>src/commands/runtime-helpers.mjs<br>src/i18n.mjs<br>src/install/runtime-paths.mjs<br>src/install/version.mjs |
 | src/commands/sandbox.mjs | commands | src/cli/args.mjs<br>src/install/devcontainer.mjs<br>src/install/manifest.mjs<br>src/install/sandbox.mjs<br>src/install/target.mjs |

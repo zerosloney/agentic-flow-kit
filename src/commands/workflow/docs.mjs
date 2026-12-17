@@ -373,7 +373,9 @@ export async function newCommand(ctx) {
         if (lines.length > 0) {
           moduleName = lines[0];
         }
-      } catch {}
+      } catch {
+        /* 首行提取失败保持缺省模块名 */
+      }
     }
   }
   if (!moduleName) {

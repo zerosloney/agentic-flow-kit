@@ -40,7 +40,9 @@ function readJsonl(abs) {
     if (!line.trim()) continue;
     try {
       rows.push(JSON.parse(line));
-    } catch {}
+    } catch {
+      /* 单行损坏只丢该行，不拖垮整份汇总 */
+    }
   }
   return rows;
 }
@@ -157,7 +159,9 @@ export function buildNativeSbom({ target, manifest, days = 30 }) {
   try {
     const pol = readToolPolicy(target);
     toolPolicy = pol.servers || null;
-  } catch {}
+  } catch {
+    /* tool policy 为可选项，缺失按未声明 */
+  }
 
   // Policy
   const policyFile = path.join(target, '.agents', 'config', 'policy.json');

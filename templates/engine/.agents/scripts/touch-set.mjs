@@ -282,7 +282,9 @@ export function parseHandoffSheet(text) {
     if (obj && typeof obj === 'object') {
       return buildHandoffSheet(obj);
     }
-  } catch {}
+  } catch {
+    /* JSON 解析失败进入下一解析策略 */
+  }
 
   // 2. Markdown / YAML 键值解析
   const out = {

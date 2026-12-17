@@ -104,11 +104,15 @@ export function gatherHudState(target, t, { cache = null, now = Date.now(), ttlM
   if (fs.existsSync(localRolesPath)) {
     try {
       modelRoles = { ...modelRoles, ...JSON.parse(fs.readFileSync(localRolesPath, 'utf8')) };
-    } catch {}
+    } catch {
+      /* 本地角色配置坏读时保留 auto 缺省展示 */
+    }
   } else if (fs.existsSync(baseRolesPath)) {
     try {
       modelRoles = { ...modelRoles, ...JSON.parse(fs.readFileSync(baseRolesPath, 'utf8')) };
-    } catch {}
+    } catch {
+      /* 基础角色配置坏读时保留 auto 缺省展示 */
+    }
   }
 
   const hosts = manifest.hosts || [];
@@ -154,7 +158,9 @@ export function gatherHudState(target, t, { cache = null, now = Date.now(), ttlM
   if (fs.existsSync(skillsDir)) {
     try {
       installedSkillsCount = fs.readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).length;
-    } catch {}
+    } catch {
+      /* 技能目录不可读按 0 计，HUD 不因可读性报错 */
+    }
   }
 
   const datasets = findSkillDatasets(absTarget);
@@ -172,7 +178,9 @@ export function gatherHudState(target, t, { cache = null, now = Date.now(), ttlM
         failed,
         passRate: entries.length > 0 ? Math.round((passed / entries.length) * 1000) / 10 : null,
       };
-    } catch {}
+    } catch {
+      /* 评测日志坏读时展示空统计，不阻塞 HUD */
+    }
   }
 
   const skillsBenchmark = {
@@ -371,7 +379,9 @@ export async function hudWatchLoop({
       try {
         inputStream.setRawMode(false);
         inputStream.pause();
-      } catch {}
+      } catch {
+        /* 终端恢复失败不阻断退出 */
+      }
     }
     outputStream.write('\x1b[?25h\n'); // 恢复显示终端光标
     detachProcessHandlers();
@@ -383,7 +393,9 @@ export async function hudWatchLoop({
   const onExit = () => {
     try {
       cleanup();
-    } catch {}
+    } catch {
+      /* exit 清理失败不阻断进程退出 */
+    }
   };
   const detachProcessHandlers = () => {
     proc.removeListener('exit', onExit);
@@ -392,7 +404,9 @@ export async function hudWatchLoop({
   const onSignal = (signal) => {
     try {
       cleanup();
-    } catch {}
+    } catch {
+      /* 信号清理失败不阻断按退出码退出 */
+    }
     const exitCode = SIGNAL_EXIT_CODES[signal] ?? 1;
     // win32 没有可重发的 POSIX 信号：kill(pid, 'SIGHUP') 会抛 ENOSYS，改按惯例 128+signum 退出
     if (proc.platform === 'win32') {

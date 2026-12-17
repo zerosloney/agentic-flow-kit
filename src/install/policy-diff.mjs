@@ -336,7 +336,9 @@ export function resolveRemotePolicy({ url, ref, target, t }) {
     cleanup = () => {
       try {
         fs.rmSync(tmp, { recursive: true, force: true });
-      } catch {}
+      } catch {
+        /* 临时目录清理失败不阻断策略比对 */
+      }
     };
     const cloneArgs = ['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', source.url, tmp];
     const res = spawnSync('git', cloneArgs, { encoding: 'utf8', windowsHide: true });

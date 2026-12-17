@@ -332,7 +332,9 @@ export class DagEngine {
       // 记录本次写盘后的 mtime 基线：跨进程中止检测只 re-read 比该基线新的快照
       try {
         this._lastPersistMtimeMs = fs.statSync(this.runFile).mtimeMs;
-      } catch {}
+      } catch {
+        /* mtime 基线读取失败按未知处理，不阻断持久化 */
+      }
     } catch (err) {
       this.persistError = err;
     }

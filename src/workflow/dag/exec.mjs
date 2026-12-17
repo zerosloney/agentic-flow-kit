@@ -67,22 +67,22 @@ export function terminateProcessTree(child) {
     killer.on('error', () => {});
     try {
       child.kill('SIGTERM');
-    } catch {}
+    } catch { /* 进程可能已退出 */ }
     return null;
   }
   if (!child.pid) {
     try {
       child.kill('SIGTERM');
-    } catch {}
+    } catch { /* 进程可能已退出 */ }
     return null;
   }
   try {
     process.kill(-child.pid, 'SIGTERM');
-  } catch {}
+  } catch { /* 进程组可能已退出 */ }
   return setTimeout(() => {
     try {
       process.kill(-child.pid, 'SIGKILL');
-    } catch {}
+    } catch { /* 进程组可能已退出 */ }
   }, 1000);
 }
 

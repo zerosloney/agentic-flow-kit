@@ -407,7 +407,9 @@ export function prepareBundleForInstall(bundlePath, t = null) {
     cleanup: () => {
       try {
         fs.rmSync(tmpDir, { recursive: true, force: true });
-      } catch {}
+      } catch {
+        /* 临时目录清理失败不影响安装产物 */
+      }
     },
   };
 }

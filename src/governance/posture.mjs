@@ -142,7 +142,9 @@ function readEnforcementText(root) {
         if (entry.endsWith('.yml') || entry.endsWith('.yaml')) files.push(`.github/workflows/${entry}`);
       }
     }
-  } catch {}
+  } catch {
+    /* CI 文件枚举失败降级：posture 仍基于其余证据判定 */
+  }
   return files.map((rel) => {
     try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return ''; }
   }).join('\n');
@@ -191,7 +193,9 @@ export function evaluateGovernancePosture(target, { probesResult = null, manifes
   let kitVersion = 'unknown';
   try {
     kitVersion = readKitVersion();
-  } catch {}
+  } catch {
+    /* 版本读取失败按 unknown，不伪造版本 */
+  }
 
   // 1. 获取探针状态
   const probeBatch = probesResult || runGovernanceProbes({ target: absTarget, policy: { sync: false }, t });

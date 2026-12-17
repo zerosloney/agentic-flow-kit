@@ -665,7 +665,9 @@ export function doctorCommand({ args, t }) {
       try {
         const { model } = loadModel(target);
         hasProductRule = model.rules.some((r) => r.enabled !== false && String(r.id).startsWith('product.'));
-      } catch {}
+      } catch {
+        /* 可选规则模型：读取失败按未配置，不因可选面阻断 doctor */
+      }
       if (hasProductRule) {
         reportGate('product-gates', 'ok');
       } else {

@@ -61,7 +61,7 @@ test('hygiene detectors catch violating samples and pass compliant ones', () => 
   assert.equal(hasBareJsonRead(['// JSON.parse(fs.readFileSync(p)) 禁止']), false);
 });
 
-test('bare empty catch is registered in the baseline', (t) => {
+test('no bare empty catch (zero-baseline rule)', () => {
   const baseline = JSON.parse(fs.readFileSync(path.join(KIT, BASELINE_REL), 'utf8'));
   const counts = {};
   for (const root of SCAN_ROOTS) {
@@ -77,7 +77,7 @@ test('bare empty catch is registered in the baseline', (t) => {
   for (const [rel, count] of Object.entries(counts)) {
     const entry = baseline.files[rel];
     if (!entry) {
-      problems.push(`${rel}: 新增裸 catch ×${count} —— 改成 catch { /* 理由 */ } 或在基线登记 max + reason`);
+      problems.push(`${rel}: 裸 catch ×${count} —— 改成 catch { /* 理由 */ } 或显式处理失败`);
     } else if (count > entry.max) {
       problems.push(`${rel}: 裸 catch ${count} > 基线 ${entry.max} —— 更新基线 max 并写明理由`);
     }
@@ -85,10 +85,6 @@ test('bare empty catch is registered in the baseline', (t) => {
   for (const [rel, entry] of Object.entries(baseline.files)) {
     assert.ok(typeof entry.reason === 'string' && entry.reason.trim(), `${rel}: 基线条目缺少 reason`);
   }
-  const shrunk = Object.entries(baseline.files)
-    .filter(([rel, entry]) => (counts[rel] || 0) < entry.max)
-    .map(([rel, entry]) => `${rel}: ${counts[rel] || 0}/${entry.max}`);
-  if (shrunk.length) t.diagnostic(`存量已减少，可下调基线：${shrunk.join(', ')}`);
 
   assert.deepEqual(problems, []);
 });

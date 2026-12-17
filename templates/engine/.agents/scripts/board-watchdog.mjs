@@ -107,7 +107,9 @@ export function inspectWatchdog(runs, options = {}) {
     try {
       const c = fs.readFileSync(stopSignalFile, 'utf8').trim();
       if (c) reason = c;
-    } catch {}
+    } catch {
+      /* 停机信号内容读不到时用默认原因 */
+    }
     alerts.push({
       runId: '*',
       stage: '*',
