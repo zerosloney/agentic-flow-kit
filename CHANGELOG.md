@@ -2,6 +2,18 @@
 
 本文件由 tools/gen-changelog.mjs 从 Conventional Commits 生成，勿手改；重渲染用 --write。
 
+## [2.19.0]
+
+### 新增
+
+- feat(runtime): 打通单步 Guard 轨迹归因、runtime trace 与 HUD 看板联动
+- feat(guard): 扩展 --guard-strict 至 Qwen 与 OpenCode 并支持 map 权限模型
+
+### 文档
+
+- docs: 同步文档与代码实现口径（guard-strict 宿主、runtime trace、CI 与计数）
+- docs: 瘦身 CLAUDE.md 至常驻预算内并收敛工作流执行面说明
+
 ## [2.18.0]
 
 ### 新增
