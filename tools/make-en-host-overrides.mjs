@@ -3,6 +3,7 @@
 // 非指针类宿主文件（settings/hooks/扩展代码）不生成覆盖，回退中文模板即可。
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 import { HOSTS } from '../src/hosts/registry.mjs';
 
 const KIT = path.resolve(import.meta.dirname, '..');
@@ -272,9 +273,15 @@ function writeOverrides() {
   return overrides.size;
 }
 
-const args = process.argv.slice(2);
-const asJson = args.includes('--json');
-if (args.includes('--check')) {
+const opts = parseToolArgs(process.argv.slice(2), {
+  defaults: { json: false, check: false },
+  booleans: ['json', 'check'],
+  unknown: 'ignore',
+  positional: 'ignore',
+  missingValue: 'ignore',
+});
+const asJson = opts.json;
+if (opts.check) {
   const result = checkOverrides();
   if (asJson) {
     console.log(JSON.stringify(result, null, 2));

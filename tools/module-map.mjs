@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 
 const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DOC_REL = 'docs/MODULE_MAP.md';
@@ -140,11 +141,18 @@ export function replaceBlock(text, block) {
 }
 
 function main(argv) {
-  const rootIdx = argv.indexOf('--root');
-  const root = path.resolve(rootIdx >= 0 ? argv[rootIdx + 1] : KIT_ROOT);
-  const json = argv.includes('--json');
-  const write = argv.includes('--write');
-  if (!write && !argv.includes('--check') && !json) {
+  const opts = parseToolArgs(argv, {
+    defaults: { root: null, json: false, write: false, check: false },
+    booleans: ['json', 'write', 'check'],
+    values: ['root'],
+    unknown: 'ignore',
+    positional: 'ignore',
+    missingValue: 'ignore',
+  });
+  const root = opts.root ? path.resolve(opts.root) : KIT_ROOT;
+  const json = opts.json;
+  const write = opts.write;
+  if (!write && !opts.check && !json) {
     console.error('用法：node tools/module-map.mjs --check [--json] | --write [--root <dir>]');
     return 2;
   }

@@ -41,6 +41,17 @@ function hasBareJsonRead(lines) {
   return BARE_JSON_READ.test(stripComments(lines.join('\n'), '.mjs'));
 }
 
+const SHARED_ARGS_IMPORT = /from\s+['"](?:\.\.\/src\/cli\/tool-args|\.\.\/src\/cli\/args)\.mjs['"]/;
+
+function hasInlineArgParse(source) {
+  if (/(?<!\.)\bargv\s*\[/.test(source)) return true;
+  if (/(?<!\.)\bargv\s*\.\s*(?:indexOf|includes)\s*\(/.test(source)) return true;
+  if (/process\.argv\.(?:indexOf|includes)\s*\(/.test(source)) return true;
+  const indexes = [...source.matchAll(/process\.argv\s*\[\s*([^\]]+?)\s*\]/g)].map((m) => m[1]);
+  if (indexes.some((expr) => expr !== '0' && expr !== '1')) return true;
+  return /process\.argv\.slice\(\s*2\s*\)/.test(source) && !SHARED_ARGS_IMPORT.test(source);
+}
+
 test('hygiene detectors catch violating samples and pass compliant ones', () => {
   assert.equal(countBareEmptyCatch('try { f(); } catch {}'), 1);
   assert.equal(countBareEmptyCatch('try { f(); } catch { /* best-effort: cleanup */ }'), 0);
@@ -93,6 +104,22 @@ test('tools with a parseArgs wrapper route through the shared parser', () => {
     }
   }
   assert.deepEqual(problems, [], `请改用 src/cli/tool-args.mjs 的 parseToolArgs：${problems.join(', ')}`);
+});
+
+test('tool CLIs parse flags through a shared parser', () => {
+  assert.equal(hasInlineArgParse("const argv = process.argv.slice(2); if (argv.includes('--json')) {}"), true);
+  assert.equal(hasInlineArgParse('const a = process.argv[i + 1];'), true);
+  assert.equal(hasInlineArgParse('const x = argv[++i];'), true);
+  assert.equal(hasInlineArgParse("if (process.argv.indexOf('--x') >= 0) {}"), true);
+  assert.equal(hasInlineArgParse("import { parseToolArgs } from '../src/cli/tool-args.mjs';\nconst o = parseToolArgs(process.argv.slice(2), {});"), false);
+  assert.equal(hasInlineArgParse("import { parseArgs } from '../src/cli/args.mjs';\nconst o = parseArgs(process.argv.slice(2));"), false);
+  assert.equal(hasInlineArgParse('if (process.argv[1]) main();'), false);
+
+  const toolsDir = path.join(KIT, 'tools');
+  const problems = fs.readdirSync(toolsDir)
+    .filter((name) => name.endsWith('.mjs'))
+    .filter((name) => hasInlineArgParse(fs.readFileSync(path.join(toolsDir, name), 'utf8')));
+  assert.deepEqual(problems, [], `请改用 src/cli/tool-args.mjs 或 src/cli/args.mjs：${problems.join(', ')}`);
 });
 
 test('new JSON file reads go through readJsonSync', (t) => {
