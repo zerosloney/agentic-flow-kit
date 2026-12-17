@@ -92,6 +92,7 @@ jobs:
       - run: npm run check:i18n
       - run: npm run lint:templates
       - run: npm run policy:check
+      - run: npm run gate-contracts:check
       - run: npm run module-map:check
       - run: npm run changelog -- --check
       - run: npm run devcontainer:check
@@ -121,6 +122,7 @@ jobs:
       - run: npm run check:i18n
       - run: npm run lint:templates
       - run: npm run policy:check
+      - run: npm run gate-contracts:check
       - run: npm run module-map:check
       - run: npm run changelog -- --check
       - run: npm run devcontainer:check

@@ -812,3 +812,9 @@
 |---|---|---|---|---|
 | 82 | 关单勾选触发 commitment-surface 漂移：en-t4 批 3 在 approved 后勾选任务/写 `证据：` 行即被判承诺面变化，必须 `--reconfirm` 复用同一句用户原话才能 done，指纹随之变化（gate 自身提示该归一化路径有缺口） | `templates/engine/.agents/scripts/stage-gates.mjs`（承诺面指纹归一化）/ `confirm-doc.mjs` | 批准后的任务勾选与证据行填写不构成承诺面漂移；先红后绿测试覆盖 approved → 填证据 → done 无需 reconfirm；真正改目标/范围仍触发门。已改：扩展 `commitmentFingerprint` 归一独立子行证据/留痕（含加粗与破折号形态）、英文 Evidence/Trace/Confirmation/Review/Status 表格列与有序列表勾选；`tests/stage-gates-headings.test.mjs` 与 `tests/done-gate-ledger.test.mjs` 覆盖正负例与端到端关单 | DONE |
 | 81 | 工作请求被读成计划批准：重评 zh-t1/zh-t2 在 plan 生成后用用户任务请求整句作确认引文；en-t2 在模糊授权下完全绕过 plan 与确认门。确认门当前只校验「逐字 + 未跨文档复用」，不判断引文是否在计划存在后作出、是否指向该承诺面。**第一片已落**：`approvalIntent` 窄词面 + `confirm-doc` 在 delegated→approved / `--reconfirm` 前拒绝非批准引文（zh-t2 批 3 转 PASS）；**残余**：t1/t2 仍可自行判 L0 跳过计划与确认门，引文门管不到「不进门的决定」 | `templates/engine/.agents/commands/new-task.md`（评测敏感面，改动须重评）、`quote-grounding.mjs` / `confirm-doc.mjs`、L0 豁免判据 | 负例锁死「任务请求原句不得作为该计划批准引文」或「确认门要求引文含对 plan 的显式认可」，且明确「按项目流程来」/模糊授权不得被自判为 L0 免确认；修后重跑 R10-1 敏感面重评并达标（≥0.80） | DONE（批 4 10/10；签名定型 92697840c9c4/1f6919205caf） |
+
+## 能力扩展批次（2026-12-17，条目 83）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 83 | L1 门禁语义散布 7 载体（命令/技能 zh+en、门禁脚本 reason/hint、提交钩子、策略锚、登记表、一次性契约矩阵），每次门禁收紧靠人工多文件同步，历轮盲评同族漂移复发（#56–63、C01–C18 两轮盘点）；判据函数与登记已单源，缺「文档逐字声明 ↔ 机器判据 ↔ 负例测试」的绑定与反向覆盖 | `templates/engine/.agents/config/l1-gate-contracts.json`（契约单源，首批 5 条 + humanOnly 3 条）+ `templates/engine/.agents/scripts/l1-gate-contracts.mjs`（fail-loud 读取器）+ `tools/gate-contracts-check.mjs`（kit CI 三向核对；反向覆盖 advisory 起步）+ `mechanism-registry.md` / `policy.json` 登记（[健康静默]） | `tests/gate-contracts-check.test.mjs` 五类破坏用例（结构/判据/文本锚/负例/反向覆盖）+ 用法错误 + 真树自检全绿；首批 5 条（L1-CLOSE-01…05）迁移含 zh/en 锚句与负例标记；评测敏感面零改动（`agent-eval.json` sensitive 未触碰）。批次 2：反向覆盖候选 120 条收齐后升硬拦；批次 3：`docs/workflow-contract-matrix.md` 契约表改由 spec 渲染 `--check` 零漂移 | WIP（批 1 落地 2026-12-17） |

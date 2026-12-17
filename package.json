@@ -42,6 +42,7 @@
     "lint:templates": "node tools/lint-templates.mjs",
     "new-host": "node tools/new-host.mjs",
     "policy:check": "node tools/policy-check.mjs",
+    "gate-contracts:check": "node tools/gate-contracts-check.mjs",
     "module-map:check": "node tools/module-map.mjs --check",
     "check:platform-governance": "node tools/check-platform-governance.mjs",
     "extract": "node tools/extract-from-project.mjs",

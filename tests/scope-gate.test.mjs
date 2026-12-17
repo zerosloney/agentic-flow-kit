@@ -91,7 +91,7 @@ test('policyVersion 未选入 scopeSince 锚（v16）→ 整门静默跳过', ()
   assert.deepEqual({ ok: r.ok, skipped: r.skipped }, { ok: true, skipped: 'policy' });
 });
 
-test('批准后一笔提交：声明件放行、未声明件越界，base = 批准提交 sha', () => {
+test('[L1-CLOSE-04] 批准后一笔提交：声明件放行、未声明件越界，base = 批准提交 sha', () => {
   const root = fixture();
   const rel = 'workflow/plans/2026-12-10-demo.md';
   const abs = write(root, rel, plan('approved', ['src/a.cs']));

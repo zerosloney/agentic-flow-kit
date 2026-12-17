@@ -1,0 +1,71 @@
+{
+  "$schema": "l1-gate-contracts@1",
+  "version": 1,
+  "clauses": [
+    {
+      "id": "L1-CLOSE-01",
+      "claim": "approved 凭据以确认台账行为准（指纹绑定），L1 关单无需 approved 中间提交；存量件无台账行时回退 git 历史",
+      "docRefs": [
+        { "path": ".agents/commands/new-task.md", "excerpt": "`approved` 由确认台账留痕，无需中间提交" },
+        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "`approved` 由确认台账留痕，不再要求中间提交" },
+        { "path": ".agents/skills/workflow-closeout/SKILL.md", "lang": "en", "excerpt": "the approved state is kept in the confirmation ledger, so no intermediate commit is required" },
+        { "path": ".agents/commands/new-task.md", "lang": "en", "excerpt": "the approved state is kept in the confirmation ledger, so no intermediate commit is required" }
+      ],
+      "judge": "stage-gates.doneGateFor",
+      "negTest": { "file": "tests/done-gate-ledger.test.mjs", "case": "L1-CLOSE-01" },
+      "strength": "hard"
+    },
+    {
+      "id": "L1-CLOSE-02",
+      "claim": "同一句有实义的用户原话跨 L1 文档禁复用（整句相等或互相包含都算）；多份须首次确认即 --batch 一次代录",
+      "docRefs": [
+        { "path": ".agents/commands/new-task.md", "excerpt": "同一句原话覆盖多份 L1 时首次使用 `--batch`" },
+        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "跨文档禁复用——同一句原话覆盖几份 L1 文档的，首次确认就用 `--batch` 一次代录" },
+        { "path": ".agents/commands/new-task.md", "lang": "en", "excerpt": "use `--batch` once across multiple L1 docs" }
+      ],
+      "judge": "quote-grounding.findReusedDelegatedQuote",
+      "negTest": { "file": "tests/confirm-doc-tasks-path.test.mjs", "case": "L1-CLOSE-02" },
+      "strength": "hard"
+    },
+    {
+      "id": "L1-CLOSE-03",
+      "claim": "关单前验收逐条勾选且每项带「证据：」；未勾项、缺证据标注在 confirm-doc 处被拒",
+      "docRefs": [
+        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "未勾项、缺「证据：」标注的勾选项、L2/L3 spec 无「验收判据」数据行都会在 confirm-doc 处被拒" },
+        { "path": ".agents/skills/workflow-closeout/SKILL.md", "lang": "en", "excerpt": "unchecked items, checked items missing the \"证据：\" annotation, and L2/L3 specs without a \"验收判据\" data row are all rejected at confirm-doc" }
+      ],
+      "judge": "stage-gates.acceptanceEvidenceGate",
+      "negTest": { "file": "tests/confirm-doc-tasks-path.test.mjs", "case": "L1-CLOSE-03" },
+      "anchor": "verifyHardSince",
+      "strength": "hard"
+    },
+    {
+      "id": "L1-CLOSE-04",
+      "claim": "关单改动面对账：自 approved 锚起逐提交对账到工作区，改了未声明的文件即拒",
+      "docRefs": [
+        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "confirm-doc 置 done 时另有关单改动面对账门硬拦（判据单源 `stage-gates.scopeGate`，锚 policy scopeSince）" },
+        { "path": ".agents/skills/workflow-closeout/SKILL.md", "lang": "en", "excerpt": "confirm-doc additionally enforces a close-out change-surface gate at done (criteria single source `stage-gates.scopeGate`, anchor policy scopeSince)" }
+      ],
+      "judge": "stage-gates.scopeGate",
+      "negTest": { "file": "tests/scope-gate.test.mjs", "case": "L1-CLOSE-04" },
+      "anchor": "scopeSince",
+      "strength": "hard"
+    },
+    {
+      "id": "L1-CLOSE-05",
+      "claim": "先确认后改代码：产品路径提交须出现在 approved plan 正文（L0 极简道豁免另行受限）",
+      "docRefs": [
+        { "path": ".agents/commands/new-task.md", "excerpt": "才写代码。禁止「先改后补档」" },
+        { "path": ".agents/commands/new-task.md", "lang": "en", "excerpt": "then edit code. Never code first and backfill later." }
+      ],
+      "judge": "check-confirm-order.decide",
+      "negTest": { "file": "tests/check-confirm-order.test.mjs", "case": "L1-CLOSE-05" },
+      "strength": "hard"
+    }
+  ],
+  "humanOnly": [
+    { "id": "L1-HUM-01", "claim": "L1 同族同名配对仍为人工自核（配对硬门已降 WARN，不重硬）", "reviewBy": "2027-03" },
+    { "id": "L1-HUM-02", "claim": "月份键按 UTC 取与日历日口径不一致（BACKLOG #60），整套换时区待裁决", "reviewBy": "2027-01" },
+    { "id": "L1-HUM-03", "claim": "kit 仓常驻文档无预算门（BACKLOG #55 内核；rule-budgets 机制可推广到仓自身）", "reviewBy": "2027-03" }
+  ]
+}

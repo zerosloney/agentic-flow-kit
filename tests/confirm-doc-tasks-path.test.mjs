@@ -176,7 +176,7 @@ test('check-ledger-invariant still blocks doc paths outside four dirs + tasks pr
 // 同一句有实义的用户原话只对其首次代录的那份文档有效；换一份文档再用同一句必须当场拒绝。
 // 例外：同一份文档（基名相同：归档移位 / 两跳 / --reconfirm）、纯放行语、本进程 --batch 同批。
 
-test('cross-doc quote reuse: substantive quote is refused on a second document', () => {
+test('[L1-CLOSE-02] cross-doc quote reuse: substantive quote is refused on a second document', () => {
   const root = tmpRoot();
   const docA = 'workflow/plans/2026-11-18-alpha.md';
   const docB = 'workflow/plans/2026-11-18-beta.md';
@@ -1140,7 +1140,7 @@ test('BACKLOG #62 (b): lite plan 有未勾项 → 仍被拒（未勾验，而非
   assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: approved$/m, '拒绝不改盘');
 });
 
-test('BACKLOG #62 (c): 修复族 plan、同名 incident open、2026-12-05 起建档 → 自身须过验收门', () => {
+test('[L1-CLOSE-03] BACKLOG #62 (c): 修复族 plan、同名 incident open、2026-12-05 起建档 → 自身须过验收门', () => {
   const root = tmpRoot();
   const base = '2026-12-05-b62-repair';
   const planRel = `workflow/plans/${base}.md`;

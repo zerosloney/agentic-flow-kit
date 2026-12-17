@@ -52,7 +52,7 @@ function run(dir) {
   });
 }
 
-test('an untracked approved plan does not authorize', () => {
+test('[L1-CLOSE-05] an untracked approved plan does not authorize', () => {
   const dir = repo();
   write(dir, 'src/a.js', 'export const a = 1;\n');
   git(dir, ['add', 'src/a.js']);

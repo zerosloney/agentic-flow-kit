@@ -319,7 +319,8 @@ const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 // 按源码文本解析 ESM 导出名（不 import：kit 脚本顶层会解析 argv / process.exit）。含 export default、
 // 声明式导出、export { a as b } 列表，并沿 export { … } from / export * from 跟一跳再导出。
-function scriptExports(file, seen = new Set()) {
+// 2026-12-17 起 export：tools/gate-contracts-check.mjs 复用同一解析做条款 judge 校验（判据不复制）。
+export function scriptExports(file, seen = new Set()) {
   if (seen.has(file)) return new Set();
   seen.add(file);
   let src;

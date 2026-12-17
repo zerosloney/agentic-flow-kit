@@ -61,7 +61,7 @@ function approvedInHistory(root, rel) {
   return git(root, ['log', '--all', '-G', '^状态:[[:space:]]*approved', '--format=%H', '--', rel]).stdout.split(/\r?\n/)[0].trim();
 }
 
-test('done gate：approved 台账行即凭据，approved 不必先进 git 历史', () => {
+test('[L1-CLOSE-01] done gate：approved 台账行即凭据，approved 不必先进 git 历史', () => {
   const root = repo();
   const abs = write(root, REL, planText());
   git(root, ['add', '-A']);
