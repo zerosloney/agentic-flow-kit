@@ -26,18 +26,18 @@
 | `adopt-ci` | `src/commands/adopt-ci.mjs`、`src/install/ci-adopt.mjs` | 接管已有 CI：按平台提取引擎门禁托管块，保留用户内容；upgrade 更新块，uninstall 只剥离块 |
 | `keygen` / `sign` / `verify-sig` | `src/commands/notary.mjs`、`src/install/notary.mjs` | 公证与数字签名：生成密钥、对 attestation / sbom / delivery 工件签名、验签 |
 | `handoff <create\|verify\|list>` | `src/commands/handoff.mjs`、`src/install/handoff.mjs` | 多智能体接力：生成 / 验签 / 列出接力信封；验签时做上下文防污染扫描与工件路径核验 |
-| `mcp <audit\|check-call\|stats\|guard>` | `src/commands/mcp.mjs`、`src/install/mcp-gateway.mjs`、`src/governance/guard-mcp.mjs` | MCP 网关的角色权限：审计调用、按角色判定单次调用、统计；`guard` 提供写 / 命令 / 提交带外中介 |
+| `mcp <audit\|check-call\|policy\|stats\|serve\|guard>` | `src/commands/mcp.mjs`、`src/install/mcp-gateway.mjs`、`src/governance/guard-mcp.mjs` | MCP 网关的角色权限：审计调用、按角色判定单次调用、查看策略、统计；`serve` 提供内置只读工作流服务端；`guard` 提供写 / 命令 / 提交带外中介 |
 | `metrics <report\|export\|check>` | `src/commands/metrics.mjs`、`src/install/metrics.mjs` | AI-DORA 指标：报告 / OpenTelemetry 导出 / 阈值检查 |
 | `arch <init\|check\|graph>` | `src/commands/arch.mjs`、`src/install/arch-guard.mjs` | 架构守卫：按预设初始化、检查边界违规、输出依赖图 |
-| `sandbox <inspect\|init\|route\|exec>` | `src/commands/sandbox.mjs`、`src/install/sandbox.mjs` | 沙箱：检视引擎与策略现状、初始化策略、按指令高危等级路由、在沙箱内执行 |
+| `sandbox <inspect\|init\|route\|exec\|enter>` | `src/commands/sandbox.mjs`、`src/install/sandbox.mjs` | 沙箱：检视引擎与策略现状、初始化策略、按指令高危等级路由、在沙箱内执行、`enter` 提供硬化交互会话入口 |
 | `gate [check\|badge\|init-ci]` | `src/commands/gate.mjs`、`src/ci/gate.mjs` | 门禁卡口：按变更集跑检查、生成徽章、生成 CI 工作流；`ci` 是同一处理器的别名（`flow-kit ci init` 等价 `gate init-ci`） |
-| `hud` | `src/commands/hud.mjs`、`src/tui/hud.mjs` | 项目看板快照；`--watch` 实时刷新，`--json` 结构化输出 |
-| `workflow <check\|build\|status\|board\|archive\|new\|step\|start\|abort\|watchdog\|scope\|test-impact\|handoff\|dag\|ticket\|heal\|worktree>` | `src/commands/workflow.mjs`、`src/workflow/*` | 工作流文档与 pipeline 状态机的一等入口；`pipeline` 是同一处理器的别名，`dag` / `ticket` / `heal` / `worktree` 子命令驱动多智能体执行层 |
+| `hud` | `src/commands/hud.mjs`、`src/tui/hud.mjs` | 项目看板快照（含 runtime 单步 Guard 轨迹归因）；`--watch` 实时刷新，`--json` 结构化输出 |
+| `workflow <check\|build\|status\|board\|archive\|new\|import\|compile\|journal\|conformance\|bridge\|verify-plan\|schedule\|approvals\|step\|next\|start\|abort\|watchdog\|scope\|diff-scope\|test-impact\|impact-tests\|handoff\|dag\|ticket\|heal\|worktree>` | `src/commands/workflow.mjs`、`src/workflow/*` | 工作流文档与 pipeline 状态机的一等入口；`pipeline` 是同一处理器的别名，`dag` / `ticket` / `heal` / `worktree` 子命令驱动多智能体执行层 |
 | `govern [status\|posture\|report\|fix\|circuit\|taint\|sbom\|trust\|gateway]` | `src/commands/govern.mjs`、`src/governance/*` | 治理态势：11 探针聚合、成熟度定级、差距自愈、运行时熔断与污染台账、A-SBOM 与供应链信任库 |
 
 ## 工作流引擎（src/workflow/）
 
-`flow-kit workflow` 与 `flow-kit pipeline` 由 `src/cli/main.mjs` 分派到同一个 `workflowCommand`（`src/commands/workflow.mjs`），两者子命令完全对称：文档面 `check` / `build` / `status` / `board` / `archive` / `new`，状态机面 `step` / `start` / `abort` / `watchdog`，护栏面 `scope` / `test-impact` / `handoff`；`dag` / `ticket` / `heal` / `worktree` 进一步驱动 `src/workflow/` 下的多智能体执行层。
+`flow-kit workflow` 与 `flow-kit pipeline` 由 `src/cli/main.mjs` 分派到同一个 `workflowCommand`（`src/commands/workflow.mjs`），两者子命令完全对称：文档面 `check` / `build` / `status` / `board` / `archive` / `new`，状态机面 `step` / `next` / `start` / `abort` / `watchdog`，护栏面 `scope` / `diff-scope` / `test-impact` / `impact-tests` / `handoff`，扩展面 `import` / `compile` / `journal` / `conformance` / `bridge` / `verify-plan` / `schedule` / `approvals`；`dag` / `ticket` / `heal` / `worktree` 进一步驱动 `src/workflow/` 下的多智能体执行层。
 
 - `dag-engine.mjs`：声明式 DAG 引擎门面，负责拓扑解析 / 快照持久化 / 运行入口的统一导出；实现拆在 `dag/` 子模块——`guards.mjs`（契约与边界守卫）、`node-execution.mjs`（节点执行与交接）、`scheduler.mjs`（并发受控 Fork / Join 调度）、`default-executor.mjs`（默认执行器）、`approval.mjs`（人工审批）、`budget.mjs`（时长 / Token / 费用账本与降级熔断）、`conditions.mjs`（条件分支）、`fan-out.mjs`（动态扇出）、`write-scope.mjs`（写集冲突检测）、`test-impact.mjs`（测试影响面分析）。与 `src/governance/agent-gateway.mjs` 咬合做契约、交接、沙箱边界与异构双审校验；运行快照持久化到 `.agents/cache/dag-runs/<run-id>.json` 并支持断点续跑，拓扑可渲染为 ASCII / Mermaid。
 - `dag-presets.mjs`：内置 `feature-delivery`、`parallel-refactor`、`security-audit`、`bugfix-self-heal`、`approved-delivery`、`smart-delivery` 六套预置模板，`dag init` 默认落盘到 `.agents/pipelines/dag-<name>.json`，并可一并写入默认 agent 契约。

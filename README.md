@@ -6,7 +6,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **15 宿主一次铺开**：trae / codebuddy / codex / codeartsdoer / claude / opencode / qwen / pi / cline / commandcode / cursor / qoder / zcode / dsh / antigravity；能力单源在 `src/hosts/registry.mjs`，新宿主可作插件接入。
 - **前沿自演进与闭环（v2.13.0）**：集成处方自愈飞轮、动态测试影响图（TIA）、语义沙箱符号授权、双模型独立背书、防洪熔断、时序复盘、影子试跑与技能自优化 8 大演进机制。
 - **周常离线闭环（evolve）**：`flow-kit evolve` 串联会话经验派生、dream、评测状态、结果指标与技能候选，落 `workflow/evolution/` 报告与提案；GitHub CI 模板带周常 schedule，只出报告不自动合并。
-- **混合运行时（L2）**：`flow-kit runtime run` 由引擎拥有任务循环、上下文、验证回流、预算与断点；单步模型推理仍交给 claude/codex/gemini 或 `cmd:` 执行器；`--guard` 让引擎侧验证走共享 Guard Gateway（策略 + hook + 审计，`--guard-max-calls` 设每 run 配额），验证支持多命令与影响面选测/全量回退（`--verification` 可重复、`--verify-plan`）；上下文自动带代码符号/导入索引与有界 diff（`--code-index off` 可关），终止后用量/失败写回 `.agents/usage.jsonl` 与 session-log，`runtime list --stats` 汇总完成率/成本/停机原因，`status/list` 可回查。
+- **混合运行时（L2）**：`flow-kit runtime run` 由引擎拥有任务循环、上下文、验证回流、预算与断点；单步模型推理仍交给 claude/codex/gemini 或 `cmd:` 执行器；`--guard` 让引擎侧验证走共享 Guard Gateway（策略 + hook + 审计，`--guard-max-calls` 设每 run 配额），验证支持多命令与影响面选测/全量回退（`--verification` 可重复、`--verify-plan`）；上下文自动带代码符号/导入索引与有界 diff（`--code-index off` 可关），终止后用量/失败写回 `.agents/usage.jsonl` 与 session-log，`runtime list --stats` 汇总完成率/成本/停机原因，`status/list/trace` 可回查；`runtime trace --run <id>` 输出单步 Guard 轨迹归因，并与 `flow-kit hud` 看板同源展示。
 - **多层声明式规则引擎**：统一项目、租户与企业级规范，单源预算与健康审计。
 - **幂等安装与升级**：`install-manifest.json` 记文件哈希，冲突默认跳过、`--force` 覆盖；`upgrade` / `adopt` / `prune` / `diff` 全生命周期可回查。
 - **双语**：`--lang zh-CN`（默认）或 `en`，语言包覆盖文档、提示词、脚手架与安装器输出。
@@ -42,7 +42,7 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 | 手动阶段流（默认主推） | `new-task` + `stages`（辅助：`flow-kit workflow check\|new\|scope`） | 日常交互式 L0–L3 开发；状态落 `workflow/{intents,specs,plans,incidents}/` |
 | 单仓自动状态机 | `flow-kit pipeline start \| step`（底层 `flow-kit run pipeline-run.mjs`） | 需停机点分流与 `onFail` 重试；落 `workflow/tasks/<task>/`（与手动流互斥） |
 | 声明式多智能体 DAG | `flow-kit workflow dag` / `compile` | 多节点并行、隔离 Worktree 仲裁或跨宿主 IR 编译；落 `.agents/cache/dag-runs/` |
-| L2 混合运行时 | `flow-kit runtime run \| status \| list` | 引擎接管宏循环、符号索引上下文与 Guard 配额；落 `.agents/cache/runtime/` |
+| L2 混合运行时 | `flow-kit runtime run \| status \| trace \| list` | 引擎接管宏循环、符号索引上下文、Guard 配额与单步审计轨迹归因（联动 `flow-kit hud`）；落 `.agents/cache/runtime/` |
 
 ### 工程治理：怎么管住
 
@@ -51,10 +51,10 @@ AI-Native 工作流引擎：**工作流面**管任务怎么从需求跑到关单
 - **权限与沙箱编译**：allow / deny / ask 同源编译到各宿主；企业档按宿主能力分级加固。容器执行统一加 `--init` / `--cap-drop ALL` / `no-new-privileges`；`flow-kit sandbox enter` 提供硬化交互会话入口，供无 hooks/MCP 宿主在容器内运行 Agent。
 - **语义沙箱与符号级授权**（`sandbox-capabilities.json`）：plan 内细粒度声明 `symbols:` / `freeze:` 白名单，写前拦截越权改写与公共接口破坏。
 - **并发防洪与队列熔断**（`concurrency-control.mjs`）：令牌桶流控与滑动窗口熔断器，防多 Agent 刷爆 API Token 或死循环。
-- **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。`flow-kit mcp guard` 提供带外强制中介：`guard_write` / `guard_patch` / `guard_delete` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据，动作前 fail-closed，并写 MCP 审计台账；`--print-config` 输出 MCP 客户端接线片段。`install/upgrade --guard-mcp [--guard-role coder]` 自动向所有 MCP-capable 宿主注入 `flow-kit-guard`，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在声明了权限模型的宿主（当前 claude）上 deny 原生写/命令工具，只留 guard MCP。
+- **MCP 接线**：`servers.json` 声明，安装器编译到宿主配置。`flow-kit mcp guard` 提供带外强制中介：`guard_write` / `guard_patch` / `guard_delete` / `guard_shell` / `guard_commit` 复用 pre-write/pre-shell 判据，动作前 fail-closed，并写 MCP 审计台账；`--print-config` 输出 MCP 客户端接线片段。`install/upgrade --guard-mcp [--guard-role coder]` 自动向所有 MCP-capable 宿主注入 `flow-kit-guard`，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在声明了 `permissions.guardStrict` 的宿主（claude / qwen / opencode）上 deny 原生写/命令工具，只留 guard MCP。
 - **模型按角色**：code / judgment / review 三角色，安装时探测推荐或手填，按宿主注入或继承。
 - **门禁与体检**：`doctor`（含 `--attest` 安装证明链）、`check-local-gates` 墙钟预算门、`diff` 漂移比对。
-- **布局治理**：栈 profile（dotnet / node / typescript / rust / go / java / python / cpp / empty）、档位 tier（`lean`/`solo`、`standard`/`team`、`enterprise`）、可选能力包 `--pack`（`wiki` / `pr-review` / `audit` / `evolution` / `all` / `none`）、项目形态 / 端口 / 脚手架档位（`--product` / `--api-port` / `--web-port` / `--scaffold`）、devcontainer 校验 / 构建、CI 按远端择一（GitHub 或 Azure；GitLab 可识别但不注入 CI 模板）、多仓 workspace 聚合。引擎参考手册保留在包内，按需通过 `flow-kit docs [topic]` 查阅。
+- **布局治理**：栈 profile（dotnet / node / typescript / rust / go / java / python / cpp / empty）、档位 tier（`lean`/`solo`、`standard`/`team`、`enterprise`）、可选能力包 `--pack`（`wiki` / `pr-review` / `audit` / `evolution` / `all` / `none`）、项目形态 / 端口 / 脚手架档位（`--product` / `--api-port` / `--web-port` / `--scaffold`）、devcontainer 校验 / 构建、CI 按远端择一（GitHub / Azure / GitLab）、多仓 workspace 聚合。引擎参考手册保留在包内，按需通过 `flow-kit docs [topic]` 查阅。
 
 ## 引擎图表
 
@@ -146,7 +146,7 @@ Markdown 模板可用 `<!-- flow-kit:if pack=... -->` … `<!-- flow-kit:endif -
 | `install` | 从零安装；`--agent` 可重复，`--auto-hosts` 探测现有宿主目录，`--tier solo\|team\|enterprise` 分级工程治理、`--pack` 按需叠加扩展能力包 |
 | `add-host` / `remove-host` | 追加 / 移除单个宿主的适配层与技能面（引擎、栈、其他宿主保留） |
 | `upgrade` | 按 manifest 重放模板升级；支持 `--tier` / `--pack` 调整档位与能力包，冲突默认跳过、`--force` 覆盖 |
-| `docs` | 阅读包内保留的引擎参考手册（`flow-kit docs [topic]`，支持 `configs`、`mechanisms`、`architecture` 等，无需写入目标项目） |
+| `docs` | 阅读包内保留的引擎参考手册（`flow-kit docs [topic]`，支持 `configs`、`mechanisms`、`evolution`、`module-map` 等，无需写入目标项目） |
 | `adopt` | 接管已有或半安装目录并播种 manifest（`--dry-run` 零写入） |
 | `adopt-ci` | 接管已有 GitHub Actions / Azure Pipelines / GitLab CI：以托管块合并引擎门禁，保留用户 job 与配置；支持 `--dry-run`、幂等升级与卸载剥离 |
 | `delivery` | `attest` / `verify` 交付证明；`record` / `promote` / `rollback` 制品晋升与部署记录；`observe` / `status` 绑定部署记录与制品写入运行观察、聚合健康状态并输出 advisory 回滚建议；`observe --input` 可导入 CI/CD、APM、巡检指标 JSON，`--incident` 校验真实事故引用，失败观察可用 `--create-incident` 生成事故并在恢复后回填时间线；`check` 提供只读健康门禁，支持 degraded/insufficient-data 策略与观察新鲜度检查；Production 必须审批 |
@@ -154,10 +154,10 @@ Markdown 模板可用 `<!-- flow-kit:if pack=... -->` … `<!-- flow-kit:endif -
 | `uninstall` | 删除全部托管文件（用户改过的默认保留，`--force` 覆盖） |
 | `diff` / `status` | 只读对比 manifest / 磁盘 / 模板；或摘要输出安装状态 |
 | `doctor` | 体检 manifest、在位文件、git 配置、钩子、宿主接线；`--deep` 跑本地门禁，`--attest` 出安装证明链 |
-| `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope` 范围与沙箱护栏、`test-impact` 测试影响建议（advisory，CI 仍全量）、`handoff` 上下文收敛与任务交接卡片、`compile` 编译原生动态工作流、`conformance` 跨宿主语义一致性、`journal` 统一运行台账与证据链、`bridge` 原生运行导入、`verify-plan` 智能验证规划、`schedule` 成本时延调度、`approvals` 审批工作台 |
+| `workflow` / `pipeline` | 工作流与流水线：`check` 校验编排规范与闭包、`build` 重建任务投影与 INDEX、`status` 查看活跃与执行流、`board` 实时看板、`archive` 批量归档、`new` 任务脚手架、`step`/`next` 单步推进、`start`/`abort` 任务起止、`watchdog` 看门狗巡检与熔断、`scope`/`diff-scope` 范围与沙箱护栏、`test-impact`/`impact-tests` 测试影响建议（advisory，CI 仍全量）、`handoff` 上下文收敛与任务交接卡片、`import` 外部需求导入、`compile` 编译原生动态工作流、`conformance` 跨宿主语义一致性、`journal` 统一运行台账与证据链、`bridge` 原生运行导入、`verify-plan` 智能验证规划、`schedule` 成本时延调度、`approvals` 审批工作台、`dag` 多智能体编排、`ticket` 工单、`heal` 自愈、`worktree` 隔离 |
 | `wiki` | 知识库引擎：`check` 校验三方一致性、`build` 重新生成看板与索引、`search` 语义检索知识库 |
-| `mcp` | MCP 策略与门禁：`policy` 审计项目工具与模型角色策略，管控高危接口 |
-| `govern` | 治理态势与自愈：`status` 探针清单、`posture` 成熟度大盘、`report` 合规报告导出（markdown/html/json）、`fix` 差距自愈（`--gap`/`--tier` 定向修复，`--dry-run` 预览） |
+| `mcp` | MCP 策略与门禁：`audit` 查询调用审计、`check-call` 按角色预检单次调用、`policy` 查看网关策略、`stats` 统计拦截、`serve` 启动内置只读 MCP 服务、`guard` 启动带外强制中介 |
+| `govern` | 治理态势与自愈：`status` 探针清单、`posture` 成熟度大盘、`report` 合规报告导出（markdown/html/json）、`fix` 差距自愈（`--gap`/`--tier` 定向修复，`--dry-run` 预览）、`circuit` 熔断状态/复位、`taint` 污点台账、`sbom` A-SBOM 生成/校验/导出、`trust` 可信签名者（list/add/remove）、`gateway` 多智能体边界网关 |
 | `rules` | 规则引擎：查看、审计与验证项目声明式规则与体积预算 |
 | `timeline` | 时序追踪：分析 run 事件与 git 提交，生成时序回放与 Mermaid 序列图 |
 | `shadow-run` | 影子试跑：在隔离无头沙盒中试运行流水线或任务验证，防爆防污染 |
@@ -166,7 +166,7 @@ Markdown 模板可用 `<!-- flow-kit:if pack=... -->` … `<!-- flow-kit:endif -
 | `run <script>` | 执行包内引擎脚本（`--list` 列出可用；评测记录用 `run agent-eval.mjs record`） |
 | `hook <hook>` | 执行包内宿主 hook 适配器，支持 `list`/`check`/`status`/`test` 门禁测试与诊断（stdin 与参数透传） |
 | `skills` | `skills lint` 准入检查；`skills audit` 分层/退火审计；`add-skill` / `remove-skill` 管理外部技能与 lockfile |
-| `workspace` | `workspace init` / `status`：多仓安装聚合 |
+| `workspace` | `workspace init` / `status` / `dag`：多仓安装聚合与跨仓 DAG（`graph|run|status|resume`） |
 | `platform` | `platform snapshot` / `status` / `serve`：跨仓控制面快照与本地 HTTP API |
 | `new-host <name>` | 生成可安装的宿主插件（后续命令自动发现） |
 

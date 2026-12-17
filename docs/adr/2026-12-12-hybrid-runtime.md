@@ -26,7 +26,7 @@
 | 模型微循环 | 宿主 CLI | `agent-executor` 的 `claude` / `codex` / `gemini` / `cmd:` / `stdio:`：单步内的推理与工具调用。 |
 | 状态 | 引擎 | `.agents/cache/runtime/<runId>.json`（运行态、gitignore）：steps、usage、lastVerification、status、stopReason。 |
 | 验证 | 引擎 | `--verification <cmd>`，每步成功后执行；命令按引号切分、`shell:false`、拒绝元字符；失败输出回喂下一轮 repair。`--guard` 时验证走共享 Guard Gateway（MCP 策略 + pre-shell-check + 审计）。 |
-| CLI | 引擎 | `flow-kit runtime run/status/list`；`run` 支持 `--run <id>` 续跑。 |
+| CLI | 引擎 | `flow-kit runtime run/status/trace/list`；`run` 支持 `--run <id>` 续跑。 |
 
 循环语义：
 1. 组装上下文（goal、git status/head、AGENTS.md、历史步骤、上次验证输出）。

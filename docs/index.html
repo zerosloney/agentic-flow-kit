@@ -550,7 +550,7 @@ code,pre,.mono{font-family:var(--mono);font-variant-numeric:var(--num)}
     <a class="brand" href="#top">
       <svg class="mark" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 7 4-16 3 9h4"/></svg>
       <span>agentic-flow-kit</span>
-      <span class="ver">v2.16.2</span>
+      <span class="ver">v2.18.0</span>
     </a>
     <nav class="links">
       <a href="#values">核心价值</a>
@@ -1114,7 +1114,7 @@ $ flow-kit run pipeline-run.mjs <span class="kw">start</span> "feat-auth"
         <span class="kick">Manual</span>
         <h2 class="h">使用手册：<br>每项能力怎么用。</h2>
       </div>
-      <p class="sub">全部命令与配置项均取自本仓源码实现（v2.16.2 · Node.js ≥ 22）。示例可直接复制执行；完整章节、排错与 CLI 速查见<a href="handbook.html">完整手册</a>。</p>
+      <p class="sub">全部命令与配置项均取自本仓源码实现（v2.18.0 · Node.js ≥ 22）。示例可直接复制执行；完整章节、排错与 CLI 速查见<a href="handbook.html">完整手册</a>。</p>
     </div>
 
     <nav class="man-nav rv" id="man-nav">
@@ -1392,11 +1392,11 @@ $ flow-kit run pipeline-run.mjs <span class="kw">start</span> "feat-auth"
         <div class="cmd">
           <span class="c">flow-kit <span class="op">run</span> &lt;script&gt;</span>
           <span class="ex">flow-kit run verify.mjs --scope</span>
-          <span class="tag">121 个脚本</span>
+          <span class="tag">122 个脚本</span>
         </div>
         <div class="d">
           <h4>执行引擎内置脚本</h4>
-          <p>包内运行时提供了 121 个脚本，覆盖验证、看板、检索、审计、指标、记忆与流水线的全部动作。常用几个：</p>
+          <p>包内运行时提供了 122 个脚本，覆盖验证、看板、检索、审计、指标、记忆与流水线的全部动作。常用几个：</p>
           <ul>
             <li><code>verify.mjs</code> 跑静态门与证据绑定</li>
             <li><code>confirm-doc.mjs</code> 文档状态机流转（draft → approved → done）</li>
@@ -1467,7 +1467,7 @@ $ flow-kit run pipeline-run.mjs <span class="kw">start</span> "feat-auth"
         </div>
         <div class="d">
           <h4>全自动状态机执行器</h4>
-          <p>单命令调度 30 个阶段的状态机（<code>triage → intent → spec → plan → implement → verify → review → closeout → done</code>），内置 6 类停机点分流：</p>
+          <p>单命令调度 31 个阶段的状态机（<code>triage → intent → spec → plan → implement → verify → review → closeout → done</code>），内置 6 类停机点分流：</p>
           <ul>
             <li><code>work-order</code> 工作单：把活派给 AI 槽位</li>
             <li><code>await-confirm</code> 人件门：停下等你原话确认</li>
@@ -1570,11 +1570,11 @@ $ flow-kit run pipeline-run.mjs <span class="kw">start</span> "feat-auth"
       <div class="mrow rv">
         <div class="cmd">
           <span class="c">.agents/config/pipeline.json</span>
-          <span class="ex">30 个阶段 + 停机点</span>
+          <span class="ex">31 个阶段 + 停机点</span>
         </div>
         <div class="d">
           <h4>状态机注册表</h4>
-          <p>声明 30 个阶段（<code>done</code> 为终态）、6 类停机点（<code>work-order</code> / <code>await-confirm</code> / <code>gate-fail</code> / <code>done</code> / <code>aborted</code> / <code>step</code>）、各阶段产物与 <code>onFail</code> 路由（例如 <code>verify</code> 失败 → <code>fix</code>，重试 3 次）。</p>
+          <p>声明 31 个阶段（<code>done</code> 为终态）、6 类停机点（<code>work-order</code> / <code>await-confirm</code> / <code>gate-fail</code> / <code>done</code> / <code>aborted</code> / <code>step</code>）、各阶段产物与 <code>onFail</code> 路由（例如 <code>verify</code> 失败 → <code>fix</code>，重试 3 次）。</p>
         </div>
       </div>
     </div>
@@ -1611,12 +1611,12 @@ $ flow-kit run pipeline-run.mjs <span class="kw">start</span> "feat-auth"
 
       <div class="mrow rv">
         <div class="cmd">
-          <span class="c">--ci azure|github|none|both</span>
+          <span class="c">--ci azure|github|gitlab|none|both</span>
           <span class="ex">flow-kit install --ci both</span>
         </div>
         <div class="d">
           <h4>CI 交付面自适应</h4>
-          <p>生成 <code>azure-pipelines.yml</code> 与 <code>.github/workflows/ci.yml</code>。全新安装按 origin 自适应：GitHub → <code>github</code>、Azure → <code>azure</code>，识别不出时 <code>enterprise</code> 档双发、其余 <code>none</code>，<code>lean</code> 等价于 <code>none</code>。选择结果写入清单，<code>upgrade</code> 时自动重放。</p>
+          <p>生成 <code>azure-pipelines.yml</code> 与 <code>.github/workflows/ci.yml</code>。全新安装按 origin 自适应：GitHub → <code>github</code>、Azure → <code>azure</code>、GitLab → <code>gitlab</code>，识别不出时 <code>enterprise</code> 档双发、其余 <code>none</code>，<code>lean</code> 等价于 <code>none</code>。选择结果写入清单，<code>upgrade</code> 时自动重放。</p>
         </div>
       </div>
     </div>

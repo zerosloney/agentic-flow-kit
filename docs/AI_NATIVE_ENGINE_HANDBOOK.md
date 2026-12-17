@@ -769,7 +769,7 @@ MCP 网关负责：
 
 内置工作流 MCP Server（`flow-kit mcp serve`）对外暴露只读 L0 工具（`dag_status`、`dag_plan_preview`、`ticket_distill`、`heal_diagnose`、`prescriptions_query`、`worktree_list`、`gate_check`）与受控 L1 写入/审批工具：`dag_approve` / `dag_reject` 严格限定为 `governor` 与 `orchestrator` 角色可用，`handoff_create` 拒绝所有只读角色且强制锁定发起角色防身份伪造。
 
-带外强制 MCP Server（`flow-kit mcp guard`）把写 / 命令 / 提交收进中介层：`guard_write`、`guard_patch`、`guard_delete`、`guard_shell`、`guard_commit` 分别复用 `pre-write-check` / `pre-shell-check` 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 `reviewer`（只读），写操作需显式 `--role coder` 或等价授权角色；`flow-kit mcp guard --print-config` 输出 `mcpServers` 接线片段；`install/upgrade --guard-mcp [--guard-role coder]` 自动向 MCP-capable 宿主注入该 server，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在有权限模型的宿主（当前 Claude）上 deny 原生 `Write` / `Edit` / `MultiEdit` / `NotebookEdit` / `Bash(*)`，只保留 guard MCP 入口；每次调用写 `.agents/mcp-audit.jsonl`。
+带外强制 MCP Server（`flow-kit mcp guard`）把写 / 命令 / 提交收进中介层：`guard_write`、`guard_patch`、`guard_delete`、`guard_shell`、`guard_commit` 分别复用 `pre-write-check` / `pre-shell-check` 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 `reviewer`（只读），写操作需显式 `--role coder` 或等价授权角色；`flow-kit mcp guard --print-config` 输出 `mcpServers` 接线片段；`install/upgrade --guard-mcp [--guard-role coder]` 自动向 MCP-capable 宿主注入该 server，`--no-guard-mcp` 摘除，`doctor` 对缺失/role 漂移判 fail；`--guard-strict` 在声明了 `permissions.guardStrict` 的宿主（Claude Code、Qwen、OpenCode）上 deny 原生写 / 命令工具（如 Claude 的 `Write` / `Edit` / `MultiEdit` / `NotebookEdit` / `Bash(*)`、Qwen 的 `write_file` / `edit` / `replace` / `multiedit` / `run_shell_command` / `shell` / `Bash(*)`、OpenCode `map` 权限模型的 `edit` / `bash`），只保留 guard MCP 入口，其余宿主由 `doctor` 告警未强制；每次调用写 `.agents/mcp-audit.jsonl`。
 
 沙箱负责：
 
@@ -818,6 +818,9 @@ A-SBOM 覆盖提示词规则、技能、MCP 服务、模型与运行时配置；
 flow-kit metrics report --days 30
 flow-kit timeline list
 flow-kit timeline --run <run-id>
+flow-kit runtime list --stats
+flow-kit runtime trace --run <run-id>
+flow-kit hud --json
 ```
 
 数据源包括：
@@ -827,6 +830,7 @@ flow-kit timeline --run <run-id>
 - git 提交历史；
 - review 工件（reviews.d）；
 - MCP 审计日志；
+- runtime 状态与单步 Guard 轨迹归因（`runtime trace` 与 `hud` 看板同源）；
 - DAG 运行与自愈记录。
 
 eval 记录与 usage 台账由 `flow-kit run observability.mjs` 单独读取。
@@ -975,7 +979,7 @@ CLI 本身是一个确定性的安装、治理和自动化工具。没有 Claude
 - 生成 attestation、SBOM；
 - 查看 workflow 状态、任务投影、指标；
 - 周常离线演进审计（`flow-kit evolve`：派生经验、dream、评测状态、结果指标、技能候选，只出报告/提案）；
-- 混合运行时（`flow-kit runtime run`：引擎拥有宏循环/上下文/验证/预算/续跑，单步模型仍由外部 CLI 执行；`--guard` 让引擎侧验证走 Guard Gateway，`--guard-max-calls` 设每 run 配额；`--verification` 可重复、`--verify-plan` 支持影响面选测与全量回退；上下文带代码符号/导入索引、有界 diff 与符号片段；终止后用量/失败写回 usage 与 session-log 台账；`runtime list --stats` 汇总完成率/成本/停机原因）；
+- 混合运行时（`flow-kit runtime run`：引擎拥有宏循环/上下文/验证/预算/续跑，单步模型仍由外部 CLI 执行；`--guard` 让引擎侧验证走 Guard Gateway，`--guard-max-calls` 设每 run 配额；`--verification` 可重复、`--verify-plan` 支持影响面选测与全量回退；上下文带代码符号/导入索引、有界 diff 与符号片段；终止后用量/失败写回 usage 与 session-log 台账；`runtime list --stats` 汇总完成率/成本/停机原因，`runtime trace --run <id>` 汇总单步 Guard 轨迹归因并与 `flow-kit hud` 看板同源展示）；
 - 推进 `pipeline-run` 的确定性状态。
 
 例如：
@@ -1215,6 +1219,9 @@ CLI 是 Agent 与 CI 的确定性执行面。日常任务优先使用宿主命�
 | `flow-kit workflow scope` | 改动范围与语义沙箱（引擎面白名单与 manifest 托管件免声明） |
 | `flow-kit workflow test-impact` | 动态选测 |
 | `flow-kit workflow handoff` | 生成交接卡片 |
+| `flow-kit workflow compile` / `conformance` | 编译跨宿主 Workflow IR / 校验跨宿主语义一致性 |
+| `flow-kit workflow journal` / `bridge` | 统一运行台账与证据链 / 导入原生运行快照 |
+| `flow-kit workflow verify-plan` / `schedule` / `approvals` | 智能验证规划 / 成本时延调度 / 审批工作台 |
 | `flow-kit workflow dag` | DAG 多智能体执行、审批、预算与预置模板 |
 | `flow-kit workflow import` | 导入外部需求文档生成 workflow intent/plan 草稿 |
 | `flow-kit workflow ticket` | 工单路由 |
@@ -1281,11 +1288,11 @@ Hook 诊断还支持 `check`、`status`、`test` 子命令，用于检查接线�
 | `flow-kit shadow-run` | 影子试跑 |
 | `flow-kit eval` | 行为评测 |
 | `flow-kit evolve` | 周常离线演进审计：经验派生、dream、评测/结果指标、技能候选，出报告与提案 |
-| `flow-kit runtime` | 混合运行时：宏循环/上下文/验证/预算/续跑；`--guard` 验证走 Guard Gateway 且 `--guard-max-calls` 限每 run 配额；多命令与 `--verify-plan` 影响面选测/全量回退；代码符号/导入索引、diff 与符号片段进上下文；用量/失败回流 usage 与 session-log；`list --stats` 汇总完成率与成本；单步模型由外部 CLI 执行 |
+| `flow-kit runtime` | 混合运行时：`run\|status\|trace\|list`；宏循环/上下文/验证/预算/续跑；`--guard` 验证走 Guard Gateway 且 `--guard-max-calls` 限每 run 配额；多命令与 `--verify-plan` 影响面选测/全量回退；代码符号/导入索引、diff 与符号片段进上下文；用量/失败回流 usage 与 session-log；`trace --run <id>` 汇总单步 Guard 轨迹归因并与 `hud` 看板联动；`list --stats` 汇总完成率与成本；单步模型由外部 CLI 执行 |
 | `flow-kit optimize-skill` | 技能自优化 |
 | `flow-kit skills` | 技能 lint、eval、审计（安装用 `flow-kit add-skill`） |
 | `flow-kit wiki` | 知识库检索与一致性 |
-| `flow-kit workspace` | 多仓聚合 |
+| `flow-kit workspace` | 多仓聚合（`init` / `status` / `dag`） |
 | `flow-kit devcontainer` | 开发容器检查与构建 |
 
 ### 11.6 退出码与 JSON 输出契约

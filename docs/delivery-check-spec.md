@@ -1,8 +1,8 @@
 # `flow-kit delivery check` 规格与测试矩阵
 
-> 状态：Accepted，owner 已确认门禁语义
+> 状态：Accepted 并已实现，owner 已确认门禁语义
 > 日期：2026-12-06
-> 范围：只定义命令契约、门禁语义与测试矩阵；本文件不代表实现已开始。
+> 范围：命令契约、门禁语义与测试矩阵；实现回执见 §9。
 > 前置能力：`delivery record|promote|rollback`、`delivery observe|status`、`flow-kit-delivery-observation/v1`。
 
 ## 1. 目标与非目标
@@ -137,7 +137,7 @@ flow-kit delivery check --record <record-id> [--on-degraded warn|fail] [--on-ins
 | 0 | pass 或 warn |
 | 1 | 门禁 fail，或部署/观察台账损坏、观察完整性校验失败 |
 | 2 | 用法错误：缺少 `--record`、非法策略值、非法 `--max-age-seconds` |
-| 3 | 部署记录不存在或 ID 不唯一（拟新增 `DELIVERY_RECORD_NOT_FOUND`） |
+| 3 | 部署记录不存在或 ID 不唯一（`DELIVERY_RECORD_NOT_FOUND`） |
 | 5 | 无法读取文件等 IO 错误 |
 
 说明：

@@ -1,5 +1,7 @@
 # 代码库架构治理与降熵演化进度表 (Refactoring Progress)
 
+> 说明：本文件是 2026-12-07 重构收口的进度快照，测试计数与模块清单为当时基线；当前状态以 `npm test` 与 `docs/MODULE_MAP.md` 为准。
+
 > 分支：`refactor/arch-governance`（已 Fast-Forward 合入 `main`）
 > 基线：1952 tests, 1948 pass, 0 fail, 4 skipped | 4/4 repo checks pass
 > 最终状态：2439 tests, 2433 pass, 0 fail, 6 skipped | 循环依赖 0 | 跨层违规 0 | src→templates 反向依赖 0 | 100% 通过
@@ -104,7 +106,7 @@
 - [x] 强化 `archive-sweep.mjs` 空仓库与 Git 缺失边界容错（`loadLastTouch` try-catch 保护）
 - [x] 新增 `templates/engine/.agents/skills/workflow/SKILL.md` 权威技能契约与英文覆盖
 - [x] 联动对齐 `workflow-closeout` 与 `wiki` 技能，推荐一等 CLI 命令
-- [x] 全面更新工程文档与脚手架指南（`README.md`、`docs/AI_NATIVE_ENGINE_HANDBOOK.md`、`docs/AI_NATIVE_ENGINE_HANDBOOK.html`、`templates/scaffold/workflow/README.md`）
+- [x] 全面更新工程文档与脚手架指南（`README.md`、`docs/AI_NATIVE_ENGINE_HANDBOOK.md`、`docs/handbook.html`、`templates/scaffold/workflow/README.md`）
 - [x] 补充 `tests/skills.test.mjs` 与 `tests/en.test.mjs` 端到端回归断言
 - [x] 新增 `flow-kit workflow new`（别名 `init-task` / `create`）P1 任务创建脚手架：
   - 自动化受限 frontmatter 结构与日期、模块自动发现

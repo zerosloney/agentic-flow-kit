@@ -1547,7 +1547,7 @@ metrics / secrets / runtime / sbom / gateway</code></pre>
 
 <p>内置工作流 MCP Server（<code>flow-kit mcp serve</code>）对外暴露只读 L0 工具（<code>dag_status</code>、<code>dag_plan_preview</code>、<code>ticket_distill</code>、<code>heal_diagnose</code>、<code>prescriptions_query</code>、<code>worktree_list</code>、<code>gate_check</code>）与受控 L1 写入/审批工具：<code>dag_approve</code> / <code>dag_reject</code> 严格限定为 <code>governor</code> 与 <code>orchestrator</code> 角色可用，<code>handoff_create</code> 拒绝所有只读角色且强制锁定发起角色防身份伪造。</p>
 
-<p>带外强制 MCP Server（<code>flow-kit mcp guard</code>）把写 / 命令 / 提交收进中介层：<code>guard_write</code>、<code>guard_patch</code>、<code>guard_delete</code>、<code>guard_shell</code>、<code>guard_commit</code> 分别复用 <code>pre-write-check</code> / <code>pre-shell-check</code> 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 <code>reviewer</code>（只读），写操作需显式 <code>--role coder</code> 或等价授权角色；<code>flow-kit mcp guard --print-config</code> 输出 <code>mcpServers</code> 接线片段；<code>install/upgrade --guard-mcp [--guard-role coder]</code> 自动向 MCP-capable 宿主注入该 server，<code>--no-guard-mcp</code> 摘除，<code>doctor</code> 对缺失/role 漂移判 fail；<code>--guard-strict</code> 在有权限模型的宿主（当前 Claude）上 deny 原生 <code>Write</code> / <code>Edit</code> / <code>MultiEdit</code> / <code>NotebookEdit</code> / <code>Bash(*)</code>，只保留 guard MCP 入口；每次调用写 <code>.agents/mcp-audit.jsonl</code>。</p>
+<p>带外强制 MCP Server（<code>flow-kit mcp guard</code>）把写 / 命令 / 提交收进中介层：<code>guard_write</code>、<code>guard_patch</code>、<code>guard_delete</code>、<code>guard_shell</code>、<code>guard_commit</code> 分别复用 <code>pre-write-check</code> / <code>pre-shell-check</code> 判据，动作前 fail-closed；路径与 cwd 限制在目标根内，命令按引号切分且拒绝 shell 元字符，commit 只提交已暂存内容。默认角色 <code>reviewer</code>（只读），写操作需显式 <code>--role coder</code> 或等价授权角色；<code>flow-kit mcp guard --print-config</code> 输出 <code>mcpServers</code> 接线片段；<code>install/upgrade --guard-mcp [--guard-role coder]</code> 自动向 MCP-capable 宿主注入该 server，<code>--no-guard-mcp</code> 摘除，<code>doctor</code> 对缺失/role 漂移判 fail；<code>--guard-strict</code> 在声明了 <code>permissions.guardStrict</code> 的宿主（Claude Code、Qwen、OpenCode）上 deny 原生写 / 命令工具（如 Claude 的 <code>Write</code> / <code>Edit</code> / <code>MultiEdit</code> / <code>NotebookEdit</code> / <code>Bash(*)</code>、Qwen 的 <code>write_file</code> / <code>edit</code> / <code>replace</code> / <code>multiedit</code> / <code>run_shell_command</code> / <code>shell</code> / <code>Bash(*)</code>、OpenCode <code>map</code> 权限模型的 <code>edit</code> / <code>bash</code>），只保留 guard MCP 入口，其余宿主由 <code>doctor</code> 告警未强制；每次调用写 <code>.agents/mcp-audit.jsonl</code>。</p>
 
 <p>沙箱负责：</p>
 
@@ -1619,7 +1619,10 @@ flow-kit sandbox exec &quot;npm test&quot; --offline</code></pre>
   </div>
   <pre><code class="language-bash">flow-kit metrics report --days 30
 flow-kit timeline list
-flow-kit timeline --run &lt;run-id&gt;</code></pre>
+flow-kit timeline --run &lt;run-id&gt;
+flow-kit runtime list --stats
+flow-kit runtime trace --run &lt;run-id&gt;
+flow-kit hud --json</code></pre>
 </div>
 
 <p>数据源包括：</p>
@@ -1629,6 +1632,7 @@ flow-kit timeline --run &lt;run-id&gt;</code></pre>
 <li class="indent-0">git 提交历史；</li>
 <li class="indent-0">review 工件（reviews.d）；</li>
 <li class="indent-0">MCP 审计日志；</li>
+<li class="indent-0">runtime 状态与单步 Guard 轨迹归因（<code>runtime trace</code> 与 <code>hud</code> 看板同源）；</li>
 <li class="indent-0">DAG 运行与自愈记录。</li>
 
 <p>eval 记录与 usage 台账由 <code>flow-kit run observability.mjs</code> 单独读取。</p>
@@ -1825,7 +1829,7 @@ flow-kit remove-skill my-skill --target .</code></pre>
 <li class="indent-0">生成 attestation、SBOM；</li>
 <li class="indent-0">查看 workflow 状态、任务投影、指标；</li>
 <li class="indent-0">周常离线演进审计（<code>flow-kit evolve</code>：派生经验、dream、评测状态、结果指标、技能候选，只出报告/提案）；</li>
-<li class="indent-0">混合运行时（<code>flow-kit runtime run</code>：引擎拥有宏循环/上下文/验证/预算/续跑，单步模型仍由外部 CLI 执行；<code>--guard</code> 让引擎侧验证走 Guard Gateway，<code>--guard-max-calls</code> 设每 run 配额；<code>--verification</code> 可重复、<code>--verify-plan</code> 支持影响面选测与全量回退；上下文带代码符号/导入索引、有界 diff 与符号片段；终止后用量/失败写回 usage 与 session-log 台账；<code>runtime list --stats</code> 汇总完成率/成本/停机原因）；</li>
+<li class="indent-0">混合运行时（<code>flow-kit runtime run</code>：引擎拥有宏循环/上下文/验证/预算/续跑，单步模型仍由外部 CLI 执行；<code>--guard</code> 让引擎侧验证走 Guard Gateway，<code>--guard-max-calls</code> 设每 run 配额；<code>--verification</code> 可重复、<code>--verify-plan</code> 支持影响面选测与全量回退；上下文带代码符号/导入索引、有界 diff 与符号片段；终止后用量/失败写回 usage 与 session-log 台账；<code>runtime list --stats</code> 汇总完成率/成本/停机原因，<code>runtime trace --run &lt;id&gt;</code> 汇总单步 Guard 轨迹归因并与 <code>flow-kit hud</code> 看板同源展示）；</li>
 <li class="indent-0">推进 <code>pipeline-run</code> 的确定性状态。</li>
 
 <p>例如：</p>
@@ -2184,6 +2188,9 @@ flow-kit gate --strict</code></pre>
 <tr><td><code>flow-kit workflow scope</code></td><td>改动范围与语义沙箱（引擎面白名单与 manifest 托管件免声明）</td></tr>
 <tr><td><code>flow-kit workflow test-impact</code></td><td>动态选测</td></tr>
 <tr><td><code>flow-kit workflow handoff</code></td><td>生成交接卡片</td></tr>
+<tr><td><code>flow-kit workflow compile</code> / <code>conformance</code></td><td>编译跨宿主 Workflow IR / 校验跨宿主语义一致性</td></tr>
+<tr><td><code>flow-kit workflow journal</code> / <code>bridge</code></td><td>统一运行台账与证据链 / 导入原生运行快照</td></tr>
+<tr><td><code>flow-kit workflow verify-plan</code> / <code>schedule</code> / <code>approvals</code></td><td>智能验证规划 / 成本时延调度 / 审批工作台</td></tr>
 <tr><td><code>flow-kit workflow dag</code></td><td>DAG 多智能体执行、审批、预算与预置模板</td></tr>
 <tr><td><code>flow-kit workflow import</code></td><td>导入外部需求文档生成 workflow intent/plan 草稿</td></tr>
 <tr><td><code>flow-kit workflow ticket</code></td><td>工单路由</td></tr>
@@ -2264,11 +2271,11 @@ flow-kit hook --help</code></pre>
 <tr><td><code>flow-kit shadow-run</code></td><td>影子试跑</td></tr>
 <tr><td><code>flow-kit eval</code></td><td>行为评测</td></tr>
 <tr><td><code>flow-kit evolve</code></td><td>周常离线演进审计：经验派生、dream、评测/结果指标、技能候选，出报告与提案</td></tr>
-<tr><td><code>flow-kit runtime</code></td><td>混合运行时：宏循环/上下文/验证/预算/续跑；<code>--guard</code> 验证走 Guard Gateway 且 <code>--guard-max-calls</code> 限每 run 配额；多命令与 <code>--verify-plan</code> 影响面选测/全量回退；代码符号/导入索引、diff 与符号片段进上下文；用量/失败回流 usage 与 session-log；<code>list --stats</code> 汇总完成率与成本；单步模型由外部 CLI 执行</td></tr>
+<tr><td><code>flow-kit runtime</code></td><td>混合运行时：`run\</td></tr>
 <tr><td><code>flow-kit optimize-skill</code></td><td>技能自优化</td></tr>
 <tr><td><code>flow-kit skills</code></td><td>技能 lint、eval、审计（安装用 <code>flow-kit add-skill</code>）</td></tr>
 <tr><td><code>flow-kit wiki</code></td><td>知识库检索与一致性</td></tr>
-<tr><td><code>flow-kit workspace</code></td><td>多仓聚合</td></tr>
+<tr><td><code>flow-kit workspace</code></td><td>多仓聚合（<code>init</code> / <code>status</code> / <code>dag</code>）</td></tr>
 <tr><td><code>flow-kit devcontainer</code></td><td>开发容器检查与构建</td></tr>
 </tbody></table></div>
 
