@@ -160,6 +160,8 @@ function ensureEventLog(target, runId) {
   if (fs.existsSync(file)) return;
   const snapshot = readWorkflowRun(target, runId);
   if (snapshot.eventLog) invalid(`workflow event log missing for '${runId}'`, 'WORKFLOW_RUN_CORRUPT');
+  // 兼容读取：升级前的 run 快照只带 events 数组，首次写 eventLog 时在此迁移。
+  // 移除条件：所有受支持的 run 快照均带 eventLog；届时本分支与 snapshot.events 一并删除（下个主版本评估）。
   const legacy = Array.isArray(snapshot.events) ? snapshot.events : [];
   let prevHash = null;
   const lines = [];

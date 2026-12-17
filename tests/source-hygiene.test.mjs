@@ -82,6 +82,19 @@ test('bare empty catch is registered in the baseline', (t) => {
   assert.deepEqual(problems, []);
 });
 
+test('tools with a parseArgs wrapper route through the shared parser', () => {
+  const toolsDir = path.join(KIT, 'tools');
+  const problems = [];
+  for (const name of fs.readdirSync(toolsDir).filter((n) => n.endsWith('.mjs'))) {
+    const source = fs.readFileSync(path.join(toolsDir, name), 'utf8');
+    // 用原始源码 + 行首锚点：arch-guard 的 stripComments 会被行注释里的 `src/*.mjs` 误判为块注释起点。
+    if (/^\s*function\s+parseArgs\b/m.test(source) && !/from\s+['"]\.\.\/src\/cli\/tool-args\.mjs['"]/.test(source)) {
+      problems.push(name);
+    }
+  }
+  assert.deepEqual(problems, [], `请改用 src/cli/tool-args.mjs 的 parseToolArgs：${problems.join(', ')}`);
+});
+
 test('new JSON file reads go through readJsonSync', (t) => {
   assert.deepEqual(readJsonSync(path.join(KIT, 'package.json')).name, 'agentic-flow-kit');
   const dir = makeTmp('flow-kit-json-sync-');

@@ -28,6 +28,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseToolArgs } from "../src/cli/tool-args.mjs";
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, "..");
 const USAGE =
@@ -45,39 +46,19 @@ function toPosix(filePath) {
 
 /** 解析命令行；参数错误抛异常，由 main 映射为退出码 2。 */
 function parseArgs(argv) {
-  const opts = {
-    out: null,
-    coverageRoot: null,
-    concurrency: 4,
-    root: DEFAULT_ROOT,
-    help: false,
-  };
-  const takeValue = (arg, index) => {
-    const value = argv[index + 1];
-    if (value === undefined || value.startsWith("--")) throw new Error(`${arg} 缺少参数值`);
-    return value;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--out") {
-      opts.out = takeValue(arg, i);
-      i++;
-    } else if (arg === "--coverage-root") {
-      opts.coverageRoot = takeValue(arg, i);
-      i++;
-    } else if (arg === "--concurrency") {
-      const raw = takeValue(arg, i);
-      i++;
-      if (!/^\d+$/.test(raw) || Number(raw) < 1) throw new Error("--concurrency 必须是正整数");
-      opts.concurrency = Number(raw);
-    } else if (arg === "--root") {
-      opts.root = takeValue(arg, i);
-      i++;
-    } else if (arg === "--help" || arg === "-h") {
-      opts.help = true;
-    } else {
-      throw new Error(`未知参数：${arg}`);
-    }
+  const opts = parseToolArgs(argv, {
+    defaults: { out: null, coverageRoot: null, concurrency: 4, root: DEFAULT_ROOT, help: false },
+    booleans: ["help"],
+    values: ["out", "coverage-root", "concurrency", "root"],
+    map: { "coverage-root": "coverageRoot" },
+    aliases: { "-h": "--help" },
+    unknown: "throw",
+    positional: "throw",
+    missingValue: "throw",
+  });
+  if (typeof opts.concurrency === "string") {
+    if (!/^\d+$/.test(opts.concurrency) || Number(opts.concurrency) < 1) throw new Error("--concurrency 必须是正整数");
+    opts.concurrency = Number(opts.concurrency);
   }
   if (!opts.help && !opts.out) throw new Error("缺少必填参数 --out <report.json>");
   return opts;

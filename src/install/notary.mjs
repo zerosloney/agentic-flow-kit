@@ -17,7 +17,8 @@ export const ALGORITHMS = {
 
 export const DEFAULT_KEY_NAME = 'flow-kit-key';
 
-// 默认公钥位置（keygen/sign/verify 的约定路径），兼容手工放置的历史路径 .agents/notary/public.pem
+// 默认公钥位置（keygen/sign/verify 的约定路径），兼容手工放置的历史路径 .agents/notary/public.pem。
+// 移除条件：目标项目至少经过一次 keygen 迁移、不再存在 .agents/notary/ 密钥（下个主版本评估）。
 export function resolvePublicKeyPath(target) {
   const primary = path.join(target, '.agents', 'keys', `${DEFAULT_KEY_NAME}.pub.pem`);
   const legacy = path.join(target, '.agents', 'notary', 'public.pem');
@@ -26,7 +27,8 @@ export function resolvePublicKeyPath(target) {
   return primary;
 }
 
-// 默认私钥位置（keygen/sign 的约定路径），兼容 govern fix 生成的 .agents/notary/private.pem
+// 默认私钥位置（keygen/sign 的约定路径），兼容 govern fix 生成的 .agents/notary/private.pem。
+// 移除条件：目标项目至少经过一次 keygen 迁移、不再存在 .agents/notary/ 密钥（下个主版本评估）。
 export function resolvePrivateKeyPath(target) {
   const primary = path.join(target, '.agents', 'keys', `${DEFAULT_KEY_NAME}.pem`);
   const legacy = path.join(target, '.agents', 'notary', 'private.pem');

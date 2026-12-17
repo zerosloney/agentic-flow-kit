@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { parseToolArgs } from "../src/cli/tool-args.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(HERE, "..");
@@ -295,14 +296,17 @@ export function runSample({
 }
 
 function parseArgs(argv) {
-  const opts = { list: false, json: false, filter: "", timeoutMs: 180000 };
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    if (a === "--list") opts.list = true;
-    else if (a === "--json") opts.json = true;
-    else if (a === "--filter") opts.filter = argv[++i] || "";
-    else if (a === "--timeout") opts.timeoutMs = Number(argv[++i]) || opts.timeoutMs;
-  }
+  const opts = parseToolArgs(argv, {
+    defaults: { list: false, json: false, filter: "", timeoutMs: 180000 },
+    booleans: ["list", "json"],
+    values: ["filter", "timeout"],
+    map: { timeout: "timeoutMs" },
+    unknown: "ignore",
+    positional: "ignore",
+    missingValue: "ignore",
+  });
+  opts.filter = opts.filter ?? "";
+  opts.timeoutMs = Number(opts.timeoutMs) || 180000;
   return opts;
 }
 

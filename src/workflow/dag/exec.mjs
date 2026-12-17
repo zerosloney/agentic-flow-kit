@@ -59,6 +59,33 @@ export function symmetricDiffPaths(before, after) {
   return diff;
 }
 
+// 终止子进程树单源：POSIX 走独立进程组负 pid，win32 走 taskkill /T /F。
+// 返回延迟 SIGKILL 定时器（win32 与无 pid 时返回 null），由调用方决定 unref 与结算时机。
+export function terminateProcessTree(child) {
+  if (process.platform === 'win32' && child.pid) {
+    const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    killer.on('error', () => {});
+    try {
+      child.kill('SIGTERM');
+    } catch {}
+    return null;
+  }
+  if (!child.pid) {
+    try {
+      child.kill('SIGTERM');
+    } catch {}
+    return null;
+  }
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {}
+  return setTimeout(() => {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {}
+  }, 1000);
+}
+
 export function runCommandAsync(command, { cwd, env, timeoutMs }) {
   return new Promise((resolve) => {
     const child = spawn(command, {
@@ -102,24 +129,8 @@ export function runCommandAsync(command, { cwd, env, timeoutMs }) {
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
-        if (process.platform === 'win32' && child.pid) {
-          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-          killer.on('error', () => {});
-          try {
-            child.kill('SIGTERM');
-          } catch {}
-        } else if (child.pid) {
-          // 负 pid 信号覆盖 detached 进程组，孙进程不再孤儿化
-          try {
-            process.kill(-child.pid, 'SIGTERM');
-          } catch {}
-          forceKillTimer = setTimeout(() => {
-            try {
-              process.kill(-child.pid, 'SIGKILL');
-            } catch {}
-          }, 1000);
-          forceKillTimer.unref?.();
-        }
+        forceKillTimer = terminateProcessTree(child);
+        forceKillTimer?.unref?.();
         settleTimer = setTimeout(() => {
           child.stdout?.destroy();
           child.stderr?.destroy();

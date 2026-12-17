@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseToolArgs } from "../src/cli/tool-args.mjs";
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, "..");
 const DEFAULT_DURATIONS = path.join(DEFAULT_ROOT, "tools", "test-durations.json");
@@ -100,16 +101,17 @@ const USAGE =
   "用法：node tools/test-shard.mjs --count <N> --index <i> [--durations tools/test-durations.json] [--root <dir>]";
 
 function parseArgs(argv) {
-  const opts = { count: undefined, index: undefined, durations: undefined, root: undefined };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--count") opts.count = argv[++i];
-    else if (arg === "--index") opts.index = argv[++i];
-    else if (arg === "--durations") opts.durations = argv[++i];
-    else if (arg === "--root") opts.root = argv[++i];
-    else throw new Error(`未知参数 ${JSON.stringify(arg)}\n${USAGE}`);
+  try {
+    return parseToolArgs(argv, {
+      defaults: { count: undefined, index: undefined, durations: undefined, root: undefined },
+      values: ["count", "index", "durations", "root"],
+      unknown: "throw",
+      positional: "throw",
+      missingValue: "ignore",
+    });
+  } catch (err) {
+    throw new Error(`${err.message}\n${USAGE}`);
   }
-  return opts;
 }
 
 /** 严格解析整数参数；缺失/非整数返回 null。 */

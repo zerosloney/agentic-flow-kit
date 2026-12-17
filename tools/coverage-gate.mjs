@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { parseToolArgs } from "../src/cli/tool-args.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(HERE, "..");
@@ -134,16 +135,18 @@ export function runGate({
 }
 
 function parseArgs(argv) {
-  const opts = { json: false, since: "origin/main", threshold: 60, scope: "src/", allowlistPath: null, files: null, logPath: null };
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    if (a === "--json") opts.json = true;
-    else if (a === "--log") opts.logPath = argv[++i];
-    else if (a === "--since") opts.since = argv[++i];
-    else if (a === "--threshold") opts.threshold = Number(argv[++i]);
-    else if (a === "--scope") opts.scope = argv[++i];
-    else if (a === "--allow") opts.allowlistPath = argv[++i];
-    else if (a === "--files") opts.files = (argv[++i] || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const opts = parseToolArgs(argv, {
+    defaults: { json: false, since: "origin/main", threshold: 60, scope: "src/", allowlistPath: null, files: null, logPath: null },
+    booleans: ["json"],
+    values: ["log", "since", "threshold", "scope", "allow", "files"],
+    map: { log: "logPath", allow: "allowlistPath" },
+    unknown: "ignore",
+    positional: "ignore",
+    missingValue: "ignore",
+  });
+  opts.threshold = Number(opts.threshold);
+  if (opts.files !== null) {
+    opts.files = String(opts.files ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   }
   return opts;
 }

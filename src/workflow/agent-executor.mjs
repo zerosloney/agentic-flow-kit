@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import roleRegistry from '../kernel/role-registry.cjs';
 import { scrubSecrets, deepScrubSecrets } from './ticket-router.mjs';
-import { getGitStatusPaths, symmetricDiffPaths } from './dag/exec.mjs';
+import { getGitStatusPaths, symmetricDiffPaths, terminateProcessTree } from './dag/exec.mjs';
 import { buildWorkflowChildEnv, resolveMcpToolPolicyPath } from './child-env.mjs';
 import { normalizeModelFamily } from '../governance/agent-gateway.mjs';
 import { applySchedulingPolicy, DEFAULT_SCHEDULING } from './scheduling-policy.mjs';
@@ -720,26 +720,7 @@ export function runProcessWithStdin({
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
-        if (process.platform === 'win32' && child.pid) {
-          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-          killer.on('error', () => {});
-          try {
-            child.kill('SIGTERM');
-          } catch {}
-        } else if (child.pid) {
-          try {
-            process.kill(-child.pid, 'SIGTERM');
-          } catch {}
-          forceKillTimer = setTimeout(() => {
-            try {
-              process.kill(-child.pid, 'SIGKILL');
-            } catch {}
-          }, 1000);
-        } else {
-          try {
-            child.kill('SIGTERM');
-          } catch {}
-        }
+        forceKillTimer = terminateProcessTree(child);
         settleTimer = setTimeout(() => {
           finish({
             ok: false,

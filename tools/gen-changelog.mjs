@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { parseToolArgs } from '../src/cli/tool-args.mjs';
 
 // —— 纯函数层 ——
 
@@ -133,20 +134,21 @@ function buildSections(root) {
 const USAGE = '用法: node tools/gen-changelog.mjs [--check] | --write | --notes [--to <version>]';
 
 function parseArgs(argv) {
-  let mode = 'check';
-  let to = null;
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--write') mode = 'write';
-    else if (arg === '--check') mode = 'check';
-    else if (arg === '--notes') mode = 'notes';
-    else if (arg === '--to') {
-      to = argv[++i];
-      if (!to) throw new Error(`--to 缺少版本参数\n${USAGE}`);
-    } else throw new Error(`未知参数 ${arg}\n${USAGE}`);
+  let opts;
+  try {
+    opts = parseToolArgs(argv, {
+      defaults: { mode: 'check', to: null },
+      assign: { write: ['mode', 'write'], check: ['mode', 'check'], notes: ['mode', 'notes'] },
+      values: ['to'],
+      unknown: 'throw',
+      positional: 'throw',
+      missingValue: 'throw',
+    });
+  } catch (err) {
+    throw new Error(`${err.message}\n${USAGE}`);
   }
-  if (to && mode !== 'notes') throw new Error(`--to 只能与 --notes 搭配\n${USAGE}`);
-  return { mode, to };
+  if (opts.to && opts.mode !== 'notes') throw new Error(`--to 只能与 --notes 搭配\n${USAGE}`);
+  return opts;
 }
 
 // 首处差异行号（1 起）；一致返回 null

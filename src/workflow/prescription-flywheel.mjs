@@ -278,6 +278,7 @@ export function loadPrescriptionFile(filePath) {
 
 /**
  * 从单源 .agents/notes/prescriptions.json 加载处方库（无主文件时兼容只读 legacy jsonl）
+ * 移除条件：目标项目已生成 prescriptions.json（迁移只在读取时触发，不写回旧格式）；下个主版本评估删除。
  */
 export function loadPrescriptionStore(target) {
   if (!target) return [];

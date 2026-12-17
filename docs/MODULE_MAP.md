@@ -43,15 +43,15 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 ## 自动生成区
 
 <!-- module-map:begin -->
-- modules: 223 · internal edges: 803 · external bare: 0 · unresolved: 0 · outside: 0
-- graph sha256: 021bdafd2b489cd7
+- modules: 224 · internal edges: 803 · external bare: 0 · unresolved: 0 · outside: 0
+- graph sha256: 0acd1d5f51c70dbc
 
 | 层 | 模块数 |
 |---|---|
 | (src root) | 1 |
 | bin | 1 |
 | ci | 1 |
-| cli | 3 |
+| cli | 4 |
 | commands | 58 |
 | git | 1 |
 | governance | 22 |
@@ -73,6 +73,7 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 | src/cli/args.mjs | cli | — |
 | src/cli/exit.mjs | cli | — |
 | src/cli/main.mjs | cli | src/cli/args.mjs<br>src/commands/add-host.mjs<br>src/commands/adopt-ci.mjs<br>src/commands/adopt.mjs<br>src/commands/arch.mjs<br>src/commands/bundle.mjs<br>src/commands/delivery.mjs<br>src/commands/devcontainer.mjs<br>src/commands/diff.mjs<br>src/commands/docs.mjs<br>src/commands/doctor.mjs<br>src/commands/evolution.mjs<br>src/commands/explain.mjs<br>src/commands/gate.mjs<br>src/commands/govern.mjs<br>src/commands/handoff.mjs<br>src/commands/hud.mjs<br>src/commands/hybrid-runtime.mjs<br>src/commands/install.mjs<br>src/commands/list-hosts.mjs<br>src/commands/mcp.mjs<br>src/commands/metrics.mjs<br>src/commands/new-host.mjs<br>src/commands/notary.mjs<br>src/commands/platform.mjs<br>src/commands/policy.mjs<br>src/commands/prune.mjs<br>src/commands/remove-host.mjs<br>src/commands/rules.mjs<br>src/commands/runtime.mjs<br>src/commands/sandbox.mjs<br>src/commands/sbom.mjs<br>src/commands/skills.mjs<br>src/commands/upgrade.mjs<br>src/commands/wiki.mjs<br>src/commands/workflow.mjs<br>src/commands/workspace.mjs<br>src/hosts/external.mjs<br>src/i18n.mjs<br>src/install/profiles.mjs<br>src/install/runtime-paths.mjs<br>src/tui/wizard.mjs |
+| src/cli/tool-args.mjs | cli | — |
 | src/commands/add-host.mjs | commands | src/cli/args.mjs<br>src/commands/install.mjs<br>src/i18n.mjs<br>src/install/manifest.mjs<br>src/install/target.mjs |
 | src/commands/adopt-ci.mjs | commands | src/cli/args.mjs<br>src/commands/replay.mjs<br>src/install/atomic.mjs<br>src/install/ci-adopt.mjs<br>src/install/lock.mjs<br>src/install/manifest.mjs<br>src/install/plan.mjs<br>src/install/target.mjs<br>src/install/version.mjs<br>src/render/tokens.mjs |
 | src/commands/adopt.mjs | commands | src/cli/args.mjs<br>src/commands/diff.mjs<br>src/commands/install.mjs<br>src/hosts/detect.mjs<br>src/hosts/registry.mjs<br>src/install/apply.mjs<br>src/install/derived.mjs<br>src/install/lock.mjs<br>src/install/manifest.mjs<br>src/install/packs.mjs<br>src/install/plan.mjs<br>src/install/target.mjs<br>src/install/version.mjs |
