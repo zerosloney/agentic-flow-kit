@@ -6,9 +6,33 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveRuntimeHook, resolveRuntimeRoot, resolveRuntimeScript, runtimeEnv } from '../src/commands/runtime-helpers.mjs';
+import { stripComments } from '../src/install/arch-guard.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(KIT, 'bin', 'flow-kit.mjs');
+
+test('runtime helpers stay single-source: consumers import, never re-implement', () => {
+  const commandsDir = path.join(KIT, 'src', 'commands');
+  const forbidden = /\b(?:function\s+(?:resolveRuntimeRoot|resolveRuntimeScript|resolveRuntimeHook|runtimeEnv|runChild)\b|(?:const|let)\s+(?:RUNTIME_SCRIPTS|RUNTIME_HOOKS)\s*=)/;
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) return walk(abs);
+    return entry.isFile() && entry.name.endsWith('.mjs') ? [abs] : [];
+  });
+  for (const file of walk(commandsDir)) {
+    if (path.basename(file) === 'runtime-helpers.mjs') continue;
+    const code = stripComments(fs.readFileSync(file, 'utf8'), '.mjs');
+    assert.doesNotMatch(
+      code,
+      forbidden,
+      `${path.relative(KIT, file)}: 禁止复制运行时解析实现，请扩展 src/commands/runtime-helpers.mjs 的导出`,
+    );
+  }
+  for (const rel of ['hook.mjs', 'runtime.mjs', 'evolution.mjs']) {
+    const code = stripComments(fs.readFileSync(path.join(commandsDir, rel), 'utf8'), '.mjs');
+    assert.match(code, /from '\.\/runtime-helpers\.mjs'/, `${rel}: 运行时解析必须经 runtime-helpers.mjs`);
+  }
+});
 
 function tmpRepo() {
   const dir = makeTmp('flow-kit-runtime-');

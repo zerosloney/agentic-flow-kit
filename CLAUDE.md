@@ -53,7 +53,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 - **包内运行时收敛**：`isRuntimeEnginePath()`（`src/install/plan.mjs`）为唯一判定源；`.agents/scripts/**`、`.agents/hooks/**` 与 `.agents/tests/**` 不复制到目标项目，统一通过 `flow-kit run <script>` / `flow-kit hook <hook>` 调度。
 - **退出码与 JSON 契约**：所有命令共享 `src/cli/exit.mjs`（0 成功、1 冲突/严格漂移、2 用法、3 target/manifest 缺失、4 未知宿主、5 IO、6 锁冲突）；`--json` 时 stdout 只输出单个 JSON 对象，进度走 stderr；禁止在命令内直接 `process.exit`。
 - **宿主与模型单源**：宿主能力单一来源在 `src/hosts/registry.mjs`，禁止在 `plan.mjs` / `doctor.mjs` 按宿主名分支；模型注入（`src/models/resolve.mjs`）在 `readPlanEntry` 内、渲染与语言覆盖之后执行，`.agents/config/model-roles.local.json` 归用户所有、升级不覆盖。
-- **门禁登记与预算**：新增硬门禁必须同步登记 `.agents/config/mechanism-registry.md` 与 `.agents/config/policy.json` 的 `mechanisms.required`，并严守 `rule-budgets.txt` 字节/单行上限（先量预算再加行）。
+- **门禁登记与预算**：新增硬门禁必须同步登记 `templates/engine/.agents/config/mechanism-registry.md` 与 `templates/engine/.agents/config/policy.json` 的 `mechanisms.required`，并严守 `templates/engine/.agents/config/rule-budgets.txt` 字节/单行上限（先量预算再加行；本仓库根无 `.agents/`，`npm run policy:check` 在临时安装目录校验）。
 - **确认门意图保真**：`confirm-doc` 的 `delegated → approved`（含 `--reconfirm`）引文必须表达计划批准意图，拒绝拿普通任务请求充当计划批准（`BACKLOG #81`）；`commitmentFingerprint` 位于 `stage-gates.mjs`。
 - **TUI 与测试隔离**：`src/tui/screen.mjs` 是唯一直接接触 stdin/stdout 的模块，交互原语须兼顾 `runPrompt` 与 `askLine` 降级路径；测试临时目录一律用 `tests/helpers/tmp.mjs` 的 `makeTmp()`。
 

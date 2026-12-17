@@ -6,6 +6,7 @@
 //   - session-log 只记非 done 的终止原因，按稳定 id 去重；成功不写“失败”。
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeAtomicSync } from '../install/atomic.mjs';
 
 export const USAGE_REL = path.join('.agents', 'usage.jsonl');
 export const SESSION_LOG_DIR_REL = path.join('.agents', 'cache', 'session-logs');
@@ -37,7 +38,7 @@ function dropRows(file, predicate) {
     }
     if (!predicate(row)) kept.push(line);
   }
-  fs.writeFileSync(file, kept.length ? `${kept.join('\n')}\n` : '', 'utf8');
+  writeAtomicSync(file, kept.length ? `${kept.join('\n')}\n` : '');
 }
 
 export function buildRuntimeUsageRow(state, { now = new Date() } = {}) {

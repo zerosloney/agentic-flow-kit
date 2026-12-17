@@ -13,6 +13,7 @@ import {
   readRuntimeState,
   runHybridRuntime,
   runVerification,
+  writeRuntimeState,
 } from '../src/runtime/hybrid-runtime.mjs';
 import { buildCodeIndex } from '../src/runtime/code-index.mjs';
 
@@ -551,4 +552,17 @@ process.stdin.on('data', (d) => raw += d).on('end', () => {
   assert.match(traceHuman.stdout, /Runtime Trace/);
   assert.match(traceHuman.stdout, /guard_write/);
   assert.match(traceHuman.stdout, /guard_shell/);
+});
+
+test('runtime state is written atomically and corruption fails loud instead of restarting', () => {
+  const dir = makeTmp('flow-kit-runtime-state-');
+  const file = writeRuntimeState(dir, { runId: 'run-1', status: 'running', goal: 'keep progress' });
+  assert.equal(readRuntimeState(dir, 'run-1').status, 'running');
+  assert.equal(readRuntimeState(dir, 'missing'), null);
+
+  fs.writeFileSync(file, '{"runId":"run-1",', 'utf8');
+  assert.throws(
+    () => readRuntimeState(dir, 'run-1'),
+    /runtime state corrupted: .*run-1\.json/,
+  );
 });

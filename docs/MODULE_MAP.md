@@ -43,8 +43,8 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 ## 自动生成区
 
 <!-- module-map:begin -->
-- modules: 223 · internal edges: 800 · external bare: 0 · unresolved: 0 · outside: 0
-- graph sha256: 6b69a3b1bc05f11f
+- modules: 223 · internal edges: 802 · external bare: 0 · unresolved: 0 · outside: 0
+- graph sha256: cbfec03036274575
 
 | 层 | 模块数 |
 |---|---|
@@ -228,8 +228,8 @@ flow-kit run confirm-doc.mjs -- workflow/plans/<date>-demo-entropy.md \
 | src/rules/run-tree.mjs | rules | src/rules/process-tree.mjs |
 | src/rules/yaml.mjs | rules | src/rules/errors.mjs |
 | src/runtime/code-index.mjs | runtime | — |
-| src/runtime/hybrid-runtime.mjs | runtime | src/install/mcp-gateway.mjs<br>src/runtime/code-index.mjs<br>src/runtime/run-ledger.mjs<br>src/runtime/verify-plan.mjs<br>src/workflow/agent-executor.mjs |
-| src/runtime/run-ledger.mjs | runtime | — |
+| src/runtime/hybrid-runtime.mjs | runtime | src/install/atomic.mjs<br>src/install/mcp-gateway.mjs<br>src/runtime/code-index.mjs<br>src/runtime/run-ledger.mjs<br>src/runtime/verify-plan.mjs<br>src/workflow/agent-executor.mjs |
+| src/runtime/run-ledger.mjs | runtime | src/install/atomic.mjs |
 | src/runtime/runtime-stats.mjs | runtime | — |
 | src/runtime/verify-plan.mjs | runtime | — |
 | src/skills/eval-harness.mjs | skills | src/install/execution-guardrails.mjs<br>src/install/sandbox.mjs<br>src/skills/lock.mjs |

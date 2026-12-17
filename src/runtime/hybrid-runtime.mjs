@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { buildCodeIndex, queryCodeIndex } from './code-index.mjs';
 import { recordRuntimeLedgers } from './run-ledger.mjs';
+import { writeAtomicSync } from '../install/atomic.mjs';
 import { parseSelectorOutput } from './verify-plan.mjs';
 import { queryMcpAudit } from '../install/mcp-gateway.mjs';
 import {
@@ -82,10 +83,19 @@ export function createRunId(goal) {
 }
 
 export function readRuntimeState(target, runId) {
+  const file = statePath(target, runId);
+  let text;
   try {
-    return JSON.parse(fs.readFileSync(statePath(target, runId), 'utf8'));
-  } catch {
-    return null;
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    // 损坏状态不得当成“没有状态”：否则断点续跑会静默重启并丢失进度。
+    throw new Error(`runtime state corrupted: ${path.relative(target, file)} (${err.message})`);
   }
 }
 
@@ -108,8 +118,7 @@ export function listRuntimeStates(target) {
 
 export function writeRuntimeState(target, state) {
   const file = statePath(target, state.runId);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  writeAtomicSync(file, `${JSON.stringify(state, null, 2)}\n`);
   return file;
 }
 
