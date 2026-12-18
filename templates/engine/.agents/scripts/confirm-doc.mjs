@@ -461,7 +461,7 @@ if (isMain) {
       quote: delegatedQuote, doc, excludeBatch: batch, batchDocs: docs,
     });
     if (!reused) return false;
-    console.error(`❌ ${doc} 未过跨文档引文复用门：这句原话已于 ${reused.ts || '未知时间'} 用于另一份文档 ${reused.doc}——同一句有实义的原话不能换一份文档再用（原话后面拼进别的内容、或只取其中的片段，都算复用）（本份未落账、未写盘）`);
+    console.error(`❌ ${doc} [L1-CLOSE-02] 未过跨文档引文复用门：这句原话已于 ${reused.ts || '未知时间'} 用于另一份文档 ${reused.doc}——同一句有实义的原话不能换一份文档再用（原话后面拼进别的内容、或只取其中的片段，都算复用）（本份未落账、未写盘）`);
     console.error('   若这些文档本就来自同一次放行：先 flow-kit run confirm-doc.mjs <已批准文档> --revert --delegated "<该次放行原话>" 撤销先前的单份批准，再用 --batch 把同批文档一次确认；不要手改状态行或删台账分片');
     console.error('   就本文档向用户另行取得原话，或改走 TTY 确认；L1 多份属同一次放行的，应在首次确认时就用 --batch 一次代录');
     refused++;
@@ -507,7 +507,7 @@ if (isMain) {
       })();
       const stateGate = ledgerStateGate(root, doc, { st, hasFingerprint, rows: priorDelegatedRows });
       if (!stateGate.ok) {
-        console.error(`❌ ${doc} 未过台账对账门（stage-gates）：${stateGate.reason}`);
+        console.error(`❌ ${doc} [L1-CLOSE-09] 未过台账对账门（stage-gates）：${stateGate.reason}`);
         console.error(`   ${stateGate.hint}（本份未落账、未写盘）`);
         refused++;
         continue;
@@ -681,7 +681,7 @@ if (isMain) {
       }
       const gate = doneGateFor(root, abs, doc);
       if (!gate.ok) {
-        console.error(`❌ ${doc} 未过 done 前置门（approved 凭据）：${gate.reason}`);
+        console.error(`❌ ${doc} [L1-CLOSE-01] 未过 done 前置门（approved 凭据）：${gate.reason}`);
         console.error(`   ${gate.hint}（本份未落账、未写盘）`);
         refused++;
         continue;
@@ -694,7 +694,7 @@ if (isMain) {
         if (scope.ok && scope.skipped && scope.skipped !== 'policy') {
           console.error(`ℹ️  ${doc} 改动面对账门跳过：${scope.reason}`);
         } else if (!scope.ok) {
-          console.error(`❌ ${doc} 未过关单改动面对账门：${scope.reason}`);
+          console.error(`❌ ${doc} [L1-CLOSE-04] 未过关单改动面对账门：${scope.reason}`);
           for (const f of scope.outOfScope) console.error(`    - ${f}`);
           console.error(`   ${scope.hint}`);
           console.error('   （本份未落账、未写盘）');
@@ -707,7 +707,7 @@ if (isMain) {
       // （判据单源见 stage-gates.acceptanceEvidenceGate）。
       const evGate = acceptanceEvidenceGate(root, abs, doc);
       if (!evGate.ok) {
-        console.error(`❌ ${doc} 未过关单格式门：${evGate.reason}`);
+        console.error(`❌ ${doc} [L1-CLOSE-03] 未过关单格式门：${evGate.reason}`);
         console.error(`   ${evGate.hint}（本份未落账、未写盘）`);
         refused++;
         continue;
@@ -798,7 +798,7 @@ if (isMain) {
     if (isIncident && target === 'closed') {
       const gate = fixedGateFor(root, abs, doc);
       if (!gate.ok) {
-        console.error(`❌ ${doc} 未过 incident 关单前置门（fixed 历史）：${gate.reason}`);
+        console.error(`❌ ${doc} [L1-CLOSE-06] 未过 incident 关单前置门（fixed 历史）：${gate.reason}`);
         console.error(`   ${gate.hint}（本份未落账、未写盘）`);
         refused++;
         continue;
@@ -823,7 +823,7 @@ if (isMain) {
         }
       }
       if (!trio.ok) {
-        console.error(`❌ ${doc} 未过 incident 复盘三件套门：${trio.reason}`);
+        console.error(`❌ ${doc} [L1-CLOSE-07] 未过 incident 复盘三件套门：${trio.reason}`);
         console.error(`   ${trio.hint}（本份未落账、未写盘）`);
         refused++;
         continue;

@@ -136,21 +136,34 @@ test('negTest violations: missing file and missing case marker are rejected', ()
   }
 });
 
-test('reverse coverage is advisory in batch 1: unmarked rejection listed but exit 0', () => {
+test('reverse coverage is hard since batch 2: unmarked rejection violates; clause id or registered exemption clears it', () => {
+  // 未挂 id 且未登记豁免 → exit 1（GATE_CONTRACTS_REVERSE）
   const tmp = makeTmp('gate-contracts-revcov-');
   const marked = { ...GREEN, scripts: { ...GREEN.scripts, 'stage-gates.mjs': "export function f() { return { reason: '计划未批准即改码' }; }\n" } };
   writeFixture(tmp, { contracts: baseContracts(), ...marked });
   const r = run(['--root', tmp]);
-  assert.equal(r.status, 0, `advisory 不拦（批次 1）：\n${r.stdout}\n${r.stderr}`);
-  assert.match(r.stderr, /反向覆盖候选 1 条/);
+  assert.equal(r.status, 1, `未挂条款须硬拦（批次 2）：\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /GATE_CONTRACTS_REVERSE/);
   assert.match(r.stderr, /计划未批准即改码/);
 
+  // 拒绝文案挂上条款 id → 通过
   const tmp2 = makeTmp('gate-contracts-revcov-ok-');
   const withId = { ...GREEN, scripts: { ...GREEN.scripts, 'stage-gates.mjs': "export function f() { return { reason: '[L1-DEMO-01] 计划未批准即改码' }; }\n" } };
   writeFixture(tmp2, { contracts: baseContracts(), ...withId });
   const r2 = run(['--root', tmp2]);
   assert.equal(r2.status, 0, `${r2.stdout}\n${r2.stderr}`);
-  assert.doesNotMatch(r2.stderr, /反向覆盖候选 [1-9]/);
+  assert.match(r2.stderr, /反向覆盖未挂 0/);
+
+  // messageExemptions 登记的豁免 → 通过（豁免计数上报）
+  const tmp3 = makeTmp('gate-contracts-revcov-exempt-');
+  const exempted = {
+    ...baseContracts(),
+    messageExemptions: [{ script: 'stage-gates.mjs', match: '计划未批准即改码', reason: 'demo：判据另有单源，不属契约面' }],
+  };
+  writeFixture(tmp3, { contracts: exempted, ...marked });
+  const r3 = run(['--root', tmp3]);
+  assert.equal(r3.status, 0, `${r3.stdout}\n${r3.stderr}`);
+  assert.match(r3.stderr, /豁免 1 /);
 });
 
 test('usage errors exit 2 and unknown flags are refused', () => {

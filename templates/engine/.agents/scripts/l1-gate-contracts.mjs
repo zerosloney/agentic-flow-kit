@@ -11,6 +11,9 @@
 //     negTest{file,case}（kit 测试文件 + 用例名须携带的 clause id）/ anchor（可选：policy.mjs POLICIES
 //     键，门的激活锚）/ strength（v1 仅 "hard"）。
 //   humanOnly[]：id（L1-HUM-<两位序号>）/ claim / reviewBy（裁决期限 YYYY-MM 或 YYYY-QN）。
+//   messageExemptions[]（可选，批 2 起）：{script, match, reason}——反向覆盖的显式豁免登记。
+//     判定：候选字面量静态文本 includes(match) 即豁免；match 为分组前缀（≥6 字）可一族多句。
+//     豁免本身受 review：新语义应立条款而非扩豁免；语义族判据另有登记（机制台账）时豁免 reason 点名。
 import { readJsonSync } from './json-file.mjs';
 
 const SCHEMA_ID = 'l1-gate-contracts@1';
@@ -77,6 +80,22 @@ export function validateGateContracts(obj) {
     }
     if (c.strength !== 'hard') {
       throw new Error(`${at}(${c.id}).strength 须为 ${STRENGTHS.join('/')}`);
+    }
+  }
+  if (obj.messageExemptions !== undefined) {
+    if (!Array.isArray(obj.messageExemptions)) {
+      throw new Error('l1-gate-contracts.messageExemptions 须为数组（可为空）');
+    }
+    for (const [i, e] of obj.messageExemptions.entries()) {
+      const at = `messageExemptions[${i}]`;
+      if (!e || typeof e !== 'object') throw new Error(`${at} 须为对象`);
+      if (!isNonEmptyString(e.script) || !/\.mjs$/.test(e.script)) {
+        throw new Error(`${at}.script 须为脚本文件名（.mjs 结尾）`);
+      }
+      if (!isNonEmptyString(e.match) || e.match.trim().length < 6) {
+        throw new Error(`${at}.match 须为 ≥6 字的分组前缀`);
+      }
+      if (!isNonEmptyString(e.reason)) throw new Error(`${at}.reason 不能为空`);
     }
   }
   for (const [i, h] of obj.humanOnly.entries()) {

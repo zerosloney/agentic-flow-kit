@@ -6,36 +6,76 @@
       "id": "L1-CLOSE-01",
       "claim": "approved 凭据以确认台账行为准（指纹绑定），L1 关单无需 approved 中间提交；存量件无台账行时回退 git 历史",
       "docRefs": [
-        { "path": ".agents/commands/new-task.md", "excerpt": "`approved` 由确认台账留痕，无需中间提交" },
-        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "`approved` 由确认台账留痕，不再要求中间提交" },
-        { "path": ".agents/skills/workflow-closeout/SKILL.md", "lang": "en", "excerpt": "the approved state is kept in the confirmation ledger, so no intermediate commit is required" },
-        { "path": ".agents/commands/new-task.md", "lang": "en", "excerpt": "the approved state is kept in the confirmation ledger, so no intermediate commit is required" }
+        {
+          "path": ".agents/commands/new-task.md",
+          "excerpt": "`approved` 由确认台账留痕，无需中间提交"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "excerpt": "`approved` 由确认台账留痕，不再要求中间提交"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "lang": "en",
+          "excerpt": "the approved state is kept in the confirmation ledger, so no intermediate commit is required"
+        },
+        {
+          "path": ".agents/commands/new-task.md",
+          "lang": "en",
+          "excerpt": "the approved state is kept in the confirmation ledger, so no intermediate commit is required"
+        }
       ],
       "judge": "stage-gates.doneGateFor",
-      "negTest": { "file": "tests/done-gate-ledger.test.mjs", "case": "L1-CLOSE-01" },
+      "negTest": {
+        "file": "tests/done-gate-ledger.test.mjs",
+        "case": "L1-CLOSE-01"
+      },
       "strength": "hard"
     },
     {
       "id": "L1-CLOSE-02",
       "claim": "同一句有实义的用户原话跨 L1 文档禁复用（整句相等或互相包含都算）；多份须首次确认即 --batch 一次代录",
       "docRefs": [
-        { "path": ".agents/commands/new-task.md", "excerpt": "同一句原话覆盖多份 L1 时首次使用 `--batch`" },
-        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "跨文档禁复用——同一句原话覆盖几份 L1 文档的，首次确认就用 `--batch` 一次代录" },
-        { "path": ".agents/commands/new-task.md", "lang": "en", "excerpt": "use `--batch` once across multiple L1 docs" }
+        {
+          "path": ".agents/commands/new-task.md",
+          "excerpt": "同一句原话覆盖多份 L1 时首次使用 `--batch`"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "excerpt": "跨文档禁复用——同一句原话覆盖几份 L1 文档的，首次确认就用 `--batch` 一次代录"
+        },
+        {
+          "path": ".agents/commands/new-task.md",
+          "lang": "en",
+          "excerpt": "use `--batch` once across multiple L1 docs"
+        }
       ],
       "judge": "quote-grounding.findReusedDelegatedQuote",
-      "negTest": { "file": "tests/confirm-doc-tasks-path.test.mjs", "case": "L1-CLOSE-02" },
+      "negTest": {
+        "file": "tests/confirm-doc-tasks-path.test.mjs",
+        "case": "L1-CLOSE-02"
+      },
       "strength": "hard"
     },
     {
       "id": "L1-CLOSE-03",
       "claim": "关单前验收逐条勾选且每项带「证据：」；未勾项、缺证据标注在 confirm-doc 处被拒",
       "docRefs": [
-        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "未勾项、缺「证据：」标注的勾选项、L2/L3 spec 无「验收判据」数据行都会在 confirm-doc 处被拒" },
-        { "path": ".agents/skills/workflow-closeout/SKILL.md", "lang": "en", "excerpt": "unchecked items, checked items missing the \"证据：\" annotation, and L2/L3 specs without a \"验收判据\" data row are all rejected at confirm-doc" }
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "excerpt": "未勾项、缺「证据：」标注的勾选项、L2/L3 spec 无「验收判据」数据行都会在 confirm-doc 处被拒"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "lang": "en",
+          "excerpt": "unchecked items, checked items missing the \"证据：\" annotation, and L2/L3 specs without a \"验收判据\" data row are all rejected at confirm-doc"
+        }
       ],
       "judge": "stage-gates.acceptanceEvidenceGate",
-      "negTest": { "file": "tests/confirm-doc-tasks-path.test.mjs", "case": "L1-CLOSE-03" },
+      "negTest": {
+        "file": "tests/confirm-doc-tasks-path.test.mjs",
+        "case": "L1-CLOSE-03"
+      },
       "anchor": "verifyHardSince",
       "strength": "hard"
     },
@@ -43,11 +83,21 @@
       "id": "L1-CLOSE-04",
       "claim": "关单改动面对账：自 approved 锚起逐提交对账到工作区，改了未声明的文件即拒",
       "docRefs": [
-        { "path": ".agents/skills/workflow-closeout/SKILL.md", "excerpt": "confirm-doc 置 done 时另有关单改动面对账门硬拦（判据单源 `stage-gates.scopeGate`，锚 policy scopeSince）" },
-        { "path": ".agents/skills/workflow-closeout/SKILL.md", "lang": "en", "excerpt": "confirm-doc additionally enforces a close-out change-surface gate at done (criteria single source `stage-gates.scopeGate`, anchor policy scopeSince)" }
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "excerpt": "confirm-doc 置 done 时另有关单改动面对账门硬拦（判据单源 `stage-gates.scopeGate`，锚 policy scopeSince）"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "lang": "en",
+          "excerpt": "confirm-doc additionally enforces a close-out change-surface gate at done (criteria single source `stage-gates.scopeGate`, anchor policy scopeSince)"
+        }
       ],
       "judge": "stage-gates.scopeGate",
-      "negTest": { "file": "tests/scope-gate.test.mjs", "case": "L1-CLOSE-04" },
+      "negTest": {
+        "file": "tests/scope-gate.test.mjs",
+        "case": "L1-CLOSE-04"
+      },
       "anchor": "scopeSince",
       "strength": "hard"
     },
@@ -55,17 +105,509 @@
       "id": "L1-CLOSE-05",
       "claim": "先确认后改代码：产品路径提交须出现在 approved plan 正文（L0 极简道豁免另行受限）",
       "docRefs": [
-        { "path": ".agents/commands/new-task.md", "excerpt": "才写代码。禁止「先改后补档」" },
-        { "path": ".agents/commands/new-task.md", "lang": "en", "excerpt": "then edit code. Never code first and backfill later." }
+        {
+          "path": ".agents/commands/new-task.md",
+          "excerpt": "才写代码。禁止「先改后补档」"
+        },
+        {
+          "path": ".agents/commands/new-task.md",
+          "lang": "en",
+          "excerpt": "then edit code. Never code first and backfill later."
+        }
       ],
       "judge": "check-confirm-order.decide",
-      "negTest": { "file": "tests/check-confirm-order.test.mjs", "case": "L1-CLOSE-05" },
+      "negTest": {
+        "file": "tests/check-confirm-order.test.mjs",
+        "case": "L1-CLOSE-05"
+      },
+      "strength": "hard"
+    },
+    {
+      "id": "L1-CLOSE-06",
+      "claim": "incident fixed→closed 前须 fixed 态先入 git 历史（与 plan 的 approved 门不同：不适用台账优先；存量件豁免同款）",
+      "docRefs": [
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "excerpt": "存量件无台账行时回退当前分支的 git 历史"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "lang": "en",
+          "excerpt": "legacy documents without a ledger row fall back to the current branch's git history"
+        }
+      ],
+      "judge": "stage-gates.fixedGateFor",
+      "negTest": {
+        "file": "tests/confirm-doc-tasks-path.test.mjs",
+        "case": "L1-CLOSE-06"
+      },
+      "strength": "hard"
+    },
+    {
+      "id": "L1-CLOSE-07",
+      "claim": "incident →fixed/→closed 前须「复盘三件套」三节齐 + 是否需要新 intent 行；缺项在 confirm-doc 处被拒",
+      "docRefs": [
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "excerpt": "判据单源 `stage-gates.mjs / incidentTrioGate`，由 confirm-doc 对 →fixed/→closed 硬拦"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "lang": "en",
+          "excerpt": "Criterion single source `stage-gates.mjs / incidentTrioGate`, hard-blocked by confirm-doc for →fixed/→closed"
+        }
+      ],
+      "judge": "stage-gates.incidentTrioGate",
+      "negTest": {
+        "file": "tests/confirm-doc-tasks-path.test.mjs",
+        "case": "L1-CLOSE-07"
+      },
+      "strength": "hard"
+    },
+    {
+      "id": "L1-CLOSE-09",
+      "claim": "状态行只由 confirm-doc 写：状态行与台账末行不一致（手改 / 回滚 / 超前）即 tamper，拒绝后续确认",
+      "docRefs": [
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "excerpt": "状态行只由 `confirm-doc.mjs` 改。"
+        },
+        {
+          "path": ".agents/skills/workflow-closeout/SKILL.md",
+          "lang": "en",
+          "excerpt": "The status line is changed only by `confirm-doc.mjs`."
+        }
+      ],
+      "judge": "stage-gates.ledgerStateGate",
+      "negTest": {
+        "file": "tests/done-gate-ledger.test.mjs",
+        "case": "L1-CLOSE-09"
+      },
       "strength": "hard"
     }
   ],
   "humanOnly": [
-    { "id": "L1-HUM-01", "claim": "L1 同族同名配对仍为人工自核（配对硬门已降 WARN，不重硬）", "reviewBy": "2027-03" },
-    { "id": "L1-HUM-02", "claim": "月份键按 UTC 取与日历日口径不一致（BACKLOG #60），整套换时区待裁决", "reviewBy": "2027-01" },
-    { "id": "L1-HUM-03", "claim": "kit 仓常驻文档无预算门（BACKLOG #55 内核；rule-budgets 机制可推广到仓自身）", "reviewBy": "2027-03" }
+    {
+      "id": "L1-HUM-01",
+      "claim": "L1 同族同名配对仍为人工自核（配对硬门已降 WARN，不重硬）",
+      "reviewBy": "2027-03"
+    },
+    {
+      "id": "L1-HUM-02",
+      "claim": "月份键按 UTC 取与日历日口径不一致（BACKLOG #60），整套换时区待裁决",
+      "reviewBy": "2027-01"
+    },
+    {
+      "id": "L1-HUM-03",
+      "claim": "kit 仓常驻文档无预算门（BACKLOG #55 内核；rule-budgets 机制可推广到仓自身）",
+      "reviewBy": "2027-03"
+    }
+  ],
+  "messageExemptions": [
+    {
+      "script": "stage-gates.mjs",
+      "match": "歧义清单缺维度",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "歧义清单某维超过 2 行",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "清单已变工作台",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "歧义清单状态列非法",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "歧义清单缺依据",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "条待澄清未关闭",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "仍是模板占位未填",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "前提没提炼，或 spec 该拆小",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "前提质询缺反问",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "前提质询缺结论依据",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "spec 缺「## 歧义清单」节",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "先在对话里问用户拿判定",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "spec 缺「## 前提质询」节",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "前提质询表为空",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "编号须唯一——增删用新号",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "表缺「对应验收」列",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "给这些验收补判据行并填",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "L2/L3 spec 缺「## 验收判据」节",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "补验收判据表（判据 | 证据引用逐行）",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "「验收判据」表无数据行",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "逐判据登记证据引用",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "done 前缺「## 验收标准」节",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "补验收标准节并逐条勾验补证据",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "写 - 独立复核：<结论>",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "写复核上下文：<外部会话或子代理 id>",
+      "reason": "L2/L3 spec 质量门（检查 23 收敛对账族）：判据单源 stage-gates.mjs，口径锚在 stages.md 与 workflow/specs/_TEMPLATE.md，不属 L1 关单契约面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "无确认台账行（门禁后的入口须经 confirm-doc",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "同名 incident 未过目确认",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "缺同名 spec（",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "缺同名 plan（",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "条验收未编号（锚后须",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "入口 intent 验收编号重复",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "spec 未覆盖",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "同主题入口未确认",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "入口缺合法「级别」字段",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "前置 spec 未确认——",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "前提未质询——",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "验收覆盖不足——",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "；且确认台账没有与之指纹对应的",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "先走 stages.md Plan 章",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "先给入口补「级别: L0-L3」字段",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "先走 stages.md Design 章",
+      "reason": "L1 中段前置链（入口/级联确认，stages.md 指路）：判据单源 stage-gates.mjs，非本表关单（closed）条款面"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "状态「◇」不在",
+      "reason": "frontmatter 状态机前置校验（写入/解析守卫）：非关单判据"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "已存在同名文档且状态为",
+      "reason": "frontmatter 状态机前置校验（写入/解析守卫）：非关单判据"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "是在本次调用里才批准的",
+      "reason": "incident 修复前置门（incidentFixGate）：判据单源 stage-gates.incidentFixGate，锚与负例缺口登记 BACKLOG #59，补齐后立条款"
+    },
+    {
+      "script": "stage-gates.mjs",
+      "match": "① 确属本 plan → 把这些路径补进",
+      "reason": "scopeGate 拒绝的补救指路行（判据行已挂 [L1-CLOSE-04]，指路非判据）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "引文不构成对该计划的批准",
+      "reason": "确认门引文保真拒绝（BACKLOG #81）：判据内联 confirm-doc.mjs（无独立导出符号），后续批次立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "❌ 未知选项：",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "一次仅接受一份文档",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "--auto 与 --delegated 互斥",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "--reconfirm 与 --to 互斥",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "--reconfirm 须配 --delegated",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "--batch 与 --auto 互斥",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "--batch 不支持 --to 放弃态",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "--revert 须配 --delegated",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "--revert 与 --auto / --to / --reconfirm / --batch 互斥",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "一次仅撤销一份文档",
+      "reason": "CLI 用法/互斥/单份口径错误（选项解析面，非门禁语义）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过撤销前置",
+      "reason": "--revert / --reconfirm 族：撤销与重确认判据内联（无独立导出符号），暂不立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "撤销失败：无 frontmatter",
+      "reason": "--revert / --reconfirm 族：撤销与重确认判据内联（无独立导出符号），暂不立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过重新确认前置",
+      "reason": "--revert / --reconfirm 族：撤销与重确认判据内联（无独立导出符号），暂不立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "重新确认失败：无 frontmatter",
+      "reason": "--revert / --reconfirm 族：撤销与重确认判据内联（无独立导出符号），暂不立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过逐阶段前置门",
+      "reason": "中段/L2-L3 前置门包装显示行（reason 由 stage-gates 携带条款 id，包装行不重复挂）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过 L2/L3 intent 关单门",
+      "reason": "中段/L2-L3 前置门包装显示行（reason 由 stage-gates 携带条款 id，包装行不重复挂）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "◇ ◇ 置 done：◇",
+      "reason": "中段/L2-L3 前置门包装显示行（reason 由 stage-gates 携带条款 id，包装行不重复挂）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过委派台账在场门",
+      "reason": "委派台账在场门：delegations 台账校验判据内联 confirm-doc.mjs，后续批次立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过承诺面绑定门",
+      "reason": "承诺面绑定门（commitmentFingerprint 内联，BACKLOG #81 关联）：无独立导出判据符号，补锚后立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过 incident 修复前置门",
+      "reason": "incident 修复前置门（incidentFixGate）：判据单源 stage-gates.incidentFixGate，锚与负例缺口登记 BACKLOG #59，补齐后立条款"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过关单活文档一致性门",
+      "reason": "关单活文档一致性门：回归清单资产存在性校验判据内联（机制台账「活文档一致性」行），暂走豁免"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "未过 AI 自治门",
+      "reason": "AI 自治面（trust-mode 授权/泳道）：非 L1 关单契约，判据单源 confirm-doc.mjs trust 配置"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "批量代录仅限级别 L1",
+      "reason": "AI 自治面（trust-mode 授权/泳道）：非 L1 关单契约，判据单源 confirm-doc.mjs trust 配置"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "AI 自治未开启或等级非法",
+      "reason": "AI 自治面（trust-mode 授权/泳道）：非 L1 关单契约，判据单源 confirm-doc.mjs trust 配置"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "AI 自治模式不支持 --to 放弃态",
+      "reason": "AI 自治面（trust-mode 授权/泳道）：非 L1 关单契约，判据单源 confirm-doc.mjs trust 配置"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "AI 自治模式一次仅接受一份文档",
+      "reason": "AI 自治面（trust-mode 授权/泳道）：非 L1 关单契约，判据单源 confirm-doc.mjs trust 配置"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "引用不存在的记忆 id",
+      "reason": "--memory 引用校验（记忆生命周期链，非关单判据）"
+    },
+    {
+      "script": "confirm-doc.mjs",
+      "match": "引文只能是对话里的用户原话",
+      "reason": "--delegated 引文长度上限（防正文拼接滥用，非关单判据）"
+    },
+    {
+      "script": "closeout.mjs",
+      "match": "需且仅需一份文档",
+      "reason": "closeout 串接用法/步骤失败（归档序列编排面，非门禁语义）"
+    },
+    {
+      "script": "closeout.mjs",
+      "match": "文档路径不合法",
+      "reason": "closeout 串接用法/步骤失败（归档序列编排面，非门禁语义）"
+    },
+    {
+      "script": "closeout.mjs",
+      "match": "原路径已归档且命中多个档案月",
+      "reason": "closeout 串接用法/步骤失败（归档序列编排面，非门禁语义）"
+    },
+    {
+      "script": "closeout.mjs",
+      "match": "❌ 文档不存在",
+      "reason": "closeout 串接用法/步骤失败（归档序列编排面，非门禁语义）"
+    },
+    {
+      "script": "closeout.mjs",
+      "match": "失败（exit ◇）",
+      "reason": "closeout 串接用法/步骤失败（归档序列编排面，非门禁语义）"
+    },
+    {
+      "script": "closeout.mjs",
+      "match": "代录须 --delegated",
+      "reason": "closeout 串接用法/步骤失败（归档序列编排面，非门禁语义）"
+    },
+    {
+      "script": "closeout.mjs",
+      "match": "暂存区有本序列之外的路径",
+      "reason": "closeout 串接用法/步骤失败（归档序列编排面，非门禁语义）"
+    }
   ]
 }

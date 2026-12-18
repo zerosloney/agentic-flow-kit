@@ -1,16 +1,17 @@
 #!/usr/bin/env node
-// gate-contracts-check — L1 门禁语义契约三向核对（BACKLOG #83；advisory 起步）
+// gate-contracts-check — L1 门禁语义契约三向核对 + 反向覆盖硬拦（BACKLOG #83；批 2 起全项违规即红）
 // 用法：node tools/gate-contracts-check.mjs [--root <kitRoot>] [--json]
-// 校验 1–4 违规即 exit 1：
-//   1 结构：l1-gate-contracts.json 经交付读取器 fail-loud 校验（schema / 重复 id / 字段闭集）。
+// 校验 1–5 违规即 exit 1：
+//   1 结构：l1-gate-contracts.json 经交付读取器 fail-loud 校验（schema / 重复 id / 字段闭集 / 豁免登记）。
 //   2 判据：每条 clause.judge 的「脚本名.符号」在交付 scripts/hooks 真实导出——复用 policy.mjs
 //     scriptExports（机制台账符号引用校验同源，不另抄解析）。
 //   3 文本锚：每条 docRef.excerpt 在目标文件内逐字存在（CRLF 归一；lang=en → kit en 覆盖同路径）。
 //     语义钉住「今天商定的绑定」：文本或判据任一侧被单独改动即红，须回契约表同笔更新。
 //   4 负例：每条 negTest.file 存在且内容含 case id（先红后绿证据不缺位）。
-// 反向覆盖 5（advisory，exit 不受影响）：L1 门禁脚本的拒绝文案（reason / hint / ❌ 字面量）未携带
-//   任何已登记 clause id → 列「反向覆盖候选」；存量收齐后升硬拦（批次 2）。
-// 退出码：0 通过；1 契约违规（1–4）；2 用法错误。--json 时 stdout 只输出单个 JSON 对象。
+// 反向覆盖 5（批 2 升硬拦）：L1 门禁脚本的拒绝文案（reason / hint / ❌ / BLOCK: 字面量，${…} 归一为 ◇）
+//   未携带任何已登记 clause id 且不匹配 messageExemptions 分组 → GATE_CONTRACTS_REVERSE 违规。
+//   新语义应立条款而非扩豁免；豁免本身受 review（reason 点名判据所在或缺口登记）。
+// 退出码：0 通过；1 契约违规（1–5）；2 用法错误。--json 时 stdout 只输出单个 JSON 对象。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,19 +48,25 @@ function judgeScriptFile(root, scriptName) {
   return null;
 }
 
-// 反向覆盖候选：L1 执法脚本里的拒绝文案字面量（reason/hint 键值或 ❌ 前缀行），未携带 clause id 的。
+// 反向覆盖扫描：L1 执法脚本里的拒绝文案字面量（reason/hint 键值、❌ 行、BLOCK:/check-confirm-order:
+// 前缀行），未携带 clause id 且不命中豁免的即违规（GATE_CONTRACTS_REVERSE）。${…} 插值剥为 ◇ 后按静态文本比对。
 function rejectionLiterals(src) {
   const out = new Set();
   const code = normText(src);
   const patterns = [
-    /(?:reason|hint)\s*:\s*[`'"]([^`'"\n]{8,})[`'"]/g,
-    /[`'"][^`'"\n]*❌[^`'"\n]*[`'"]/g,
+    /(?:reason|hint)\s*:\s*`([^`\n]*)`/g,
+    /(?:reason|hint)\s*:\s*'([^'\n]*)'/g,
+    /(?:reason|hint)\s*:\s*"([^"\n]*)"/g,
+    /`([^`\n]*❌[^`\n]*)`/g,
+    /'([^'\n]*❌[^'\n]*)'/g,
+    /"([^"\n]*❌[^"\n]*)"/g,
+    /[`'"](BLOCK: [^`\n]*)[`'"]/g,
+    /[`'"](check-confirm-order: [^`\n]*)[`'"]/g,
   ];
   for (const re of patterns) {
     for (const m of code.matchAll(re)) {
-      const literal = m[1] !== undefined ? m[1] : m[0];
-      const text = literal.replace(/^[`'"]|[`'"]$/g, '');
-      if (text.trim().length >= 8) out.add(text.trim());
+      const text = m[1].replace(/\$\{[^}]*\}/g, '◇').trim();
+      if (text.length >= 8) out.add(text);
     }
   }
   return [...out];
@@ -123,7 +130,12 @@ function main(argv) {
     }
   }
 
-  // 5 反向覆盖（advisory）：只列清单不计违规；夹具树缺脚本文件即静默跳过。
+  // 5 反向覆盖（批 2 起硬拦）：L1 执法脚本的拒绝文案须携带 clause id 或命中显式豁免
+  //   （豁免登记于契约表 messageExemptions，受 review）；新增未登记拒绝语义即违规。
+  //   夹具树缺脚本文件即静默跳过。
+  const exemptions = contracts && Array.isArray(contracts.messageExemptions)
+    ? contracts.messageExemptions
+    : [];
   const candidates = [];
   for (const name of REJECTION_SCAN) {
     const file = path.join(root, ENGINE_REL, 'scripts', name);
@@ -131,28 +143,30 @@ function main(argv) {
     try { src = fs.readFileSync(file, 'utf8'); } catch { /* 缺文件跳过（夹具树） */ }
     if (src === null) continue;
     for (const literal of rejectionLiterals(src)) {
-      if (!CLAUSE_ID_IN_TEXT_RE.test(literal)) candidates.push({ script: name, literal: literal.slice(0, 60) });
+      if (CLAUSE_ID_IN_TEXT_RE.test(literal)) continue;
+      const hit = exemptions.find((e) => e.script === name && literal.includes(e.match));
+      if (hit) continue;
+      candidates.push({ script: name, literal: literal.slice(0, 60) });
     }
+  }
+  for (const cand of candidates) {
+    violations.push({ code: 'GATE_CONTRACTS_REVERSE', message: `${cand.script} 拒绝文案未挂条款 id 也未豁免：${cand.literal}——立条款或在契约表 messageExemptions 登记` });
   }
 
   const report = {
     ok: violations.length === 0,
     clauses: contracts ? contracts.clauses.length : 0,
     humanOnly: contracts ? contracts.humanOnly.length : 0,
+    exemptions,
     violations,
-    advisory: { reverseCoverageCandidates: candidates.length },
+    reverseCoverage: { unregistered: candidates.length },
   };
   if (opts.json) {
     console.log(JSON.stringify(report));
   } else {
     for (const v of violations) console.error(`[gate-contracts] ✗ ${v.code}: ${v.message}`);
-    if (candidates.length) {
-      console.error(`[gate-contracts] ⚠ 反向覆盖候选 ${candidates.length} 条（advisory，升硬拦见批次 2）：`);
-      for (const cand of candidates.slice(0, 10)) console.error(`  - ${cand.script}: ${cand.literal}`);
-      if (candidates.length > 10) console.error(`  … 其余 ${candidates.length - 10} 条略`);
-    }
     if (report.ok) {
-      console.error(`[gate-contracts] ✓ L1 门禁语义契约一致（条款 ${report.clauses} / humanOnly ${report.humanOnly} / 反向覆盖候选 ${candidates.length}）`);
+      console.error(`[gate-contracts] ✓ L1 门禁语义契约一致（条款 ${report.clauses} / humanOnly ${report.humanOnly} / 豁免 ${exemptions.length} / 反向覆盖未挂 0）`);
     }
   }
   return report.ok ? 0 : 1;

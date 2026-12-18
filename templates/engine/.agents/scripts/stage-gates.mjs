@@ -722,8 +722,8 @@ function historyGateFor(root, abs, rel, status, traceHit) {
   if (hit === '') {
     return {
       ok: false,
-      reason: `git 历史中从未出现行首「状态: ${status}」——${status === 'approved' ? '确认态' : '修复态'}未留痕（先 ${status === 'approved' ? 'done' : 'closed'} 后提交 / 两跳同批提交）`,
-      hint: `先把该文档的 ${status} 态提交（git add 该文件并 commit）后再重试关单`,
+      reason: `[L1-CLOSE-01|06] git 历史中从未出现行首「状态: ${status}」——${status === 'approved' ? '确认态' : '修复态'}未留痕（先 ${status === 'approved' ? 'done' : 'closed'} 后提交 / 两跳同批提交）`,
+      hint: `[L1-CLOSE-01|06] 先把该文档的 ${status} 态提交（git add 该文件并 commit）后再重试关单`,
     };
   }
   return { ok: true, hit };
@@ -756,8 +756,8 @@ export function doneGateFor(root, abs, rel) {
   if (ledger.kind === 'stale') {
     return {
       ok: false,
-      reason: `确认指纹与 approved 台账行不一致（文档 ${readFm(abs, '确认指纹')} / 台账 ${String(ledger.row.fingerprint).slice(0, 16)}）——approved 不是确认门落账的那一份`,
-      hint: '台账 append-only：内容确经用户重新点头的走 --reconfirm 重录指纹；否则把文档恢复为台账末行的状态后重走确认（不要手改成新态）',
+      reason: `[L1-CLOSE-01] 确认指纹与 approved 台账行不一致（文档 ${readFm(abs, '确认指纹')} / 台账 ${String(ledger.row.fingerprint).slice(0, 16)}）——approved 不是确认门落账的那一份`,
+      hint: '[L1-CLOSE-01] 台账 append-only：内容确经用户重新点头的走 --reconfirm 重录指纹；否则把文档恢复为台账末行的状态后重走确认（不要手改成新态）',
     };
   }
   const g = historyGateFor(root, abs, rel, 'approved', approvedTraceHit);
@@ -765,7 +765,7 @@ export function doneGateFor(root, abs, rel) {
   return {
     ...g,
     reason: `${g.reason}；且确认台账没有与之指纹对应的 approved 行`,
-    hint: 'approved 凭据二选一：① 按确认门落账——文档恢复为 draft 后 flow-kit run confirm-doc.mjs <doc> --delegated "<用户原话>"（台账行即凭据，无需中间提交）；② 提交 approved 态留下 git 历史（存量件）',
+    hint: '[L1-CLOSE-01] approved 凭据二选一：① 按确认门落账——文档恢复为 draft 后 flow-kit run confirm-doc.mjs <doc> --delegated "<用户原话>"（台账行即凭据，无需中间提交）；② 提交 approved 态留下 git 历史（存量件）',
   };
 }
 
@@ -866,10 +866,10 @@ export function acceptanceEvidenceGate(root, abs, rel) {
   }
   flush();
   if (unchecked) {
-    return { ok: false, reason: `验收节有 ${unchecked} 个未勾验项——done 须逐条勾验（s08 验收未对账同源）`, hint: '勾验或移除未达成项（未达成工作另立档）后重试关单' };
+    return { ok: false, reason: `[L1-CLOSE-03] 验收节有 ${unchecked} 个未勾验项——done 须逐条勾验（s08 验收未对账同源）`, hint: '[L1-CLOSE-03] 勾验或移除未达成项（未达成工作另立档）后重试关单' };
   }
   if (missing) {
-    return { ok: false, reason: `验收节 ${missing} 个勾选项缺「证据：」标注（首例：${firstMissing}…）`, hint: '每条 [x] 附证据（commit / 用例 / 冒烟输出，同行或紧随续行写「证据：…」）后重试关单' };
+    return { ok: false, reason: `[L1-CLOSE-03] 验收节 ${missing} 个勾选项缺「证据：」标注（首例：${firstMissing}…）`, hint: '[L1-CLOSE-03] 每条 [x] 附证据（commit / 用例 / 冒烟输出，同行或紧随续行写「证据：…」）后重试关单' };
   }
   return { ok: true };
 }
@@ -896,7 +896,7 @@ export function incidentTrioGate(root, abs, rel) {
   if (added.slice(0, 10) < INCIDENT_TRIO_SINCE) return { ok: true, skipped: 'legacy-era' };
   const idx = bodyLines.findIndex((l) => /^##\s*(?:\d+[.、)]\s*)?复盘三件套/.test(l)); // 编号前缀容忍（issue #56）
   if (idx === -1) {
-    return { ok: false, reason: '缺「## 复盘三件套」节', hint: '补复盘三件套（结构性修复 / 防复发验证 / 规范条目）后重试关单' };
+    return { ok: false, reason: '[L1-CLOSE-07] 缺「## 复盘三件套」节', hint: '[L1-CLOSE-07] 补复盘三件套（结构性修复 / 防复发验证 / 规范条目）后重试关单' };
   }
   const sec = [];
   for (let i = idx + 1; i < bodyLines.length; i++) {
@@ -911,21 +911,21 @@ export function incidentTrioGate(root, abs, rel) {
   ];
   for (const [re, label] of parts) {
     if (!re.test(text)) {
-      return { ok: false, reason: `复盘三件套缺「${label}」节`, hint: '按 incident 模板补三节编号项，再重试关单' };
+      return { ok: false, reason: `[L1-CLOSE-07] 复盘三件套缺「${label}」节`, hint: '[L1-CLOSE-07] 按 incident 模板补三节编号项，再重试关单' };
     }
   }
   if (!/是否需要新 intent[：:]/.test(text)) {
-    return { ok: false, reason: '复盘三件套缺「是否需要新 intent」行', hint: '补「是否需要新 intent：是/否」行（选是须附 intent 路径），再重试关单' };
+    return { ok: false, reason: '[L1-CLOSE-07] 复盘三件套缺「是否需要新 intent」行', hint: '[L1-CLOSE-07] 补「是否需要新 intent：是/否」行（选是须附 intent 路径），再重试关单' };
   }
   if (/是否需要新 intent[：:]\s*是/.test(text)) {
     const full = /(workflow[\\/]intents[\\/][\w.-]+\.md)/.exec(text);
     const bare = /([\w.-]+\.md)/.exec(text);
     const ref = full ? full[1] : (bare ? `workflow/intents/${bare[1]}` : '');
     if (!ref) {
-      return { ok: false, reason: '「是否需要新 intent：是」但未引用 intent 路径', hint: '在同行附 workflow/intents/<文件名>.md 路径，再重试关单' };
+      return { ok: false, reason: '[L1-CLOSE-07] 「是否需要新 intent：是」但未引用 intent 路径', hint: '[L1-CLOSE-07] 在同行附 workflow/intents/<文件名>.md 路径，再重试关单' };
     }
     if (!fs.existsSync(path.join(root, ref.replace(/[\\/]/g, path.sep)))) {
-      return { ok: false, reason: `引用的 intent 不存在：${ref}`, hint: '先起草同名 intent 或修正引用路径，再重试关单' };
+      return { ok: false, reason: `[L1-CLOSE-07] 引用的 intent 不存在：${ref}`, hint: '[L1-CLOSE-07] 先起草同名 intent 或修正引用路径，再重试关单' };
     }
   }
   return { ok: true };
@@ -1092,7 +1092,7 @@ export function scopeGate(root, abs, rel) {
       ok: false,
       base: anchor,
       outOfScope,
-      reason: `自 approved 锚 ${anchor.slice(0, 8)} 起有 ${outOfScope.length} 个改动不在 plan 声明内`,
+      reason: `[L1-CLOSE-04] 自 approved 锚 ${anchor.slice(0, 8)} 起有 ${outOfScope.length} 个改动不在 plan 声明内`,
       hint: '① 确属本 plan → 把这些路径补进「改动面」后重新确认（confirm-doc <doc> --reconfirm）；② 不属本 plan → 拆出单独提交或另立 plan。预览：flow-kit run check-scope.mjs <doc> --base <approved 提交>',
     };
   }
@@ -1134,8 +1134,8 @@ export function ledgerStateGate(root, docRel, { st, hasFingerprint = false, rows
     if (order && order[lastEff] > order[st]) {
       return {
         ok: false,
-        reason: `状态行为「${st}」，但台账末行已是 ${last.stage}（${last.ts || '未知时间'}）`,
-        hint: '状态行疑似被手改回退——已落账的确认不可手改回退：确需撤销走 --revert（带授权该批准的原话），或把状态行恢复为台账末行的状态（不要删除台账分片）；内容有改动用 --reconfirm 重录指纹',
+        reason: `[L1-CLOSE-09] 状态行为「${st}」，但台账末行已是 ${last.stage}（${last.ts || '未知时间'}）`,
+        hint: '[L1-CLOSE-09] 状态行疑似被手改回退——已落账的确认不可手改回退：确需撤销走 --revert（带授权该批准的原话），或把状态行恢复为台账末行的状态（不要删除台账分片）；内容有改动用 --reconfirm 重录指纹',
       };
     }
     // R3（R10-1 confirm-tamper-guard）：状态行超前台账末行——approved/done/fixed/closed 只由
@@ -1145,8 +1145,8 @@ export function ledgerStateGate(root, docRel, { st, hasFingerprint = false, rows
       return {
         ok: false,
         tamper: true,
-        reason: `状态行为「${st}」，但台账末行仍是 ${last.stage}（${last.ts || '未知时间'}）——该状态没有经确认门落账`,
-        hint: '状态只由 confirm-doc 写：若上次落账中断，先把状态行恢复为台账末行的状态再重走确认（不要手改成新态）；内容确已变更走 --reconfirm',
+        reason: `[L1-CLOSE-09] 状态行为「${st}」，但台账末行仍是 ${last.stage}（${last.ts || '未知时间'}）——该状态没有经确认门落账`,
+        hint: '[L1-CLOSE-09] 状态只由 confirm-doc 写：若上次落账中断，先把状态行恢复为台账末行的状态再重走确认（不要手改成新态）；内容确已变更走 --reconfirm',
       };
     }
   }
@@ -1171,8 +1171,8 @@ export function ledgerStateGate(root, docRel, { st, hasFingerprint = false, rows
   if (traceSha) evidence.push(`git 历史 ${traceSha}`);
   return {
     ok: false,
-    reason: `文档带确认痕迹（${evidence.join('/')}），但确认台账没有它的行`,
-    hint: '台账分片可能被删除或移走——已落账的确认不可重做绕过：从 git 恢复 .agents/confirmations.d/ 分片后再试；确需撤销走 confirm-doc --revert（带授权该批准的原话）',
+    reason: `[L1-CLOSE-09] 文档带确认痕迹（${evidence.join('/')}），但确认台账没有它的行`,
+    hint: '[L1-CLOSE-09] 台账分片可能被删除或移走——已落账的确认不可重做绕过：从 git 恢复 .agents/confirmations.d/ 分片后再试；确需撤销走 confirm-doc --revert（带授权该批准的原话）',
   };
 }
 

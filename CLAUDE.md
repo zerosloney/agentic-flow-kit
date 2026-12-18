@@ -30,7 +30,7 @@ node bin/flow-kit.mjs hook --list
 npm run lint:templates                  # CI：frontmatter / closure / directives / i18n / 渲染矩阵
 npm run module-map:check                # CI：docs/MODULE_MAP.md 与 import 图零漂移（改 import 后跑 --write）
 npm run policy:check                    # CI：策略面双向核对与 effective-policy 零漂移
-npm run gate-contracts:check            # CI：L1 门禁语义契约三向核对（文本锚/判据/负例 + 反向覆盖 advisory）
+npm run gate-contracts:check            # CI：L1 门禁语义契约三向核对 + 反向覆盖硬拦（未挂条款 id 的拒绝文案须登记豁免）
 npm run check:i18n                      # CI：en 覆盖缺失/过期/孤儿检查
 node tools/make-en-host-overrides.mjs   # 同步生成 en 宿主覆盖
 node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]

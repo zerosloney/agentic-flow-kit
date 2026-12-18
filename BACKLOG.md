@@ -817,4 +817,11 @@
 
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
-| 83 | L1 门禁语义散布 7 载体（命令/技能 zh+en、门禁脚本 reason/hint、提交钩子、策略锚、登记表、一次性契约矩阵），每次门禁收紧靠人工多文件同步，历轮盲评同族漂移复发（#56–63、C01–C18 两轮盘点）；判据函数与登记已单源，缺「文档逐字声明 ↔ 机器判据 ↔ 负例测试」的绑定与反向覆盖 | `templates/engine/.agents/config/l1-gate-contracts.json`（契约单源，首批 5 条 + humanOnly 3 条）+ `templates/engine/.agents/scripts/l1-gate-contracts.mjs`（fail-loud 读取器）+ `tools/gate-contracts-check.mjs`（kit CI 三向核对；反向覆盖 advisory 起步）+ `mechanism-registry.md` / `policy.json` 登记（[健康静默]） | `tests/gate-contracts-check.test.mjs` 五类破坏用例（结构/判据/文本锚/负例/反向覆盖）+ 用法错误 + 真树自检全绿；首批 5 条（L1-CLOSE-01…05）迁移含 zh/en 锚句与负例标记；评测敏感面零改动（`agent-eval.json` sensitive 未触碰）。批次 2：反向覆盖候选 120 条收齐后升硬拦；批次 3：`docs/workflow-contract-matrix.md` 契约表改由 spec 渲染 `--check` 零漂移 | WIP（批 1 落地 2026-12-17） |
+| 83 | L1 门禁语义散布 7 载体（命令/技能 zh+en、门禁脚本 reason/hint、提交钩子、策略锚、登记表、一次性契约矩阵），每次门禁收紧靠人工多文件同步，历轮盲评同族漂移复发（#56–63、C01–C18 两轮盘点）；判据函数与登记已单源，缺「文档逐字声明 ↔ 机器判据 ↔ 负例测试」的绑定与反向覆盖 | `templates/engine/.agents/config/l1-gate-contracts.json`（契约单源，首批 5 条 + humanOnly 3 条）+ `templates/engine/.agents/scripts/l1-gate-contracts.mjs`（fail-loud 读取器）+ `tools/gate-contracts-check.mjs`（kit CI 三向核对；反向覆盖 advisory 起步）+ `mechanism-registry.md` / `policy.json` 登记（[健康静默]） | `tests/gate-contracts-check.test.mjs` 五类破坏用例（结构/判据/文本锚/负例/反向覆盖）+ 用法错误 + 真树自检全绿；首批 5 条（L1-CLOSE-01…05）迁移含 zh/en 锚句与负例标记；评测敏感面零改动（`agent-eval.json` sensitive 未触碰）。批次 2：反向覆盖候选 120 条收齐后升硬拦；批次 3：`docs/workflow-contract-matrix.md` 契约表改由 spec 渲染 `--check` 零漂移 | WIP（批 1 落地 2026-12-17；批 2 落地 2026-12-18：条款扩至 8 条（新增 06 fixed 历史 / 07 复盘三件套 / 09 台账防篡改，各含 zh+en 锚与负例），反向覆盖升硬拦——8 门拒绝文案挂 clause id，81 条 messageExemptions 登记存量族（L2/L3 spec 质量门、中段前置链、incidentFixGate #59、承诺面绑定 #81、CLI 用法/互斥、AI 自治面、closeout 编排），反向覆盖未挂 0；新增负例 `[L1-CLOSE-07]` 复盘三件套缺节先红后绿） |
+
+## 能力扩展批次（2026-12-18，条目 84）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 84 | 文本-判据漂移新发现（#83 批 2 契约锚定过程暴露）：zh `workflow-closeout/SKILL.md` L15 称 incident `fixed` 凭据「优先认确认台账行…存量件回退 git 历史」，但判据 `stage-gates.fixedGateFor` 实为纯 git 历史（无台账优先支路；矩阵 F3 与 R10-1 提交 3239231 刻意保持 incident fixed 判据不变）——文案比判据宽，读者可能误以为补台账行即可关单 | 文本属评测敏感面（`agent-eval.json` sensitive：改字触发全量重评），不随批 2 顺手改；登记待裁决：A) 改 SKILL 文案措辞 + 接受重评成本；B) 判据增加台账优先支路（向 incident 对齐 done 语义）；C) 维持现状（文案已用「优先」措辞，与判据不矛盾到误导） | 三选一裁决记录进本行；若选 A/B，改后 `npm run gate-contracts:check` 契约锚同步更新且全绿 | 待裁决（2026-12-18 登记） |
+

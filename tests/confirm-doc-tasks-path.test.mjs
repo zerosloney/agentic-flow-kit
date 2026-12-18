@@ -618,6 +618,27 @@ test('BACKLOG #59 (c): delegated open→fixed passes when the plan was approved 
   assert.ok(rows.some((e) => e.doc === incRel && e.stage === 'fixed'), 'incident 应有 fixed 台账行');
 });
 
+test('[L1-CLOSE-07] open→fixed refused when the incident lacks the 复盘三件套 section', () => {
+  const root = tmpRoot();
+  const base = '2026-12-05-trio-missing';
+  const planRel = `workflow/plans/${base}.md`;
+  const incRel = `workflow/incidents/${base}.md`;
+  writeIncident(root, incRel, 'open', { trio: false });
+  writePlan(root, planRel, 'draft');
+  commitAll(root, 'c0: fixture');
+  const p = run(['run', 'confirm-doc.mjs', '--', planRel, '--delegated', '原话：计划可以批准', '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(p.status, 0, `${p.stdout}${p.stderr}`);
+  const r = run(['run', 'confirm-doc.mjs', '--', incRel, '--delegated', OPEN_TO_FIXED_QUOTE, '--root', root], root, INCIDENT_GATE_ENV);
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /未过 incident 复盘三件套门/, out);
+  assert.match(out, /缺「## 复盘三件套」节/, out);
+  const rows = ledgerRowsAll(root);
+  assert.equal(rows.length, 1, '仅 plan 的 approved 台账行，incident 不落账');
+  assert.ok(!rows.some((e) => e.doc === incRel), 'incident 不应落账');
+  assert.match(fs.readFileSync(path.join(root, incRel), 'utf8'), /^状态: open$/m);
+});
+
 test('BACKLOG #59 (d): the same --batch cannot approve the plan and push the incident to fixed', () => {
   const root = tmpRoot();
   const base = '2026-12-05-same-batch';
@@ -699,7 +720,7 @@ test('legacy fixed incident stays exempt from fixed history gate', () => {
   assert.match(fs.readFileSync(path.join(root, rel), 'utf8'), /^状态: closed$/m);
 });
 
-test('pipeline tasks incident is also subject to fixed history gate', () => {
+test('[L1-CLOSE-06] pipeline tasks incident is also subject to fixed history gate', () => {
   const root = tmpRoot();
   seedHead(root);
   const rel = 'workflow/tasks/2026-12-05-task/incident.md';

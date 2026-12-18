@@ -282,7 +282,7 @@ export function collectStagedCoverage() {
 function main() {
   // 产品面配置坏 = fail-closed：不判定顺序直接阻断（exit 2，与 faces CLI 配置错误口径一致）。
   if (FACES_ERROR) {
-    console.error(`check-confirm-order: 产品面配置错误（${FACES_ERROR}），提交已阻止`);
+    console.error(`check-confirm-order: [L1-CLOSE-05] 产品面配置错误（${FACES_ERROR}），提交已阻止`);
     process.exit(2);
   }
   // 2026-11-06（P1-1）：见 isMergeLike 头注。
@@ -293,7 +293,7 @@ function main() {
   const msgFile = process.argv.slice(2).find((a) => a !== '--merge');
   const cov = collectStagedCoverage();
   if (cov.error) {
-    console.error('check-confirm-order: 无法读取暂存列表，提交已阻止');
+    console.error('check-confirm-order: [L1-CLOSE-05] 无法读取暂存列表，提交已阻止');
     process.exit(1);
   }
   const { products, stagedAdded, stagedNew, docs, onDisk } = cov;
@@ -323,12 +323,12 @@ function main() {
       recordL0(process.cwd(), products.length, l0);
       process.exit(0);
     }
-    console.error('BLOCK: L0 判据收紧——以下命中不放行（转 L1：立 plan → confirm-doc 收到 approved 再提交）：');
+    console.error('BLOCK: [L1-CLOSE-05] L0 判据收紧——以下命中不放行（转 L1：立 plan → confirm-doc 收到 approved 再提交）：');
     for (const reason of deny) console.error(`- ${reason}`);
   }
   const { draftHits, unstagedApproved } = hints(uncovered, docs, onDisk);
   const shown = uncovered.slice(0, 20);
-  console.error('BLOCK: 先确认后改代码');
+  console.error('BLOCK: [L1-CLOSE-05] 先确认后改代码');
   console.error('以下暂存路径没有出现在状态为 approved 的 workflow/plans 正文中（done 历史 plan 不算；与产品同批暂存的 done plan 算）：');
   for (const p of shown) console.error(`- ${p}`);
   if (uncovered.length > shown.length) console.error(`- …另有 ${uncovered.length - shown.length} 条`);

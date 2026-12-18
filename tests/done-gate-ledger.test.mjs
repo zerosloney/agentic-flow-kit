@@ -110,7 +110,7 @@ test('done gate：既无台账行、也无 approved 历史 → 拒绝并给出�
   assert.match(g.hint, /confirm-doc/);
 });
 
-test('ledgerStateGate R3：状态行超前台账末行（手改 approved→done）= tamper', () => {
+test('[L1-CLOSE-09] ledgerStateGate R3：状态行超前台账末行（手改 approved→done）= tamper', () => {
   const root = repo();
   const g = ledgerStateGate(root, REL, {
     st: 'done',
