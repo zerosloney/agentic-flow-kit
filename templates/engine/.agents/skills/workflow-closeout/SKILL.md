@@ -12,7 +12,7 @@ description: 关单序列：verify --scope、验收勾验、closeout.mjs 落终�
 - `workflow/{intents,specs,plans,incidents}` 文档要进入 `done` 或 `closed`。
 
 ## 前置
-`approved`（incident 为 `fixed`）凭据：优先认 `confirm-doc` 落账的确认台账行（确认指纹绑定）；存量件无台账行时回退当前分支的 git 历史。还是 `draft` 或 `open` 时，先 `confirm-doc` 到 `approved` / `fixed`，再走下面的关单。
+`approved` 凭据：优先认 `confirm-doc` 落账的确认台账行（确认指纹绑定）；存量件无台账行时回退当前分支的 git 历史。incident 的 `fixed` 凭据只认当前分支 git 历史：`fixed` 态提交须已存在，不适用台账优先（存量件豁免同款）。还是 `draft` 或 `open` 时，先 `confirm-doc` 到 `approved` / `fixed`，再走下面的关单。
 
 **L1 快速道关单（口径单源 `new-task.md` 快速道第 6 步）**：`approved` 由确认台账留痕，不再要求中间提交；实现完成后由 `confirm-doc` 将 plan 置 `done`，代码 + plan(done) + 确认分片 + verify 凭证可同一笔提交——这一笔**不走本技能与 closeout.mjs**（其候选路径清单不含产品代码，外来路径护栏会拒），直接 git 提交；走本技能时，代码先自行提交，本技能只提交文档与凭证。同一份文档两跳可用同一次放行原话；跨文档禁复用——同一句原话覆盖几份 L1 文档的，首次确认就用 `--batch` 一次代录，之后不能再用到别的文档。本技能用于「plan 独立关单」、文档与凭证单独一笔、以及 L2/L3 / incident 场景。
 

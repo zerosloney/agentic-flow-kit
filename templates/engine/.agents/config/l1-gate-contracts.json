@@ -128,12 +128,12 @@
       "docRefs": [
         {
           "path": ".agents/skills/workflow-closeout/SKILL.md",
-          "excerpt": "存量件无台账行时回退当前分支的 git 历史"
+          "excerpt": "incident 的 `fixed` 凭据只认当前分支 git 历史：`fixed` 态提交须已存在，不适用台账优先"
         },
         {
           "path": ".agents/skills/workflow-closeout/SKILL.md",
           "lang": "en",
-          "excerpt": "legacy documents without a ledger row fall back to the current branch's git history"
+          "excerpt": "An incident's `fixed` evidence is git-history only: the `fixed`-state commit must already exist on the current branch"
         }
       ],
       "judge": "stage-gates.fixedGateFor",

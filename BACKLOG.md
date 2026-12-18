@@ -823,5 +823,5 @@
 
 | # | 缺口 | 落点 | 验收 | 状态 |
 |---|---|---|---|---|
-| 84 | 文本-判据漂移新发现（#83 批 2 契约锚定过程暴露）：zh `workflow-closeout/SKILL.md` L15 称 incident `fixed` 凭据「优先认确认台账行…存量件回退 git 历史」，但判据 `stage-gates.fixedGateFor` 实为纯 git 历史（无台账优先支路；矩阵 F3 与 R10-1 提交 3239231 刻意保持 incident fixed 判据不变）——文案比判据宽，读者可能误以为补台账行即可关单 | 文本属评测敏感面（`agent-eval.json` sensitive：改字触发全量重评），不随批 2 顺手改；登记待裁决：A) 改 SKILL 文案措辞 + 接受重评成本；B) 判据增加台账优先支路（向 incident 对齐 done 语义）；C) 维持现状（文案已用「优先」措辞，与判据不矛盾到误导） | 三选一裁决记录进本行；若选 A/B，改后 `npm run gate-contracts:check` 契约锚同步更新且全绿 | 待裁决（2026-12-18 登记） |
+| 84 | 文本-判据漂移新发现（#83 批 2 契约锚定过程暴露）：zh `workflow-closeout/SKILL.md` L15 称 incident `fixed` 凭据「优先认确认台账行…存量件回退 git 历史」，但判据 `stage-gates.fixedGateFor` 实为纯 git 历史（无台账优先支路；矩阵 F3 与 R10-1 提交 3239231 刻意保持 incident fixed 判据不变）——文案比判据宽，读者可能误以为补台账行即可关单 | 文本属评测敏感面（`agent-eval.json` sensitive：改字触发全量重评），不随批 2 顺手改；登记待裁决：A) 改 SKILL 文案措辞 + 接受重评成本；B) 判据增加台账优先支路（向 incident 对齐 done 语义）；C) 维持现状（文案已用「优先」措辞，与判据不矛盾到误导） | 三选一裁决记录进本行；若选 A/B，改后 `npm run gate-contracts:check` 契约锚同步更新且全绿 | 已裁决 A（2026-12-18）：zh/en L15 拆分 approved（台账优先）与 incident `fixed`（仅认当前分支 git 历史、不适用台账优先、存量件豁免同款）两种凭据口径；判据不动（B 弃——F3 刻意定型的是「修复须先落历史」，向文案放宽即倒置语义）。契约 L1-CLOSE-06 锚句改挂 incident 专用句，gate-contracts:check 全绿。敏感面已动：行为双臂重评提前到期，重评后写新「签名定型 <zh>/<en>」，eval-freshness 复绿 |
 
