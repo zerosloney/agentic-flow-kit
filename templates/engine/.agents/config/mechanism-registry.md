@@ -70,7 +70,7 @@
 | 退役闭环复盘 | `flow-kit run policy.mjs review --check`（CI 与策略面检查；只读列出待退役及复评到期机制） | 待退役项 / 复评到期项数（月） | 不退役（机制治理主干） | 2026-12-06 建（把人工月度对账的已决策待办变成 CI 可见阻断） | 现役 [不退役主干] | — |
 | 关单改动面对账门 | confirm-doc 置 done 落账前，plans →done（判据单源 `stage-gates.scopeGate`：自 plan 的 approved 提交起逐提交对账到工作区，改了未声明的文件即拒；范围采集与 L0 豁免同推送面 check-scope-range，白名单 / 匹配同 check-scope；锚 policy scopeSince，锚前存量 / 非 git / plan 无声明路径 / 批准提交是合并或根提交时跳过并打印原因） | hard「越界件非空」拒绝计数（月，人工对账；本门不落 judgments） | 不退役（改动面主干） | 2026-12-07 建门（issue #104） | 现役 [不退役主干] | — |
 | Guard MCP 中介层（带外强制） | `flow-kit mcp guard` / `install --guard-mcp [--guard-strict]`：guard_write / guard_patch / guard_delete / guard_shell / guard_commit，复用 pre-write-check / pre-shell-check，动作前 fail-closed，审计 .agents/mcp-audit.jsonl | 工具调用拒绝数（月）+ hook 缺失 fail-closed 数（月） | 被宿主原生带外中介 / 沙箱取代 → 评估退役 | 2026-12-12 建（ADR guard-mcp；写 / 命令 / 提交统一受控） | 现役 [不退役主干] | — |
-| 门禁语义契约核对 | tools/gate-contracts-check.mjs（kit CI，BACKLOG #83：条款「文档逐字锚 ↔ 机器判据符号 ↔ 负例测试」三向核对 + 反向覆盖硬拦「拒绝文案挂条款 id 或登记豁免」；契约表单源 .agents/config/l1-gate-contracts.json，解析器 `l1-gate-contracts.loadGateContracts`） | kit CI 契约违规计数（月，人工对账；目标项目不自动跑） | 不适用零命中退役（0 违规＝无漂移）；覆盖面失效或被取代触发 | 2026-12-17 建（批 1 advisory 起步）；2026-12-18 批 2 升硬拦：8 门拒绝文案已挂 clause id（L1-CLOSE-01..07/09），81 条 messageExemptions 登记存量族，反向覆盖未挂 0 | 现役 [健康静默] | — |
+| 门禁语义契约核对 | tools/gate-contracts-check.mjs（kit CI，BACKLOG #83：文档逐字锚 ↔ 判据符号 ↔ 负例三向核对 + 反向覆盖硬拦 + 契约矩阵零漂移；契约表单源 .agents/config/l1-gate-contracts.json，解析器 `l1-gate-contracts.loadGateContracts`，渲染器 `tools/gate-contract-matrix.mjs`） | kit CI 契约违规计数（月，人工对账；目标项目不自动跑） | 不适用零命中退役（0 违规＝无漂移）；覆盖面失效或被取代触发 | 2026-12-17 建；2026-12-18 批 2 反向覆盖升硬拦（8 门挂 id，81 豁免），批 3 契约矩阵零漂移 | 现役 [健康静默] | — |
 
 ## 维护纪律
 

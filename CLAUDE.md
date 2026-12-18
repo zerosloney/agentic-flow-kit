@@ -30,7 +30,7 @@ node bin/flow-kit.mjs hook --list
 npm run lint:templates                  # CI：frontmatter / closure / directives / i18n / 渲染矩阵
 npm run module-map:check                # CI：docs/MODULE_MAP.md 与 import 图零漂移（改 import 后跑 --write）
 npm run policy:check                    # CI：策略面双向核对与 effective-policy 零漂移
-npm run gate-contracts:check            # CI：L1 门禁语义契约三向核对 + 反向覆盖硬拦（未挂条款 id 的拒绝文案须登记豁免）
+npm run gate-contracts:check            # CI：L1 门禁语义契约三向核对 + 反向覆盖硬拦 + 契约矩阵零漂移
 npm run check:i18n                      # CI：en 覆盖缺失/过期/孤儿检查
 node tools/make-en-host-overrides.mjs   # 同步生成 en 宿主覆盖
 node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
@@ -55,7 +55,7 @@ node tools/new-host.mjs myhost [--hooks] [--permissions] [--mcp claude|opencode]
 - **退出码与 JSON 契约**：所有命令共享 `src/cli/exit.mjs`（0 成功、1 冲突/严格漂移、2 用法、3 target/manifest 缺失、4 未知宿主、5 IO、6 锁冲突）；`--json` 时 stdout 只输出单个 JSON 对象，进度走 stderr；禁止在命令内直接 `process.exit`。
 - **宿主与模型单源**：宿主能力单一来源在 `src/hosts/registry.mjs`，禁止在 `plan.mjs` / `doctor.mjs` 按宿主名分支；模型注入（`src/models/resolve.mjs`）在 `readPlanEntry` 内、渲染与语言覆盖之后执行，`.agents/config/model-roles.local.json` 归用户所有、升级不覆盖。
 - **门禁登记与预算**：新增硬门禁必须同步登记 `templates/engine/.agents/config/mechanism-registry.md` 与 `templates/engine/.agents/config/policy.json` 的 `mechanisms.required`，并严守 `templates/profiles/*/.agents/config/rule-budgets.txt` 字节/单行上限（先量预算再加行；本仓库根无 `.agents/`，`npm run policy:check` 在临时安装目录校验）。
-- **L1 门禁语义契约**：L1 关单语义的「文档逐字锚 ↔ 机器判据 ↔ 负例测试」绑定单源在 `templates/engine/.agents/config/l1-gate-contracts.json`（解析器 `l1-gate-contracts.mjs`，kit CI 走 `npm run gate-contracts:check`）；改门禁文本或判据须同笔更新契约表，禁止在消费方再抄条款字面量。
+- **L1 门禁语义契约**：L1 关单语义的「文档逐字锚 ↔ 机器判据 ↔ 负例测试」绑定单源在 `templates/engine/.agents/config/l1-gate-contracts.json`（解析器 `l1-gate-contracts.mjs`，kit CI 走 `npm run gate-contracts:check`，含反向覆盖硬拦与 `docs/workflow-contract-matrix.md` §3A 矩阵渲染零漂移，再生用 `--write-matrix`）；改门禁文本或判据须同笔更新契约表，禁止在消费方再抄条款字面量。
 - **确认门意图保真**：`confirm-doc` 的 `delegated → approved`（含 `--reconfirm`）引文必须表达计划批准意图，拒绝拿普通任务请求充当计划批准（`BACKLOG #81`）；`commitmentFingerprint` 位于 `stage-gates.mjs`。
 - **TUI 与测试隔离**：`src/tui/screen.mjs` 是唯一直接接触 stdin/stdout 的模块，交互原语须兼顾 `runPrompt` 与 `askLine` 降级路径；测试临时目录一律用 `tests/helpers/tmp.mjs` 的 `makeTmp()`。
 

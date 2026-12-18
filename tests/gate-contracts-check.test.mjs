@@ -5,8 +5,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeTmp } from './helpers/tmp.mjs';
+import { renderMatrixSection, MATRIX_BEGIN } from '../tools/gate-contract-matrix.mjs';
 
-// gate-contracts-check 破坏性测试（BACKLOG #83 批次 1）：五类破坏必须被 checker 抓红，
+// gate-contracts-check 破坏性测试（BACKLOG #83 批次 1–3）：六类破坏必须被 checker 抓红，
 // 绿夹具与真实 kit 树必须全绿。契约面本身由 tools/gate-contracts-check.mjs 校验
 // templates/engine/.agents/config/l1-gate-contracts.json，本套件只测 checker 的判定行为。
 
@@ -45,6 +46,19 @@ function writeFixture(tmp, { contracts, docs = {}, enDocs = {}, scripts = {}, ne
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   }
+  // 矩阵渲染面（校验 6）：默认随夹具契约渲染一致块；破坏性用例在写盘后另行篡改。
+  const contractsObj =
+    typeof contracts === 'string' ? { clauses: [], humanOnly: [], messageExemptions: [] } : contracts;
+  let section;
+  try {
+    section = renderMatrixSection(contractsObj);
+  } catch {
+    // 坏结构夹具（结构破坏用例）：校验 1 已红、校验 6 被 null 短路，矩阵区写空表即可。
+    section = renderMatrixSection({ clauses: [], humanOnly: [], messageExemptions: [] });
+  }
+  const matrixFile = path.join(tmp, 'docs', 'workflow-contract-matrix.md');
+  fs.mkdirSync(path.dirname(matrixFile), { recursive: true });
+  fs.writeFileSync(matrixFile, `# demo\n\n## 3A. L1 关单语义契约\n\n${section}`);
 }
 
 function baseContracts(overrides = {}) {
@@ -164,6 +178,32 @@ test('reverse coverage is hard since batch 2: unmarked rejection violates; claus
   const r3 = run(['--root', tmp3]);
   assert.equal(r3.status, 0, `${r3.stdout}\n${r3.stderr}`);
   assert.match(r3.stderr, /豁免 1 /);
+});
+
+test('matrix render zero-drift: hand-edited block and missing markers violate; --write-matrix repairs byte-identically', () => {
+  // 渲染区被手改 → exit 1（GATE_CONTRACTS_MATRIX）
+  const tmp = makeTmp('gate-contracts-matrix-');
+  writeFixture(tmp, { contracts: baseContracts(), ...GREEN });
+  const matrixFile = path.join(tmp, 'docs', 'workflow-contract-matrix.md');
+  const pristine = fs.readFileSync(matrixFile, 'utf8');
+  fs.writeFileSync(matrixFile, pristine.replace('demo 条款', '手改后的条款'));
+  const r = run(['--root', tmp]);
+  assert.equal(r.status, 1, `矩阵漂移须硬拦：\n${r.stdout}\n${r.stderr}`);
+  assert.match(r.stderr, /GATE_CONTRACTS_MATRIX/);
+  assert.match(r.stderr, /--write-matrix/);
+
+  // 标记缺位 → exit 1（无从定位渲染区锚）
+  fs.writeFileSync(matrixFile, pristine.replace(`${MATRIX_BEGIN}\n`, ''));
+  const r2 = run(['--root', tmp]);
+  assert.equal(r2.status, 1, `标记缺位须硬拦：\n${r2.stdout}\n${r2.stderr}`);
+  assert.match(r2.stderr, /GATE_CONTRACTS_MATRIX/);
+  assert.match(r2.stderr, /标记缺位/);
+
+  // --write-matrix 修复 → exit 0，且渲染区恢复到与契约表逐字节一致
+  fs.writeFileSync(matrixFile, pristine.replace('demo 条款', '手改后的条款'));
+  const w = run(['--root', tmp, '--write-matrix']);
+  assert.equal(w.status, 0, `${w.stdout}\n${w.stderr}`);
+  assert.equal(fs.readFileSync(matrixFile, 'utf8'), pristine, '--write-matrix 应把渲染区恢复为契约表渲染结果');
 });
 
 test('usage errors exit 2 and unknown flags are refused', () => {

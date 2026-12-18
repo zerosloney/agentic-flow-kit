@@ -35,6 +35,19 @@
 | `workflow <check\|build\|status\|board\|archive\|new\|import\|compile\|journal\|conformance\|bridge\|verify-plan\|schedule\|approvals\|step\|next\|start\|abort\|watchdog\|scope\|diff-scope\|test-impact\|impact-tests\|handoff\|dag\|ticket\|heal\|worktree>` | `src/commands/workflow.mjs`、`src/workflow/*` | 工作流文档与 pipeline 状态机的一等入口；`pipeline` 是同一处理器的别名，`dag` / `ticket` / `heal` / `worktree` 子命令驱动多智能体执行层 |
 | `govern [status\|posture\|report\|fix\|circuit\|taint\|sbom\|trust\|gateway]` | `src/commands/govern.mjs`、`src/governance/*` | 治理态势：11 探针聚合、成熟度定级、差距自愈、运行时熔断与污染台账、A-SBOM 与供应链信任库 |
 
+### L1 门禁语义契约（kit CI，BACKLOG #83）
+
+L1 关单语义的「文档逐字声明 ↔ 机器判据 ↔ 负例测试」绑定单源在 `templates/engine/.agents/config/l1-gate-contracts.json`（随安装交付目标项目），fail-loud 解析器 `templates/engine/.agents/scripts/l1-gate-contracts.mjs`；kit CI 用 `npm run gate-contracts:check`（`tools/gate-contracts-check.mjs`）跑六项校验：
+
+1. **结构**：契约表经解析器校验（schema / 重复 id / 字段闭集 / messageExemptions 登记）。
+2. **判据**：每条 `judge` 的「脚本名.符号」须在交付 scripts/hooks 真实导出（复用 `policy.mjs scriptExports`，与机制台账符号校验同源）。
+3. **文本锚**：每条 docRef.excerpt 在目标文档逐字存在（zh 基准 `templates/engine/`，en 走 `locales/en/overrides/` 同路径）；文本或判据任一侧单独改动即红。
+4. **负例**：每条 negTest 的 kit 测试文件存在且用例名携带条款 id（先红后绿证据不缺位）。
+5. **反向覆盖**（批 2 起硬拦）：4 个 L1 执法脚本（stage-gates / confirm-doc / closeout / check-confirm-order）的拒绝文案须携带条款 id，或在契约表 `messageExemptions` 按语义族登记豁免（每条带 reason 点名判据所在或缺口登记；新语义应立条款而非扩豁免）。
+6. **矩阵渲染零漂移**（批 3）：`docs/workflow-contract-matrix.md` 的机器渲染区（`gate-contract-matrix.mjs` 渲染，标记对包裹）与契约表逐块比对；`--write-matrix` 用渲染结果再生，手改渲染区即 CI 红。
+
+目标项目不自动跑本检查（无 kit docs 树）；改门禁文本或判据须同笔更新契约表，禁止在消费方再抄条款字面量。历轮盲评同族漂移（#56–63、C01–C18）由此转为 CI 可见阻断；契约锚定过程发现的文本-判据偏差登记 `BACKLOG #84` 待裁决。
+
 ## 工作流引擎（src/workflow/）
 
 `flow-kit workflow` 与 `flow-kit pipeline` 由 `src/cli/main.mjs` 分派到同一个 `workflowCommand`（`src/commands/workflow.mjs`），两者子命令完全对称：文档面 `check` / `build` / `status` / `board` / `archive` / `new`，状态机面 `step` / `next` / `start` / `abort` / `watchdog`，护栏面 `scope` / `diff-scope` / `test-impact` / `impact-tests` / `handoff`，扩展面 `import` / `compile` / `journal` / `conformance` / `bridge` / `verify-plan` / `schedule` / `approvals`；`dag` / `ticket` / `heal` / `worktree` 进一步驱动 `src/workflow/` 下的多智能体执行层。

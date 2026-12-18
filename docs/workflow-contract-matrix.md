@@ -29,6 +29,8 @@
 
 ## 3. 契约矩阵
 
+> 本表为 **2026-12-06 盘点存档**（结论与证据指当轮）。L1 关单语义的**现行权威矩阵**见 §3A——由契约表 `templates/engine/.agents/config/l1-gate-contracts.json` 渲染，CI（`npm run gate-contracts:check`）零漂移核对，本表 L1 关单行（C05–C10）不再手工维护。
+
 | ID | 契约 | 文档声明 | 脚本实现 | 门禁 / 测试 | 结论 |
 |---|---|---|---|---|---|
 | C01 | 风险级别 | `new-task.md` §1：L0/L1/L2/L3，两问定级 | `pipeline-run.mjs` `LEVELS`、triage 路由 | `check-loop` 红线判低、pipeline triage 测试 | 一致 |
@@ -49,6 +51,35 @@
 | C16 | pipeline 阶段数量 | `pipeline-run.md` / 脚本头注：四阶段逻辑视图 + 内部状态机 | `pipeline.json` 登记 31 个 stage；`stageBar` 显示 4 个逻辑阶段 | `skills.test.mjs` 中英文术语契约 | 已处理（F6） |
 | C17 | 关单前 workflow check | `workflow-closeout` §0.1：关单前先跑 `workflow check` | 明确写入关单执行序列；`closeout.mjs` 保持薄串接，不重复实现 CLI | `closeout.test.mjs` 中英文文案契约 | 已处理（F5） |
 | C18 | 关单前 scope 检查 | `workflow-closeout` §0.1：显式 Plan 路径运行 `scope --strict` | 明确写入关单执行序列；避免自动定位到已归档 Plan | `closeout.test.mjs` 中英文文案契约 | 已处理（F5） |
+
+## 3A. L1 关单语义契约（现行权威矩阵，机器渲染）
+
+<!-- gate-contracts:begin -->
+> 机器渲染区：由 `tools/gate-contracts-check.mjs` 从 `templates/engine/.agents/config/l1-gate-contracts.json` 渲染；改契约表后运行 `node tools/gate-contracts-check.mjs --write-matrix` 再生本节，手改即 CI 红（`npm run gate-contracts:check` 零漂移核对）。
+
+### hard 条款
+
+| 条款 | 主张 | 机器判据 | 文档锚 | 负例测试 |
+| --- | --- | --- | --- | --- |
+| L1-CLOSE-01 | approved 凭据以确认台账行为准（指纹绑定），L1 关单无需 approved 中间提交；存量件无台账行时回退 git 历史 | `stage-gates.doneGateFor` | `.agents/commands/new-task.md`（zh+en）、`.agents/skills/workflow-closeout/SKILL.md`（zh+en） | `tests/done-gate-ledger.test.mjs` `L1-CLOSE-01` |
+| L1-CLOSE-02 | 同一句有实义的用户原话跨 L1 文档禁复用（整句相等或互相包含都算）；多份须首次确认即 --batch 一次代录 | `quote-grounding.findReusedDelegatedQuote` | `.agents/commands/new-task.md`（zh+en）、`.agents/skills/workflow-closeout/SKILL.md` | `tests/confirm-doc-tasks-path.test.mjs` `L1-CLOSE-02` |
+| L1-CLOSE-03 | 关单前验收逐条勾选且每项带「证据：」；未勾项、缺证据标注在 confirm-doc 处被拒 | `stage-gates.acceptanceEvidenceGate（policy 锚 verifyHardSince）` | `.agents/skills/workflow-closeout/SKILL.md`（zh+en） | `tests/confirm-doc-tasks-path.test.mjs` `L1-CLOSE-03` |
+| L1-CLOSE-04 | 关单改动面对账：自 approved 锚起逐提交对账到工作区，改了未声明的文件即拒 | `stage-gates.scopeGate（policy 锚 scopeSince）` | `.agents/skills/workflow-closeout/SKILL.md`（zh+en） | `tests/scope-gate.test.mjs` `L1-CLOSE-04` |
+| L1-CLOSE-05 | 先确认后改代码：产品路径提交须出现在 approved plan 正文（L0 极简道豁免另行受限） | `check-confirm-order.decide` | `.agents/commands/new-task.md`（zh+en） | `tests/check-confirm-order.test.mjs` `L1-CLOSE-05` |
+| L1-CLOSE-06 | incident fixed→closed 前须 fixed 态先入 git 历史（与 plan 的 approved 门不同：不适用台账优先；存量件豁免同款） | `stage-gates.fixedGateFor` | `.agents/skills/workflow-closeout/SKILL.md`（zh+en） | `tests/confirm-doc-tasks-path.test.mjs` `L1-CLOSE-06` |
+| L1-CLOSE-07 | incident →fixed/→closed 前须「复盘三件套」三节齐 + 是否需要新 intent 行；缺项在 confirm-doc 处被拒 | `stage-gates.incidentTrioGate` | `.agents/skills/workflow-closeout/SKILL.md`（zh+en） | `tests/confirm-doc-tasks-path.test.mjs` `L1-CLOSE-07` |
+| L1-CLOSE-09 | 状态行只由 confirm-doc 写：状态行与台账末行不一致（手改 / 回滚 / 超前）即 tamper，拒绝后续确认 | `stage-gates.ledgerStateGate` | `.agents/skills/workflow-closeout/SKILL.md`（zh+en） | `tests/done-gate-ledger.test.mjs` `L1-CLOSE-09` |
+
+### humanOnly（暂不立硬条款，人工复核）
+
+| 条款 | 主张 | 复核期 |
+| --- | --- | --- |
+| L1-HUM-01 | L1 同族同名配对仍为人工自核（配对硬门已降 WARN，不重硬） | 2027-03 |
+| L1-HUM-02 | 月份键按 UTC 取与日历日口径不一致（BACKLOG #60），整套换时区待裁决 | 2027-01 |
+| L1-HUM-03 | kit 仓常驻文档无预算门（BACKLOG #55 内核；rule-budgets 机制可推广到仓自身） | 2027-03 |
+
+> 存量豁免登记：81 条 messageExemptions（分组原因见契约表；新语义应立条款而非扩豁免）。
+<!-- gate-contracts:end -->
 
 ## 4. 问题清单
 
