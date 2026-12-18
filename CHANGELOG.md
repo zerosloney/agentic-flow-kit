@@ -4,14 +4,25 @@
 
 ## [2.20.0]
 
+### 新增
+
+- feat(runtime): 打通单步 Guard 轨迹归因、runtime trace 与 HUD 看板联动
+- feat(guard): 扩展 --guard-strict 至 Qwen 与 OpenCode 并支持 map 权限模型
+
 ### 修复
 
 - fix(governance): 六个安全/证据面静默失败改为显式或 fail-closed
 - fix(arch-guard): 去注释改为词法扫描，避免行注释吞掉后续代码
 - fix(runtime): 断点状态原子落盘并显式报损坏
 
+### 文档
+
+- docs: 同步文档与代码实现口径（guard-strict 宿主、runtime trace、CI 与计数）
+- docs: 瘦身 CLAUDE.md 至常驻预算内并收敛工作流执行面说明
+
 ### 其他
 
+- test(cli-mcp): 用法提示断言对齐 error.mcpUsage 单源
 - refactor(engine): 交付脚本 JSON 读取收敛到 json-file 单源
 - refactor(hygiene): 存量裸 catch 清零，卫生门切换零基线
 - refactor(tools): 收尾内联 argv 解析并启用零基线卫生门
@@ -19,18 +30,6 @@
 - refactor(workflow): 收敛子进程终止与工具参数解析
 - refactor(install): 收敛 delivery JSON 读取并迁移测试临时目录
 - test: 新增源码卫生门，拦新增裸 catch 与裸 JSON 读取
-
-## [2.19.0]
-
-### 新增
-
-- feat(runtime): 打通单步 Guard 轨迹归因、runtime trace 与 HUD 看板联动
-- feat(guard): 扩展 --guard-strict 至 Qwen 与 OpenCode 并支持 map 权限模型
-
-### 文档
-
-- docs: 同步文档与代码实现口径（guard-strict 宿主、runtime trace、CI 与计数）
-- docs: 瘦身 CLAUDE.md 至常驻预算内并收敛工作流执行面说明
 
 ## [2.18.0]
 
