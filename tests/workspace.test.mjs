@@ -434,7 +434,9 @@ test('workspace dag persists subRunId to the snapshot before launching the sub-e
   while (Date.now() < deadline) {
     try {
       snapshot = JSON.parse(fs.readFileSync(runFile, 'utf8'));
-      if (snapshot?.steps?.slow?.subRunId) break;
+      // 等稳定观测点：subRunId 已持久化且状态仍为 RUNNING；只认 subRunId 会撞上子引擎
+      // 快速失败后的 FAILED 快照（CI 偶发，BACKLOG #85）。
+      if (snapshot?.steps?.slow?.subRunId && snapshot.steps.slow.status === 'RUNNING') break;
     } catch {
       // snapshot not written yet
     }
