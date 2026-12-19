@@ -827,3 +827,9 @@
 
 - 新装树签名定型 86bb5f09bd0d/b88595066657（2026-12-19；规范行=`tools/eval-freshness` 的解析单源，zh **`86bb5f09bd0d`**、en **`b88595066657`**）。口径同前（签名入哈希前 CRLF→LF 归一，本地与 CI 同值）。**取数口径**：取自 2026-12-19 工作区新装树（含 #84 L15 文案修正，已提交 f57b26a）；行为凭据为同日 #84 敏感面重评 10/10（见上表状态与 `tmp/eval-r84-fresh/reports/verdicts-2026-12-19.md`），单轮 1 run/格、不外推通过率；`agent-eval record` 仍受 `minRuns=3` 限制不落达标凭证。
 
+## 偶发与加固台账（2026-12-19，条目 85）
+
+| # | 缺口 | 落点 | 验收 | 状态 |
+|---|---|---|---|---|
+| 85 | CI 偶发时序抖动暴露（2026-12-19 push 9f8e9fb，run 50483330729）：Node 24 Windows 腿 `tests/workspace.test.mjs:400`「workspace dag persists subRunId to the snapshot before launching the sub-engine」首跑失败——轮询等到 `subRunId` 后断言快照 `status` 期望 `RUNNING` 实得 `FAILED`（405ms 即断言）；重跑该腿即绿，同套件其余腿与上一提交 7217f59 均绿，本地复测通过。疑为 DAG 子引擎启动/快照写入时序竞争：引脚条件只看 `subRunId` 出现、不看状态迁移，且子引擎 `stdio: 'ignore'` 使失败原因不可见 | `tests/workspace.test.mjs`（测试侧加固：断言窗口改为等待「RUNNING 且 `subRunId` 已持久化」的稳定点，或捕获子引擎退出码/stderr 落临时文件供断言失败时诊断）；若 CI 重现且非测试侧，再查 `src/workflow/` workspace dag 快照写入路径 | 该测试本地连续 ≥20 轮 + 至少 3 次 CI Windows 腿不再出现 RUNNING/FAILED 竞争失败；断言失败时能读到子引擎失败原因 | 已登记待处理（2026-12-19；当轮重跑即绿，按偶发处理、不放行确定性红；本轮 docs-only 提交，未同笔修复） |
+
